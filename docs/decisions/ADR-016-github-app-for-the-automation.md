@@ -1,6 +1,6 @@
 # ADR-016: The automation runs under its own GitHub App
 
-**Status:** Accepted
+**Status:** Accepted; amended by ADR-017 (Decisions 1 and 3: the board stays on `PROJECT_TOKEN`)
 **Date:** 2026-11-21
 **Related:** Epic #530 (spec PR #631, `specs/530-standing-slask-epic/spec.md` → Decisions, 2026-11-21), issue #626, ADR-011, ADR-012, ADR-013, ADR-014, `docs/DISPATCHER-CONFIG.md`
 **Amends:** ADR-012's consequence "The Claude session holds `PROJECT_TOKEN`… Until a narrower credential exists…"
