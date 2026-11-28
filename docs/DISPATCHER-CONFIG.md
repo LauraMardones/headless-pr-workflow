@@ -921,6 +921,54 @@ Environment of the task:
 
 Leave the hook unset and the worker starts nothing, as ADR-012 requires when the allowance cannot be confirmed. Set it to `bash <repo>/scripts/codex-eligibility.sh` (see [Eligibility command](#eligibility-command)) so the worker starts only above the subscription reserves.
 
+#### Sandbox, network and GitHub token
+
+The task runs in the Codex sandbox. The default `workspace-write` sandbox has no network and cannot read `gh`'s configuration, so the first scheduled run fails without the settings below (issue #640). They were shown to work on one Windows laptop (Codex CLI 0.171.0, Codex app package `OpenAI.Codex` 26.1117); the PO's test of 2026-11-21 is recorded under [Result in the Codex desktop app](#result-in-the-codex-desktop-app-2026-11-21).
+
+**Permissions profile.** In `config.toml`, a profile that extends the workspace profile and opens the network to the two GitHub hosts only, selected with `default_permissions` (the PO's test named it `ghnet`):
+
+```toml
+default_permissions = "ghnet"
+
+[permissions.ghnet]
+extends = ":workspace"
+
+[permissions.ghnet.network]
+enabled = true
+domains = ["api.github.com", "github.com"]
+
+[features]
+network_proxy = true
+```
+
+A profile cannot be combined with `sandbox_mode`: set `default_permissions` and leave `sandbox_mode` out.
+
+**Environment of the task** (`[shell_environment_policy]` in `config.toml`):
+
+- `ignore_default_excludes = true`, so `GH_TOKEN` is passed on. The default removes every variable whose name contains `TOKEN`.
+- `GH_CONFIG_DIR` points at a folder the sandbox can read (the sandbox cannot read `AppData\Roaming`, so a folder under the user's home works where the default `gh` folder does not).
+- The hook that prints the allowance file (`CODEX_ALLOWANCE_COMMAND`, see [Eligibility command](#eligibility-command)) is set as described there.
+- `CLAUDE_CODE_OAUTH_TOKEN` is not in the Codex task's environment. It belongs to the scheduled job that reads the allowance outside the sandbox (PO decision 2026-11-21, #639). The task's network stays limited to `api.github.com` and `github.com`.
+- Do not add a Git credential helper through the environment: `GIT_CONFIG_COUNT` with `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*` entries in `[shell_environment_policy.set]` replace the app's own ten `GIT_CONFIG_KEY_*` entries for its `chatgpt.com` hosts (PO test, 2026-11-21), so they are not part of the setup.
+
+**Token rules.**
+
+- The PO keeps the token as the `GH_TOKEN` environment variable of their own account on the computer, outside the repository and outside the Codex task's files. The task receives it through `shell_environment_policy`. It is never written to `config.toml`, to the repository, to a log or to a comment.
+- It is a classic personal access token with the scopes `repo`, `project` and `read:org`, and it has an expiry; renew it before then. A fine-grained token cannot read the user-owned board.
+- This is a stopgap (PO decision, issue #640). [ADR-016](decisions/ADR-016-github-app-for-the-automation.md) describes the GitHub App route; its decision 4 says board write for a user-owned project is not proven for an App. The classic token stays until that is proven.
+
+#### Result in the Codex desktop app (2026-11-21)
+
+One observation on one Windows laptop and one app build, with `[windows] sandbox = "elevated"` in `config.toml`:
+
+- **Works:** the app follows the profile. A GraphQL `viewer` query with `GH_TOKEN` returned the PO's login, so the limit to `api.github.com` and `github.com` and the token reach the app's commands. `gh auth status` shows the token and its three scopes.
+- **Fails: `git push`.** `git push --dry-run` fails with `could not read Username for 'https://github.com'`. Git starts every credential helper through `C:/Program Files/Git/usr/bin/sh.exe`, which exits `-1073741502` (`0xC0000142`) in the app's sandbox, so no `credential.helper` line can work there. The same helper line (`credential.helper = !gh auth git-credential`) worked in `codex sandbox` in a terminal. The sandbox mode is the probable cause; that is not shown.
+- Reports that the app ignores a custom profile in other setups (openai/codex#28281, #22553) are not tested here.
+
+**Route to try for `git push` in the app (PO decision, 2026-11-28; untried).** Set `[windows] sandbox = "unelevated"` in `config.toml`. It is reversible. The Codex documentation calls this legacy mode weaker in network isolation, so the limit to `api.github.com` and `github.com` may not hold under it. The result is recorded here once the PO has tried it; this section states none yet.
+
+**What the setup allows unattended.** Refinement runs through `gh` and needs no `git push`. Implementation, fix rounds and merge need `git push` and run unattended only where it works; that is not yet shown in the app, so until a result is recorded they are not shown to run unattended there.
+
 #### Eligibility command
 
 `scripts/codex-eligibility.sh --repo <r> --issue <n> --command refine|implement` (issue #542, `src/headless_pr_workflow/dispatcher/codex_reserve.py`) answers the worker's hook contract: exit `0` is eligible, exit `1` is not and prints `{"reason": "<word>", "detail": "<one line>"}`, exit `2` (bad arguments or an unexpected error) reads as `eligibility-unreadable`. The worker's `codex-wait` text carries the reason and the detail (window, share left, reserve, reset time), once per attempt and reason, so a replay posts no second one and the next run after the reset asks again.
