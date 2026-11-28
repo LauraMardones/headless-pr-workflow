@@ -345,7 +345,7 @@ The merge gate reads `repos/<repo>/branches/main/protection`, which GitHub allow
 
 ## GitHub App — the account of the automation (ADR-016)
 
-Decided 2026-11-21 (spec #530, ADR-016): the dispatcher, board-status and the sessions the dispatcher starts will run under their own GitHub App, so they stop sharing the 5000 API calls per hour of `PROJECT_TOKEN` with the PO's sessions (issue #626). **Until the Feature under Epic #530 that delivers it is merged, the workflows still use `PROJECT_TOKEN` as the section above describes.** `PROJECT_TOKEN` stays for the PO's own sessions.
+Decided 2026-11-21 (spec #530, ADR-016): the dispatcher, board-status and the sessions the dispatcher starts will run under their own GitHub App (the board excepted, see below), so they stop sharing the 5000 API calls per hour of `PROJECT_TOKEN` with the PO's sessions (issue #626). **Until the Feature under Epic #530 that delivers it is merged, the workflows still use `PROJECT_TOKEN` as the section above describes.** Planned state (ADR-017): the App takes every call that is not a board call (sessions, git pushes, the merge gate's reads); `PROJECT_TOKEN` takes every board read and write, the PO's own sessions and the Codex review bookkeeping job.
 
 The App is `hpw-automation`, owned by and installed on the PO's account for this repository only, with no webhook. The PO stores its credential as two repository secrets (not variables):
 
@@ -366,7 +366,7 @@ Repository permissions of the installation, as granted on 2026-11-21:
 | Actions, Checks, Commit statuses | Read-only | The poll and the merge gate read workflow runs and check results. |
 | Metadata | Read-only | Mandatory. |
 
-Not proven: whether the App can write the user-owned Projects v2 board. It has no Projects permission yet. The Tech Lead proves it with a test call; if it cannot, the PO decides again by a scope change to spec #530 (ADR-016 → Decision 4). The Tech Lead also fixes the final permission list and how the workflows create the App's installation token.
+Proof result (issue #664, runs 45903090636, 45941082064 and 45941549614): `board-read` and `board-write` were refused (`no Projects v2 board is visible on LauraMardones/headless-pr-workflow`); `branch-protection` and `review-requests` were ok. The scope change of 2026-11-27 therefore keeps the board on `PROJECT_TOKEN` (ADR-017, amending ADR-016 Decisions 1 and 3). The Tech Lead fixes the final permission list and how the workflows create the App's installation token.
 
 ---
 
