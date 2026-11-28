@@ -19,9 +19,12 @@ In:
 - This Epic's priority (P1) and that it has no milestone.
 - The account of the automation (scope change, 2026-11-21, narrowed 2026-11-27): the dispatcher, board-status and the sessions the dispatcher starts run under their own GitHub App for everything except the Projects v2 board, so they spend fewer of the 5000 API calls per hour that `PROJECT_TOKEN` shares with the PO's sessions (issue #626). Every read and write of the board stays on `PROJECT_TOKEN`.
 - The closure rule for work delivered before ADR-009 (scope change, 2026-11-28, issue #615): `scripts/criteria-check` skips issues closed before 2026-10-01, and `/verify-closure` takes the Epic body's coverage table as the trace of the Epic criteria those issues delivered. A Feature under this Epic delivers it and closes as usual. Open issues and issues closed from 2026-10-01 on are checked in full.
+- The Codex allowance reader (scope change, 2026-11-29, issue #639): a repository script that reads the Codex allowance outside the Codex sandbox and writes it to a file with a timestamp, and the hook command `CODEX_ALLOWANCE_COMMAND` that prints that file in the JSON the hook contract names; a file older than a maximum age is unreadable (fail-closed, ADR-012). A Feature under this Epic delivers it and closes as usual.
 
 Out:
 
+- The Claude allowance reading (`scripts/dispatcher-allowance.sh`) getting the same file-and-schedule treatment (scope change, 2026-11-29): it becomes its own finding if it is needed.
+- Calling `account/rateLimitResetCredit/consume` or any call that spends a reset credit (scope change, 2026-11-29).
 - Retro-fitting closed issues with `Criterion prefix:` lines, `F<k>.<m>` ids or `AC <n> serves` lines (scope change, 2026-11-28).
 - A skip rule for work delivered from 2026-10-01 on, or a `criteria-check` cut-off other than that date (scope change, 2026-11-28).
 - The App reading or writing the Projects v2 board (scope change, 2026-11-27): the proof of 2026-11-26 and its re-run of 2026-11-27 show the App cannot see a user-owned board.
@@ -35,7 +38,7 @@ Out:
 
 ## Acceptance Criteria
 
-This Epic never closes, so its criteria are standing outcomes. Each is verified at a closure the PO confirms: #504's, or that of a Feature under this Epic that closes (the second Feature for E3, the Feature that delivers the account for E4, the Feature that delivers the closure rule for E5).
+This Epic never closes, so its criteria are standing outcomes. Each is verified at a closure the PO confirms: #504's, or that of a Feature under this Epic that closes (the second Feature for E3, the Feature that delivers the account for E4, the Feature that delivers the closure rule for E5, the Feature that delivers the Codex allowance reader for E6).
 
 - **E1:** A catch-all issue filed with the lines spec #504 decides is scheduled like any other issue. It is never skipped as `no-feature` or `no-parent`.
   - **Verified by:** #504's closure evidence: a catch-all issue under this Epic's catch-all Feature refined and implemented by the scheduler, and the scheduler log for it with no `no-feature` or `no-parent` skip.
@@ -48,8 +51,32 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
 
 - **E5:** `/verify-closure` gives an Epic whose work was delivered partly before ADR-009 an actionable `criteria-check` result: closed issues from before 2026-10-01 produce no finding, and every Epic criterion is still shown as delivered.
   - **Verified by:** the closure evidence of the Feature that delivers the closure rule: `scripts/criteria-check --epic 160` run on `main` with no finding on issues closed before 2026-10-01 and with every finding on an open or later-closed issue still reported, and `/verify-closure 160` taking the Epic body's coverage table as the trace for the skipped issues and reporting each listed Feature as closed.
+- **E6:** A Codex worker can start when the Codex allowance allows it: `CODEX_ALLOWANCE_COMMAND` answers from a file that a script outside the Codex sandbox keeps current, and answers `allowance-unreadable` when the file is missing, malformed or too old.
+  - **Verified by:** the closure evidence of the Feature that delivers the reader: a test that runs the reader against a fake `codex app-server` and passes, a run of the hook command that prints the file in the contract's JSON (`five_hour` and `weekly`), and a run with a file older than the maximum age that answers `allowance-unreadable` and exits non-zero.
 
 ## Decisions
+
+### The Codex allowance is read outside the sandbox and passed on as a file — 2026-11-29
+
+Scope change. It answers the decision blocker on #639 with option a (the PO's reply `Decision a`, 2026-11-28) and records the PO's decision of 2026-11-21 from the test session on #639. No earlier decision is reversed.
+
+Problem (#639): `CODEX_ALLOWANCE_COMMAND` is a hook the PO must write and the repository has no reader, so `scripts/codex-eligibility.sh` answers `allowance-unreadable` and no Codex worker can start. In the Codex sandbox on the PO's Windows laptop (Codex CLI 0.171.0) the reader fails: `codex` is not on `PATH`, and a copy of `codex.exe` answers `codex account authentication required to read rate limits`, also with the network open. The same reader works outside the sandbox.
+
+**Chosen:**
+- A script in the repository reads the allowance from `codex app-server` over stdio (`account/rateLimits/read`) outside the sandbox and writes it to a file with a timestamp. A scheduled job on the PO's computer runs it every few minutes.
+- `CODEX_ALLOWANCE_COMMAND` is a small command that prints that file in the JSON the hook contract names. The Codex session only reads a file.
+- A file older than a maximum age is unreadable: the hook answers `allowance-unreadable` and exits non-zero, which keeps the fail-closed behaviour of ADR-012. A change of shape in the `app-server` answer also exits non-zero.
+- The script never calls `account/rateLimitResetCredit/consume`, which spends a reset credit.
+- The repository gets a test with a fake `app-server`, and `docs/DISPATCHER-CONFIG.md` names the reader as the example for `CODEX_ALLOWANCE_COMMAND`, with the full Git Bash path (#638) and how the scheduled job is set up on Windows.
+- A Feature under this Epic delivers it and closes as usual, so E6 can be verified. #639 is a story of that Feature.
+- The maximum age and the scheduling interval are the Tech Lead's to set (see Delegated to the Tech Lead). The PO decided the principle: a file that is too old is unreadable.
+
+**Rejected:**
+- Do not build it, the reader stays on the PO's computer outside the repository (option b) — every Codex eligibility check would keep answering `allowance-unreadable` for anyone without the PO's private script.
+- Run the reader inside the sandbox — it fails there (authentication error), and the cause is not known.
+- A stale file is still used — it breaks ADR-012's fail-closed rule, which would need its own ADR change.
+- Give the Claude allowance reading the same treatment now — not chosen; it is a separate finding if it is needed.
+- Keep it a catch-all story with no spec change — it adds a script, a file and a rule, which is new behaviour that no M1–M10 class covers.
 
 ### Closed work from before ADR-009 is skipped by the criteria check — 2026-11-28
 
@@ -178,6 +205,12 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - M1–M10 and M9 (this spec) — no conflict. #615 is not allowed maintenance, because it changes how closure is verified; it reached the PO as a decision blocker, and M9 keeps the ADR change in a decision-document PR.
 - #615 (`## Blocked Declaration`, 2026-11-27) — consistent. Option a, with the PO's cut-off and trace source.
 - ADR-009 item 7 — consequence: #615 and any refined issue it affects are re-refined after this spec merges.
+- Scope change of 2026-11-29: ADR-012 (fail-closed allowance) — no conflict. A missing, malformed or too old file answers `allowance-unreadable`, which is the fail-closed answer. No ADR changes.
+- `docs/DISPATCHER-CONFIG.md` (Eligibility command, `CODEX_ALLOWANCE_COMMAND` "is a hook the PO must write") — conflict. Resolved: the Feature that delivers the reader changes the text to name the reader as the example. No ADR is superseded, so no ADR PR is needed.
+- `scripts/codex-eligibility.sh` — no conflict. It already answers `allowance-unreadable` when the hook gives nothing; the new hook only fills the gap.
+- M1–M10 and M9 (this spec) — no conflict. #639 is not allowed maintenance, because it adds a script, a file and a staleness rule (new behaviour); it reached the PO as a decision blocker.
+- #639 (`## Blocked Declaration`, 2026-11-27, and the finding comment of 2026-11-21) — consistent. Option a with the PO's decision of 2026-11-21.
+- ADR-009 item 7 — consequence: #639 is re-refined after this spec merges.
 - `docs/ROADMAP.md` milestones and `scripts/refine-check` — no conflict. `scripts/refine-check` does not check a milestone.
 
 ## Delegated to the Tech Lead
@@ -189,6 +222,7 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - Renaming the titles and bodies of #504 and #513 to #517, and the module name `catch_all.py` in #516 and #517 (decided above).
 - The account change: slicing it into a Feature (it closes, so E4 can be verified) and its stories, the App's exact permission names (including whether its Projects permission stays), how a job holds both tokens (the App's for everything but the board, `PROJECT_TOKEN` for the board), re-scoping or closing #665, and re-refining #626 and #633.
 - The closure rule: slicing it into a Feature (it closes, so E5 can be verified) and its stories, with #615 as one of them, how `criteria-check` reads the closed date, how `/verify-closure` reads and checks the coverage table, and the wording of the findings.
+- The Codex allowance reader: slicing it into a Feature (it closes, so E6 can be verified) and its stories, with #639 as one of them, the maximum age of the file and the interval of the scheduled job, the name and format of the file and its place, the exact JSON field names from the hook contract, and the wording of the docs and of the Windows job setup. Whether the Claude allowance reading needs the same, as a separate finding.
 
 ## Dependencies
 
@@ -197,6 +231,9 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - The documents that follow from the account decision (2026-11-21): a separate PR changes `docs/DISPATCHER-CONFIG.md` and ADR-012 (and ADR-014's wording if needed). It is a decision-document PR that the PO merges (ADR-011 item 5). #626 stays blocked until this spec and that PR merge.
 - The ADR-009 amendment for the closure rule (2026-11-28): a separate decision-document PR the PO merges (ADR-011 item 5). #615 stays blocked until this spec and that PR merge.
 - #615 — the story that holds the closure-rule fix; re-refined after this spec merges.
+- #639 — the story that holds the Codex allowance reader; re-refined after this spec merges (2026-11-29).
+- #638 (the full Git Bash path) and #640 (the sandbox and token side) — soft: the docs of the reader use the path from #638 and link #640.
+- The PO sets up the scheduled job on the PO's own computer; an agent never holds the Codex login.
 - The PO creates the GitHub App and stores its credential as a repository secret. An agent never holds or prints it.
 
 ## Open Questions
