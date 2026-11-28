@@ -1,6 +1,8 @@
 # Proof that the GitHub App's installation token can do what the automation needs (issue #664, F3.1).
 # It reads and writes the Projects v2 board, reads the branch protection of main and reads a PR's
 # reviewRequests, and logs one result line per call. A refused call is a result: the run stays green.
+# Issue #666 (AC 9, F3.7): with a PR number it also prints the `Merge gate:` line of
+# scripts/merge-gate-summary under the App's token; a failing gate is a result too.
 name: App token proof
 
 on:
@@ -42,3 +44,6 @@ jobs:
           PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           bash scripts/app-token-proof.sh --repo "${{ github.repository }}" ${PR_NUMBER:+--pr "$PR_NUMBER"} | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ -n "$PR_NUMBER" ]]; then
+            python3 scripts/merge-gate-summary --repo "${{ github.repository }}" --pr "$PR_NUMBER" | tee -a "$GITHUB_STEP_SUMMARY" || true
+          fi
