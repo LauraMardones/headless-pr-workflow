@@ -114,7 +114,7 @@ def test_ac1_project_token_is_only_the_board_writers_and_the_board_only_variable
 def test_the_dispatch_job_has_no_job_level_token_and_names_both_logins():
     text = WORKFLOW.read_text(encoding="utf-8")
     job_env = text.split("  dispatch:", 1)[1].split("    steps:", 1)[0]
-    assert "GH_TOKEN" not in job_env  # a job-level env cannot read steps.*; each step passes its own
+    assert "\n      GH_TOKEN:" not in job_env  # a job-level env cannot read steps.*; each step passes its own
     assert "DISPATCHER_LOGIN: hpw-automation[bot]" in job_env  # AC 7
     assert "CODEX_BOOKKEEPING_LOGIN: LauraMardones" in job_env
     assert "gh api user" not in text

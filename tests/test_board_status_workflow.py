@@ -163,8 +163,7 @@ def test_event_checkout_and_scope_use_the_trusted_base_not_the_head():
     # The mutations of every event family use PROJECT_TOKEN (the board writer jobs), not a job token; since
     # issue #666 the dispatch job itself runs on the App's token and has no job-level GH_TOKEN.
     dispatch_env = DISPATCH.read_text(encoding="utf-8").split("    steps:", 1)[0]
-    assert "
-      GH_TOKEN:" not in dispatch_env
+    assert "\n      GH_TOKEN:" not in dispatch_env
     assert "GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}" in job(DISPATCH.read_text(encoding="utf-8"))
 
 
