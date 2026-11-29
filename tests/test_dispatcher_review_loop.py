@@ -464,7 +464,7 @@ def test_ac5_executor_with_no_review_path_gets_the_blocker(d, tmp_path, monkeypa
         encoding="utf-8", newline="\n")
     (scripts / "lib").mkdir()
     for lib in ("claude-session.sh", "decision-blocker.sh", "evidence-pending.sh", "limits.sh",
-                "conflict-round.sh", "scheduler.sh", "in-flight.sh"):  # sourced (#314, #296, #348, #358, #449, #474, #475)
+                "conflict-round.sh", "scheduler.sh", "in-flight.sh", "app-token.sh"):  # sourced (#314, #296, #348, #358, #449, #474, #475, #666)
         (scripts / "lib" / lib).write_text(
             (REPO_ROOT / "scripts" / "lib" / lib).read_text(encoding="utf-8"),
             encoding="utf-8", newline="\n")
