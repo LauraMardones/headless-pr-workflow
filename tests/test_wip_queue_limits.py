@@ -178,7 +178,8 @@ def flow_review(tmp_path, in_implementation, ready=1, env=None, args=()):
     (tmp_path / "projects.json").write_text(json.dumps(projects), encoding="utf-8")
     (tmp_path / "items.json").write_text(json.dumps(items), encoding="utf-8")
     curl = bin_dir / "curl"
-    curl.write_text('#!/usr/bin/env bash\nif [[ "$*" == *"projectsV2(first:10)"* ]]; then cat "$MOCK/projects.json"; '
+    curl.write_text('#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$MOCK/curl.log"\n'
+                    'if [[ "$*" == *"projectsV2(first:10)"* ]]; then cat "$MOCK/projects.json"; '
                     'else cat "$MOCK/items.json"; fi\n', encoding="utf-8", newline="\n")
     curl.chmod(0o755)
     full = {"PATH": script_path(bin_dir.as_posix()), "GH_TOKEN": "fake", "HOME": tmp_path.as_posix(),
@@ -215,6 +216,25 @@ def test_ac3_ac5_flow_review_reports_the_error_instead_of_a_status(tmp_path, env
 def test_flow_review_json_is_also_an_error_without_the_variable(tmp_path):
     proc = flow_review(tmp_path, 2, env={}, args=("--json",))
     assert proc.returncode == 2 and proc.stdout == ""
+
+
+def test_flow_review_board_queries_use_the_board_token_and_the_comment_the_app_token(tmp_path):
+    # Issue #666 (ADR-017): in the poll GH_TOKEN is the App's, which cannot see the board.
+    env = {**GOOD, "GH_TOKEN": "app-sentinel", "HPW_BOARD_TOKEN": "board-sentinel"}
+    proc = flow_review(tmp_path, 1, env=env, args=("--post", "7"))
+    calls = (tmp_path / "curl.log").read_text(encoding="utf-8").splitlines()
+    board = [c for c in calls if "/graphql" in c]
+    comment = [c for c in calls if "/issues/7/comments" in c]
+    assert len(board) == 2 and len(comment) == 1, proc.stderr
+    assert all("Bearer board-sentinel" in c and "app-sentinel" not in c for c in board)
+    assert "Bearer app-sentinel" in comment[0] and "board-sentinel" not in comment[0]
+
+
+def test_flow_review_without_a_board_token_queries_the_board_with_gh_token(tmp_path):
+    proc = flow_review(tmp_path, 1, env=GOOD, args=("--json",))
+    assert proc.returncode == 0, proc.stderr
+    calls = (tmp_path / "curl.log").read_text(encoding="utf-8").splitlines()
+    assert len(calls) == 2 and all("Bearer fake" in c for c in calls)
 
 
 def test_poll_does_not_hide_the_flow_review_error(tmp_path):

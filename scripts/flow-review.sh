@@ -69,6 +69,10 @@ TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
     echo "Error: GitHub token not found. Set GH_TOKEN or GITHUB_TOKEN in the environment." >&2
     exit 1
 }
+# Issue #666 (ADR-017): the board queries take PROJECT_TOKEN from
+# HPW_BOARD_TOKEN when it is set (the dispatch job's poll, whose GH_TOKEN is
+# the App's, which cannot see the board); every other call keeps TOKEN.
+BOARD_TOKEN="${HPW_BOARD_TOKEN:-$TOKEN}"
 
 # ─── Dependencies ─────────────────────────────────────────────────────────────
 
@@ -117,11 +121,12 @@ rest() {
         "$API$1"
 }
 
+# graphql <query> — a board query: authenticates with BOARD_TOKEN.
 graphql() {
     local payload resp
     payload=$(jq -nc --arg q "$1" '{query: $q}')
     resp=$(curl -sf \
-        -H "Authorization: Bearer $TOKEN" \
+        -H "Authorization: Bearer $BOARD_TOKEN" \
         -H "Content-Type: application/json" \
         -X POST --data "$payload" "$GRAPHQL")
     if echo "$resp" | jq -e '.errors' >/dev/null 2>&1; then
