@@ -47,8 +47,8 @@ from ..next_step import GITHUB_REPLY, render as render_next_step
 from ..review_policy import CODEX_BOT_LOGIN, CODEX_EXECUTOR_LABEL
 from .facts import closes_issue
 from .gateway import Gateway, GatewayError
-from .marker import Unreadable, dispatcher_marker, marker_text, resolve_login, write_marker
-from .write import EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author, log
+from .marker import Unreadable, dispatcher_marker, marker_text, resolve_logins, write_marker
+from .write import EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author, _by, log
 
 BLOCK = "codex-worker"
 
@@ -363,7 +363,7 @@ def _queue(cards: list[Any], refine_due: list[int] | None = None) -> list[dict[s
 
 
 def _own_marks(gateway: Gateway, issue: int, login: str) -> list[Mark]:
-    return parse_marks([c for c in gateway.list_comments(issue) if _author(c) == login])
+    return parse_marks([c for c in gateway.list_comments(issue) if _by(c, login)])
 
 
 class Waiting(Exception):
@@ -689,7 +689,7 @@ def claim(
         return WorkerResult("claim", "refused", error=f"check environment: {', '.join(keys)} is set; unset it",
                             fields={**base, "reason": "api-key-set"})  # fmt: skip
     try:
-        login = resolve_login(gateway, "dispatcher", env)
+        login = resolve_logins(gateway, "dispatcher", env)
         cards = gateway.list_board_items().cards
         queue = _queue(cards, refine_due() if refine_due else None)
         # A named run also reads every other executor:codex issue: its claimed item may have left the queue (for
@@ -913,7 +913,7 @@ def claim(
 
 def _owned(gateway: Gateway, issue: int, attempt: int, run: str, env: Mapping[str, str], now: datetime,
            config: Config) -> tuple[IssueState, bool]:  # fmt: skip
-    login = resolve_login(gateway, "dispatcher", env)
+    login = resolve_logins(gateway, "dispatcher", env)
     st = derive_state(issue, _own_marks(gateway, issue, login), now=now, config=config)
     current = st.attempt
     owns = st.state != "conflict" and current is not None and current.number == attempt and current.run == run
@@ -1022,7 +1022,7 @@ def status(
     env = os.environ if env is None else env
     clock = now or (lambda: datetime.now(timezone.utc))
     try:
-        login = resolve_login(gateway, "dispatcher", env)
+        login = resolve_logins(gateway, "dispatcher", env)
         items = [{**{k: v for k, v in item.items() if k != "rank"},
                   **derive_state(item["issue"], _own_marks(gateway, item["issue"], login), now=clock(),
                                  config=config or Config()).to_dict()}

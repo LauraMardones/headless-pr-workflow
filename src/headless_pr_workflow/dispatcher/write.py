@@ -166,6 +166,38 @@ def _author(comment: Mapping[str, Any]) -> str:
     return str((comment.get("user") or {}).get("login") or "")
 
 
+# The comment login of the hpw-automation App (issue #666, ADR-016, ADR-017): the dispatch job's
+# account. Its markers count wherever the dispatcher's own markers count, also in the board
+# writers, which keep PROJECT_TOKEN and so read as that account.
+APP_LOGIN = "hpw-automation[bot]"
+
+
+def logins_of(login: str) -> frozenset[str]:
+    """The logins of ``login``, a login or a comma-separated list of them (GitHub logins hold no comma)."""
+
+    return frozenset(part.strip() for part in str(login or "").split(",") if part.strip())
+
+
+def _by(comment: Mapping[str, Any], login: str) -> bool:
+    """The comment's author is ``login``, or one of the comma-separated logins in it."""
+
+    return _author(comment) in logins_of(login)
+
+
+def trusted_logins(login: str, env: Mapping[str, str] | None = None) -> str:
+    """The accounts whose markers count as the dispatcher's: ``login``, the App and the ``PROJECT_TOKEN`` account.
+
+    Issue #666 → Decisions (Legacy markers): a marker written before the dispatch job moved to
+    the App, by the ``PROJECT_TOKEN`` account (``CODEX_BOOKKEEPING_LOGIN``), still counts; a
+    marker of the App's login counts in a job that runs as the ``PROJECT_TOKEN`` account. A
+    third account never counts. Comma-separated, ``login`` first.
+    """
+
+    env = os.environ if env is None else env
+    names = [login.strip(), APP_LOGIN, (env.get("CODEX_BOOKKEEPING_LOGIN") or "").strip()]
+    return ",".join(dict.fromkeys(name for name in names if name))
+
+
 def _key(comment: Mapping[str, Any]) -> tuple[str, str, str]:
     return (str(comment.get("id") or ""), str(comment.get("created_at") or ""), _normal(str(comment.get("body") or "")))
 
@@ -455,8 +487,8 @@ def retry_pending(
     settings = settings or Settings.from_env()
     base: dict[str, Any] = {"target": target, "item": item, "ref": ref, "story": story}
     try:
-        login = gateway.viewer_login()
-        own = [c for c in gateway.list_comments(target) if _author(c) == login]
+        login = trusted_logins(gateway.viewer_login())
+        own = [c for c in gateway.list_comments(target) if _by(c, login)]
     except GatewayError as exc:
         return Result("retry-pending", "missing", error=str(exc), fields={**base, "reason": "unreadable"})
 
@@ -496,7 +528,7 @@ def retry_pending(
         return Result("retry-pending", "posted", fields={**base, "attempts": posted.fields.get("attempts"), "reason": "now"})
 
     # One failed run: count it on the story with the dispatcher's own marker.
-    story_own = [c for c in story_comments if _author(c) == login]
+    story_own = [c for c in story_comments if _by(c, login)]
     run = _failure_count(story_own, item, ref) + 1
     what = f"the {item} evidence on #{target}"
     failure_body = (

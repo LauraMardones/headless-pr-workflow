@@ -423,6 +423,11 @@ source "$SCRIPT_DIR/lib/conflict-round.sh"
 # The work in flight from pull request facts, shared with dispatcher-poll.sh (issue #475).
 # shellcheck source=scripts/lib/in-flight.sh
 source "$SCRIPT_DIR/lib/in-flight.sh"
+# The App installation token (issue #666): a fresh token before each session
+# and script-only phase, the board calls on PROJECT_TOKEN (HPW_BOARD_TOKEN).
+# shellcheck source=scripts/lib/app-token.sh
+source "$SCRIPT_DIR/lib/app-token.sh"
+exec {APP_TOKEN_ERR_FD}>&2  # the job log, also where a caller redirects stderr
 
 # ─── Executor session tuning (#254, #314, ADR-003) — overridable for tests ────
 # AGENT_MAX_WALLCLOCK_SECONDS is the enforced safety bound: a Claude Code
@@ -1157,12 +1162,18 @@ marker_block() {
 }
 
 DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}"
+# The logins whose dispatcher markers count, comma-separated (issue #666): the
+# dispatcher's own, the App's and the PROJECT_TOKEN account's, so a marker
+# written before the dispatch job moved to the App still counts.
+DISPATCHER_MARKER_LOGINS=""
 resolve_dispatcher_login() {
-    if [[ -z "$DISPATCHER_LOGIN" ]]; then
+    if [[ -z "$DISPATCHER_LOGIN" || -z "$DISPATCHER_MARKER_LOGINS" ]]; then
         marker_block whoami || return 1
-        DISPATCHER_LOGIN=$(jq -r '.dispatcher // empty' <<< "$MARKER_JSON" 2>/dev/null || true)
+        [[ -n "$DISPATCHER_LOGIN" ]] \
+            || DISPATCHER_LOGIN=$(jq -r '.dispatcher // empty' <<< "$MARKER_JSON" 2>/dev/null || true)
+        DISPATCHER_MARKER_LOGINS=$(jq -r '.trusted // .dispatcher // empty' <<< "$MARKER_JSON" 2>/dev/null || true)
     fi
-    [[ -n "$DISPATCHER_LOGIN" ]]
+    [[ -n "$DISPATCHER_LOGIN" && -n "$DISPATCHER_MARKER_LOGINS" ]]
 }
 
 # marker_holds <issue> <marker> <on-read-error> [<cancel-marker>]
@@ -1950,6 +1961,10 @@ invoke_executor_command() {
         return 0
     fi
 
+    # Fail closed (issue #666): with no valid App token no session starts and
+    # the run stops red; a later run starts it once the token can be renewed.
+    app_token_require "/$slash_command #$target_arg" || exit 1
+
     # Fail closed: a session that cannot be counted does not start.
     record_session_start || return 1
 
@@ -2057,7 +2072,7 @@ fetch_board_data() {
         fi
 
         if [[ -z "$cursor" ]]; then
-            page=$(gh api graphql -f query='
+            page=$(board_gh api graphql -f query='
             query($owner: String!, $repo: String!) {
               repository(owner: $owner, name: $repo) {
                 projectsV2(first: 1) {
@@ -2090,7 +2105,7 @@ fetch_board_data() {
             }
             ' -f owner="$OWNER" -f repo="$REPO_NAME") || { rm -rf "$tmp_dir"; return 1; }
         else
-            page=$(gh api graphql -f query='
+            page=$(board_gh api graphql -f query='
             query($owner: String!, $repo: String!, $after: String) {
               repository(owner: $owner, name: $repo) {
                 projectsV2(first: 1) {
@@ -2306,7 +2321,7 @@ inflight_prepare() {
     INFLIGHT_BOT="" INFLIGHT_BK=""
     INFLIGHT_PO="$DECISION_BLOCKER_PO_LOGIN"
     if resolve_dispatcher_login; then
-        INFLIGHT_BOT="$DISPATCHER_LOGIN"
+        INFLIGHT_BOT="$DISPATCHER_MARKER_LOGINS"
         INFLIGHT_BK=$(bookkeeping_login)
     else
         echo "Warning: could not resolve the dispatcher's account; no fix round or pending hand-off is found in this run." >&2
@@ -2391,6 +2406,8 @@ run_phase_script() {
         echo "[DRY RUN] Would run $(basename "$script") $* --repo $REPO ($label, no model session)"
         return 0
     fi
+    # Issue #666: the phase starts with a fresh App token, or not at all.
+    app_token_require "$label" || exit 1
     bash "$script" "$@" --repo "$REPO"
 }
 
@@ -3367,7 +3384,7 @@ conflict_round_state() {
     pr_comments=$(gh api --paginate "repos/$REPO/issues/$pr_number/comments?per_page=100" 2>/dev/null \
         | jq -s 'add // []') || return 1
     word=$(printf '%s\n%s\n%s\n' "$detail" "$story_comments" "$pr_comments" \
-        | conflict_round_rule "$DISPATCHER_LOGIN" "$login" "$DECISION_BLOCKER_PO_LOGIN") || return 1
+        | conflict_round_rule "$DISPATCHER_MARKER_LOGINS" "$login" "$DECISION_BLOCKER_PO_LOGIN") || return 1
     [[ -n "$word" ]] || return 1
     echo "$word $(jq -r '.head.sha // ""' <<< "$detail")"
 }

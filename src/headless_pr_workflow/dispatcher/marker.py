@@ -1,7 +1,9 @@
 """Block 2: markers under the dispatcher's own account (ADR-014 → Decision → 3 → Block 2, issue #433).
 
 A marker counts only on a comment whose ``user.login`` is the account that
-should have written it. A login that cannot be resolved, or comments that cannot
+should have written it. For the dispatcher those are the logins of
+``write.trusted_logins`` (issue #666): its own, the App's and the
+``PROJECT_TOKEN`` account's. A login that cannot be resolved, or comments that cannot
 be read, give ``unreadable`` (exit 3) and never match any author.
 
 Result words and exit codes:
@@ -25,8 +27,9 @@ from .write import (
     DEFAULT_ATTEMPTS,
     Result,
     Settings,
+    _by,
     _po_unblocked_after,
-    _author,
+    trusted_logins,
     write_comment,
 )
 
@@ -84,15 +87,22 @@ def resolve_login(gateway: Gateway, author: str, env: Mapping[str, str] | None =
     return login.strip()
 
 
+def resolve_logins(gateway: Gateway, author: str, env: Mapping[str, str] | None = None) -> str:
+    """``resolve_login``, and for the dispatcher every trusted login, comma-separated; raises ``Unreadable``."""
+
+    login = resolve_login(gateway, author, env)
+    return trusted_logins(login, env) if author == "dispatcher" else login
+
+
 def _own_comments(gateway: Gateway, number: int, author: str, env: Mapping[str, str] | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(all comments, comments of the author's account)``; raises ``Unreadable``."""
 
-    login = resolve_login(gateway, author, env)
+    login = resolve_logins(gateway, author, env)
     try:
         comments = gateway.list_comments(number)
     except GatewayError as exc:
         raise Unreadable(str(exc)) from None
-    return comments, [c for c in comments if _author(c) == login]
+    return comments, [c for c in comments if _by(c, login)]
 
 
 def _contains(comment: Mapping[str, Any], text: str) -> bool:
@@ -118,10 +128,11 @@ def decide_holds(
     The newest comment of ``login`` that carries ``marker`` (by ``created_at``, not list
     order) holds unless a later standalone PO ``/unblock`` line (``unblocked``), or a later
     comment of ``login`` carrying ``cancel`` (``cancelled``), follows it; with no such
-    comment the word is ``absent``. ``comments`` are all authors' comments.
+    comment the word is ``absent``. ``comments`` are all authors' comments. ``login`` may be
+    a comma-separated list (``write.trusted_logins``).
     """
 
-    own = [c for c in comments if _author(c) == login]
+    own = [c for c in comments if _by(c, login)]
     held = [c for c in own if _contains(c, marker)]
     if not held:
         return "absent", None
@@ -144,7 +155,7 @@ def marker_holds(
 
     settings = settings or Settings.from_env(env)
     try:
-        login = resolve_login(gateway, author, env)
+        login = resolve_logins(gateway, author, env)
         comments = gateway.list_comments(number)
     except (Unreadable, GatewayError) as exc:
         return Result("holds", "unreadable", error=str(exc), fields=_decided_by(None), block=BLOCK)
@@ -191,11 +202,11 @@ def decide_merge_owner(
     such comment, its evidence-pending copy (``evidence`` ``evidence-pending``, decision 5 of
     #556). A later PO ``/unblock`` does not void it (decision 6 of #556). The match ignores
     case, as ``conflict_round_rule`` does. With neither the word is ``absent``. ``comments``
-    are the PR's comments of all authors.
+    are the PR's comments of all authors. ``login`` may be a comma-separated list.
     """
 
     head = head.strip().lower()
-    own = [c for c in comments if _author(c) == login]
+    own = [c for c in comments if _by(c, login)]
     for evidence, text in (("marker", merge_owner_marker(pr, head)), ("evidence-pending", merge_owner_pending_prefix(head))):
         found = [c for c in own if text in str(c.get("body") or "").lower()]
         if found:
@@ -223,7 +234,7 @@ def merge_owner_evidence(
             head = str(((gateway.pull_request(pr).get("head") or {}).get("sha")) or "").strip()
             if not head:
                 raise Unreadable(f"read PR #{pr}: the head SHA could not be read")
-        login = resolve_login(gateway, DEFAULT_AUTHOR, env)
+        login = resolve_logins(gateway, DEFAULT_AUTHOR, env)
         comments = gateway.list_comments(pr)
     except (Unreadable, GatewayError) as exc:
         return _merge_owner_result("merge-owner", "unreadable", None, None, head.strip().lower() or None, str(exc))
@@ -267,8 +278,11 @@ def whoami(gateway: Gateway, env: Mapping[str, str] | None = None) -> Result:
         dispatcher = resolve_login(gateway, "dispatcher", env)
         bookkeeping = resolve_login(gateway, "bookkeeping", env)
     except Unreadable as exc:
-        return Result("whoami", "unreadable", error=str(exc), fields={"dispatcher": None, "bookkeeping": None}, block=BLOCK)
-    return Result("whoami", "read", fields={"dispatcher": dispatcher, "bookkeeping": bookkeeping}, block=BLOCK)
+        return Result("whoami", "unreadable", error=str(exc),
+                      fields={"dispatcher": None, "bookkeeping": None, "trusted": None}, block=BLOCK)  # fmt: skip
+    # ``trusted``: the logins whose dispatcher markers count (issue #666), comma-separated.
+    return Result("whoami", "read", fields={"dispatcher": dispatcher, "bookkeeping": bookkeeping,
+                                            "trusted": trusted_logins(dispatcher, env)}, block=BLOCK)  # fmt: skip
 
 
 def write_marker(

@@ -36,7 +36,7 @@ from .gateway import Gateway
 from .marker import decide_holds, dispatcher_marker
 from .session_blocker import open_session_finding
 from .status import other_blocker_open
-from .write import Result, _author, _po_unblocked_after
+from .write import Result, _author, _by, _po_unblocked_after
 
 BLOCK = "in-flight"
 OPERATION = "plan"
@@ -165,7 +165,7 @@ def hand_off_pending(story_comments: list[dict[str, Any]], pr: int, dispatcher: 
     if not dispatcher:
         return False
     prefix, done = hand_off_pending_prefix(pr), hand_off_done_marker(pr)
-    own = [c for c in story_comments if _author(c) == dispatcher]
+    own = [c for c in story_comments if _by(c, dispatcher)]
     held = [c for c in own if prefix in str(c.get("body") or "")]
     if not held:
         return False
@@ -191,7 +191,7 @@ def _parse_time(value: Any) -> datetime | None:
 def failed_session_unblocked(story_comments: list[dict[str, Any]], dispatcher: str, po: str) -> bool:
     """The newest dispatcher ``Type: external`` declaration is lifted by a standalone PO ``/unblock`` posted after it."""
 
-    found = [c for c in story_comments if dispatcher and _author(c) == dispatcher
+    found = [c for c in story_comments if dispatcher and _by(c, dispatcher)
              and "## Blocked Declaration" in str(c.get("body") or "")
              and _TYPE_EXTERNAL.search(str(c.get("body") or ""))
              and _DECLARED_BY_DISPATCHER.search(str(c.get("body") or ""))]  # fmt: skip

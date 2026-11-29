@@ -8,6 +8,8 @@
 # now, and nothing records an open round.
 #
 # conflict_round_rule <dispatcher-login> <bookkeeping-login> <po-login>
+# (<dispatcher-login> may be a comma-separated list: the logins whose
+# dispatcher markers count, issue #666)
 #   Reads three JSON values on stdin, in this order: the PR as GitHub returns
 #   it from repos/<repo>/pulls/<n>, the story's comments (one array, all
 #   authors) and the PR's conversation comments (one array, all authors).
@@ -124,7 +126,7 @@ conflict_round_rule() {
         | (($pr.head.sha // "") | ascii_downcase) as $head
         | ($pr.number | tostring) as $n
         | def newest($list; $login; $marker):
-            [$list[] | select((.user.login // "") == $login
+            [$list[] | select(((.user.login // "") as $u | $login | split(",") | any(. == $u))
                               and ((.body // "") | ascii_downcase | contains($marker)))
              | .created_at] | max;
           newest($prc; $bk; "<!-- hpw:codex-review-bookkeeping action=move-in-implementation head=" + $head + " ") as $moves
