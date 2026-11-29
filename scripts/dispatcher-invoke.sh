@@ -1165,7 +1165,7 @@ DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}"
 # The logins whose dispatcher markers count, comma-separated (issue #666): the
 # dispatcher's own, the App's and the PROJECT_TOKEN account's, so a marker
 # written before the dispatch job moved to the App still counts.
-DISPATCHER_MARKER_LOGINS=""
+DISPATCHER_MARKER_LOGINS="${DISPATCHER_MARKER_LOGINS:-}"
 resolve_dispatcher_login() {
     if [[ -z "$DISPATCHER_LOGIN" || -z "$DISPATCHER_MARKER_LOGINS" ]]; then
         marker_block whoami || return 1
@@ -2321,7 +2321,7 @@ inflight_prepare() {
     INFLIGHT_BOT="" INFLIGHT_BK=""
     INFLIGHT_PO="$DECISION_BLOCKER_PO_LOGIN"
     if resolve_dispatcher_login; then
-        INFLIGHT_BOT="$DISPATCHER_MARKER_LOGINS"
+        INFLIGHT_BOT="${DISPATCHER_MARKER_LOGINS:-$DISPATCHER_LOGIN}"
         INFLIGHT_BK=$(bookkeeping_login)
     else
         echo "Warning: could not resolve the dispatcher's account; no fix round or pending hand-off is found in this run." >&2
@@ -3384,7 +3384,7 @@ conflict_round_state() {
     pr_comments=$(gh api --paginate "repos/$REPO/issues/$pr_number/comments?per_page=100" 2>/dev/null \
         | jq -s 'add // []') || return 1
     word=$(printf '%s\n%s\n%s\n' "$detail" "$story_comments" "$pr_comments" \
-        | conflict_round_rule "$DISPATCHER_MARKER_LOGINS" "$login" "$DECISION_BLOCKER_PO_LOGIN") || return 1
+        | conflict_round_rule "${DISPATCHER_MARKER_LOGINS:-$DISPATCHER_LOGIN}" "$login" "$DECISION_BLOCKER_PO_LOGIN") || return 1
     [[ -n "$word" ]] || return 1
     echo "$word $(jq -r '.head.sha // ""' <<< "$detail")"
 }

@@ -57,12 +57,73 @@ def test_checkout_has_no_token_input():
     assert "secrets." not in body, body
 
 
-def test_git_auth_step_runs_gh_setup_git_with_project_token():
+APP_TOKEN = "GH_TOKEN: ${{ steps.app-token.outputs.token }}"
+BOARD_ONLY = "HPW_BOARD_TOKEN: ${{ secrets.PROJECT_TOKEN }}"
+APP_STEPS = (
+    "Run dispatcher poll",
+    "Configure git to authenticate through gh",
+    "Run dispatcher invoke",
+    "Check the dispatch trigger",
+    "Retry actionable Slack notifications",
+)
+
+
+def test_git_auth_step_runs_gh_setup_git_with_the_app_token():
     body = step(GIT_AUTH_STEP)
-    assert re.search(r"^        env:\n          GH_TOKEN: \$\{\{ secrets\.PROJECT_TOKEN \}\}$", body, re.MULTILINE), body
+    assert "        env:\n          " + APP_TOKEN + "\n" in body, body
     assert re.search(r"^        run: bash scripts/dispatcher-workflow-step.sh git-auth\s*$", body, re.MULTILINE), body
     script = (REPO_ROOT / "scripts" / "dispatcher-workflow-step.sh").read_text(encoding="utf-8")
     assert "gh auth setup-git" in script
+
+
+def test_ac1_each_non_board_step_runs_with_the_app_token():
+    names = [n for n, _ in steps()]
+    for name in APP_STEPS:
+        assert name in names, name
+        body = step(name)
+        env_block = body.split("        run:", 1)[0]
+        assert APP_TOKEN in env_block, name
+        assert "GH_TOKEN: ${{ secrets." not in env_block, name
+
+
+def test_ac1_project_token_is_only_the_board_writers_and_the_board_only_variable():
+    # Every `secrets.PROJECT_TOKEN` in dispatcher.yml and board-status.yml is the GH_TOKEN of a board
+    # writer job or the HPW_BOARD_TOKEN of the poll and invoke steps of the dispatch job.
+    workflows = REPO_ROOT / ".github" / "workflows"
+    for path in (workflows / "dispatcher.yml", workflows / "board-status.yml"):
+        found = []
+        job = None
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.lstrip().startswith("#"):
+                continue
+            if re.match(r"^  [A-Za-z_-]+:\s*$", line):
+                job = line.strip().rstrip(":")
+            if "secrets.PROJECT_TOKEN" in line:
+                found.append((job, line.strip()))
+        for job, text in found:
+            if job == "board-status":
+                assert text == "GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}", (path.name, text)
+            else:
+                assert job == "dispatch" and text == BOARD_ONLY, (path.name, job, text)
+        if path.name == "board-status.yml":
+            assert [j for j, _ in found] == ["board-status"]
+        else:
+            assert [j for j, _ in found] == ["dispatch", "dispatch", "board-status"]
+
+
+def test_the_dispatch_job_has_no_job_level_token_and_names_both_logins():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    job_env = text.split("  dispatch:", 1)[1].split("    steps:", 1)[0]
+    assert "GH_TOKEN" not in job_env  # a job-level env cannot read steps.*; each step passes its own
+    assert "DISPATCHER_LOGIN: hpw-automation[bot]" in job_env  # AC 7
+    assert "CODEX_BOOKKEEPING_LOGIN: LauraMardones" in job_env
+    assert "gh api user" not in text
+
+
+def test_the_private_key_reaches_only_the_token_steps():
+    for name, body in steps():
+        if "APP_PRIVATE_KEY" in body:
+            assert name in ("Create the App installation token", "Start the App token broker"), name
 
 
 def test_git_auth_step_has_the_invoke_condition():

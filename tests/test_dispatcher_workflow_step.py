@@ -43,6 +43,9 @@ class Sandbox:
         self.scripts.mkdir()
         self.bin.mkdir()
         shutil.copy(SCRIPT, self.scripts / SCRIPT.name)
+        # The App token library the step script sources (issue #666).
+        shutil.copytree(REPO_ROOT / "scripts" / "lib", self.scripts / "lib",
+                        ignore=shutil.ignore_patterns("__pycache__"))  # fmt: skip
         for name, text in {
             "dispatcher-poll.sh": POLL, "dispatcher-invoke.sh": LOGGER.format(name="invoke"),
             "dispatcher-trigger-check.sh": LOGGER.format(name="trigger-check"),
@@ -286,7 +289,7 @@ def test_every_run_in_the_workflow_is_one_command():
             assert command and command not in ("|", ">", "|-"), f"{name}: a multi-line run:"
             assert SCRIPT_CALL.match(command) or NPM.match(command), f"{name}: {command}"
             assert not re.search(r"(^|\s)gh\s", command), name
-    assert seen == 12
+    assert seen == 13  # the App token broker step of issue #666 is the thirteenth
     assert "run: |" not in WORKFLOW.read_text()
 
 

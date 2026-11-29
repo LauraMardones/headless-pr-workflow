@@ -66,7 +66,10 @@ def test_invoke_step_wires_the_subscription_token_only():
     assert not KEY_PATTERN.search(env_block)
     assert "OPENAI" + "_API_KEY_CODEX" not in (REPO_ROOT / ".github" / "workflows" / "dispatcher.yml").read_text(encoding="utf-8")
     secrets = set(re.findall(r"secrets\.(\w+)", env_block))
-    assert secrets == {"CLAUDE_CODE_OAUTH_TOKEN"}  # the only model-provider secret the invoke step names
+    # CLAUDE_CODE_OAUTH_TOKEN is the only model-provider secret the invoke step names; PROJECT_TOKEN
+    # reaches it only as the board-only HPW_BOARD_TOKEN (issue #666, ADR-017), which no session receives.
+    assert secrets == {"CLAUDE_CODE_OAUTH_TOKEN", "PROJECT_TOKEN"}
+    assert "HPW_BOARD_TOKEN: ${{ secrets.PROJECT_TOKEN }}" in env_block
 
 
 def test_both_scripts_source_the_shared_helper():

@@ -530,11 +530,11 @@ class Recorded(GhGateway):
         super().__init__("o/r")
         self.payloads, self.sent = list(payloads), []
 
-    def _json(self, step, arguments):
+    def _json(self, step, arguments, *, board=False):
         self.sent.append(arguments)
         return self.payloads.pop(0)
 
-    def _run(self, step, arguments, *, stdin=None):
+    def _run(self, step, arguments, *, stdin=None, board=False):
         self.sent.append((arguments, stdin))
         return ""
 
