@@ -198,7 +198,7 @@ The following GitHub Actions secrets are required for full automation:
 
 | Secret | Used by | Description |
 |---|---|---|
-| `PROJECT_TOKEN` | `.github/workflows/dispatcher.yml`, `.github/workflows/codex-review-bookkeeping.yml`, `scripts/flow-review.sh` | Classic PAT, mapped to `GH_TOKEN` in the environment. Its scopes are listed only in [docs/DISPATCHER-CONFIG.md → GitHub Token — `PROJECT_TOKEN`](docs/DISPATCHER-CONFIG.md#github-token--project_token) |
+| `PROJECT_TOKEN` | `.github/workflows/dispatcher.yml` (every board read and write: the board-only `HPW_BOARD_TOKEN` of the `dispatch` job and the `board-status` job), `.github/workflows/board-status.yml`, `.github/workflows/codex-review-bookkeeping.yml`, `scripts/flow-review.sh`, the PO's own sessions | Classic PAT; the `dispatch` job's other calls and its sessions use the `hpw-automation` GitHub App's installation token, not this one. Its scopes are listed only in [docs/DISPATCHER-CONFIG.md → GitHub Token — `PROJECT_TOKEN`](docs/DISPATCHER-CONFIG.md#github-token--project_token) |
 | `SLACK_WEBHOOK_URL` | `scripts/slack-notify.sh` | Slack incoming webhook URL for dispatcher notifications |
 
 Set these in **Settings → Secrets and variables → Actions** in the repository.
