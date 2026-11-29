@@ -145,7 +145,7 @@ INVOKE_FUNCTIONS = (
     "dispatcher_marker", "marker_block", "resolve_dispatcher_login", "marker_holds", "bot_comments_json",
     "marker_list_json", "bookkeeping_fix_marker_init", "bookkeeping_login", "fix_round_facts",
     "fix_round_attempt_marker", "hand_off_pending_marker",
-    "hand_off_pending_prefix", "hand_off_done_marker", "complete_pending_hand_off", "merge_owner_marker",
+    "hand_off_pending_facts", "hand_off_done_marker", "complete_pending_hand_off", "merge_owner_marker",
     "head_merge_owner_evidence", "merge_attempt_marker", "pytest_green_on_head", "conflict_round_state",
     "conflict_round_attempt_marker", "is_review_loop_story", "codex_review_trigger_phrase", "review_request_after", "hand_off_to_codex_review_loop",
     "find_linked_pr_json", "pr_conflicts_with_main", "no_push_round_is_expected", "latest_decision_blocker_json",
@@ -338,16 +338,32 @@ def no_push_round_expected_decisions(f: dict[str, Any], tmp: Path) -> dict[str, 
             "dispatcher-invoke.sh:review_request_after": "request" if rc == 0 else "none"}  # fmt: skip
 
 
-def hand_off_pending_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
-    """Whether a pending hand-off on the ready PR is completed: ``pending`` or ``none``."""
+def poll_hand_off(f: dict[str, Any]) -> str:
+    """The poll path (``plan_in_flight``, poll and resume): ``pending`` when the story is in ``hand_off``."""
 
-    _, out = bash(tmp / "prefix", f, f"complete_pending_hand_off {STORY} item {PR} false")
-    rc, _ = bash(tmp / "head", f, f'marker_holds {STORY} "$(hand_off_pending_marker {PR} {HEAD})" 1 '
-                                  f'"$(hand_off_done_marker {PR})"')  # fmt: skip
+    return "pending" if step(f) == "hand_off" else "none"
+
+
+def resume_hand_off(tmp: Path, f: dict[str, Any]) -> str:
+    """The resume path (``complete_pending_hand_off``, from ``resume_pending_hand_off`` and ``resume_fix_round``)."""
+
+    _, out = bash(tmp, f, f"complete_pending_hand_off {STORY} item {PR} false")
+    return "pending" if "posted" in out else "none"
+
+
+def hand_off_pending_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
+    """Whether a pending hand-off on the ready PR is completed: ``pending`` or ``none``.
+
+    Since #648 every entry calls the one rule, ``in_flight.hand_off_pending``: the poll and the resume
+    pass through ``plan_in_flight``, ``complete_pending_hand_off`` through the ``hand_off_pending_facts``
+    shim and ``hpw dispatcher in-flight hand-off``.
+    """
+
+    rc, out = bash(tmp / "shim", f, f'hand_off_pending_facts {STORY} {PR} && jq -r .pending <<< "$HAND_OFF_JSON"')
     return {
-        "in_flight.py:hand_off_pending (plan_in_flight)": "pending" if step(f) == "hand_off" else "none",
-        "dispatcher-invoke.sh:complete_pending_hand_off": "pending" if "posted" in out else "none",
-        "dispatcher-invoke.sh:hand_off_pending_marker (resume_fix_round)": "pending" if rc == 0 else "none",
+        HAND_OFF[0]: poll_hand_off(f),
+        HAND_OFF[1]: "pending" if rc == 0 and out == "true" else "none",
+        HAND_OFF[2]: resume_hand_off(tmp / "complete", f),
     }  # fmt: skip
 
 
@@ -500,8 +516,9 @@ TRIED = ("in_flight.py:decide_fix_round", "dispatcher-invoke.sh:fix_round_facts 
          "conflict-round.sh:conflict_round_rule (resume)")
 MAX = ("dispatcher-invoke.sh:CODEX_FIX_ROUND_MAX (resume_fix_round)", "in_flight.py:plan_in_flight")
 REQUEST = ("review_policy.py:is_codex_review_request", "dispatcher-invoke.sh:review_request_after")
-HAND_OFF = ("in_flight.py:hand_off_pending (plan_in_flight)", "dispatcher-invoke.sh:complete_pending_hand_off",
-            "dispatcher-invoke.sh:hand_off_pending_marker (resume_fix_round)")  # fmt: skip
+HAND_OFF = ("in_flight.py:hand_off_pending (plan_in_flight, poll and resume)",
+            "dispatcher-invoke.sh:hand_off_pending_facts (in-flight hand-off)",
+            "dispatcher-invoke.sh:complete_pending_hand_off (resume_pending_hand_off, resume_fix_round)")  # fmt: skip
 OWNERSHIP = ("marker.py:decide_merge_owner", "dispatcher-merge.sh:evidence_rc (marker merge-owner)",
              "conflict-round.sh:conflict_merge_owner (resume)",
              "dispatcher-invoke.sh:head_merge_owner_evidence (resume, merge step)",
@@ -581,8 +598,8 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "pending-then-done": (facts(story=[comment(BOT, PENDING, T0), comment(BOT, DONE, T1)]), same(HAND_OFF, "none")),
         "pending-then-po-unblock": (facts(story=[comment(BOT, PENDING, T0), unblock(T1)]), same(HAND_OFF, "none")),
         "pending-by-another-account": (facts(story=[comment(OTHER, PENDING, T0)]), same(HAND_OFF, "none")),
-        "pending-for-older-head": (facts(story=[comment(BOT, PENDING_OLD, T0)]),
-                                   {**same(HAND_OFF, "pending"), HAND_OFF[2]: "none"}),
+        # Resolved by #648: matched by PR, not by head (#478), at every entry.
+        "pending-for-older-head": (facts(story=[comment(BOT, PENDING_OLD, T0)]), same(HAND_OFF, "pending")),
         "newest-pending-listed-first": (
             facts(story=[comment(BOT, PENDING, T1), comment(BOT, DONE, T0), comment(BOT, PENDING, T_EARLY)]),
             same(HAND_OFF, "pending")),
@@ -696,9 +713,6 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
     ("fix_round_max", "fourth-round"): (
         "contract", "CODEX_FIX_ROUND_MAX stops the rounds with a resource blocker (dispatcher-invoke.sh header); "
                     "plan_in_flight still lists the story in fix_round: apply the maximum in the plan."),
-    ("hand_off_pending", "pending-for-older-head"): (
-        "contract", "dispatcher-invoke.sh matches a pending hand-off by PR, not by head (issue #478); resume_fix_round "
-                    "matches the full marker with the head: match by PR."),
     ("merge_owner_evidence", "mergeability-unknown"): (
         "contract", "The conflict rule decides nothing while mergeability is unknown (issue #449), and the poll skips "
                     "the PR; ownership itself is evidence on the head: the consolidated rule reads it apart from "
@@ -723,6 +737,10 @@ RESOLVED: dict[tuple[str, str], tuple[str, str]] = {
     ("fix_round_attempt_once_per_head", "newest-attempt-listed-first"): (
         "contract", "Resolved by #628: marker_holds (#262/#293) holds the newest own marker by created_at, not the "
                     "last in list order; marker.py decide_holds is the one rule, and conflict_round_rule calls it."),
+    ("hand_off_pending", "pending-for-older-head"): (
+        "contract", "Resolved by #648: a pending hand-off is matched by PR, not by head (issue #478); resume_fix_round "
+                    "no longer matches the full marker with the head and asks in_flight.py hand_off_pending, the one "
+                    "rule, through complete_pending_hand_off."),
     ("hand_off_pending", "newest-pending-listed-first"): (
         "contract", "Resolved by #628: as newest-attempt-listed-first; the marker_holds shim now takes the newest "
                     "pending marker by created_at, as hand_off_pending does."),
@@ -905,3 +923,52 @@ def test_652_each_entry_calls_the_one_rule():
     in_flight = (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "in_flight.py").read_text(encoding="utf-8")
     plan_source = in_flight.split("def plan_in_flight(", 1)[1].split("\ndef ", 1)[0]
     assert "decide_fix_round(" in plan_source and "findings_on_head" not in in_flight
+
+
+# ── Entry equivalence of the one pending hand-off rule (issue #648, AC 2) ─────
+# The same story comments go through the poll path (plan_in_flight's hand_off step) and the resume path
+# (complete_pending_hand_off, which resume_pending_hand_off and both branches of resume_fix_round call).
+# A path changed to decide differently (a copy of its own, the full marker with the head, another account)
+# fails here.
+
+HAND_OFF_CASES = sorted(CASES["hand_off_pending"])
+
+
+@pytest.mark.parametrize("case", HAND_OFF_CASES)
+def test_648_poll_and_resume_decide_the_hand_off_alike(case, tmp_path):
+    f, baseline = CASES["hand_off_pending"][case]
+
+    poll, resume = poll_hand_off(f), resume_hand_off(tmp_path, f)
+
+    assert poll == resume == baseline[HAND_OFF[0]], case
+
+
+def test_648_pending_for_older_head_is_completed_at_every_entry(tmp_path):
+    """The resolved divergence: a pending marker for a head the PR no longer has is still pending (#478)."""
+
+    f, _ = CASES["hand_off_pending"]["pending-for-older-head"]
+    assert poll_hand_off(f) == resume_hand_off(tmp_path, f) == "pending"
+
+
+def test_648_unreadable_story_comments_complete_nothing_on_either_entry(tmp_path):
+    f, _ = CASES["hand_off_pending"]["story-comments-unreadable"]
+
+    rc, _ = bash(tmp_path / "shim", f, f"hand_off_pending_facts {STORY} {PR}")
+    assert rc == 3
+    assert resume_hand_off(tmp_path / "complete", f) == "none"
+    assert step(f) == "review" and plan(f)["hand_off"] == []
+
+
+def test_648_each_entry_calls_the_one_rule():
+    shim = _function("hand_off_pending_facts")
+    assert '"$HPW_BIN" dispatcher in-flight hand-off' in shim
+    complete = _function("complete_pending_hand_off")
+    assert "hand_off_pending_facts " in complete and "marker_holds" not in complete
+    resume = _function("resume_fix_round")
+    assert resume.count("complete_pending_hand_off ") == 2 and "hand_off_pending_marker" not in resume
+    assert "complete_pending_hand_off " in _function("resume_pending_hand_off")
+    assert not re.search(r"^hand_off_pending_prefix\(\)", INVOKE_TEXT, re.MULTILINE)
+    assert not re.search(r"marker_holds [^\n]*hand_off_pending", INVOKE_TEXT)
+    in_flight = (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "in_flight.py").read_text(encoding="utf-8")
+    plan_source = in_flight.split("def plan_in_flight(", 1)[1].split("\ndef ", 1)[0]
+    assert "hand_off_pending(" in plan_source
