@@ -196,6 +196,84 @@ def test_command_without_an_input_file_fails_closed(tmp_path, capsys):
     assert rc == 3 and json.loads(capsys.readouterr().out)["result"] == "unreadable"
 
 
+# ── The one pending hand-off rule: hpw dispatcher in-flight hand-off (issue #648) ──
+
+
+def hand_off_command(capsys, data, *extra: str) -> tuple[int, dict]:
+    import io
+    import sys
+
+    stdin = sys.stdin
+    sys.stdin = io.TextIOWrapper(io.BytesIO(json.dumps(data).encode("utf-8")), encoding="utf-8")
+    try:
+        rc = cli.main(["in-flight", "hand-off", "--dispatcher", BOT, "--po-login", PO, *extra])
+    finally:
+        sys.stdin = stdin
+    return rc, json.loads(capsys.readouterr().out)
+
+
+AT_11 = "2026-10-13T11:00:00Z"
+HAND_OFF_STORIES = {
+    "pending": ([PENDING], True, "holds"),
+    "pending for an older head": ([comment(f"{hand_off_pending_prefix(90)}head={'b' * 40} -->")], True, "holds"),
+    "done after it": ([PENDING, comment(hand_off_done_marker(90), at=AT_11)], False, "cancelled"),
+    "PO unblock after it": ([PENDING, comment("/unblock", login=PO, at=AT_11)], False, "unblocked"),
+    "other account": ([comment(PENDING["body"], login="someone")], False, "absent"),
+    "other PR": ([comment(f"{hand_off_pending_prefix(80)}head={HEAD} -->")], False, "absent"),
+    "newest pending listed first": ([comment(PENDING["body"], at="2026-10-13T12:00:00Z"),
+                                     comment(hand_off_done_marker(90), at=AT_11), PENDING], True, "holds"),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", sorted(HAND_OFF_STORIES))
+def test_648_the_command_and_plan_decide_the_hand_off_alike(case, capsys):
+    story, pending, word = HAND_OFF_STORIES[case]
+    rc, out = hand_off_command(capsys, {"pr": {"number": 90, "head": {"sha": HEAD}}, "story_comments": story})
+    assert rc == 0 and out["ok"] is True and out["block"] == "in-flight" and out["result"] == "read"
+    assert (out["pr"], out["pending"], out["word"]) == (90, pending, word)
+    assert steps(plan(row(4, pr=90, story=story)))["hand_off"] == ([4] if pending else [])
+
+
+def test_648_the_command_names_the_deciding_comment_time(capsys):
+    _, out = hand_off_command(capsys, {"pr": {"number": 90}, "story_comments": [PENDING]})
+    assert out["pending_at"] == PENDING["created_at"]
+
+
+def test_648_the_command_counts_each_of_several_dispatcher_logins(capsys):
+    story = [comment(PENDING["body"], login="hpw-automation[bot]")]
+    _, out = hand_off_command(capsys, {"pr": {"number": 90}, "story_comments": story},
+                              "--dispatcher", f"{BOT},hpw-automation[bot]")  # fmt: skip
+    assert out["pending"] is True
+
+
+@pytest.mark.parametrize("data,error", [
+    ([], "input"),
+    ({"story_comments": []}, "facts: the PR is not read"),
+    ({"pr": {"number": 0}, "story_comments": []}, "facts: the PR number"),
+    ({"pr": {"number": True}, "story_comments": []}, "facts: the PR number"),
+    ({"pr": {"number": 90}}, "comments: story_comments"),
+    ({"pr": {"number": 90}, "story_comments": None}, "comments: story_comments"),
+    ({"pr": {"number": 90}, "story_comments": ["x"]}, "comments: story_comments"),
+])  # fmt: skip
+def test_648_the_command_fails_closed_on_unread_facts(capsys, data, error):
+    rc, out = hand_off_command(capsys, data)
+    assert rc == 3 and out["result"] == "unreadable" and out["error"].startswith(error)
+    assert out["pending"] is None
+
+
+def test_648_the_command_fails_closed_without_the_dispatcher_account(capsys):
+    rc, out = hand_off_command(capsys, {"pr": {"number": 90}, "story_comments": [PENDING]}, "--dispatcher", " ")
+    assert rc == 3 and out["result"] == "unreadable" and out["pending"] is None
+
+
+def test_648_the_command_reads_an_input_file_and_needs_no_repo(tmp_path, capsys):
+    (tmp_path / "facts.json").write_text(json.dumps({"pr": {"number": 90}, "story_comments": [PENDING]}),
+                                         encoding="utf-8")  # fmt: skip
+    rc = cli.main(["in-flight", "hand-off", "--input", str(tmp_path / "facts.json"), "--dispatcher", BOT])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0 and out["pending"] is True
+
+
 def test_command_needs_the_repo_and_input(capsys):
     assert cli.main(["in-flight", "plan", "--repo", "o/r"]) == 2
     assert json.loads(capsys.readouterr().out)["result"] == "invalid"

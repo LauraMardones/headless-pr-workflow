@@ -318,6 +318,31 @@ def test_forged_attempt_marker_cannot_hide_a_later_findings_result(d):
 
 
 @needs_tools
+@pytest.mark.parametrize("pending_head", [HEAD, NEW_HEAD], ids=["pending-on-head", "pending-for-older-head"])
+def test_648_a_tried_round_completes_a_pending_hand_off_matched_by_pr(d, pending_head):
+    """resume_fix_round's tried-round branch asks the one rule: the pending marker is matched by PR, not by head."""
+    d.add_story(STORY, "In implementation")
+    d.add_pr(PR, STORY)
+    owned(d)
+    d.add_findings(PR, HEAD)
+    d.add_comment(STORY, f"<!-- hpw:dispatcher action=fix-round-attempt pr={PR} head={HEAD} -->")
+    d.add_comment(STORY, f"<!-- hpw:dispatcher action=hand-off-pending pr={PR} head={pending_head} -->")
+
+    first = d.resume()
+
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert f"[RESUME] #{STORY}: completing the hand-off on PR #{PR}" in first.stdout
+    assert d.sessions == [] and d.board_writes == []
+    posted = d.posted(STORY)
+    assert len(posted) == 1 and f"action=hand-off-done pr={PR}" in posted[0]
+
+    second = d.resume()
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "completing the hand-off" not in second.stdout
+    assert d.sessions == [] and len(d.posted(STORY)) == 1
+
+
+@needs_tools
 def test_dispatcher_markers_by_its_own_account_are_honoured(d):
     """The same markers as above, written by the dispatcher: both stories are skipped."""
     d.add_story(STORY, "In implementation")

@@ -150,3 +150,23 @@ def test_652_a_second_fix_round_copy_fails_the_guard(tmp_path: Path) -> None:
     problems = rule_guard.find_violations(tmp_path, [rule])
     assert problems == [f"fix_round_due: new copy: scripts/dispatcher-invoke.sh defines 'decide_fix_round' "
                         f"(owner {rule.owner})"]
+
+
+def test_648_hand_off_pending_has_one_implementation_and_an_empty_allowlist() -> None:
+    rule = next(r for r in RULES if r.name == "hand_off_pending")
+    assert rule.owner == "src/headless_pr_workflow/dispatcher/in_flight.py" and rule.duplicates == ()
+    assert [impl.marker for impl in rule.implementations] == ["hand_off_pending"]
+    assert rule.divergence == ""
+    assert rule_guard.find_violations(ROOT, [rule]) == []
+    invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    assert '"$HPW_BIN" dispatcher in-flight hand-off' in invoke
+    assert "hand_off_pending_prefix() {" not in invoke
+
+
+def test_648_a_second_hand_off_pending_copy_fails_the_guard(tmp_path: Path) -> None:
+    rule = next(r for r in RULES if r.name == "hand_off_pending")
+    write(tmp_path, rule.owner, "def hand_off_pending(story, pr, dispatcher, po):\n    return False\n")
+    write(tmp_path, "scripts/dispatcher-invoke.sh", "hand_off_pending() {\n    return 1\n}\n")
+    problems = rule_guard.find_violations(tmp_path, [rule])
+    assert problems == [f"hand_off_pending: new copy: scripts/dispatcher-invoke.sh defines 'hand_off_pending' "
+                        f"(owner {rule.owner})"]
