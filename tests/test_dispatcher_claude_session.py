@@ -147,6 +147,45 @@ def test_anthropic_variables_are_scrubbed_from_the_session(d):
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "fake-subscription-token"
 
 
+KEY_SENTINEL = "-----BEGIN-PRIVATE-KEY-SENTINEL-666-----"
+BOARD_SENTINEL = "ghp_BOARD_TOKEN_SENTINEL_666"
+
+
+def _everything_the_run_wrote(d, proc) -> str:
+    """The run's stdout and stderr plus the text of every file it left in the sandbox."""
+
+    text = [proc.stdout, proc.stderr]
+    for path in d.tmp.rglob("*"):
+        if path.is_file() and path.stat().st_size < 5_000_000:
+            text.append(path.read_text(encoding="utf-8", errors="replace"))
+    return "\n".join(text)
+
+
+@pytest.mark.parametrize("claude_ends", ["success", "failure"])
+def test_666_the_app_key_and_the_board_token_never_reach_a_session_or_a_log(d, claude_ends):
+    # AC 5 (issue #666, F3.5): APP_PRIVATE_KEY and the board-only PROJECT_TOKEN variable are in no session
+    # environment and no log line, whether the session succeeds or fails.
+    if claude_ends == "failure":
+        d.claude_stream(INIT, result(subtype="error_during_execution", is_error=True, text="boom"))
+    proc = d.run_issue(STORY, env={"APP_PRIVATE_KEY": KEY_SENTINEL, "HPW_BOARD_TOKEN": BOARD_SENTINEL})
+
+    assert d.claude_calls, proc.stdout + proc.stderr
+    for call in d.claude_calls:
+        assert "APP_PRIVATE_KEY" not in call["env"] and "HPW_BOARD_TOKEN" not in call["env"]
+        assert KEY_SENTINEL not in "".join(call["env"].values())
+        assert BOARD_SENTINEL not in "".join(call["env"].values())
+    seen = _everything_the_run_wrote(d, proc)
+    assert KEY_SENTINEL not in seen and BOARD_SENTINEL not in seen
+    assert "APP_PRIVATE_KEY=" not in seen
+
+
+def test_666_the_session_scrub_names_both_denied_variables():
+    text = (REPO_ROOT / "scripts" / "lib" / "claude-session.sh").read_text(encoding="utf-8")
+    assert "CLAUDE_SESSION_DENIED_VARS=(APP_PRIVATE_KEY HPW_BOARD_TOKEN)" in text
+    allowance = (REPO_ROOT / "scripts" / "dispatcher-allowance.sh").read_text(encoding="utf-8")
+    assert "claude_scrubbed_exec" in allowance  # the allowance probe runs through the same scrub
+
+
 @pytest.mark.parametrize("source", ["ANTHROPIC_" + "API_KEY", "apiKeyHelper", None])
 def test_api_key_source_other_than_none_fails_closed(d, source):
     init = dict(INIT, apiKeySource=source) if source else {k: v for k, v in INIT.items() if k != "apiKeySource"}

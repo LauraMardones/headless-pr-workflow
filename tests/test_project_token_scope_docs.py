@@ -91,3 +91,36 @@ def test_the_error_message_names_a_section_that_exists():
 
     assert path == TOKEN_DOC
     assert heading.strip('"') == TOKEN_HEADING.removeprefix("## ")
+
+
+# ── Issue #666 (AC 10): the final state of the token split ───────────────────
+
+
+def _app_section() -> str:
+    text = read(TOKEN_DOC)
+    start = text.index("## GitHub App — the account of the automation (ADR-016)\n")
+    end = text.find("\n## ", start + 10)
+    return text[start : end if end != -1 else len(text)]
+
+
+def test_666_the_docs_name_the_app_for_non_board_calls_and_project_token_for_the_board():
+    app = _app_section()
+    assert "Until the Feature" not in app  # the planned-state text is gone
+    assert "The App takes every non-board call" in app
+    assert "`PROJECT_TOKEN` takes every board read and write" in app
+    assert "the PO's own sessions and the Codex review bookkeeping job" in app
+    assert "with no Projects permission" in app
+    assert "Administration | Read-only" in app
+    assert "Projects |" not in app  # no Projects permission row
+    token = token_section()
+    assert "every Projects v2 board read and write" in token
+    assert "the PO's own sessions and of the Codex review bookkeeping job" in token
+    config = read(TOKEN_DOC)
+    assert "Dispatcher sessions use `PROJECT_TOKEN`" not in config
+    assert "GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}` and `scripts/lib/claude-session.sh` removes only" not in config
+
+
+def test_666_the_readme_row_names_the_same_users():
+    row = next(line for line in read("README.md").splitlines() if line.startswith("| `PROJECT_TOKEN` |"))
+    assert "board" in row and "PO's own sessions" in row and "codex-review-bookkeeping.yml" in row
+    assert "App" in row

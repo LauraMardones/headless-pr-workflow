@@ -40,7 +40,7 @@ from typing import Any, Iterable, Mapping
 
 from .facts import _Facts
 from .gateway import Gateway, GatewayError
-from .write import Result, _po_unblocked_after, log
+from .write import Result, _by, _po_unblocked_after, log
 
 BLOCK = "session-blocker"
 OPERATION = "read"
@@ -127,7 +127,7 @@ def _declared_by_any(declared_by: str, declarers: Iterable[str]) -> bool:
 def _stale_for_head(comment: dict[str, Any], bot: str, head: str) -> bool:
     """A declaration of ``bot`` whose dispatcher markers all name another head (the conflict round's filter)."""
 
-    if not (bot and head and str((comment.get("user") or {}).get("login") or "") == bot):
+    if not (bot and head and _by(comment, bot)):
         return False
     heads = [h.lower() for h in _MARKER_HEAD.findall(str(comment.get("body") or ""))]
     return bool(heads) and head.lower() not in heads
@@ -157,7 +157,7 @@ def decide_open_blocker(
     found: dict[str, Any] | None = None
     for comment in comments:
         body = str(comment.get("body") or "")
-        trusted = facts.trusted(comment) or bool(bot) and str((comment.get("user") or {}).get("login") or "") == bot
+        trusted = facts.trusted(comment) or bool(bot) and _by(comment, bot)
         if not (trusted and _DECLARATION.search(body)):
             continue
         type_match, by_match = _TYPE_LINE.search(body), _DECLARED_BY.search(body)

@@ -129,4 +129,4 @@ One JSON line on stdout: `{"ok", "block": "status", "operation": "sync", "result
 
 Stderr (the run log): one `[SYNC] #<n> <before> -> <after>: <fact>` line per correction (`(none)` for a card with no Status), one `[SYNC] progress #<epic>: <result>` line per Epic, one `[SYNC] skipped #<n>: <reason>` line per skipped item. When a read failed because the GitHub rate limit is used up, one `[RATE LIMIT] <step>: GitHub API rate limit used up; resets <UTC time | unknown>` line comes before `[SYNC] unreadable: ...`; the result (`unreadable`) and exit code (`3`) are unchanged (issue #660). A run is idempotent: right after a run, `--dry-run` lists no correction and no progress change.
 
-Environment: `GH_TOKEN` (through `gh`; `PROJECT_TOKEN`-class access to the board and issue bodies) and `DECISION_BLOCKER_PO_LOGIN`.
+Environment: `GH_TOKEN` (through `gh`; the App's installation token in the dispatch job) and `HPW_BOARD_TOKEN` (`PROJECT_TOKEN`, for the board read only; without it a local run reads the board with `GH_TOKEN`), and `DECISION_BLOCKER_PO_LOGIN`.

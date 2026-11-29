@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# scripts/lib/app-token-bin/gh — `gh` with a fresh App installation token (issue #666).
+#
+# The dispatch job puts this directory first on PATH (scripts/lib/app-token.sh)
+# and git's credential helper calls it, so every `gh` call and every `git push`
+# of the poll, the invoke step, a session and the script-only /merge and
+# /cleanup asks the App token broker (scripts/lib/app_token.py) for a token at
+# call time: a token copied once would expire an hour into the job.
+#
+# A board call (HPW_BOARD_CALL=1, set by the board reads and writes) keeps the
+# GH_TOKEN its caller set, which is PROJECT_TOKEN (ADR-017). Without a broker
+# (HPW_APP_TOKEN_SOCKET unset) the call runs unchanged. The real gh is
+# HPW_REAL_GH, else the next gh on PATH after this directory.
+#
+# Exit codes: gh's; 1 when no token could be had (the call does not run);
+# 127 when no gh is found.
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+real="${HPW_REAL_GH:-}"
+if [[ -z "$real" ]]; then
+    IFS=: read -ra dirs <<< "$PATH"
+    for dir in "${dirs[@]}"; do
+        [[ -n "$dir" && -x "$dir/gh" ]] || continue
+        [[ "$(cd "$dir" 2>/dev/null && pwd)" == "$here" ]] && continue
+        real="$dir/gh"
+        break
+    done
+fi
+if [[ -z "$real" ]]; then
+    echo "gh (App token): no gh found on PATH after $here" >&2
+    exit 127
+fi
+if [[ "${HPW_BOARD_CALL:-}" != "1" && -n "${HPW_APP_TOKEN_SOCKET:-}" ]]; then
+    if ! token=$("${HPW_PYTHON:-python3}" -I "$here/../app_token.py" get); then
+        echo "gh (App token): no valid App installation token; the gh call did not run" >&2
+        exit 1
+    fi
+    export GH_TOKEN="$token"
+fi
+exec "$real" "$@"

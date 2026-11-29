@@ -128,8 +128,10 @@ def test_bookkeeping_marker_counts_only_from_the_bookkeeping_login(gw, settings,
     gw.add(5, text, login=BK)
     rc, out, _ = holds(gw, settings, capsys, text, "--author", "bookkeeping")
     assert rc == 0 and out["result"] == "holds"
-    rc, out, _ = holds(gw, settings, capsys, text)  # the dispatcher account is not the bookkeeping one here
-    assert out["result"] == "holds" and out["url"].endswith("#c1")
+    # Issue #666: the bookkeeping login is the PROJECT_TOKEN account, so for the dispatcher author its
+    # marker counts too (a legacy marker); the newest comment of either account holds.
+    rc, out, _ = holds(gw, settings, capsys, text)
+    assert out["result"] == "holds" and out["url"].endswith("#c2")
 
 
 # ── AC 3: fail closed ─────────────────────────────────────────────────────────
@@ -491,11 +493,19 @@ def test_647_comments_that_cannot_be_read_are_unreadable_exit_3(pgw, settings, c
     assert (rc, out["result"], out["evidence"], out["url"]) == (3, "unreadable", None, None)
 
 
-def test_647_the_bookkeeping_login_supplies_no_merge_owner_evidence(pgw, settings, capsys, monkeypatch):
+def test_647_a_third_account_supplies_no_merge_owner_evidence(pgw, settings, capsys, monkeypatch):
+    monkeypatch.setenv("CODEX_BOOKKEEPING_LOGIN", BK)
+    pgw.add(PR, OWNS, login=OTHER)
+    rc, out, _ = merge_owner(pgw, settings, capsys, "--head", HEAD)
+    assert (rc, out["result"]) == (1, "absent")
+
+
+def test_666_the_project_token_account_still_supplies_merge_owner_evidence(pgw, settings, capsys, monkeypatch):
+    # A merge-owner marker written before the dispatch job moved to the App still counts (AC 8).
     monkeypatch.setenv("CODEX_BOOKKEEPING_LOGIN", BK)
     pgw.add(PR, OWNS, login=BK)
     rc, out, _ = merge_owner(pgw, settings, capsys, "--head", HEAD)
-    assert (rc, out["result"]) == (1, "absent")
+    assert (rc, out["result"]) == (0, "holds")
 
 
 def owner_decide(capsys, monkeypatch, stdin, *argv):

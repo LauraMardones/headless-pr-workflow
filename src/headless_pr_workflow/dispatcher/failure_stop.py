@@ -29,8 +29,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
 from .gateway import Gateway, GatewayError
-from .marker import Unreadable, dispatcher_marker, marker_text, resolve_login
-from .write import _UNBLOCK_LINE, EXIT_INVALID, EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author
+from .marker import Unreadable, dispatcher_marker, marker_text, resolve_logins
+from .write import _UNBLOCK_LINE, EXIT_INVALID, EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author, _by
 
 BLOCK = "failure-stop"
 THRESHOLD_VARIABLE = "FAILED_SESSIONS_STOP_THRESHOLD"
@@ -117,7 +117,7 @@ def _read(gateway: Gateway, threshold: int, settings: Settings, env: Mapping[str
     ``failure-stop`` marker still moves the cutoff of the count after the stop issue is
     closed. They never hold a stop and their failures do not count."""
 
-    login = resolve_login(gateway, "dispatcher", env)
+    login = resolve_logins(gateway, "dispatcher", env)
     try:
         issues = gateway.list_open_issues()
     except GatewayError as exc:
@@ -138,7 +138,7 @@ def _read(gateway: Gateway, threshold: int, settings: Settings, env: Mapping[str
         except GatewayError as exc:
             raise Unreadable(str(exc)) from None
         for c in comments:
-            if _author(c) != login:
+            if not _by(c, login):
                 continue  # a marker counts only from the dispatcher's own account
             at = _time(c.get("created_at") or "")
             if at is None:
@@ -168,7 +168,7 @@ def _read(gateway: Gateway, threshold: int, settings: Settings, env: Mapping[str
             raise Unreadable(str(exc)) from None
         for c in comments:
             at = _time(c.get("created_at") or "")
-            if _author(c) != login or at is None:
+            if not _by(c, login) or at is None:
                 continue
             if any(action == STOP_ACTION for action, _rest in _MARKER.findall(str(c.get("body") or ""))):
                 lifted = _first_unblock(comments, settings.po_login, at)

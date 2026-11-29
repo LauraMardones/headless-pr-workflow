@@ -19,7 +19,11 @@
 #                       latest=true; an unreadable answer is latest=true (issue #653)
 #   cache-date          TODAY=<UTC date> to $GITHUB_ENV (the restore key)
 #   cache-save-date     SAVE_DAY=<UTC date> to $GITHUB_ENV (the save key)
-#   git-auth            gh auth setup-git, so a session's plain git push authenticates
+#   app-token           start the App token broker (scripts/lib/app-token.sh, issue #666):
+#                       APP_ID, APP_PRIVATE_KEY and GH_TOKEN (the first token) in, and
+#                       HPW_APP_TOKEN_SOCKET to $GITHUB_ENV; fails when no token can be had
+#   git-auth            gh auth setup-git, so a session's plain git push authenticates;
+#                       under the broker git asks the gh shim, so the token is fresh
 #   poll                dispatcher-poll.sh (--dry-run unless STATE_WRITER=true); outputs
 #                       issue_number (the poll's next_issue: the scheduler's choice,
 #                       issue #474) and resumable
@@ -46,11 +50,18 @@
 # and the variables named per step above. Output goes to those files and to
 # stderr; stdout stays empty.
 #
+# The App token (issue #666): git-auth, poll, invoke, trigger-check and retry
+# call GitHub through the gh shim with a token from the broker the app-token
+# step started (HPW_APP_TOKEN_SOCKET), renewed when it is 50 minutes old. With
+# HPW_APP_TOKEN_MODE=app and no broker they fail before any call.
+#
 # Exit codes: the exit code of the script a step runs; 2 for invalid usage.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/lib/app-token.sh
+source "$SCRIPT_DIR/lib/app-token.sh"
 
 die() { echo "dispatcher-workflow-step: $*" >&2; exit 2; }
 
@@ -143,13 +154,20 @@ step_cache_save_date() {
     echo "SAVE_DAY=$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
 }
 
+step_app_token() {
+    app_token_start
+}
+
 step_git_auth() {
+    app_token_env git-auth || return 1
     gh auth setup-git
+    app_token_git_helper
 }
 
 step_poll() {
     require_file_var GITHUB_OUTPUT
     require_repo
+    app_token_env poll || return 1
     local args=(--repo "$REPO") flag poll_json next resumable
     flag=$(dry_run_unless_writer)
     [[ -z "$flag" ]] || args+=("$flag")
@@ -171,6 +189,7 @@ step_poll() {
 # default-branch run would not see.
 step_invoke() {
     require_repo
+    app_token_env invoke || return 1
     local args=(--repo "$REPO") flag
     flag=$(dry_run_unless_writer)
     [[ -z "$flag" ]] || args+=("$flag")
@@ -200,6 +219,7 @@ step_status_sync() {
 
 step_trigger_check() {
     require_repo
+    app_token_env trigger-check || return 1
     local args=(--repo "$REPO") flag
     flag=$(dry_run_unless_writer)
     [[ -z "$flag" ]] || args+=("$flag")
@@ -208,6 +228,7 @@ step_trigger_check() {
 
 step_retry() {
     require_repo
+    app_token_env retry || return 1
     local args=(--repo "$REPO") flag scan_rc=0 run_rc=0
     flag=$(dry_run_unless_writer)
     [[ -z "$flag" ]] || args+=("$flag")
@@ -241,6 +262,8 @@ step_usage_limit_notify() {
 # `graphql` line per call) and the core limit left. Never fails the job.
 step_api_usage() {
     local rest=0 graphql=0 remaining=unknown resets=unknown limit
+    # Issue #666: in the dispatch job the limit read is the App's, with a fresh token.
+    app_token_env api-usage >/dev/null 2>&1 || true
     if [[ -n "${HPW_API_CALL_LOG:-}" && -r "$HPW_API_CALL_LOG" ]]; then
         rest=$(grep -c '^rest$' "$HPW_API_CALL_LOG" || true)
         graphql=$(grep -c '^graphql$' "$HPW_API_CALL_LOG" || true)
@@ -255,13 +278,14 @@ step_api_usage() {
     return 0
 }
 
-[[ $# -eq 1 ]] || die "usage: $0 guard|scope|debounce|cache-date|cache-save-date|git-auth|poll|invoke|status-sync|trigger-check|retry|api-usage|usage-limit-notify"
+[[ $# -eq 1 ]] || die "usage: $0 guard|scope|debounce|cache-date|cache-save-date|app-token|git-auth|poll|invoke|status-sync|trigger-check|retry|api-usage|usage-limit-notify"
 case "$1" in
     guard)              step_guard ;;
     scope)              step_scope ;;
     debounce)           step_debounce ;;
     cache-date)         step_cache_date ;;
     cache-save-date)    step_cache_save_date ;;
+    app-token)          step_app_token ;;
     git-auth)           step_git_auth ;;
     poll)               step_poll ;;
     invoke)             step_invoke ;;

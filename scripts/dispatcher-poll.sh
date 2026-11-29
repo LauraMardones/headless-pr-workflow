@@ -214,12 +214,17 @@ inflight_get_check_runs() {
 
 # The token's own login: the dispatcher's account, and the bookkeeping job's
 # unless CODEX_BOOKKEEPING_LOGIN names it (as in dispatcher-invoke.sh).
+# TOKEN_LOGINS: the logins whose dispatcher markers count, comma-separated: the
+# token's own, the App's and the PROJECT_TOKEN account's (issue #666).
 TOKEN_LOGIN=""
+TOKEN_LOGINS=""
 load_token_login() {
     [[ -z "$TOKEN_LOGIN" ]] || return 0
+    local who
     # Block 2 of ADR-014 (`hpw dispatcher marker whoami`, issue #433).
-    TOKEN_LOGIN=$("${HPW_BIN:-$(dirname "${BASH_SOURCE[0]}")/hpw}" dispatcher marker whoami --repo "$REPO" 2>/dev/null \
-        | jq -r '.dispatcher // empty') || TOKEN_LOGIN=""
+    who=$("${HPW_BIN:-$(dirname "${BASH_SOURCE[0]}")/hpw}" dispatcher marker whoami --repo "$REPO" 2>/dev/null) || who=""
+    TOKEN_LOGIN=$(jq -r '.dispatcher // empty' <<< "$who" 2>/dev/null) || TOKEN_LOGIN=""
+    TOKEN_LOGINS=$(jq -r '.trusted // .dispatcher // empty' <<< "$who" 2>/dev/null) || TOKEN_LOGINS=""
     [[ -n "$TOKEN_LOGIN" ]]
 }
 # The PO account, as DECISION_BLOCKER_PO_LOGIN in dispatcher-invoke.sh.
@@ -232,7 +237,7 @@ PO_LOGIN="LauraMardones"
 # cannot be read stop the poll: a story must not be missed for a failed read.
 MERGE_GATE_SCRIPT="${MERGE_GATE_SCRIPT:-$SCRIPT_DIR/merge-gate-summary}"
 load_token_login || echo "[POLL] Warning: could not resolve the dispatcher's account; fix rounds, hand-offs, conflict_due and owner_missing_due find nothing this cycle" >&2
-INFLIGHT_BOT="$TOKEN_LOGIN"
+INFLIGHT_BOT="$TOKEN_LOGINS"
 INFLIGHT_BK="${CODEX_BOOKKEEPING_LOGIN:-$TOKEN_LOGIN}"
 INFLIGHT_PO="$PO_LOGIN"
 inflight_compute || { echo "Error: could not read the work in flight." >&2; exit 1; }
@@ -286,7 +291,7 @@ if [[ "$(echo "$REVIEW_CANDIDATES" | jq 'length')" -gt 0 ]]; then
                 continue
             fi
             RULE=$(printf '%s\n%s\n%s\n' "$PR_DETAIL" "$STORY_COMMENTS" "$PR_COMMENTS" \
-                | conflict_round_rule "$TOKEN_LOGIN" "${CODEX_BOOKKEEPING_LOGIN:-$TOKEN_LOGIN}" "$PO_LOGIN") || RULE=""
+                | conflict_round_rule "$TOKEN_LOGINS" "${CODEX_BOOKKEEPING_LOGIN:-$TOKEN_LOGIN}" "$PO_LOGIN") || RULE=""
             case "$RULE" in
                 owed)
                     CONFLICT_DUE=$(echo "$CONFLICT_DUE" | jq -c --argjson r "$row" '. + [{number: $r.number, title: $r.title}]') ;;

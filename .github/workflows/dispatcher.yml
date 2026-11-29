@@ -82,6 +82,17 @@
 # The ready-for-refinement notification is retired. The invoke step's if: is
 # unchanged in meaning.
 #
+# 2026-11-29 (issue #666, ADR-016, ADR-017): the dispatch job runs on the
+# hpw-automation App's installation token for every call that is not a board
+# call. "Create the App installation token" makes the first token and "Start
+# the App token broker" keeps the private key in a background broker for the
+# rest of the job, which renews the token before it is 50 minutes old; every
+# gh call and git push asks it at call time (scripts/lib/app-token.sh). The
+# board reads keep PROJECT_TOKEN in HPW_BOARD_TOKEN of the poll and invoke
+# steps, which no session receives. The job-level GH_TOKEN is gone;
+# DISPATCHER_LOGIN is the App's bot login and CODEX_BOOKKEEPING_LOGIN the
+# PROJECT_TOKEN account. The board-status job keeps PROJECT_TOKEN.
+#
 # Prototype divergences:
 # D1: dispatcher-poll.sh does not yet exist on main (story #170 is in review).
 #     This workflow references the script by path; the run step will fail gracefully
@@ -116,12 +127,18 @@ jobs:
       enabled: ${{ steps.guard.outputs.enabled }}
       state_writer: ${{ steps.scope.outputs.state_writer }}
     env:
-      GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
       # Issue #546: the facts and status readers (hpw dispatcher scheduler next,
       # status sync) count a PO /unblock only for this login, and have no
       # default. Without it every decision blocker stays open.
       DECISION_BLOCKER_PO_LOGIN: LauraMardones
+      # Issue #666: the steps that call GitHub fail closed without the App
+      # token broker. The App's comment login is set here: an installation
+      # token cannot call the user endpoint. The bookkeeping job keeps
+      # PROJECT_TOKEN, so its markers are by the PROJECT_TOKEN account.
+      HPW_APP_TOKEN_MODE: app
+      DISPATCHER_LOGIN: hpw-automation[bot]
+      CODEX_BOOKKEEPING_LOGIN: LauraMardones
       HPW_API_CALL_LOG: /tmp/hpw-api-calls.log
 
     steps:
@@ -139,6 +156,27 @@ jobs:
         env:
           DISPATCHER_ENABLED: ${{ vars.DISPATCHER_ENABLED }}
         run: bash scripts/dispatcher-workflow-step.sh guard
+
+      # Issue #666: the App's first installation token; a failure here stops
+      # the job before any GitHub call (the later steps need success()).
+      - name: Create the App installation token
+        if: steps.guard.outputs.enabled == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      # Issue #666: the only step that sees APP_PRIVATE_KEY. The broker it
+      # starts outlives the step and renews the token for the whole job.
+      - name: Start the App token broker
+        if: steps.guard.outputs.enabled == 'true'
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+        run: bash scripts/dispatcher-workflow-step.sh app-token
 
       # Actions caches are scoped by ref: a cache saved on a non-default ref is
       # invisible to the scheduled run on the default branch. Only default-branch
@@ -171,6 +209,8 @@ jobs:
         if: steps.guard.outputs.enabled == 'true'
         id: poll
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HPW_BOARD_TOKEN: ${{ secrets.PROJECT_TOKEN }}
           WIP_LIMIT_IMPLEMENTATION: ${{ vars.WIP_LIMIT_IMPLEMENTATION }}
           CONTINUE_DRAFT_AFTER_MINUTES: ${{ vars.CONTINUE_DRAFT_AFTER_MINUTES }}
           READY_BUFFER_MIN: ${{ vars.READY_BUFFER_MIN }}
@@ -217,17 +257,20 @@ jobs:
         run: npm install -g @anthropic-ai/claude-code@2.1.296
 
       # Issue #337: git asks gh for credentials, so a session's plain git push
-      # authenticates with PROJECT_TOKEN and no token is written to git config.
+      # authenticates and no token is written to git config. Issue #666: git
+      # asks the App token shim, so each push gets a fresh App token.
       - name: Configure git to authenticate through gh
         if: steps.guard.outputs.enabled == 'true' && (steps.poll.outputs.issue_number != '' || steps.poll.outputs.resumable == 'true' || inputs.refine_issue != '')
         env:
-          GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: bash scripts/dispatcher-workflow-step.sh git-auth
 
       - name: Run dispatcher invoke
         if: steps.guard.outputs.enabled == 'true' && (steps.poll.outputs.issue_number != '' || steps.poll.outputs.resumable == 'true' || inputs.refine_issue != '')
         id: invoke
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HPW_BOARD_TOKEN: ${{ secrets.PROJECT_TOKEN }}
           WIP_LIMIT_IMPLEMENTATION: ${{ vars.WIP_LIMIT_IMPLEMENTATION }}
           CONTINUE_DRAFT_AFTER_MINUTES: ${{ vars.CONTINUE_DRAFT_AFTER_MINUTES }}
           READY_BUFFER_MIN: ${{ vars.READY_BUFFER_MIN }}
@@ -281,6 +324,7 @@ jobs:
       - name: Check the dispatch trigger
         if: ${{ !cancelled() && steps.poll.outcome == 'success' && steps.guard.outputs.enabled == 'true' }}
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           STATE_WRITER: ${{ steps.scope.outputs.state_writer }}
           REPO: ${{ github.repository }}
         run: bash scripts/dispatcher-workflow-step.sh trigger-check
@@ -297,6 +341,7 @@ jobs:
       - name: Retry actionable Slack notifications
         if: ${{ !cancelled() && steps.poll.outcome == 'success' && steps.guard.outputs.enabled == 'true' }}
         env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           STATE_WRITER: ${{ steps.scope.outputs.state_writer }}
           REPO: ${{ github.repository }}
         run: bash scripts/dispatcher-workflow-step.sh retry

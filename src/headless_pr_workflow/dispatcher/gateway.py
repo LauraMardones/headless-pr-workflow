@@ -1,7 +1,10 @@
 """The one gateway between the dispatcher building blocks and GitHub (ADR-014 → Decision → 2).
 
 Every call runs ``gh`` through ``subprocess`` with the token ``gh`` already uses
-(``GH_TOKEN``). No other HTTP client. A failed call raises ``GatewayError`` with
+(``GH_TOKEN``). No other HTTP client. A board read or write (``board_item``,
+``list_board_items``, ``set_board_status``) runs with ``PROJECT_TOKEN`` from
+``HPW_BOARD_TOKEN`` when it is set (issue #666, ADR-017): in the dispatch job
+``GH_TOKEN`` is the App's token, which cannot see the user-owned board. A failed call raises ``GatewayError`` with
 the step and ``gh``'s last stderr line; the token never appears in it.
 """
 
@@ -17,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, Sequence
 
 TOKEN_ENV_NAMES = ("GH_TOKEN", "GITHUB_TOKEN")
+BOARD_TOKEN_ENV = "HPW_BOARD_TOKEN"
 
 BOARD_QUERY = """query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
@@ -69,6 +73,20 @@ STATUS_MUTATION = """mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $opt
     value: { singleSelectOptionId: $optionId }
   }) { projectV2Item { id } }
 }"""
+
+
+def _board_env() -> dict[str, str]:
+    """The environment of a board call (ADR-017): ``GH_TOKEN`` is ``PROJECT_TOKEN`` when ``HPW_BOARD_TOKEN`` holds it.
+
+    ``HPW_BOARD_CALL=1`` tells the App token shim (``scripts/lib/app-token-bin/gh``) to keep
+    that token instead of putting the App's in its place.
+    """
+
+    env = {**os.environ, "HPW_BOARD_CALL": "1"}
+    board = (env.get(BOARD_TOKEN_ENV) or "").strip()
+    if board:
+        env["GH_TOKEN"] = board
+    return env
 
 
 class GatewayError(Exception):
@@ -476,7 +494,7 @@ class GhGateway:
         payload = self._json(
             step,
             ["api", "graphql", "-f", f"query={BOARD_QUERY}", "-f", f"owner={self.owner}",
-             "-f", f"repo={self.name}", "-F", f"number={issue}"],
+             "-f", f"repo={self.name}", "-F", f"number={issue}"], board=True,
         )  # fmt: skip
         if not isinstance(payload, dict):
             raise GatewayError(step, "GitHub returned a board that could not be parsed")
@@ -524,7 +542,7 @@ class GhGateway:
                     "-f", f"repo={self.name}"]  # fmt: skip
             if cursor:
                 args += ["-f", f"cursor={cursor}"]
-            payload = self._json(step, args)
+            payload = self._json(step, args, board=True)
             if not isinstance(payload, dict):
                 raise GatewayError(step, "GitHub returned a board that could not be parsed")
             if payload.get("errors"):
@@ -629,6 +647,7 @@ class GhGateway:
             "write status",
             ["api", "graphql", "-f", f"query={STATUS_MUTATION}", "-f", f"projectId={item.project_id}",
              "-f", f"itemId={item.item_id}", "-f", f"fieldId={item.field_id}", "-f", f"optionId={option_id}"],
+            board=True,
         )  # fmt: skip
         if isinstance(payload, dict) and payload.get("errors"):
             messages = "; ".join(str(e.get("message")) for e in payload["errors"] if isinstance(e, dict))
@@ -671,8 +690,8 @@ class GhGateway:
             items.extend(item for item in page if isinstance(item, dict))
         return items
 
-    def _json(self, step: str, arguments: list[str]) -> Any:
-        output = self._run(step, arguments)
+    def _json(self, step: str, arguments: list[str], *, board: bool = False) -> Any:
+        output = self._run(step, arguments, board=board)
         try:
             return json.loads(output)
         except json.JSONDecodeError:
@@ -691,12 +710,12 @@ class GhGateway:
         except OSError:
             pass  # a count that cannot be written never fails the call
 
-    def _run(self, step: str, arguments: list[str], *, stdin: str | None = None) -> str:
+    def _run(self, step: str, arguments: list[str], *, stdin: str | None = None, board: bool = False) -> str:
         self._count_call(arguments)
         try:
             result = subprocess.run(
                 [*self.gh_command, *arguments], input=stdin, capture_output=True, encoding="utf-8",
-                errors="replace", check=False,
+                errors="replace", check=False, env=_board_env() if board else None,
             )  # fmt: skip
         except FileNotFoundError:
             raise GatewayError(step, f"GitHub CLI executable not found: {self.gh_command[0]}") from None

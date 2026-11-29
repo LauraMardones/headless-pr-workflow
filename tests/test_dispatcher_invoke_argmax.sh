@@ -109,6 +109,7 @@ run_fetch_board_data() {
             fi
         }
 
+        source "'"$REPO_ROOT"'/scripts/lib/app-token.sh"
         source "'"$FUNC_FILE"'"
         fetch_board_data
     '
