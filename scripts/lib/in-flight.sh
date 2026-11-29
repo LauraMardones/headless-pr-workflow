@@ -35,8 +35,9 @@
 #   finish       no open linked PR, a merged linked PR among the closed PRs read
 #   fix_round    review-loop story (one executor: label with a
 #                CODEX_REVIEW_LOOP_ROUTING row) whose PR head has the
-#                bookkeeping job's findings marker (fix_round_due in
-#                dispatcher-invoke.sh); resume_fix_round then decides on an
+#                bookkeeping job's findings marker (`due` of the one fix-round
+#                rule, in_flight.py decide_fix_round, issue #652); a tried
+#                round stays here; resume_fix_round then decides on an
 #                attempt already made, the round maximum and a pending hand-off
 #   hand_off     review-loop story, non-draft linked PR, hand-off-pending marker
 #                without hand-off-done

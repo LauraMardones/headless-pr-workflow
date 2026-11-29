@@ -90,7 +90,7 @@ def test_webhook_only_thread_event_is_not_an_invalid_actions_trigger():
 def test_events_run_only_existing_step_commands_and_no_session():
     text = EVENT.read_text(encoding="utf-8")
     assert re.findall(r"^\s+run: (.*)$", text, re.M) == [
-        f"bash scripts/dispatcher-workflow-step.sh {name}" for name in ("guard", "debounce", "guard", "scope", "status-sync")
+        f"bash scripts/dispatcher-workflow-step.sh {name}" for name in ("guard", "debounce", "guard", "scope", "status-sync", "api-usage")
     ]
     assert re.findall(r"^\s+uses: (.*)$", text, re.M) == ["actions/checkout@v4"] * 2
     assert "run: |" not in text

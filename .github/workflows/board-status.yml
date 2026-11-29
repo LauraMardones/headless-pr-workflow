@@ -68,6 +68,7 @@ jobs:
       GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}
       DECISION_BLOCKER_PO_LOGIN: LauraMardones
       REPO: ${{ github.repository }}
+      HPW_API_CALL_LOG: /tmp/hpw-api-calls.log
     steps:
       - name: Checkout board writer
         uses: actions/checkout@v4
@@ -96,3 +97,7 @@ jobs:
         env:
           STATE_WRITER: ${{ steps.scope.outputs.state_writer }}
         run: bash scripts/dispatcher-workflow-step.sh status-sync
+
+      - name: Report the API usage
+        if: always()
+        run: bash scripts/dispatcher-workflow-step.sh api-usage

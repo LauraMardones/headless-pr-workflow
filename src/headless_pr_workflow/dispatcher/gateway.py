@@ -697,7 +697,21 @@ class GhGateway:
         except json.JSONDecodeError:
             raise GatewayError(step, "GitHub returned a response that could not be parsed") from None
 
+    @staticmethod
+    def _count_call(arguments: list[str]) -> None:
+        """Issue #661: one line per `gh` call in the file named by HPW_API_CALL_LOG (`api rate_limit` is free)."""
+        path = os.environ.get("HPW_API_CALL_LOG")
+        if not path or arguments[:2] == ["api", "rate_limit"]:
+            return
+        kind = "graphql" if arguments[:2] == ["api", "graphql"] else "rest"
+        try:
+            with open(path, "a", encoding="utf-8") as handle:
+                handle.write(kind + "\n")
+        except OSError:
+            pass  # a count that cannot be written never fails the call
+
     def _run(self, step: str, arguments: list[str], *, stdin: str | None = None, board: bool = False) -> str:
+        self._count_call(arguments)
         try:
             result = subprocess.run(
                 [*self.gh_command, *arguments], input=stdin, capture_output=True, encoding="utf-8",
