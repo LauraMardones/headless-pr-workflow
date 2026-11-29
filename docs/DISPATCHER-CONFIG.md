@@ -155,6 +155,14 @@ scripts/hpw dispatcher scheduler next --repo <owner/repo> --in-implementation <n
 
 **Poll output.** The poll's JSON has `next_issue` (the issue of a `refine` or `implement` action, or `null`), `next_action` (the scheduler's `action` object: `kind`, `issue`, `type`, `epic`, `step`, `reason`; or `null`) and `scheduler_result` (`refine`, `implement`, `idle` or `unreadable`). It no longer has `ready_for_implementation` or `ready_for_refinement`. When the work-in-flight read of the open pull requests or open issues fails because the GitHub rate limit is used up, the poll prints one `[RATE LIMIT] <step>: GitHub API rate limit used up; resets <UTC time | unknown>` line (the reset comes from `GET /rate_limit`, which does not count against the limit; `unknown` when that read fails too) before `Error: could not read the work in flight.`, and exits `1` as before; a failed read that is not a rate limit prints no such line (issue #660). The workflow's invoke-step condition is unchanged in meaning: the step runs when `next_issue` is set or `resumable` is true.
 
+**The `no-feature` note (issue #616, F2.11).** A story the scheduler skips with `no-feature` (no `Feature group:` line) is shown to the Tech Lead on the issue, not only in the `[SCHEDULER] skip` run-log line. The poll hands the scheduler's output to `hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]`, which posts one comment on each such issue through the verified comment write (Block 1). The comment has the heading `## Not scheduled: no Feature group`, names the reason and the fix (add `Feature group: #<n>` naming a Feature of the story's Epic), and ends with the marker `<!-- hpw:dispatcher action=no-feature-note -->`.
+
+- **Once per issue.** The note is written only when no comment of the dispatcher's own account carries the marker (Block 2, `marker list`). The marker is never written twice, also after the Tech Lead sets `Feature group:` and later removes it. Other skip reasons get no note.
+- **Pause switch.** The poll runs only behind the `DISPATCHER_ENABLED` guard, so with `DISPATCHER_ENABLED` not `true` no note is written.
+- **No Slack event, no session.** The note sends no Slack message and starts no session.
+- **Failures never change the scheduler's choice.** Exit `0`: every skipped `no-feature` story has its note (written, already there, or dry-run), also when there is none. Exit `1`: a write failed. Exit `3`: the comments (or the scheduler output) could not be read; an unreadable marker is never treated as absent, so nothing is written. The poll logs a non-zero exit and goes on; a later run tries again.
+- **Output.** With `--json`, one `{"issue": <n>, "result": "written" | "already" | "dry-run" | "failed" | "unreadable"}` line per story; otherwise `[NO-FEATURE NOTE] #<n>: written | already there | dry-run | failed: <cause>`.
+
 **Retired.** The `ready_for_refinement` Slack notification and its `notified-refinement` saved state are gone (#460 → Decisions "No stored state is needed"). A leftover `notified-refinement` file in the Actions cache does no harm: nothing reads it, and it expires with the cache.
 
 ## Decision rules
@@ -345,7 +353,7 @@ The merge gate reads `repos/<repo>/branches/main/protection`, which GitHub allow
 
 ## GitHub App — the account of the automation (ADR-016)
 
-Decided 2026-11-21 (spec #530, ADR-016): the dispatcher, board-status and the sessions the dispatcher starts will run under their own GitHub App, so they stop sharing the 5000 API calls per hour of `PROJECT_TOKEN` with the PO's sessions (issue #626). **Until the Feature under Epic #530 that delivers it is merged, the workflows still use `PROJECT_TOKEN` as the section above describes.** `PROJECT_TOKEN` stays for the PO's own sessions.
+Decided 2026-11-21 (spec #530, ADR-016): the dispatcher, board-status and the sessions the dispatcher starts will run under their own GitHub App (the board excepted, see below), so they stop sharing the 5000 API calls per hour of `PROJECT_TOKEN` with the PO's sessions (issue #626). **Until the Feature under Epic #530 that delivers it is merged, the workflows still use `PROJECT_TOKEN` as the section above describes.** Planned state (ADR-017): the App takes every call that is not a board call (sessions, git pushes, the merge gate's reads); `PROJECT_TOKEN` takes every board read and write, the PO's own sessions and the Codex review bookkeeping job.
 
 The App is `hpw-automation`, owned by and installed on the PO's account for this repository only, with no webhook. The PO stores its credential as two repository secrets (not variables):
 
@@ -366,7 +374,7 @@ Repository permissions of the installation, as granted on 2026-11-21:
 | Actions, Checks, Commit statuses | Read-only | The poll and the merge gate read workflow runs and check results. |
 | Metadata | Read-only | Mandatory. |
 
-Not proven: whether the App can write the user-owned Projects v2 board. It has no Projects permission yet. The Tech Lead proves it with a test call; if it cannot, the PO decides again by a scope change to spec #530 (ADR-016 → Decision 4). The Tech Lead also fixes the final permission list and how the workflows create the App's installation token.
+Proof result (issue #664, runs 45903090636, 45941082064 and 45941549614): `board-read` and `board-write` were refused (`no Projects v2 board is visible on LauraMardones/headless-pr-workflow`); `branch-protection` and `review-requests` were ok. The scope change of 2026-11-27 therefore keeps the board on `PROJECT_TOKEN` (ADR-017, amending ADR-016 Decisions 1 and 3). The Tech Lead fixes the final permission list and how the workflows create the App's installation token.
 
 ---
 
@@ -923,6 +931,54 @@ Environment of the task:
 
 Leave the hook unset and the worker starts nothing, as ADR-012 requires when the allowance cannot be confirmed. Set it to `bash <repo>/scripts/codex-eligibility.sh` (see [Eligibility command](#eligibility-command)) so the worker starts only above the subscription reserves.
 
+#### Sandbox, network and GitHub token
+
+The task runs in the Codex sandbox. The default `workspace-write` sandbox has no network and cannot read `gh`'s configuration, so the first scheduled run fails without the settings below (issue #640). They were shown to work on one Windows laptop (Codex CLI 0.171.0, Codex app package `OpenAI.Codex` 26.1117); the PO's test of 2026-11-21 is recorded under [Result in the Codex desktop app](#result-in-the-codex-desktop-app-2026-11-21).
+
+**Permissions profile.** In `config.toml`, a profile that extends the workspace profile and opens the network to the two GitHub hosts only, selected with `default_permissions` (the PO's test named it `ghnet`):
+
+```toml
+default_permissions = "ghnet"
+
+[permissions.ghnet]
+extends = ":workspace"
+
+[permissions.ghnet.network]
+enabled = true
+domains = ["api.github.com", "github.com"]
+
+[features]
+network_proxy = true
+```
+
+A profile cannot be combined with `sandbox_mode`: set `default_permissions` and leave `sandbox_mode` out.
+
+**Environment of the task** (`[shell_environment_policy]` in `config.toml`):
+
+- `ignore_default_excludes = true`, so `GH_TOKEN` is passed on. The default removes every variable whose name contains `TOKEN`.
+- `GH_CONFIG_DIR` points at a folder the sandbox can read (the sandbox cannot read `AppData\Roaming`, so a folder under the user's home works where the default `gh` folder does not).
+- The hook that prints the allowance file (`CODEX_ALLOWANCE_COMMAND`, see [Eligibility command](#eligibility-command)) is set as described there.
+- `CLAUDE_CODE_OAUTH_TOKEN` is not in the Codex task's environment. It belongs to the scheduled job that reads the allowance outside the sandbox (PO decision 2026-11-21, #639). That is the target setup, not yet a working one: `scripts/dispatcher-allowance.sh`, the default `CLAUDE_ALLOWANCE_COMMAND`, still needs the token in the task's environment (see [Eligibility command](#eligibility-command)), and without it the eligibility hook answers `allowance-unreadable` and no new work starts. Until #639 delivers the outside-the-sandbox cached allowance and this section names it, a task that must start new work either keeps the token out of this setup and accepts `allowance-unreadable`, or passes it on with the same `ignore_default_excludes` rule as `GH_TOKEN`, which puts a subscription token in the sandbox; the PO chooses. The task's network stays limited to `api.github.com` and `github.com`.
+- Do not add a Git credential helper through the environment: `GIT_CONFIG_COUNT` with `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*` entries in `[shell_environment_policy.set]` replace the app's own ten `GIT_CONFIG_KEY_*` entries for its `chatgpt.com` hosts (PO test, 2026-11-21), so they are not part of the setup.
+
+**Token rules.**
+
+- The PO keeps the token as the `GH_TOKEN` environment variable of their own account on the computer, outside the repository and outside the Codex task's files. The task receives it through `shell_environment_policy`. It is never written to `config.toml`, to the repository, to a log or to a comment.
+- It is a classic personal access token with the scopes `repo`, `project` and `read:org`, and it has an expiry; renew it before then. A fine-grained token cannot read the user-owned board.
+- This is a stopgap (PO decision, issue #640). [ADR-016](decisions/ADR-016-github-app-for-the-automation.md) describes the GitHub App route; its decision 4 says board write for a user-owned project is not proven for an App. The classic token stays until that is proven.
+
+#### Result in the Codex desktop app (2026-11-21)
+
+One observation on one Windows laptop and one app build, with `[windows] sandbox = "elevated"` in `config.toml`:
+
+- **Works:** the app follows the profile. A GraphQL `viewer` query with `GH_TOKEN` returned the PO's login, so the limit to `api.github.com` and `github.com` and the token reach the app's commands. `gh auth status` shows the token and its three scopes.
+- **Fails: `git push`.** `git push --dry-run` fails with `could not read Username for 'https://github.com'`. Git starts every credential helper through `C:/Program Files/Git/usr/bin/sh.exe`, which exits `-1073741502` (`0xC0000142`) in the app's sandbox, so no `credential.helper` line can work there. The same helper line (`credential.helper = !gh auth git-credential`) worked in `codex sandbox` in a terminal. The sandbox mode is the probable cause; that is not shown.
+- Reports that the app ignores a custom profile in other setups (openai/codex#28281, #22553) are not tested here.
+
+**Route to try for `git push` in the app (PO decision, 2026-11-28; untried).** Set `[windows] sandbox = "unelevated"` in `config.toml`. It is reversible. The Codex documentation calls this legacy mode weaker in network isolation, so the limit to `api.github.com` and `github.com` may not hold under it. The result is recorded here once the PO has tried it; this section states none yet.
+
+**What the setup allows unattended.** Refinement runs through `gh` and needs no `git push`. Implementation, fix rounds and merge need `git push` and run unattended only where it works; that is not yet shown in the app, so until a result is recorded they are not shown to run unattended there.
+
 #### Eligibility command
 
 `scripts/codex-eligibility.sh --repo <r> --issue <n> --command refine|implement` (issue #542, `src/headless_pr_workflow/dispatcher/codex_reserve.py`) answers the worker's hook contract: exit `0` is eligible, exit `1` is not and prints `{"reason": "<word>", "detail": "<one line>"}`, exit `2` (bad arguments or an unexpected error) reads as `eligibility-unreadable`. The worker's `codex-wait` text carries the reason and the detail (window, share left, reserve, reset time), once per attempt and reason, so a replay posts no second one and the next run after the reset asks again.
@@ -941,7 +997,18 @@ Checks run cheapest first, and a refusal stops the rest: variables, the Codex re
 | `CLAUDE_ALLOWANCE_COMMAND` | Test hook: replaces `scripts/dispatcher-allowance.sh`, which runs unchanged (exit `0` start, `1` refuse, anything else unreadable) with `RESERVE_FIVE_HOUR_PERCENT` and `RESERVE_WEEKLY_PERCENT`, so no second Claude reserve exists. | the allowance script |
 | `CODEX_CLAUDE_PROBE_TIMEOUT` | Seconds the Claude probe may take (it also gets `ALLOWANCE_PROBE_TIMEOUT` `25` unless set). | `35` |
 
-The worker gives the hook 60 seconds, so keep the two probe timeouts together below that. The Claude probe needs `CLAUDE_CODE_OAUTH_TOKEN` in the task's environment, as `scripts/dispatcher-allowance.sh` does. Setup on the PO's computer: set `CODEX_WORKER_ELIGIBILITY_COMMAND` to an explicit Bash command with the script's quoted, forward-slash full path, for example `bash "C:/work/headless-pr-workflow/scripts/codex-eligibility.sh"` (or `bash /home/po/headless-pr-workflow/scripts/codex-eligibility.sh`), and `CODEX_ALLOWANCE_COMMAND` to the reading command. The worker runs the hook without a shell, so native Windows Python cannot execute a bare `.sh` path: always name `bash` (Git Bash on Windows, never WSL's `C:\Windows\System32\bash.exe`) and use forward slashes, because the command is split like a POSIX shell line and a backslash would be dropped. The Plus allowance reading may be undocumented; when its shape changes the command answers `allowance-unreadable`, never eligible, and ADR-012 requires a new PO decision if no readable form exists.
+The worker gives the hook 60 seconds, so keep the two probe timeouts together below that. The Claude probe needs `CLAUDE_CODE_OAUTH_TOKEN` in the task's environment, as `scripts/dispatcher-allowance.sh` does. Setup on the PO's computer: set the three commands to explicit Bash commands with quoted, forward-slash full paths. On Windows name Git Bash by the full path of its `bash.exe` (use the path Git for Windows installed; the default is `C:/Program Files/Git/bin/bash.exe`):
+
+```text
+CODEX_WORKER_ELIGIBILITY_COMMAND="C:/Program Files/Git/bin/bash.exe" "C:/work/headless-pr-workflow/scripts/codex-eligibility.sh"
+CODEX_ALLOWANCE_COMMAND="C:/Program Files/Git/bin/bash.exe" "C:/work/headless-pr-workflow/scripts/<codex-allowance-reader>.sh"
+CLAUDE_ALLOWANCE_COMMAND="C:/Program Files/Git/bin/bash.exe" "C:/work/headless-pr-workflow/scripts/dispatcher-allowance.sh"
+```
+
+On Linux the eligibility command is `bash /home/po/headless-pr-workflow/scripts/codex-eligibility.sh`. The worker runs the hook without a shell, so native Windows Python cannot execute a bare `.sh` path: always start the script through Bash and use forward slashes, because the command is split like a POSIX shell line and a backslash would be dropped.
+
+- **A bare `bash` is WSL's `bash.exe` on a Windows computer with WSL.** Native Python resolves it to `C:\Windows\System32\bash.exe`, never Git Bash. The default Claude allowance probe argv is `bash <scripts>/dispatcher-allowance.sh`, so it fails with `allowance-unreadable` ("the Claude allowance probe exited 127") unless `CLAUDE_ALLOWANCE_COMMAND` names Git Bash by its full path as above.
+- **Write a hook path as `C:/Users/...`, never `/c/Users/...`.** Native Python reads `/c/Users/...` as `C:\c\Users\...` and the command exits 2. The Plus allowance reading may be undocumented; when its shape changes the command answers `allowance-unreadable`, never eligible, and ADR-012 requires a new PO decision if no readable form exists.
 
 Reasons (the `reason` word, also in the `codex-wait` marker):
 

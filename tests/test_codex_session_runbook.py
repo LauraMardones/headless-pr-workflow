@@ -230,3 +230,32 @@ def test_work_in_flight_fails_closed_when_the_open_prs_cannot_be_read(gh, monkey
     monkeypatch.setattr(gh, "list_open_prs", broken)
     with pytest.raises(GatewayError):
         codex_worker.work_in_flight(gh, facts({"number": 10}), LIMIT_ENV)
+
+
+# ── the Setup section: sandbox, network and GitHub token (#640) ───────────────
+
+
+def _setup_section() -> str:
+    start = DOC.index("\n### Setup\n")
+    return DOC[start : DOC.index("\n### Queue and claim\n", start)]
+
+
+@pytest.mark.parametrize("needle", [
+    'extends = ":workspace"', "enabled = true", "api.github.com", "network_proxy = true", "default_permissions",
+    "cannot be combined with `sandbox_mode`", "ignore_default_excludes = true", "GH_TOKEN", "GH_CONFIG_DIR",
+    "`repo`", "`project`", "`read:org`", "expiry", "ADR-016", "decision 4", '[windows] sandbox = "unelevated"',
+    "0xC0000142",
+])  # fmt: skip
+def test_the_setup_section_states_the_sandbox_profile_environment_and_token_rules(needle):
+    assert needle in _setup_section()
+
+
+def test_the_setup_section_keeps_the_claude_token_out_of_the_codex_task():
+    assert "`CLAUDE_CODE_OAUTH_TOKEN` is not in the Codex task's environment" in _setup_section()
+
+
+def test_the_setup_section_proposes_no_git_config_environment_line_and_no_credential():
+    setup = _setup_section()
+    for line in setup.splitlines():
+        assert not line.strip().startswith(("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY", "GIT_CONFIG_VALUE")), line
+    assert "ghp_" not in setup and "github_pat_" not in setup
