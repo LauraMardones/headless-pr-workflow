@@ -160,9 +160,11 @@ def test_event_checkout_and_scope_use_the_trusted_base_not_the_head():
     assert "REF: ${{ github.event.pull_request && format('refs/heads/{0}', github.event.pull_request.base.ref) || github.ref }}" in text
     assert "DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}" in text
     assert "pull_request.head" not in text
-    # The mutations of every event family use the dispatch job's PAT, not its job token.
+    # The mutations of every event family use PROJECT_TOKEN (the board writer jobs), not a job token; since
+    # issue #666 the dispatch job itself runs on the App's token and has no job-level GH_TOKEN.
     dispatch_env = DISPATCH.read_text(encoding="utf-8").split("    steps:", 1)[0]
-    assert "GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}" in dispatch_env
+    assert "GH_TOKEN" not in dispatch_env
+    assert "GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}" in job(DISPATCH.read_text(encoding="utf-8"))
 
 
 @needs_tools

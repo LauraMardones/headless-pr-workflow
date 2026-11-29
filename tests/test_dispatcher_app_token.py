@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -72,6 +73,8 @@ class Job:
         self.issued.write_text(f"seed-0 {T0}\n")
         self.log.write_text("")
         self.seed = seed
+        # An AF_UNIX path is limited to about 100 characters; pytest's tmp_path is longer.
+        self.short = Path(tempfile.mkdtemp(prefix="hpw"))
 
     def set_minute(self, minute: float) -> None:
         self.clock.write_text(str(int(T0 + minute * 60)))
@@ -79,7 +82,7 @@ class Job:
     def env(self, **extra: str) -> dict[str, str]:
         env = {**host_env(self.bin.as_posix()), "HPW_TEST_DIR": self.dir.as_posix(), "HPW_TEST_CLOCK": self.clock.as_posix(),
                "HPW_TEST_ISSUED": self.issued.as_posix(), "HPW_TEST_GH_LOG": self.log.as_posix(), "HPW_TEST_BOARD": BOARD,
-               "HPW_PYTHON": sys.executable, "HPW_REAL_GH": (self.bin / "gh").as_posix(), "RUNNER_TEMP": self.dir.as_posix()}
+               "HPW_PYTHON": sys.executable, "HPW_REAL_GH": (self.bin / "gh").as_posix(), "RUNNER_TEMP": self.short.as_posix()}
         sock = self.github_env.read_text().strip().split("=", 1)[1] if self.github_env.exists() and self.github_env.read_text().strip() else ""
         if sock:
             env["HPW_APP_TOKEN_SOCKET"] = sock

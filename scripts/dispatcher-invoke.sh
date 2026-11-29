@@ -1167,13 +1167,15 @@ DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}"
 # written before the dispatch job moved to the App still counts.
 DISPATCHER_MARKER_LOGINS="${DISPATCHER_MARKER_LOGINS:-}"
 resolve_dispatcher_login() {
-    if [[ -z "$DISPATCHER_LOGIN" || -z "$DISPATCHER_MARKER_LOGINS" ]]; then
+    if [[ -z "$DISPATCHER_LOGIN" ]]; then
         marker_block whoami || return 1
-        [[ -n "$DISPATCHER_LOGIN" ]] \
-            || DISPATCHER_LOGIN=$(jq -r '.dispatcher // empty' <<< "$MARKER_JSON" 2>/dev/null || true)
+        DISPATCHER_LOGIN=$(jq -r '.dispatcher // empty' <<< "$MARKER_JSON" 2>/dev/null || true)
         DISPATCHER_MARKER_LOGINS=$(jq -r '.trusted // .dispatcher // empty' <<< "$MARKER_JSON" 2>/dev/null || true)
     fi
-    [[ -n "$DISPATCHER_LOGIN" && -n "$DISPATCHER_MARKER_LOGINS" ]]
+    [[ -n "$DISPATCHER_LOGIN" ]] || return 1
+    # A login set by the workflow: no whoami call; the App's login and the bookkeeping account count too.
+    [[ -n "$DISPATCHER_MARKER_LOGINS" ]] || DISPATCHER_MARKER_LOGINS=$(jq -rn --arg d "$DISPATCHER_LOGIN" --arg b "${CODEX_BOOKKEEPING_LOGIN:-}"         '[$d, "hpw-automation[bot]", $b] | map(select(. != "")) | unique_by(.) | join(",")' 2>/dev/null) || return 1
+    [[ -n "$DISPATCHER_MARKER_LOGINS" ]]
 }
 
 # marker_holds <issue> <marker> <on-read-error> [<cancel-marker>]

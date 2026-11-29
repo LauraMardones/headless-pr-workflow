@@ -134,7 +134,7 @@ jobs:
       DECISION_BLOCKER_PO_LOGIN: LauraMardones
       # Issue #666: the steps that call GitHub fail closed without the App
       # token broker. The App's comment login is set here: an installation
-      # token cannot call `gh api user`. The bookkeeping job keeps
+      # token cannot call the user endpoint. The bookkeeping job keeps
       # PROJECT_TOKEN, so its markers are by the PROJECT_TOKEN account.
       HPW_APP_TOKEN_MODE: app
       DISPATCHER_LOGIN: hpw-automation[bot]

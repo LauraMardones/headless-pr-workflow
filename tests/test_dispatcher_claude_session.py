@@ -158,8 +158,7 @@ def _everything_the_run_wrote(d, proc) -> str:
     for path in d.tmp.rglob("*"):
         if path.is_file() and path.stat().st_size < 5_000_000:
             text.append(path.read_text(encoding="utf-8", errors="replace"))
-    return "
-".join(text)
+    return "\n".join(text)
 
 
 @pytest.mark.parametrize("claude_ends", ["success", "failure"])
