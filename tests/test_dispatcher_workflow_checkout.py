@@ -41,7 +41,10 @@ def step_if(body: str) -> str:
 
 
 def run_text(body: str) -> str:
-    return body.split("        run:", 1)[1] if "        run:" in body else ""
+    if "        run:" not in body:
+        return ""
+    # A job's last step runs on to the next job's header or comment (issue #661).
+    return re.split(r"^  \S", body.split("        run:", 1)[1], maxsplit=1, flags=re.MULTILINE)[0]
 
 
 def test_checkout_keeps_no_credentials_and_full_history():

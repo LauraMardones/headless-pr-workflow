@@ -35,6 +35,10 @@
 #                       po_blocker events of the bookkeeping job's blockers), then run
 #                       (both --dry-run unless STATE_WRITER=true); a failed scan never
 #                       prevents run, and the step fails when either failed
+#   api-usage           one stderr line `[API USAGE] workflow=.. event=.. job=.. calls=<n>
+#                       (rest=<r> graphql=<g>) remaining=<core> resets=<UTC>` from the
+#                       HPW_API_CALL_LOG file and `gh api rate_limit`; always exits 0
+#                       (issue #661)
 #   usage-limit-notify  the usage_limit_reached Slack notification, then mark-notified
 #
 # Environment: GITHUB_OUTPUT and GITHUB_ENV (files the runner provides), REPO
@@ -233,7 +237,25 @@ step_usage_limit_notify() {
     bash "$SCRIPT_DIR/dispatcher-usage-limit.sh" mark-notified
 }
 
-[[ $# -eq 1 ]] || die "usage: $0 guard|scope|debounce|cache-date|cache-save-date|git-auth|poll|invoke|status-sync|trigger-check|retry|usage-limit-notify"
+# Issue #661: the gateway's calls of this job (HPW_API_CALL_LOG, one `rest` or
+# `graphql` line per call) and the core limit left. Never fails the job.
+step_api_usage() {
+    local rest=0 graphql=0 remaining=unknown resets=unknown limit
+    if [[ -n "${HPW_API_CALL_LOG:-}" && -r "$HPW_API_CALL_LOG" ]]; then
+        rest=$(grep -c '^rest$' "$HPW_API_CALL_LOG" || true)
+        graphql=$(grep -c '^graphql$' "$HPW_API_CALL_LOG" || true)
+    fi
+    if limit=$(gh api rate_limit 2>/dev/null) \
+        && limit=$(jq -r '[.resources.core.remaining, (.resources.core.reset | todate)] | @tsv' <<<"$limit" 2>/dev/null) \
+        && [[ "$limit" =~ ^[0-9]+$'\t'.+$ ]]; then
+        remaining="${limit%%$'\t'*}"
+        resets="${limit#*$'\t'}"
+    fi
+    echo "[API USAGE] workflow=${GITHUB_WORKFLOW:-unknown} event=${GITHUB_EVENT_NAME:-unknown} job=${GITHUB_JOB:-unknown} calls=$((rest + graphql)) (rest=$rest graphql=$graphql) remaining=$remaining resets=$resets" >&2
+    return 0
+}
+
+[[ $# -eq 1 ]] || die "usage: $0 guard|scope|debounce|cache-date|cache-save-date|git-auth|poll|invoke|status-sync|trigger-check|retry|api-usage|usage-limit-notify"
 case "$1" in
     guard)              step_guard ;;
     scope)              step_scope ;;
@@ -246,6 +268,7 @@ case "$1" in
     status-sync)        step_status_sync ;;
     trigger-check)      step_trigger_check ;;
     retry)              step_retry ;;
+    api-usage)          step_api_usage ;;
     usage-limit-notify) step_usage_limit_notify ;;
     *)                  die "unknown step: $1" ;;
 esac

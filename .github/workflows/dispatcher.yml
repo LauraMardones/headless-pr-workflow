@@ -122,6 +122,7 @@ jobs:
       # status sync) count a PO /unblock only for this login, and have no
       # default. Without it every decision blocker stays open.
       DECISION_BLOCKER_PO_LOGIN: LauraMardones
+      HPW_API_CALL_LOG: /tmp/hpw-api-calls.log
 
     steps:
       - name: Checkout
@@ -316,6 +317,10 @@ jobs:
           path: .dispatcher-state
           key: dispatcher-state-${{ github.run_id }}-${{ github.run_attempt }}
 
+      - name: Report the API usage
+        if: always()
+        run: bash scripts/dispatcher-workflow-step.sh api-usage
+
   # Issue #573: event writes can run while dispatch invokes a session. Only
   # this short job joins the event writer's group; dispatch keeps its own group.
   board-status:
@@ -331,6 +336,7 @@ jobs:
       DECISION_BLOCKER_PO_LOGIN: LauraMardones
       STATE_WRITER: ${{ needs.dispatch.outputs.state_writer }}
       REPO: ${{ github.repository }}
+      HPW_API_CALL_LOG: /tmp/hpw-api-calls.log
     steps:
       - name: Checkout board writer
         uses: actions/checkout@v4
@@ -340,3 +346,7 @@ jobs:
       - name: Write the board status
         if: ${{ !cancelled() && needs.dispatch.outputs.enabled == 'true' }}
         run: bash scripts/dispatcher-workflow-step.sh status-sync
+
+      - name: Report the API usage
+        if: always()
+        run: bash scripts/dispatcher-workflow-step.sh api-usage

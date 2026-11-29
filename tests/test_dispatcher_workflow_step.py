@@ -286,7 +286,7 @@ def test_every_run_in_the_workflow_is_one_command():
             assert command and command not in ("|", ">", "|-"), f"{name}: a multi-line run:"
             assert SCRIPT_CALL.match(command) or NPM.match(command), f"{name}: {command}"
             assert not re.search(r"(^|\s)gh\s", command), name
-    assert seen == 12
+    assert seen == 14  # + the api-usage step of the two jobs (issue #661)
     assert "run: |" not in WORKFLOW.read_text()
 
 
