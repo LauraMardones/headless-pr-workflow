@@ -2729,26 +2729,44 @@ fix_round_attempt_marker() {
 # A pending hand-off is matched by PR, not by head. Since issue #478 no new
 # pending marker is posted (no status write can fail); one left by an earlier
 # run is cancelled by the "done" marker the resume pass posts, so it is
-# completed once.
+# completed once. hand_off_pending_marker is the marker those runs wrote; the
+# one rule (in_flight.py hand_off_pending) matches it up to `head=`.
 hand_off_pending_marker() {
     dispatcher_marker "action=hand-off-pending pr=$1 head=$2"
-}
-
-hand_off_pending_prefix() {
-    local marker
-    marker=$(dispatcher_marker "action=hand-off-pending pr=$1 head=")
-    echo "${marker%head=*}"
 }
 
 hand_off_done_marker() {
     dispatcher_marker "action=hand-off-done pr=$1"
 }
 
+# hand_off_pending_facts <issue> <pr> — the one pending hand-off rule, `hpw
+# dispatcher in-flight hand-off` (in_flight.py hand_off_pending, issue #648),
+# for PR <pr> on story <issue>: the newest own pending marker for the PR, any
+# head, with no later done marker and no later PO /unblock. Sets HAND_OFF_JSON
+# to its fields (`pending`, `word`, `pending_at`). 0 when read; 3 when the
+# login or the story's comments cannot be read, and HAND_OFF_JSON is empty
+# (fail closed: the caller completes nothing).
+HAND_OFF_JSON=""
+
+hand_off_pending_facts() {
+    local issue_num="$1" pr_number="$2" story_comments out
+    HAND_OFF_JSON=""
+    resolve_dispatcher_login || return 3
+    story_comments=$(gh api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" 2>/dev/null \
+        | jq -s 'add // []') || return 3
+    # The comment list goes through stdin, not the argument list, so a long thread fits.
+    out=$(jq -c --argjson pr "$pr_number" '{pr: {number: $pr}, story_comments: .}' <<< "$story_comments" \
+        | "$HPW_BIN" dispatcher in-flight hand-off --dispatcher "${DISPATCHER_MARKER_LOGINS:-$DISPATCHER_LOGIN}" \
+            2>/dev/null) || return 3
+    HAND_OFF_JSON="$out"
+}
+
 # complete_pending_hand_off <issue> <item-id> <pr> <draft> — posts the "done"
 # marker for a story whose earlier hand-off is still pending (a marker left by
 # a run before issue #478, when the "In review" write failed). No board status
 # is written: the board writer shows the non-draft PR as "In review". Does
-# nothing when no pending marker holds or the PR is a draft. A story it
+# nothing when the PR is a draft, when the one rule (hand_off_pending_facts)
+# finds no pending hand-off, or when its facts cannot be read. A story it
 # handled is not started as new work in this run; when the marker cannot be
 # posted the story is also kept out of the next-story search.
 HAND_OFF_RESUMED_ISSUES=""
@@ -2756,7 +2774,11 @@ HAND_OFF_RESUMED_ISSUES=""
 complete_pending_hand_off() {
     local issue_num="$1" item_id="$2" pr_number="$3" pr_draft="$4"
     [[ "$pr_draft" != "true" ]] || return 0
-    marker_holds "$issue_num" "$(hand_off_pending_prefix "$pr_number")" 1 "$(hand_off_done_marker "$pr_number")" || return 0
+    if ! hand_off_pending_facts "$issue_num" "$pr_number"; then
+        echo "Warning: could not read the hand-off markers on #$issue_num; treating them as absent." >&2
+        return 0
+    fi
+    [[ "$(jq -r '.pending' <<< "$HAND_OFF_JSON")" == "true" ]] || return 0
 
     echo "${LOG_PREFIX}[RESUME] #$issue_num: completing the hand-off on PR #$pr_number"
     HAND_OFF_RESUMED_ISSUES="${HAND_OFF_RESUMED_ISSUES:+$HAND_OFF_RESUMED_ISSUES }$issue_num"
@@ -3195,12 +3217,11 @@ resume_fix_round() {
     if [[ "$(jq -r '.attempted' <<< "$FIX_ROUND_JSON")" == "true" ]]; then
         # A round that ended without a push (issue #357) records its attempt
         # before the "In review" write; if that write failed, the pending
-        # hand-off for this head is finished here, without a new /implement,
-        # or the story would stay "In implementation" for good.
-        if marker_holds "$issue_num" "$(hand_off_pending_marker "$pr_number" "$pr_head")" 1 "$(hand_off_done_marker "$pr_number")"; then
-            complete_pending_hand_off "$issue_num" "$item_id" "$pr_number" "$pr_draft"
-            return 0
-        fi
+        # hand-off is finished here, without a new /implement, or the story
+        # would stay "In implementation" for good. The one rule matches it by
+        # PR, not by head (issue #648, as #478).
+        complete_pending_hand_off "$issue_num" "$item_id" "$pr_number" "$pr_draft"
+        [[ " $HAND_OFF_RESUMED_ISSUES " == *" $issue_num "* ]] && return 0
         # Issue #449: a completed fix round on this head does not hide an owed
         # conflict round or a head left without a merge owner.
         check_review_loop_pr "$issue_num" "$item_id" "In implementation" "$pr_number" && return 0

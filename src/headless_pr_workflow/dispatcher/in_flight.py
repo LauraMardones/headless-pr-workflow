@@ -22,6 +22,11 @@ attempted there, or the attempt superseded by later findings. ``plan_in_flight``
 calls it for ``fix_round``; the resume pass's fix round, its hand-off check and
 ``conflict_round_rule`` (poll and resume) call the command (issue #652).
 
+``hpw dispatcher in-flight hand-off`` is the one pending hand-off rule (``hand_off_pending``,
+issue #648): whether an earlier run left a hand-off on the PR to finish, matched by PR, not by
+head. ``plan_in_flight`` calls it for ``hand_off``; the resume pass's ``complete_pending_hand_off``
+calls the command.
+
 Result words and exit codes: ``read`` (0), ``unreadable`` (3: the input file
 cannot be read or is not a list of rows).
 """
@@ -157,20 +162,60 @@ def fix_round(data: Any, *, dispatcher: str, bookkeeping: str, po: str) -> Resul
     return Result(operation, "read", fields=fields, block=BLOCK)
 
 
-def hand_off_pending(story_comments: list[dict[str, Any]], pr: int, dispatcher: str, po: str) -> bool:
-    """The newest own hand-off-pending marker for ``pr`` holds: no later PO ``/unblock``, no later done marker."""
+def decide_hand_off(story_comments: Sequence[Mapping[str, Any]], pr: int, dispatcher: str,
+                    po: str) -> tuple[str, dict[str, Any] | None]:
+    """The ``decide_holds`` word and deciding comment of the newest own hand-off-pending marker for ``pr``.
+
+    The marker is matched by PR, not by head (issue #478): any head counts. A later PO ``/unblock``
+    (``unblocked``) or a later own done marker (``cancelled``) lifts it. An empty login finds none."""
 
     if not dispatcher:
-        return False
-    prefix, done = hand_off_pending_prefix(pr), hand_off_done_marker(pr)
-    own = [c for c in story_comments if _by(c, dispatcher)]
-    held = [c for c in own if prefix in str(c.get("body") or "")]
-    if not held:
-        return False
-    since = max(str(c.get("created_at") or "") for c in held)
-    if _po_unblocked_after(story_comments, po, since):
-        return False
-    return not any(str(c.get("created_at") or "") > since and done in str(c.get("body") or "") for c in own)
+        return "absent", None
+    return decide_holds(list(story_comments), dispatcher, hand_off_pending_prefix(pr), po_login=po,
+                        cancel=hand_off_done_marker(pr))  # fmt: skip
+
+
+def hand_off_pending(story_comments: Sequence[Mapping[str, Any]], pr: int, dispatcher: str, po: str) -> bool:
+    """The one pending hand-off rule (issue #648): the newest own pending marker for ``pr`` holds.
+
+    The callers: the poll and the resume pass through ``plan_in_flight`` (the ``hand_off`` step),
+    the resume pass's ``complete_pending_hand_off`` through ``hpw dispatcher in-flight hand-off``."""
+
+    return decide_hand_off(story_comments, pr, dispatcher, po)[0] == "holds"
+
+
+def hand_off(data: Any, *, dispatcher: str, po: str) -> Result:
+    """``in-flight hand-off``: ``hand_off_pending`` over facts a caller already read (issue #648).
+
+    Input: ``{"pr": <the PR as GitHub returns it, or {"number"}>, "story_comments": [...]}``. Result
+    ``read`` (0) with ``pr``, ``pending`` (the rule), ``word`` (``holds``, ``absent``, ``unblocked`` or
+    ``cancelled``) and ``pending_at`` (the deciding comment's ``created_at``). Fails closed with
+    ``unreadable`` (3) and no decision when the PR number, the story's comments (left out or ``null``
+    means not read) or the dispatcher account (an empty login) cannot be read: no hand-off is completed.
+    """
+
+    operation = "hand-off"
+
+    def unreadable(error: str, pr: Any = None) -> Result:
+        return Result(operation, "unreadable", error=error, block=BLOCK,
+                      fields={"pr": pr, "pending": None, "word": None, "pending_at": None})  # fmt: skip
+
+    if not isinstance(data, dict):
+        return unreadable("input: not a JSON object")
+    pr = data.get("pr")
+    if not isinstance(pr, dict):
+        return unreadable("facts: the PR is not read")
+    number = pr.get("number")
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+        return unreadable("facts: the PR number is not read")
+    if not _comment_list(data.get("story_comments")):
+        return unreadable("comments: story_comments are not read", number)
+    if not dispatcher.strip():
+        return unreadable("markers: the dispatcher account is not known", number)
+    word, comment = decide_hand_off(data["story_comments"], number, dispatcher.strip(), po.strip())
+    return Result(operation, "read", block=BLOCK,
+                  fields={"pr": number, "pending": word == "holds", "word": word,
+                          "pending_at": (comment or {}).get("created_at")})  # fmt: skip
 
 
 def continue_attempt_marker(pr: int, head: str) -> str:
