@@ -200,6 +200,16 @@ The board is a display. One command writes its Status field: `hpw dispatcher sta
 3. Check: `hpw dispatcher status sync --repo <owner/repo> --dry-run` lists no difference and no `missing_option`, and the board read-back shows no item on `Backlog`, `Ready for refinement`, `In refinement`, `Ready for implementation` or `In merge`.
 4. Delete those five old options. Record the dry-run JSON line and the option list in the PR or the closure comment.
 
+## API usage line — `[API USAGE]` (issue #661)
+
+The last step of the `dispatch` and `board-status` jobs of `dispatcher.yml` and of the writing job of `board-status.yml` (`bash scripts/dispatcher-workflow-step.sh api-usage`, `if: always()`, so a failed or cancelled run still reports) prints one line to stderr:
+
+`[API USAGE] workflow=<name> event=<event> job=<job> calls=<n> (rest=<r> graphql=<g>) remaining=<core remaining> resets=<UTC time, ISO 8601>`
+
+`GhGateway._run` appends one line (`rest` or `graphql`; GraphQL when the arguments start with `api graphql`) to the file named by `HPW_API_CALL_LOG` for every `gh` call it starts, failed calls included; each job sets the variable to `/tmp/hpw-api-calls.log` (a job-level `env` cannot read `runner.temp`; the runner is a fresh machine per job). With the variable unset nothing is written. The `gh api rate_limit` call is not counted, and the step reads it once (it does not use the limit); when it cannot be read, or has no core figure, the line says `remaining=unknown resets=unknown`. A missing or empty call file gives `calls=0`. The step always exits `0`; it adds no wait, sleep or retry.
+
+What the line does not count: the `curl` reads of `scripts/dispatcher-poll.sh` and the calls a Claude or Codex session makes with its own tools. It counts the gateway's calls (facts, scheduler and board writer). `remaining` is a reading at the end of the job of a limit shared by all runs, not a per-run delta, so the gap between `calls` and the drop of `remaining` shows the uncounted calls. No exit code, flag or JSON field changes.
+
 ## Executor Secrets — `CLAUDE_CODE_OAUTH_TOKEN`
 
 The dispatcher needs credentials to start the sessions of the story cycle. There is exactly **one** required secret, not one per `executor:` tier:
