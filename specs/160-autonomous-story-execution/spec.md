@@ -36,9 +36,12 @@ In, remaining:
 - After the PO merges a PR that changes decision documents, the story reaches `Done` and cleanup with no further PO action (#505).
 - A story whose `/implement` session left a draft PR behind continues on its existing branch and draft PR, and does not hold a WIP place with no session at work (#578). Two cases: a session that failed, continued after the PO's `/unblock`; and a session that stopped silently after its push, continued after a set time with a green required test check and no hand-off.
 - A head pushed by a dispatcher `/implement` session that then failed counts as dispatcher-owned, so the dispatcher merges it after a continued session hands it off, whether or not that continued session pushes a new commit (#578, third case: #628 with PR #654).
+- A dispatcher `/implement` session that stops before it pushes its work does not lose its commits: the dispatcher pushes the commits on the story branch that are not on the remote, and says in its blocker or pause record how many it pushed (#511). This covers every stop, an error and a provider usage limit alike. Uncommitted changes are reported, not committed.
 
 Out:
 
+- A dispatcher push of unpushed commits after a `/review` fix round or a conflict round. Only `/implement` sessions are covered (#511).
+- A WIP commit made by the dispatcher for uncommitted changes (#511).
 - Everything before a story is ready to implement. It moved to Epic #306: the spec merge as start signal (ADR-008), refinement by the Tech Lead and the rewritten `/refine*` commands (ADR-009), the scheduler and board status derived from facts (ADR-010), and issues #258 and #283.
 - Removing decision blockers, closure confirmations or Red flow-health alerts as human touchpoints.
 - Replacing the manually invoked command contracts (`/implement`, `/review`, `/merge`, `/cleanup`).
@@ -73,6 +76,8 @@ Out:
   - **Verified by:** a story whose PR changes a decision document and is merged by the PO in GitHub; its issue and PR timelines show no blocker and no PO comment or `/unblock` between the PO's merge and the deletion of its branch.
 - **E10:** A story whose `/implement` session left a draft PR behind is continued by the dispatcher on its existing branch and draft PR, with no PO action beyond what the case already needs: after a failed session, the PO's `/unblock`; after a session that stopped silently after its push, none. The draft PR never keeps a WIP place with no session at work. A continued session that fails counts toward the stop in E8. A head pushed by any dispatcher `/implement` session that failed counts as dispatcher-owned, so after the continued session hands off the PR, the dispatcher merges it with no PO action, also when the continued session pushed no new commit.
   - **Verified by:** three cases in this repository or a provoked copy of them. First, a story whose `/implement` session failed and left a draft PR: after the PO's `/unblock`, the next poll starts `/implement` on the same branch and PR, not as new work. Second, a draft PR with a green required test check and no hand-off after the set time: the next poll starts `/implement` on it with no PO action. Third, a story whose `/implement` session pushed commits and then failed, and whose continued session marks the PR Ready and hands it off without pushing a new commit: the dispatcher merges the PR, with no merge-owner-missing blocker and no PO merge by hand. In all three, the timelines show no new branch or PR and no PO command other than the `/unblock` of the first case and of the third; a failed continued session is counted by the E8 stop.
+- **E11:** When a dispatcher `/implement` session stops before it has pushed all its commits, the commits on the story branch that are not on the remote reach the remote, and the PO can see how many. This holds for an error stop and for a provider usage-limit stop. The dispatcher commits nothing itself: uncommitted changes are only reported. A usage-limit stop still does not count as a failed session for E8.
+  - **Verified by:** two provoked stops of an `/implement` session that has local commits not on the remote: one with an error exit and one with a provider usage limit. In both, the commits are on the remote branch after the run, and the story's blocker or pause record states the number pushed (or that none was pending). A third provoked stop with uncommitted changes shows them reported and not committed, and the E8 count unchanged by the usage-limit stop.
 
 ## Decisions
 
@@ -221,6 +226,31 @@ Out:
 **Chosen:** The rule covers a head pushed by every failed dispatcher `/implement` session, not only the continuation case. The PO confirmed it in this spec session. How and when the owner is recorded is left to the Tech Lead.
 **Rejected:** Only a session that the continuation of #578 later picks up — a failed session whose PR is then taken over by hand would be treated differently for no reason the PO can see, and the Tech Lead would need a second rule to tell the two apart.
 
+### The dispatcher pushes the commits a stopped `/implement` session left behind — 2026-11-29
+
+**Chosen:** When a dispatcher `/implement` session stops before it pushes its work, the dispatcher pushes the commits on the story branch that are not on the remote and states the number in its blocker or pause record. The PO first chose this on 2026-11-29 as Decision a on #511 (the case is #475, run 42558550948) and confirmed it in this spec session. The checkpoint rule that #490 added to `.claude/commands/implement.md` step 14 stays; it is advisory, so the dispatcher push is the safety net for a session that does not follow it.
+**Rejected:** Rely on #490's rule alone (option b on #511, close #511 as not planned) — a session that does not follow the rule still loses its work, and the PO would learn it only from Feature #488's check.
+
+### A new criterion, E11 — 2026-11-29
+
+**Chosen:** A new criterion E11, placed in this Epic. E8 and E10 stay as they are.
+**Rejected:** Extend E10 — E10 is about continuing a draft PR after a stop, and the push is what makes a continuation possible, but it is a separate outcome with its own check. Extend E8 — E8 is the stop after repeated failures.
+
+### Only `/implement` sessions are covered — 2026-11-29
+
+**Chosen:** The push covers a dispatcher `/implement` session. `/review` fix rounds and conflict rounds are out of scope for now; a later scope change can add them.
+**Rejected:** Cover fix and conflict rounds too — a push there is new activity for the "one attempt per head" rules and the stale recovery, and #511 found no loss there.
+
+### Uncommitted changes are reported, not committed — 2026-11-29
+
+**Chosen:** The dispatcher pushes only commits the session made. Uncommitted changes are named in the record and left alone.
+**Rejected:** A WIP commit by the dispatcher — it would put a commit under no session's name on the PR and could push half-finished code.
+
+### A usage-limit stop is covered as well — 2026-11-29
+
+**Chosen:** The push applies to every `/implement` stop, an error and a provider usage limit alike. The usage-limit stop still does not count as a failed session for E8 (see "What the failure-based stop must do", 2026-11-08), and it is not a new PO touchpoint.
+**Rejected:** Errors only — a usage-limit stop loses the same commits, since the next runner is fresh, and `docs/DISPATCHER-CONFIG.md` today only counts them in the pause record.
+
 ## Checked Against
 
 - ADR-001 (runner integration) — no conflict; superseded by ADR-002.
@@ -253,6 +283,10 @@ Out:
 - #160 decisions "Feature #270 after the Raspberry Pi migration was dropped" and "Shared-file ordering never makes runnable work wait" (2026-09-27) — not carried as decisions; Feature structure and ordering are delegated to the Tech Lead.
 - #160 success criterion on OSS compatibility invariants — left out; see Decisions.
 - Epic #64 decisions (WIP limit of two with no file overlap; only the PO resolves decision blockers) — no conflict.
+- #511 (Bug, Blocked Declaration and PO Decision a, 2026-11-29) — the decision is carried into E11 after the PO confirmed it in this session, together with the scope choices recorded above. Its open questions on fix and conflict rounds, a dirty working tree and the red `pytest` are settled by those decisions; the interaction with the "one attempt per head" rules and stale recovery is delegated.
+- #490 (closed 2026-11-15) and `specs/418-fewer-reviews-reliable-tests/spec.md` — no conflict. #490 delivered gap 1, the checkpoint rule in `/implement` step 14, and rejected a dispatcher push only under Epic #418's scope. E11 is gap 2 and does not replace the rule.
+- `docs/DISPATCHER-CONFIG.md` → "What is lost" (line 907) and the pause record (line 903), checked 2026-11-29 — conflict with E11: "The dispatcher does not commit or push leftover work." Resolved by E11, which lets the dispatcher push the session's own commits, and keeps "does not commit" for uncommitted changes; the document is updated when #511 is implemented.
+- E5, E6 and E8 — no conflict. A usage-limit stop still pauses cleanly, and still does not count for the E8 stop. The push is no model call and no new PO touchpoint, so E1 and E7 hold.
 
 ## Delegated to the Tech Lead
 
@@ -266,6 +300,7 @@ Out:
 - For E9: how the dispatcher tells the PO's merge of a decision-document PR apart from other merges it did not confirm.
 - For E10: the wait before a silent stop is continued, where it is set so the PO can change it without a code change, what counts as "no hand-off", how the dispatcher tells a draft PR with a session at work from one left behind, whether the continued session resumes on the same branch by a new `/implement` or by another command, and how the WIP count treats a draft PR left behind until it is continued.
 - For the dispatcher-owned head after a failed session: where and when the merge-owner marker is recorded for a head a failed `/implement` session pushed (at the failure, or when the PR is handed off), how a head with no commit from a dispatcher session is told apart, and how `docs/DISPATCHER-CONFIG.md` and `docs/MERGE-POLICY.md` are updated.
+- For E11: where in the dispatcher the push runs, how a branch with no PR yet is handled, how a push that fails is reported, what the blocker or pause record says when the pushed work fails the tests (a draft PR with a red `pytest` is the normal state during implementation), and how the push interacts with the "one attempt per head" rules and the stale recovery, since a push is new activity.
 
 Not delegated: if #289 finds that a script cannot read the remaining subscription allowance, or that no mechanism meets E5 and E6 together, that is a decision blocker for the PO.
 
