@@ -1794,6 +1794,80 @@ record_session_start() {
     }
 }
 
+# ─── Utility: push a stopped /implement session's commits (issue #511) ───────
+# A dispatcher /implement session (Step E1 or the continue step, never a fix or
+# conflict round) that stops with an error or at a usage limit may leave commits
+# on the story branch that are not on the remote; a runner is removed, so they
+# would be lost. push_stopped_session_commits <issue> pushes them with an
+# ordinary `git push` (no force, no rebase, no commit, no retry) and leaves:
+#   SESSION_PUSH_RAN     true once it has run (the record texts read it)
+#   SESSION_PUSH_PUSHED  number of commits it put on the remote
+#   SESSION_PUSH_TEXT    the result: "N commit(s) pushed", "none pending",
+#                        "push failed: <cause>; N commit(s) not on the remote",
+#                        or "no story branch checked out; nothing pushed"
+#   SESSION_PUSH_STATE   the sentence for the record: result, branch, head,
+#                        uncommitted changes, and the pytest note
+# It never changes the run's exit code. Uncommitted changes are only named.
+SESSION_PUSH_RAN=false
+SESSION_PUSH_PUSHED=0
+SESSION_PUSH_TEXT=""
+SESSION_PUSH_STATE=""
+
+# unpushed_commit_count — commits ahead of @{upstream}, or of origin/main when the
+# branch has no remote branch yet (the one count the pause record also uses).
+unpushed_commit_count() {
+    git -C "$REPO_ROOT" rev-list --count '@{upstream}..HEAD' 2>/dev/null \
+        || git -C "$REPO_ROOT" rev-list --count 'origin/main..HEAD' 2>/dev/null || echo 0
+}
+
+push_stopped_session_commits() {
+    local issue="$1" branch count dirty=false cause head had_upstream=false rc=0
+    SESSION_PUSH_RAN=true SESSION_PUSH_PUSHED=0 SESSION_PUSH_TEXT="" SESSION_PUSH_STATE=""
+    branch=$(git -C "$REPO_ROOT" symbolic-ref --short -q HEAD 2>/dev/null || true)
+    [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]] && dirty=true
+    if [[ -z "$branch" || "$branch" == "main" || ! "$branch" =~ issue-${issue}([^0-9]|$) ]]; then
+        SESSION_PUSH_TEXT="no story branch checked out; nothing pushed"
+    elif $DRY_RUN; then
+        SESSION_PUSH_TEXT="none pending"
+    else
+        count=$(unpushed_commit_count)
+        git -C "$REPO_ROOT" rev-parse --abbrev-ref '@{upstream}' >/dev/null 2>&1 && had_upstream=true
+        if [[ "$count" -eq 0 ]]; then
+            SESSION_PUSH_TEXT="none pending"
+        else
+            if $had_upstream; then
+                cause=$(git -C "$REPO_ROOT" push origin HEAD 2>&1) || rc=$?
+            else
+                cause=$(git -C "$REPO_ROOT" push -u origin HEAD 2>&1) || rc=$?
+            fi
+            if [[ $rc -eq 0 ]]; then
+                SESSION_PUSH_PUSHED="$count"
+                SESSION_PUSH_TEXT="$count commit(s) pushed"
+            else
+                cause=$(tail -n 1 <<< "$cause" | tr -d '\r' | cut -c1-200)
+                SESSION_PUSH_TEXT="push failed: ${cause:-exit $rc}; $count commit(s) not on the remote"
+            fi
+        fi
+    fi
+    if [[ "$SESSION_PUSH_PUSHED" -gt 0 ]]; then
+        echo "[SESSION PUSH] #$issue: pushed $SESSION_PUSH_PUSHED commit(s) to $branch" >&2
+    else
+        echo "[SESSION PUSH] #$issue: $SESSION_PUSH_TEXT" >&2
+    fi
+    head=$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)
+    SESSION_PUSH_STATE="$SESSION_PUSH_TEXT"
+    [[ -n "$branch" ]] && SESSION_PUSH_STATE+="; branch $branch"
+    [[ -n "$head" ]] && SESSION_PUSH_STATE+=", head ${head:0:7}"
+    if $dirty; then
+        SESSION_PUSH_STATE+="; uncommitted changes were left in the working tree (never committed or pushed)"
+    else
+        SESSION_PUSH_STATE+="; no uncommitted changes"
+    fi
+    if [[ "$SESSION_PUSH_PUSHED" -gt 0 ]]; then
+        SESSION_PUSH_STATE+="; pytest was not run on the pushed head; a draft PR with a red or missing pytest check is the normal state during implementation"
+    fi
+}
+
 # ─── Utility: pause at a provider usage limit (issue #316) ───────────────────
 # A session stopped by a provider usage limit (invoke_executor_command()
 # returned CLAUDE_LIMIT_STOP_RC) ends by itself at the reset, so it is not a
@@ -1814,7 +1888,8 @@ record_session_start() {
 
 paused_comment() {
     local step="$1" target="$2" issue="$3" branch="$4" pr_number="$5" pr_head="$6" \
-          reset_ts="$7" unpushed="$8" dirty="$9" next="${10}" round="${11:-}"
+          reset_ts="$7" unpushed="$8" dirty="$9" next="${10}" round="${11:-}" \
+          push_text="${12:-}" push_pushed="${13:-0}"
     local reset_text="unknown — the dispatcher checks the allowance on every poll"
     [[ -n "$reset_ts" ]] && reset_text=$(date -u -d "@$reset_ts" +%Y-%m-%dT%H:%MZ 2>/dev/null || echo "$reset_text")
     local pr_text="no PR yet"
@@ -1826,8 +1901,14 @@ paused_comment() {
     printf -- '- Branch: %s\n' "${branch:-unknown}"
     printf -- '- PR: %s\n' "$pr_text"
     printf -- '- Resets: %s\n' "$reset_text"
-    printf -- '- Not pushed when the session stopped: %s commit(s), %s\n\n' "$unpushed" "$dirty_text"
-    printf 'Only pushed commits survive; anything not pushed is redone by the next start.\n\n'
+    if [[ -n "$push_text" ]]; then
+        printf -- '- Pushed when the session stopped: %s, %s\n' "$push_text" "$dirty_text"
+        [[ "$push_pushed" -gt 0 ]] && printf -- '- pytest was not run on the pushed head; a draft PR with a red or missing pytest check is the normal state during implementation\n'
+        printf '\nOnly pushed commits survive; uncommitted changes are never committed or pushed and are redone by the next start.\n\n'
+    else
+        printf -- '- Not pushed when the session stopped: %s commit(s), %s\n\n' "$unpushed" "$dirty_text"
+        printf 'Only pushed commits survive; anything not pushed is redone by the next start.\n\n'
+    fi
     printf 'Next: %s\n\nNo PO action is needed.\n' "$next"
 }
 
@@ -1841,8 +1922,7 @@ pause_at_usage_limit() {
     pr_head=$(jq -r '.head.sha // empty' <<< "${pr_json:-null}" 2>/dev/null || true)
     branch=$(jq -r '.head.ref // empty' <<< "${pr_json:-null}" 2>/dev/null || true)
     [[ -n "$branch" ]] || branch=$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-    unpushed=$(git -C "$REPO_ROOT" rev-list --count '@{upstream}..HEAD' 2>/dev/null \
-        || git -C "$REPO_ROOT" rev-list --count 'origin/main..HEAD' 2>/dev/null || echo 0)
+    unpushed=$(unpushed_commit_count)
     dirty=false
     [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]] && dirty=true
 
@@ -1888,7 +1968,8 @@ pause_at_usage_limit() {
 
     local body newest pr_text="no PR yet"
     [[ -n "$pr_number" ]] && pr_text="#$pr_number, head \`$pr_head\`"
-    body=$(paused_comment "$step" "$target" "$issue" "$branch" "$pr_number" "$pr_head" "$reset_ts" "$unpushed" "$dirty" "$next" "$round")
+    body=$(paused_comment "$step" "$target" "$issue" "$branch" "$pr_number" "$pr_head" "$reset_ts" "$unpushed" "$dirty" "$next" "$round" \
+        "$($SESSION_PUSH_RAN && echo "$SESSION_PUSH_TEXT")" "$SESSION_PUSH_PUSHED")
     newest=$(newest_own_comment_body "$issue")
     if [[ "$newest" == "## Paused at a provider usage limit"* \
           && "$newest" == *"- Step: \`/$step $target\` for #$issue"* \
@@ -3305,10 +3386,15 @@ resume_continue_draft() {
     FIX_ROUND_BLOCKER_BEFORE="$blocker_before"
     local session_rc=0
     invoke_executor_command "implement" "$issue_num" || session_rc=$?
-    [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "implement" "$issue_num" "$issue_num"
+    # Issue #511: a stopped continue session's unpushed commits reach the remote first.
+    [[ $session_rc -ne 0 ]] && push_stopped_session_commits "$issue_num"
+    if [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]]; then
+        [[ "$SESSION_PUSH_PUSHED" -gt 0 ]] && record_failed_session_owner "$issue_num" "$pr_head"
+        pause_at_usage_limit "implement" "$issue_num" "$issue_num"
+    fi
     if [[ $session_rc -ne 0 ]]; then
         check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
-        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker"
+        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
         record_failed_session_owner "$issue_num" "$pr_head"
         DISPATCH_HANDLED=true
         exit 1
@@ -4069,10 +4155,15 @@ HEAD_BEFORE_IMPLEMENT=$(find_linked_pr_json "$ISSUE_NUMBER" | jq -r '.head.sha /
 BLOCKER_BEFORE_IMPLEMENT=$(decision_blocker_created_at "$ISSUE_NUMBER")
 SESSION_RC=0
 invoke_executor_command "implement" "$ISSUE_NUMBER" || SESSION_RC=$?
-[[ $SESSION_RC -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "implement" "$ISSUE_NUMBER" "$ISSUE_NUMBER"
+# Issue #511: a stopped session's unpushed commits reach the remote before the blocker or pause record.
+[[ $SESSION_RC -ne 0 ]] && push_stopped_session_commits "$ISSUE_NUMBER"
+if [[ $SESSION_RC -eq $CLAUDE_LIMIT_STOP_RC ]]; then
+    [[ "$SESSION_PUSH_PUSHED" -gt 0 ]] && record_failed_session_owner "$ISSUE_NUMBER" "$HEAD_BEFORE_IMPLEMENT"
+    pause_at_usage_limit "implement" "$ISSUE_NUMBER" "$ISSUE_NUMBER"
+fi
 if [[ $SESSION_RC -ne 0 ]]; then
     check_and_notify_decision_blocker "$ISSUE_NUMBER" "$TARGET_TITLE"
-    post_failed_session_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement"
+    post_failed_session_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" "" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
     record_failed_session_owner "$ISSUE_NUMBER" "$HEAD_BEFORE_IMPLEMENT"
     DISPATCH_HANDLED=true
     exit 1
