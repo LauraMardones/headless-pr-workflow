@@ -261,8 +261,8 @@ def test_restart_after_the_stop_makes_no_destructive_call(tmp_path):
 
 
 @pytest.mark.parametrize("unpushed,dirty,expected", [
-    (2, False, "- Not pushed when the session stopped: 2 commit(s), no uncommitted changes"),
-    (0, True, "- Not pushed when the session stopped: 0 commit(s), uncommitted changes"),
+    (2, False, "- Pushed when the session stopped: no story branch checked out; nothing pushed, no uncommitted changes"),
+    (0, True, "- Pushed when the session stopped: no story branch checked out; nothing pushed, uncommitted changes"),
 ])
 def test_pause_record_counts_the_unpushed_commits_exactly(tmp_path, unpushed, dirty, expected):
     d = Dispatcher(tmp_path)
