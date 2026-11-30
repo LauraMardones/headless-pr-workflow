@@ -1,34 +1,20 @@
 #!/usr/bin/env bash
 # scripts/lib/review-routing.sh
 #
-# The review-path tables (issues #263, #293, #315; ADR-006, ADR-012), shared by
-# scripts/dispatcher-invoke.sh and scripts/dispatcher-poll.sh so that the rule
-# "which executor's PR is reviewed by a dispatcher session" has one source.
-# How a story is reviewed is looked up by its /implement executor label suffix.
-# An executor has a row in exactly one of the two tables:
-#   REVIEW_EXECUTOR_ROUTING   — a /review session started by the dispatcher on
-#                               the story's PR, under the executor named by the
-#                               value (resume entry for a story "In review").
-#   CODEX_REVIEW_LOOP_ROUTING — no dispatcher session: the story is handed to
-#                               the Codex review loop (ADR-006), and the value
-#                               names the reviewer for the log.
-# OSS invariant: lookup tables, not conditional branches on an executor name.
+# The review path of a story (issues #263, #293, #315, #709; ADR-006, ADR-012),
+# shared by scripts/dispatcher-invoke.sh and scripts/dispatcher-poll.sh. A thin
+# shim: the rule and its tables (REVIEW_EXECUTOR_ROUTING for a dispatcher
+# /review session, CODEX_REVIEW_LOOP_ROUTING for the Codex review loop) live in
+# admission.py review_path, reached through `hpw dispatcher admission executor`.
 #
-# Source this file; it only declares the tables and one helper.
-# Requires: bash 4+
+# Source this file; it only declares one helper.
+# Requires: bash 4+, jq, HPW_BIN
 
-declare -A REVIEW_EXECUTOR_ROUTING=(
-    ["codex"]="claude-code-opus"
-)
-
-declare -A CODEX_REVIEW_LOOP_ROUTING=(
-    ["claude-code-haiku"]="Codex Cloud"
-    ["claude-code-sonnet"]="Codex Cloud"
-    ["claude-code-opus"]="Codex Cloud"
-)
-
-# review_by_dispatcher_session <executor-suffix>... — 0 when exactly one
-# executor label is given and it has a REVIEW_EXECUTOR_ROUTING row.
-review_by_dispatcher_session() {
-    [[ $# -eq 1 && -n "${REVIEW_EXECUTOR_ROUTING[$1]:-}" ]]
+# review_path_of <executor-suffix>... — prints session, loop or none (the
+# answer of the one rule); none when the rule cannot be read.
+review_path_of() {
+    local out path=""
+    out=$("$HPW_BIN" dispatcher admission executor --labels "$(printf 'executor:%s ' "$@")" 2>/dev/null) || true
+    path=$(jq -r '.review_path // empty' <<< "$out" 2>/dev/null) || path=""
+    echo "${path:-none}"
 }

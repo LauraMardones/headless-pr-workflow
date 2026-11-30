@@ -30,6 +30,13 @@ decide`` runs it over comments a caller already read (``--input``), ``open``
 over the story's comments read from GitHub. Both give ``read`` (0; ``outcome``
 ``open`` or ``none``) or ``unreadable`` (3; ``outcome`` ``unreadable``: the
 input or the comments could not be read, so the caller fails closed).
+
+Issue #709: ``post_implement_outcome`` is the one rule for what the end of an ``/implement`` session of a story on
+the Codex review loop leads to (no PR, a draft PR, a round that pushed nothing, or a hand-off), and
+``no_push_round_expected`` the one rule for whether a fix round that pushed nothing is allowed; it recognizes a
+review request with ``review_policy.is_codex_review_request``. ``hpw dispatcher session-blocker outcome`` runs both
+over facts ``hand_off_to_codex_review_loop`` in ``scripts/dispatcher-invoke.sh`` read; that shim keeps the writes
+and the exit code.
 """
 
 from __future__ import annotations
@@ -38,6 +45,8 @@ import os
 import re
 from typing import Any, Iterable, Mapping
 
+from ..github.pr_context import TimelineEvent
+from ..review_policy import is_codex_review_request
 from .facts import _Facts
 from .gateway import Gateway, GatewayError
 from .write import Result, _by, _po_unblocked_after, log
@@ -210,3 +219,97 @@ def read_open_blocker(gateway: Gateway, story: int, *, env: Mapping[str, str] | 
         log(f"[SESSION-BLOCKER] open: unreadable: {exc}")
         return _unreadable("open", str(exc))
     return _open_result("open", decide_open_blocker(_Facts(gateway, env), list(comments), **inputs))
+
+
+# ── After /implement (issue #709) ────────────────────────────────────────────
+
+WAITING_FOR_PO = "waiting for the PO's decision"
+POST_WAIVER = "post-waiver round: the PO's /unblock follows the decision blocker"
+OUTCOMES = ("open_blocker", "finding", "no_pr", "draft_conflict", "draft", "waits_for_po", "missing_request",
+            "pushed_nothing", "hand_off")  # fmt: skip
+
+
+def _review_request_after(comments: list[Any] | None, since: str) -> bool:
+    """A PR conversation comment created after ``since`` that ``is_codex_review_request`` recognizes."""
+
+    return any(
+        isinstance(c, Mapping) and str(c.get("created_at") or "") > since
+        and is_codex_review_request(TimelineEvent(kind="comment", author_type=str((c.get("user") or {}).get("type") or ""),
+                                                  body=str(c.get("body") or "")))
+        for c in comments or []
+    )  # fmt: skip
+
+
+def no_push_round_expected(blocker: Mapping[str, Any] | None, blocker_before: str, fix_markers: list[Any] | None,
+                           pr_comments: list[Any] | None) -> dict[str, Any]:
+    """Whether a fix round that pushed no commit is expected (issue #357): ``{expected, reason, missing_request}``.
+
+    ``blocker`` is the story's latest decision blocker (``latest_decision_blocker_json``: ``created_at``,
+    ``unblocked``, ``unblocked_at``), ``blocker_before`` its ``created_at`` before the session. Expected when a
+    decision blocker declared during the session is still open (only Out of scope findings remain), or when the
+    PO's ``/unblock`` follows it (the post-waiver round) while no later bookkeeping findings marker
+    (``fix_markers``) moved the story back and a fresh review request follows the ``/unblock``. The post-waiver round
+    without that request is ``missing_request``. Unreadable markers (``None``) expect nothing; unreadable PR comments
+    (``None``) hold no request.
+    """
+
+    out: dict[str, Any] = {"expected": False, "reason": "", "missing_request": False}
+    if not isinstance(blocker, Mapping):
+        return out
+    if blocker.get("unblocked") is True:
+        since = str(blocker.get("unblocked_at") or "")
+        if not isinstance(fix_markers, list) or any(
+                isinstance(m, Mapping) and str(m.get("created_at") or "") > since for m in fix_markers):
+            return out
+        if not _review_request_after(pr_comments, since):
+            return {**out, "missing_request": True}
+        return {**out, "expected": True, "reason": POST_WAIVER}
+    if str(blocker.get("created_at") or "") != blocker_before:
+        return {**out, "expected": True, "reason": WAITING_FOR_PO}
+    return out
+
+
+def post_implement_outcome(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """What the end of an /implement session leads to, for a story handed to the Codex review loop (issue #709).
+
+    ``facts``: ``pr`` (the linked open PR ``{number, draft, head}``, or ``null``), ``head_before`` (its head before
+    the session, or empty), ``session`` (``session-blocker read`` output, ``null`` when unreadable), ``conflicts``
+    (the draft PR conflicts with main), ``due`` (a fix round is due on the head) and ``no_push`` (the inputs of
+    ``no_push_round_expected``, or ``null``). ``outcome`` is one of ``OUTCOMES``:
+
+    * no PR: ``open_blocker`` or ``finding`` (the story's own record stays), else ``no_pr`` (a blocker; an unreadable
+      ``session`` fails closed to it);
+    * a draft PR: ``draft_conflict`` or ``draft`` (a blocker);
+    * a due round on the head the PR had before the session (nothing pushed): ``waits_for_po`` (attempt recorded, no
+      hand-off), ``missing_request`` or ``pushed_nothing`` (a blocker), or ``hand_off`` with ``attempt`` (the
+      post-waiver round: attempt recorded, then handed off);
+    * otherwise ``hand_off``; ``due`` stays true when findings are already recorded for a new head.
+    """
+
+    pr = facts.get("pr")
+    if not isinstance(pr, Mapping) or not pr.get("number"):
+        session = facts.get("session")
+        word = session.get("outcome") if isinstance(session, Mapping) else None
+        return {"outcome": word if word in ("open_blocker", "finding") else "no_pr"}
+    if pr.get("draft") is True:
+        return {"outcome": "draft_conflict" if facts.get("conflicts") is True else "draft"}
+    head, before = str(pr.get("head") or "").lower(), str(facts.get("head_before") or "").lower()
+    due = facts.get("due") is True
+    if not (due and before and before == head):
+        return {"outcome": "hand_off", "due": due, "attempt": False}
+    inputs = facts.get("no_push") if isinstance(facts.get("no_push"), Mapping) else {}
+    rule = no_push_round_expected(inputs.get("blocker"), str(inputs.get("blocker_before") or ""),
+                                  inputs.get("fix_markers"), inputs.get("pr_comments"))  # fmt: skip
+    if rule["expected"]:
+        if rule["reason"] == WAITING_FOR_PO:
+            return {"outcome": "waits_for_po", "reason": rule["reason"]}
+        return {"outcome": "hand_off", "due": False, "attempt": True, "reason": rule["reason"]}
+    return {"outcome": "missing_request" if rule["missing_request"] else "pushed_nothing"}
+
+
+def post_implement_outcome_result(facts: Any) -> Result:
+    """``session-blocker outcome``: the rule over facts a caller read; a non-object input is unreadable."""
+
+    if not isinstance(facts, Mapping):
+        return _unreadable("outcome", "input: the facts are not a JSON object")
+    return Result("outcome", "read", fields=post_implement_outcome(facts), block=BLOCK)

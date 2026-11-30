@@ -365,9 +365,6 @@ CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-# The Codex review request is read from its one definition, never written in
-# this file (AGENTS.md, Codex Review Requests): CODEX_REVIEW_TRIGGER_PHRASE.
-REVIEW_POLICY_FILE="$REPO_ROOT/src/headless_pr_workflow/review_policy.py"
 USAGE_LIMIT_SCRIPT="${USAGE_LIMIT_SCRIPT:-$SCRIPT_DIR/dispatcher-usage-limit.sh}"  # overridable for tests
 ALLOWANCE_SCRIPT="${ALLOWANCE_SCRIPT:-$SCRIPT_DIR/dispatcher-allowance.sh}"  # overridable for tests
 MERGE_SCRIPT="${MERGE_SCRIPT:-$SCRIPT_DIR/dispatcher-merge.sh}"          # /merge without a session (#264); overridable for tests
@@ -2276,16 +2273,27 @@ admission_issue_type() {
 
 # admission_executor <space-separated labels> sets EXECUTOR_LABEL to the first
 # executor: label (the routing one) and STORY_EXECUTOR_LABEL_COUNT to how many
-# there are; the rule is `executor_labels` in admission.py. Returns 1, with
-# both empty/0, when there is none or the rule cannot be read.
+# there are; the rule is `executor_labels` in admission.py. It also sets the
+# story's review path from the one review-routing rule (admission.py
+# review_path, #709): STORY_REVIEW_PATH (session, loop or none),
+# STORY_REVIEW_EXECUTOR (the executor of a /review session) and
+# STORY_HAND_OFF_REVIEWER (the Codex review loop's reviewer after /implement).
+# Returns 1, with all of them empty/0/none, when there is none or the rule
+# cannot be read.
 admission_executor() {
     local out
     EXECUTOR_LABEL=""
     STORY_EXECUTOR_LABEL_COUNT=0
+    STORY_REVIEW_PATH=none
+    STORY_REVIEW_EXECUTOR=""
+    STORY_HAND_OFF_REVIEWER=""
     out=$("$HPW_BIN" dispatcher admission executor --labels "$1" 2>/dev/null) || true
     jq -e '.ok == true and (.count | type == "number")' <<< "$out" >/dev/null 2>&1 || return 1
     EXECUTOR_LABEL=$(jq -r '.first' <<< "$out")
     STORY_EXECUTOR_LABEL_COUNT=$(jq -r '.count' <<< "$out")
+    STORY_REVIEW_PATH=$(jq -r '.review_path // "none"' <<< "$out")
+    STORY_REVIEW_EXECUTOR=$(jq -r '.review_executor // empty' <<< "$out")
+    STORY_HAND_OFF_REVIEWER=$(jq -r '.hand_off // empty' <<< "$out")
 }
 
 # ─── Utility: board facts from the current $BOARD_DATA snapshot ──────────────
@@ -2704,7 +2712,10 @@ finish_story() {
 }
 
 # ─── Utility: hand a story to the Codex review loop after /implement (#293) ──
-# For a story whose executor has a CODEX_REVIEW_LOOP_ROUTING row. The
+# For a story whose first executor has a CODEX_REVIEW_LOOP_ROUTING row
+# (admission.py review_path, #709). The outcome is the one rule
+# session_blocker.py post_implement_outcome (#709); this shim reads its facts
+# and keeps the writes and the exit code. The
 # dispatcher starts no /review session, adds nothing to a review budget and
 # posts no review request (/implement posts it, issue #292). It writes no board
 # status (issue #478): the non-draft PR is the fact the board writer shows as
@@ -2715,7 +2726,7 @@ finish_story() {
 #     session means the session pushed no commit. The blocker records that
 #     head, so the same findings do not start a session on every poll. This
 #     holds whatever status the session left the story in. Exceptions (issue
-#     #357, no_push_round_is_expected): a round that declared a decision
+#     #357, session_blocker.py no_push_round_expected): a round that declared a decision
 #     blocker, and the post-waiver round once the session has posted a review
 #     request after the PO's /unblock; the post-waiver round without that
 #     request gets a blocker naming the missing request;
@@ -2803,80 +2814,31 @@ $(hand_off_done_marker "$pr_number")"; then
     return 0
 }
 
-# Whether a fix round that pushed no commit is expected (issue #357). Sets
-# NO_PUSH_ROUND_REASON and returns 0 when the story's latest decision blocker
-# was declared during the session (different from $1, the latest one before it)
-# and is still open: only Out of scope findings remain. Returns 0 as well when
-# the PO's /unblock follows the latest blocker: the post-waiver round has
-# nothing left to fix, but only while no later findings result has moved the
-# story back to implementation (a waiver already consumed by an earlier round
-# does not excuse a later unrelated Blocker). Returns 1 otherwise, and when the
-# comments cannot be read.
-NO_PUSH_ROUND_REASON=""
-NO_PUSH_ROUND_MISSING_REQUEST=false
-
-# codex_review_trigger_phrase — CODEX_REVIEW_TRIGGER_PHRASE from
-# REVIEW_POLICY_FILE, lowercased; prints nothing when it cannot be read.
-codex_review_trigger_phrase() {
-    sed -n 's/^CODEX_REVIEW_TRIGGER_PHRASE = "\(.*\)"[[:space:]]*$/\1/p' "$REVIEW_POLICY_FILE" 2>/dev/null \
-        | head -n 1 | tr '[:upper:]' '[:lower:]'
-}
-
-# review_request_after <pr> <time> — 0 when a PR conversation comment by a
-# non-Bot account, created after <time>, has the trigger phrase as its first
-# line (is_codex_review_request in review_policy.py). 1 otherwise, and when the
-# phrase or the comments cannot be read.
-review_request_after() {
-    local pr_number="$1" since="$2" phrase count
-    phrase=$(codex_review_trigger_phrase)
-    [[ -n "$phrase" ]] || return 1
-    count=$(gh api --paginate "repos/$REPO/issues/$pr_number/comments?per_page=100" 2>/dev/null \
-        | jq -rs --arg phrase "$phrase" --arg since "$since" '
-            [add // [] | .[]
-             | select((.user.type // "") != "Bot" and (.created_at // "") > $since
-                      and (((.body // "") | gsub("^\\s+"; "") | split("\n")[0]
-                            | gsub("^\\s+|\\s+$"; "") | ascii_downcase) == $phrase))]
-            | length') || return 1
-    [[ -n "$count" && "$count" != "0" ]]
-}
-
-no_push_round_is_expected() {
-    local blocker_before="$1" pr_number="${2:-}" blocker_json created unblocked unblocked_at login moved_after
-    NO_PUSH_ROUND_REASON=""
-    NO_PUSH_ROUND_MISSING_REQUEST=false
-    blocker_json=$(latest_decision_blocker_json "$ISSUE_NUMBER") || return 1
-    [[ -n "$blocker_json" ]] || return 1
-    created=$(jq -r '.created_at' <<< "$blocker_json")
-    unblocked=$(jq -r '.unblocked' <<< "$blocker_json")
-    if [[ "$unblocked" == "true" ]]; then
-        unblocked_at=$(jq -r '.unblocked_at' <<< "$blocker_json")
-        login=$(bookkeeping_login)
-        [[ -n "$login" && -n "$pr_number" ]] || return 1
-        moved_after=$(marker_list_json "$pr_number" "$BOOKKEEPING_FIX_MARKER" bookkeeping) || return 1
-        moved_after=$(jq -r --arg since "$unblocked_at" '[.[] | select(.created_at > $since)] | length' <<< "$moved_after") || return 1
-        [[ "$moved_after" == "0" ]] || return 1
-        # The round ends only with a fresh review request: the head's latest
-        # review event is still the waived findings result, so without a newer
-        # request the bookkeeping job would act on it again and the attempt
-        # marker below would never be superseded.
-        if ! review_request_after "$pr_number" "$unblocked_at"; then
-            NO_PUSH_ROUND_MISSING_REQUEST=true
-            return 1
-        fi
-        NO_PUSH_ROUND_REASON="post-waiver round: the PO's /unblock follows the decision blocker"
-        return 0
+# no_push_round_facts <blocker-before> <pr> — prints the inputs of the one
+# no-push round rule (session_blocker.py no_push_round_expected, issues #357
+# and #709) as one JSON object: the story's latest decision blocker and, once
+# the PO's /unblock follows it, the bookkeeping job's findings markers on the
+# PR and the PR's comments (the rule recognizes a review request with
+# review_policy.is_codex_review_request). A read that fails leaves its field
+# null: no blocker or no markers expect nothing, no PR comments hold no request.
+no_push_round_facts() {
+    local blocker_before="$1" pr_number="${2:-}" blocker markers=null comments=null
+    blocker=$(latest_decision_blocker_json "$ISSUE_NUMBER") || blocker=null
+    if [[ "$(jq -r '.unblocked == true' <<< "${blocker:-null}" 2>/dev/null)" == "true" ]] \
+            && [[ -n "$(bookkeeping_login)" && -n "$pr_number" ]]; then
+        markers=$(marker_list_json "$pr_number" "$BOOKKEEPING_FIX_MARKER" bookkeeping) || markers=null
+        comments=$(gh api --paginate "repos/$REPO/issues/$pr_number/comments?per_page=100" 2>/dev/null \
+            | jq -cs 'add // []') || comments=null
     fi
-    if [[ "$created" != "$blocker_before" ]]; then
-        NO_PUSH_ROUND_REASON="waiting for the PO's decision"
-        return 0
-    fi
-    return 1
+    # printf, not jq --argjson: the comment list stays out of the argument list, so a long thread fits.
+    printf '{"blocker":%s,"blocker_before":%s,"fix_markers":%s,"pr_comments":%s}' "${blocker:-null}" \
+        "$(jq -Rn --arg b "$blocker_before" '$b')" "${markers:-null}" "${comments:-null}"
 }
 
 hand_off_to_codex_review_loop() {
     local head_before="${1:-}" blocker_before="${2:-}"
-    local reviewer="${CODEX_REVIEW_LOOP_ROUTING[$EXECUTOR_LABEL]}"
-    local pr_json pr_number pr_draft pr_head
+    local reviewer="$STORY_HAND_OFF_REVIEWER"
+    local pr_json pr_number pr_draft pr_head pr_fact=null session=null conflicts=false due=false no_push=null out outcome
     LAST_ACTION="hand-off to the Codex review loop for #$ISSUE_NUMBER"
     pr_json=$(find_linked_pr_json "$ISSUE_NUMBER")
     pr_number=$(jq -r '.number // empty' <<< "$pr_json")
@@ -2890,100 +2852,89 @@ hand_off_to_codex_review_loop() {
         return 0
     fi
 
+    # The facts of the one outcome rule (session_blocker.py post_implement_outcome, issue #709): with no PR, the
+    # story's own open Blocked Declaration (#533) or finding (#507), unreadable as null (fail closed: a blocker);
+    # with a draft PR, whether it conflicts with main; with a ready PR, the findings on its head (the one
+    # fix-round rule, #652; facts that cannot be read count as no findings) and the no-push round inputs.
     if [[ -z "$pr_number" ]]; then
-        # Issue #533: a session that ended without a PR because the story has an
-        # open Blocked Declaration from a session or a person keeps that
-        # declaration as the record: no second blocker, no po_blocker event, no
-        # failed run. An unreadable answer keeps the blocker below (fail closed).
-        local session_blocker="" session_blocker_rc=0
-        session_blocker=$(DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" \
-            "$HPW_BIN" dispatcher session-blocker read --repo "$REPO" --issue "$ISSUE_NUMBER" 2>/dev/null) \
-            || session_blocker_rc=$?
-        if [[ $session_blocker_rc -eq 0 ]] \
-                && [[ "$(jq -r '.outcome // empty' <<< "$session_blocker" 2>/dev/null)" == "open_blocker" ]]; then
-            echo "[HANDOFF] #$ISSUE_NUMBER: /implement ended without a PR; open Blocked Declaration (Type: $(jq -r '.type' <<< "$session_blocker")) from $(jq -r '.declared_by' <<< "$session_blocker"): $(jq -r '.url' <<< "$session_blocker"); no dispatcher blocker"
-            return 0
+        session=$(DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" \
+            "$HPW_BIN" dispatcher session-blocker read --repo "$REPO" --issue "$ISSUE_NUMBER" 2>/dev/null) || session=null
+    else
+        pr_fact=$(jq -nc --argjson n "$pr_number" --arg d "$pr_draft" --arg h "$pr_head" \
+            '{number: $n, draft: ($d == "true"), head: $h}')
+        if [[ "$pr_draft" == "true" ]]; then
+            pr_conflicts_with_main "$pr_number" && conflicts=true
+        elif [[ -n "$pr_head" ]] && fix_round_facts "$ISSUE_NUMBER" "$pr_number" "$pr_head"; then
+            due=$(jq -r '.due == true' <<< "$FIX_ROUND_JSON")
+            if $due; then no_push=$(no_push_round_facts "$blocker_before" "$pr_number"); fi
         fi
-        # Issue #507: a session whose result is a finding (a trusted Session
-        # Summary with `Next: finding`) opens no PR by design: no blocker, no
-        # po_blocker event, no failed run. The PO reads the finding and closes.
-        if [[ $session_blocker_rc -eq 0 ]] \
-                && [[ "$(jq -r '.outcome // empty' <<< "$session_blocker" 2>/dev/null)" == "finding" ]]; then
-            echo "[HANDOFF] #$ISSUE_NUMBER: /implement ended without a PR; finding recorded in $(jq -r '.url' <<< "$session_blocker"); no dispatcher blocker, ready to read and close"
-            return 0
-        fi
-        echo "Error: No linked open PR found for #$ISSUE_NUMBER after /implement." >&2
-        post_failed_session_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement"
-        DISPATCH_HANDLED=true
-        exit 1
     fi
-    if [[ "$pr_draft" == "true" ]]; then
-        if pr_conflicts_with_main "$pr_number"; then
+    out=$(printf '{"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s}' "${pr_fact:-null}" \
+            "$(jq -Rn --arg h "$head_before" '$h')" "${session:-null}" "$conflicts" "$due" "${no_push:-null}" \
+        | "$HPW_BIN" dispatcher session-blocker outcome 2>/dev/null) || true
+    outcome=$(jq -r 'select(.ok == true) | .outcome // empty' <<< "$out" 2>/dev/null) || outcome=""
+
+    case "$outcome" in
+        open_blocker)
+            echo "[HANDOFF] #$ISSUE_NUMBER: /implement ended without a PR; open Blocked Declaration (Type: $(jq -r '.type' <<< "$session")) from $(jq -r '.declared_by' <<< "$session"): $(jq -r '.url' <<< "$session"); no dispatcher blocker"
+            return 0 ;;
+        finding)
+            echo "[HANDOFF] #$ISSUE_NUMBER: /implement ended without a PR; finding recorded in $(jq -r '.url' <<< "$session"); no dispatcher blocker, ready to read and close"
+            return 0 ;;
+        no_pr)
+            echo "Error: No linked open PR found for #$ISSUE_NUMBER after /implement." >&2
+            post_failed_session_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" ;;
+        draft_conflict)
             echo "Error: PR #$pr_number for #$ISSUE_NUMBER is still a draft after /implement: it conflicts with main, so no CI run can start." >&2
             post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" "" \
                 "PR #$pr_number conflicts with main (merge conflict with main); GitHub starts no CI run for a conflicting PR, so the required pytest check cannot run until it is resolved" \
                 "the PR branch is merged with main and the conflict resolved" "" \
                 "/implement" "$ISSUE_NUMBER" "Claude Code or Codex" \
-                "the PR conflict with main is resolved on the PR branch; the PO then replies /unblock on #$ISSUE_NUMBER and the dispatcher resumes the story"
-        else
+                "the PR conflict with main is resolved on the PR branch; the PO then replies /unblock on #$ISSUE_NUMBER and the dispatcher resumes the story" ;;
+        draft)
             echo "Error: PR #$pr_number for #$ISSUE_NUMBER is still a draft after /implement." >&2
-            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement"
-        fi
-        DISPATCH_HANDLED=true
-        exit 1
-    fi
-
-    # Findings already recorded on the new head (the one fix-round rule, issue
-    # #652); facts that cannot be read count as no findings, as before.
-    local due=false
-    if [[ -n "$pr_head" ]] && fix_round_facts "$ISSUE_NUMBER" "$pr_number" "$pr_head"; then
-        due=$(jq -r '.due == true' <<< "$FIX_ROUND_JSON")
-    fi
-
-    # A session that pushed nothing would otherwise be handed off, and the
-    # bookkeeping job would act on the same head and start the same round again.
-    if $due && [[ -n "$head_before" && "${head_before,,}" == "${pr_head,,}" ]] \
-            && no_push_round_is_expected "$blocker_before" "$pr_number"; then
-        # A round with only Out of scope findings (the session declared a
-        # decision blocker) or the post-waiver round (the PO's /unblock follows
-        # the blocker) pushes nothing by design (issue #357). Record the attempt
-        # so the round does not start again on this head.
-        post_comment "$ISSUE_NUMBER" "Dispatcher: /implement completed on PR #$pr_number at head ${pr_head:0:7} without a new commit ($NO_PUSH_ROUND_REASON); no further fix round starts on this head until the PR has a new head or the PO posts /unblock.
+            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" ;;
+        waits_for_po|hand_off)
+            # A round with only Out of scope findings (the session declared a decision blocker) or the post-waiver
+            # round (the PO's /unblock follows the blocker) pushes nothing by design (issue #357). Record the
+            # attempt so the round does not start again on this head.
+            if [[ "$outcome" == waits_for_po || "$(jq -r '.attempt == true' <<< "$out")" == "true" ]]; then
+                post_comment "$ISSUE_NUMBER" "Dispatcher: /implement completed on PR #$pr_number at head ${pr_head:0:7} without a new commit ($(jq -r '.reason' <<< "$out")); no further fix round starts on this head until the PR has a new head or the PO posts /unblock.
 
 $(fix_round_attempt_marker "$pr_number" "$pr_head")" \
-            || echo "Warning: could not record the fix-round attempt for PR #$pr_number head ${pr_head:0:7}; the next run may start the round again." >&2
-        if [[ "$NO_PUSH_ROUND_REASON" == "waiting for the PO's decision" ]]; then
-            echo "#$ISSUE_NUMBER: the round pushed nothing and waits for the PO's decision."
-            echo "[HANDOFF] #$ISSUE_NUMBER: waiting for the PO on PR #$pr_number; no review request, no status change"
-            return 0
-        fi
-        due=false
-    fi
-    if $due && [[ -n "$head_before" && "${head_before,,}" == "${pr_head,,}" ]] && $NO_PUSH_ROUND_MISSING_REQUEST; then
-        echo "Error: the post-waiver /implement for #$ISSUE_NUMBER pushed nothing and posted no review request on PR #$pr_number after the PO's /unblock." >&2
-        post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" \
-            "$(fix_round_attempt_marker "$pr_number" "$pr_head")" \
-            "the post-waiver /implement pushed no commit and posted no review request on PR #$pr_number after the PO's /unblock; the latest Codex result on head ${pr_head:0:7} is still the waived findings" \
-            "a review request for head ${pr_head:0:7} is posted on PR #$pr_number and the PO posts /unblock" "" \
-            "/implement" "$ISSUE_NUMBER" "Claude Code or Codex" \
-            "the review request for head ${pr_head:0:7} is posted on PR #$pr_number; the PO then replies /unblock on #$ISSUE_NUMBER and the dispatcher resumes the story"
-        DISPATCH_HANDLED=true
-        exit 1
-    fi
-    if $due && [[ -n "$head_before" && "${head_before,,}" == "${pr_head,,}" ]]; then
-        echo "Error: /implement for #$ISSUE_NUMBER pushed no new commit to PR #$pr_number; the findings recorded for head ${pr_head:0:7} are still open." >&2
-        post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" \
-            "$(fix_round_attempt_marker "$pr_number" "$pr_head")"
-        DISPATCH_HANDLED=true
-        exit 1
-    fi
-
-    # The non-draft PR keeps the story out of new work (scripts/lib/in-flight.sh),
-    # so no status write is needed to stop a second /implement (issue #478).
-    if $due; then
-        echo "#$ISSUE_NUMBER: findings are already recorded for the new head ${pr_head:0:7}; the next run starts the fix round."
-    fi
-    echo "[HANDOFF] #$ISSUE_NUMBER: handed to the Codex review loop ($reviewer) on PR #$pr_number; no /review session started"
+                    || echo "Warning: could not record the fix-round attempt for PR #$pr_number head ${pr_head:0:7}; the next run may start the round again." >&2
+            fi
+            if [[ "$outcome" == waits_for_po ]]; then
+                echo "#$ISSUE_NUMBER: the round pushed nothing and waits for the PO's decision."
+                echo "[HANDOFF] #$ISSUE_NUMBER: waiting for the PO on PR #$pr_number; no review request, no status change"
+                return 0
+            fi
+            # The non-draft PR keeps the story out of new work (scripts/lib/in-flight.sh), so no status write is
+            # needed to stop a second /implement (issue #478).
+            if [[ "$(jq -r '.due == true' <<< "$out")" == "true" ]]; then
+                echo "#$ISSUE_NUMBER: findings are already recorded for the new head ${pr_head:0:7}; the next run starts the fix round."
+            fi
+            echo "[HANDOFF] #$ISSUE_NUMBER: handed to the Codex review loop ($reviewer) on PR #$pr_number; no /review session started"
+            return 0 ;;
+        missing_request)
+            echo "Error: the post-waiver /implement for #$ISSUE_NUMBER pushed nothing and posted no review request on PR #$pr_number after the PO's /unblock." >&2
+            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" \
+                "$(fix_round_attempt_marker "$pr_number" "$pr_head")" \
+                "the post-waiver /implement pushed no commit and posted no review request on PR #$pr_number after the PO's /unblock; the latest Codex result on head ${pr_head:0:7} is still the waived findings" \
+                "a review request for head ${pr_head:0:7} is posted on PR #$pr_number and the PO posts /unblock" "" \
+                "/implement" "$ISSUE_NUMBER" "Claude Code or Codex" \
+                "the review request for head ${pr_head:0:7} is posted on PR #$pr_number; the PO then replies /unblock on #$ISSUE_NUMBER and the dispatcher resumes the story" ;;
+        pushed_nothing)
+            echo "Error: /implement for #$ISSUE_NUMBER pushed no new commit to PR #$pr_number; the findings recorded for head ${pr_head:0:7} are still open." >&2
+            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" \
+                "$(fix_round_attempt_marker "$pr_number" "$pr_head")" ;;
+        *)
+            # The rule could not decide: fail closed with a blocker, as for any unreadable outcome.
+            echo "Error: hpw dispatcher session-blocker outcome could not decide the end of /implement for #$ISSUE_NUMBER." >&2
+            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" ;;
+    esac
+    DISPATCH_HANDLED=true
+    exit 1
 }
 
 # ─── Resume pass (issue #293) ─────────────────────────────────────────────────
@@ -3004,6 +2955,9 @@ $(fix_round_attempt_marker "$pr_number" "$pr_head")" \
 RESUME_SESSIONS=0
 STORY_SKIP_REASON=""
 STORY_EXECUTOR_LABEL_COUNT=0
+STORY_REVIEW_PATH=none
+STORY_REVIEW_EXECUTOR=""
+STORY_HAND_OFF_REVIEWER=""
 LOG_PREFIX=""
 $DRY_RUN && LOG_PREFIX="[DRY RUN] "
 
@@ -3176,7 +3130,7 @@ resume_fix_round() {
     local issue_num="$1" item_id="$2"
     local pr_json pr_number pr_draft pr_head round attempt_marker blocker_before fix_rc=0
     load_story_context "$issue_num" "$item_id" || return 0
-    [[ "$STORY_EXECUTOR_LABEL_COUNT" -eq 1 && -n "${CODEX_REVIEW_LOOP_ROUTING[$EXECUTOR_LABEL]:-}" ]] || return 0
+    is_review_loop_story || return 0
 
     pr_json=$(find_linked_pr_json "$issue_num")
     pr_number=$(jq -r '.number // empty' <<< "$pr_json")
@@ -3330,7 +3284,7 @@ resume_continue_draft() {
     fi
     notify_open_decision_blocker "$issue_num" "$TARGET_TITLE"
     record_merge_owner "$issue_num" "$pr_head" || exit 1
-    if [[ -n "${CODEX_REVIEW_LOOP_ROUTING[$EXECUTOR_LABEL]:-}" ]]; then
+    if [[ -n "$STORY_HAND_OFF_REVIEWER" ]]; then
         hand_off_to_codex_review_loop "$pr_head" "$blocker_before"
     fi
 }
@@ -3374,8 +3328,10 @@ resume_continue_draft() {
 # that evidence is checked by resume_in_merge_story itself (issue #406): the
 # same blocker, with the text for a head pushed outside a dispatcher session.
 
+# is_review_loop_story — 0 when the one review-routing rule (admission.py
+# review_path, #709) put the loaded story on the Codex review loop.
 is_review_loop_story() {
-    [[ "$STORY_EXECUTOR_LABEL_COUNT" -eq 1 && -n "${CODEX_REVIEW_LOOP_ROUTING[$EXECUTOR_LABEL]:-}" ]]
+    [[ "$STORY_REVIEW_PATH" == loop ]]
 }
 
 conflict_round_attempt_marker() {
@@ -3645,7 +3601,7 @@ resume_pending_hand_off() {
     local issue_num="$1" item_id="$2"
     local pr_json pr_number
     load_story_context "$issue_num" "$item_id" || return 0
-    [[ "$STORY_EXECUTOR_LABEL_COUNT" -eq 1 && -n "${CODEX_REVIEW_LOOP_ROUTING[$EXECUTOR_LABEL]:-}" ]] || return 0
+    is_review_loop_story || return 0
     pr_json=$(find_linked_pr_json "$issue_num")
     pr_number=$(jq -r '.number // empty' <<< "$pr_json")
     [[ -n "$pr_number" ]] || return 0
@@ -3686,7 +3642,7 @@ resume_review_story() {
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: \"In review\" needs exactly one executor: label to pick a reviewer; it has $STORY_EXECUTOR_LABEL_COUNT"
         return 0
     fi
-    review_label="${REVIEW_EXECUTOR_ROUTING[$EXECUTOR_LABEL]:-}"
+    review_label="$STORY_REVIEW_EXECUTOR"
     if [[ -z "$review_label" ]]; then
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: no review path for executor:$EXECUTOR_LABEL in REVIEW_EXECUTOR_ROUTING or CODEX_REVIEW_LOOP_ROUTING"
         return 0
@@ -4093,7 +4049,7 @@ record_merge_owner "$ISSUE_NUMBER" "$HEAD_BEFORE_IMPLEMENT" || exit 1
 # CODEX_REVIEW_LOOP_ROUTING row is handed to the Codex review loop and this
 # run goes on to the next ready story. Every other story has no review path.
 
-if [[ -n "${CODEX_REVIEW_LOOP_ROUTING[$EXECUTOR_LABEL]:-}" ]]; then
+if [[ -n "$STORY_HAND_OFF_REVIEWER" ]]; then
     echo ""
     echo "── Hand-off: #$ISSUE_NUMBER to the Codex review loop ───────────────────"
     hand_off_to_codex_review_loop "$HEAD_BEFORE_IMPLEMENT" "$BLOCKER_BEFORE_IMPLEMENT"
