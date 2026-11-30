@@ -49,7 +49,7 @@ PYTHON=$(command -v python3 || command -v python || true)
 cat > "$BIN/hpw" << FAKE
 #!/usr/bin/env bash
 case "\${1:-} \${2:-}" in
-    "dispatcher state"|"dispatcher in-flight")
+    "dispatcher state"|"dispatcher in-flight"|"dispatcher admission")
         shift; PYTHONPATH="$REPO_ROOT/src" exec "$PYTHON" -m headless_pr_workflow.dispatcher "\$@" ;;
 esac
 FAKE
