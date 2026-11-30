@@ -290,9 +290,15 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
     ``CODEX_REVIEW_LOOP_ROUTING`` row), ``pr`` (the linked open PR ``{"number", "draft", "head"}``, or
     ``None``), ``merged`` (no open linked PR, and a merged linked PR among the closed PRs read),
     ``gates_pass`` (the merge gates of the non-draft PR pass on its head, ignoring mergeability), and
-    ``story_comments`` / ``pr_comments`` (``None`` when not read), and ``green_completed_at`` (the
-    ``completed_at`` of the newest ``pytest`` check run on the PR head when it succeeded, else ``None``).
-    An empty login finds no marker of it.
+    ``story_comments`` / ``pr_comments`` (``None`` when not read), ``comments_unreadable`` (a read of the
+    story's comments failed), and ``green_completed_at`` (the ``completed_at`` of the newest ``pytest``
+    check run on the PR head when it succeeded, else ``None``). An empty login finds no marker of it.
+
+    The one source of the in-flight step, the merged-PR finish and the draft/ready signal (issue #708):
+    the poll and the resume pass read it through ``scripts/lib/in-flight.sh`` and the
+    ``find_merged_linked_pr`` shim, the board through ``status.derive_status``. A story with no PR whose
+    comments could not be read is in ``in_flight``: it may carry an open blocker, so it is kept out of new
+    work (fail closed).
 
     A draft PR is in ``in_implementation`` only when a session is about to work on it: a fix round is due, or
     the ``continue`` step lists it (issue #578). Every other draft PR is in ``in_flight``: no WIP place, no
@@ -312,6 +318,8 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
         if not pr:
             if row.get("merged"):
                 steps["finish"].append(_entry(row))
+            elif row.get("comments_unreadable"):
+                flight.add(number)  # an unknown blocker: never started as new work this run (issue #708)
             elif story_comments is not None and other_blocker_open(trust, list(story_comments), po_unblock=True):
                 flight.add(number)  # an open non-decision blocker: never started again until /unblock
             elif story_comments is not None and open_session_finding(trust, list(story_comments)) is not None:

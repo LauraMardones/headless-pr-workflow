@@ -1986,9 +1986,11 @@ invoke_executor_command() {
 # in-flight linked` (inflight_linked in scripts/lib/in-flight.sh, issue #556).
 # find_linked_pr_json prints the linked open PR as one JSON object (number,
 # draft, head.sha), or nothing; it reads every page of the open PRs.
-# find_merged_linked_pr prints the number of a merged PR that closes the issue,
-# looking at the 100 most recently updated closed PRs. Both return 1 when a
-# read or the rule fails.
+# find_merged_linked_pr <issue> [<open-linked-pr-json>] prints the number of the
+# merged PR that closes the issue, looking at the 100 most recently updated
+# closed PRs, only when `hpw dispatcher in-flight plan` puts the story in the
+# finish step (issue #708): a story with an open linked PR is not finished.
+# Both return 1 when a read or the rule fails.
 
 find_linked_pr_json() {
     local issue_num="$1" prs links
@@ -1999,10 +2001,16 @@ find_linked_pr_json() {
 }
 
 find_merged_linked_pr() {
-    local issue_num="$1" closed links
+    local issue_num="$1" open_pr="${2:-}" closed links merged out
     closed=$(gh api "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100") || return 1
     links=$(inflight_linked "[$issue_num]" '[]' "$closed") || return 1
-    jq -r --arg n "$issue_num" '.merged[$n] // empty' <<< "$links"
+    merged=$(jq -r --arg n "$issue_num" '.merged[$n] // empty' <<< "$links") || return 1
+    out=$(jq -cn --argjson n "$issue_num" --arg open "$open_pr" --arg merged "$merged" \
+            '($open | if . == "" then null else fromjson | {number, draft: (.draft // false), head: (.head.sha // "")} end) as $pr
+             | [{number: $n, pr: $pr, merged: ($merged != "")}]' \
+        | "$HPW_BIN" dispatcher in-flight plan --repo "$REPO" --input -) || return 1
+    jq -e '.result == "read"' <<< "$out" >/dev/null 2>&1 || return 1
+    jq -r --argjson n "$issue_num" --arg merged "$merged" 'if any(.finish[]; .number == $n) then $merged else empty end' <<< "$out"
 }
 
 # ─── Utility: fix-round facts from the bookkeeping job's marker (#293) ───────
@@ -3143,17 +3151,16 @@ resume_in_merge_story() {
         return 0
     fi
 
-    if [[ -z "$pr_number" ]]; then
-        merged_pr=$(find_merged_linked_pr "$issue_num")
-        if [[ -n "$merged_pr" ]]; then
-            echo ""
-            echo "${LOG_PREFIX}[RESUME] #$issue_num: PR #$merged_pr is already merged; Done and /cleanup"
-            RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
-            refresh_board_after_resumed_story
-            settle_merge_confirmation "$merged_pr" || return 0
-            finish_story
-            return 0
-        fi
+    # The finish step is the in-flight plan's answer for the PR facts read again here (issue #708).
+    merged_pr=$(find_merged_linked_pr "$issue_num" "$pr_json")
+    if [[ -n "$merged_pr" ]]; then
+        echo ""
+        echo "${LOG_PREFIX}[RESUME] #$issue_num: PR #$merged_pr is already merged; Done and /cleanup"
+        RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
+        refresh_board_after_resumed_story
+        settle_merge_confirmation "$merged_pr" || return 0
+        finish_story
+        return 0
     fi
 
     # No open non-draft PR and no merged PR: nothing is in the merge step. The

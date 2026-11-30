@@ -50,6 +50,9 @@ def derive_status(facts: Mapping[str, Any]) -> tuple[str, str]:
     ``spec_pr`` (for the item's Epic: spec merged on main; an open PR adds or changes the spec), ``refinement_failed``
     (the scheduler's ``last-refinement-failed`` fact, #476), and ``prs`` (open linked PRs, each
     ``{"number", "draft", "gates_pass"}``).
+
+    The step of the linked PR (merge, review or a draft) is the answer of ``in_flight.plan_in_flight``
+    for the first of ``prs`` (issue #708); this function only names the status for it.
     """
 
     kind = facts.get("type")
@@ -85,17 +88,31 @@ def derive_status(facts: Mapping[str, Any]) -> tuple[str, str]:
 
     if not implementation:
         return _decided("In progress", "refined and not closed")
-    non_draft = [pr for pr in prs if not pr.get("draft")]
-    gated = [pr for pr in non_draft if pr.get("gates_pass")]
-    if gated:
-        return _decided("Mergeable", f"the merge gates pass on the current head of PR #{gated[0]['number']}")
-    if non_draft:
-        return _decided("In review", f"PR #{non_draft[0]['number']} is not draft and its merge gates do not all pass")
     if prs:
-        return _decided("In implementation", f"PR #{prs[0]['number']} is open in draft")
+        number, step = prs[0]["number"], _pr_step(prs[0])
+        if step == "merge":
+            return _decided("Mergeable", f"the merge gates pass on the current head of PR #{number}")
+        if step == "review":
+            return _decided("In review", f"PR #{number} is not draft and its merge gates do not all pass")
+        return _decided("In implementation", f"PR #{number} is open in draft")
     if facts.get("ready"):
         return _decided("Ready to implement", "refined, every hard dependency closed, no open linked PR")
     return _decided("Refined", "refined and a hard dependency is open, unresolved or unreadable")
+
+
+def _pr_step(pr: Mapping[str, Any]) -> str:
+    """``merge``, ``review`` or ``draft``: the step ``in_flight.plan_in_flight`` puts a story with ``pr`` in.
+
+    The board reads no marker, so the plan gets no login: no fix round, hand-off or continue step.
+    """
+
+    from .in_flight import plan_in_flight  # in_flight imports this module (other_blocker_open)
+
+    number = int(pr["number"])
+    row = {"number": number, "pr": {"number": number, "draft": bool(pr.get("draft")), "head": ""},
+           "gates_pass": bool(pr.get("gates_pass"))}  # fmt: skip
+    plan = plan_in_flight([row], dispatcher="", bookkeeping="", po="")
+    return next((step for step in ("merge", "review") if plan[step]), "draft")
 
 
 def count_progress(items: list[Mapping[str, Any]]) -> dict[str, dict[int, dict[str, int]]]:
