@@ -409,10 +409,10 @@ def open_blocker_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pytest.Mon
                    + f'DECISION_BLOCKER_PO_LOGIN="{PO}"\nlatest_decision_blocker_json {STORY}')  # fmt: skip
     decision = "unreadable" if rc else word[bool(out) and json.loads(out)["unblocked"] is False]
     if "comments" in f["fail"]:
-        # inflight_compute logs a warning and checks no blocker; the board status shows unknown;
-        # the conflict round and the facts read their comments in their own callers.
+        # inflight_compute logs a warning and the plan keeps the story in flight, out of new work (#708);
+        # the board status shows unknown; the conflict round and the facts read their comments in their own callers.
         plan = story_category(inflight(tmp / "inflight", f))
-        return {"status.py:other_blocker_open (in-flight plan)": "unreadable" if plan == "unreadable" else word[plan == "in flight"],
+        return {"status.py:other_blocker_open (in-flight plan)": "unreadable" if plan in ("unreadable", "in flight") else "not open",
                 "status.py:other_blocker_open (board status)": status_decision(f, monkeypatch),
                 "session_blocker.py:open_session_blocker": session.result,
                 "dispatcher-invoke.sh:latest_decision_blocker_json": decision}  # fmt: skip
@@ -544,7 +544,9 @@ CASES["in_flight_step"] = {
                                   {**same(STEP, "in flight"), STEP[2]: "implementing"}),
     "dependency-blocker-no-pr": (facts(comments=DEPENDENCY), same(STEP, "in flight")),
     "no-pr-no-blocker": (facts(), same(STEP, "none")),
-    "comments-unreadable": (facts(comments=DEPENDENCY, fail=("comments",)), {**same(STEP, "none"), STEP[2]: "unreadable"}),
+    # Issue #708: the plan keeps the story out of new work; only the Codex worker's copy still starts it.
+    "comments-unreadable": (facts(comments=DEPENDENCY, fail=("comments",)),
+                            {STEP[0]: "in flight", STEP[1]: "none", STEP[2]: "unreadable"}),
     "open-prs-unreadable": (facts(open_prs=[pr()], fail=("open",)), same(STEP, "unreadable")),
 }
 
@@ -570,7 +572,7 @@ CASES["open_blocker"] = {
     "automation-dependency": (facts(comments=[declaration("dependency", author=BOT, declared_by="dispatcher", user_type="Bot")]),
                               {**same(BLOCKER, "open"), BLOCKER[3]: "not open", BLOCKER[5]: "not open"}),
     "comments-unreadable": (facts(comments=DEPENDENCY, fail=("comments",)),
-                            {BLOCKER[0]: "not open", BLOCKER[1]: "unreadable", BLOCKER[3]: "unreadable", BLOCKER[5]: "unreadable"}),
+                            {BLOCKER[0]: "unreadable", BLOCKER[1]: "unreadable", BLOCKER[3]: "unreadable", BLOCKER[5]: "unreadable"}),
 }
 
 UNBLOCK = "write.py:_po_unblocked_after", "conflict-round.sh:conflict_round_rule (marker decide)", "facts.py:_UNBLOCK_LINE", "dispatcher-invoke.sh:latest_decision_blocker_json"  # fmt: skip
@@ -607,8 +609,9 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
         "contract", "derive_status takes the first linked PR since #556 (PO decision (2)) and shows it In "
                     "implementation, as in draft-pr; the plan and work_in_flight hold no WIP place for it."),
     ("in_flight_step", "comments-unreadable"): (
-        "read defect", "inflight_compute and work_in_flight treat unreadable comments as no blocker and may start a "
-                       "blocked story: follow the fail-closed read of derive_status (unreadable)."),
+        "read defect", "Resolved by #708 for inflight_compute: the plan keeps a story with no PR whose comments cannot "
+                       "be read in flight, out of new work, as derive_status shows it unknown (fail closed); "
+                       "work_in_flight (the Codex worker, another story under #525) still treats it as no blocker."),
     ("draft_ready_signal", "ready-pr-on-claude-branch"): (
         "contract", "WORKTREE-MODEL.md names the branch by agent, so the codex/ prefix is the documented sign of a "
                     "Codex PR; the reserve counts only Codex PRs and keeps its copy."),
@@ -623,9 +626,6 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
         "PO decision", "Resolved by #649 under the PO decision of 2026-11-16 on #556 (option A), case (7): an automation "
                        "declaration blocks the story; open_session_blocker leaves automation declarers out as its caller "
                        "input, and latest_decision_blocker_json asks for decision blockers only."),
-    ("open_blocker", "comments-unreadable"): (
-        "read defect", "The one rule reads no comments: inflight_compute still treats unreadable comments as no blocker, "
-                       "the in_flight_step comments-unreadable case of its own caller; the other callers fail closed."),
 }
 
 # Divergences of #571 that #556 resolved: the copies now agree, and the baseline above records the resolved
@@ -644,6 +644,9 @@ RESOLVED: dict[tuple[str, str], tuple[str, str]] = {
     ("po_unblock", "default-po-login"): (
         "contract", "Resolved by #546: _Facts falls back to DEFAULT_PO_LOGIN and logs it, so every entry point gets the "
                     "configured or default PO login."),
+    ("open_blocker", "comments-unreadable"): (
+        "read defect", "Resolved by #708: the one rule reads no comments; inflight_compute now passes the failed read "
+                       "to the plan, which keeps the story out of new work, as every other caller fails closed."),
     ("open_blocker", "dependency-then-member-unblocked"): (
         "contract", "Resolved by #649: PROJECT-STATUS.md resolves a non-decision blocker with a trusted Unblocked "
                     "comment, and conflict_round_rule now asks the one rule, which applies it."),
@@ -988,3 +991,206 @@ def test_650_an_unreadable_gate_raises_on_the_board(monkeypatch):
     monkeypatch.setattr(gateway_mod, "_merge_gate_module", lambda: SimpleNamespace(evaluate=evaluate))
     with pytest.raises(GatewayError, match=f"evaluate merge gates of PR #{PR}: merge-gate-summary: unreadable"):
         GhGateway(REPO).merge_gates_pass(PR, HEAD)
+
+
+# ── Entry equivalence: in_flight_step, merged_pr_finish, draft_ready_signal (issue #708) ──
+
+from headless_pr_workflow.dispatcher import in_flight as in_flight_mod  # noqa: E402
+
+MERGED = pr(800, merged_at=T0)
+# One answer per case: merge, review, finish, draft, kept out (no PR, never new work) or startable.
+STEP_CASES: dict[str, tuple[dict[str, Any], str]] = {
+    "merged": (facts(closed=[MERGED]), "finish"),
+    "open-and-merged": (facts(open_prs=[pr()], closed=[MERGED], gates={PR: gate_line(threads="1")}), "review"),
+    "draft-and-merged": (facts(open_prs=[pr(draft=True)], closed=[MERGED]), "draft"),
+    "ready-gates-fail": (facts(open_prs=[pr()], gates={PR: gate_line(threads="1")}), "review"),
+    "ready-gates-pass": (facts(open_prs=[pr()], gates={PR: gate_line()}), "merge"),
+    "draft-pr": (facts(open_prs=[pr(draft=True)]), "draft"),
+    "no-pr-no-blocker": (facts(), "startable"),
+    "dependency-blocker-no-pr": (facts(comments=DEPENDENCY), "kept out"),
+    "comments-unreadable": (facts(comments=DEPENDENCY, fail=("comments",)), "kept out"),
+}  # fmt: skip
+# The board names no finish step, and shows a story whose blocker it cannot read as unknown.
+BOARD = {"merge": "Mergeable", "review": "In review", "draft": "In implementation", "kept out": "Blocked",
+         "startable": "Ready to implement", "finish": "Ready to implement"}  # fmt: skip
+RESUMED = {"merge": "merge", "review": "review", "finish": "finish"}
+
+
+def poll_answer(tmp: Path, f: dict[str, Any]) -> str:
+    """The poll (``inflight_compute`` and the plan behind it): the story's step, or its scheduler list."""
+
+    plan = inflight(tmp, f)
+    if plan is None:
+        return "unreadable"
+    steps = [s for s in ("merge", "finish", "review", "fix_round", "hand_off", "continue")
+             if any(e["number"] == STORY for e in plan[s])]  # fmt: skip
+    if steps:
+        return steps[0]
+    linked = linked_pr(f["open"], STORY)
+    if STORY in plan["in_flight"] + plan["in_implementation"]:
+        return "draft" if linked and linked["draft"] else "kept out"
+    return "startable"
+
+
+def _finish_segment() -> str:
+    """The finish step of ``resume_in_merge_story``, as it is written."""
+
+    match = re.search(r'^    merged_pr=\$\(find_merged_linked_pr [^\n]*\n.*?^    fi\n', _function("resume_in_merge_story"),
+                      re.MULTILINE | re.DOTALL)  # fmt: skip
+    assert match, "resume_in_merge_story no longer finishes through find_merged_linked_pr"
+    return match.group(0)
+
+
+def resume_answer(tmp: Path, f: dict[str, Any], swap: str = "") -> str:
+    """The resume pass: the step ``run_resume_pass`` runs for the story, with the finish step of
+    ``resume_in_merge_story`` (the ``find_merged_linked_pr`` shim over PR facts read again); ``none``
+    when it runs no step for the story."""
+
+    stubs = "".join(f"{name}() {{ :; }}\n" for name in (
+        "retry_pending_cleanup_summaries", "inflight_prepare", "drain_actionable_events", "run_conflict_rounds",
+        "refresh_board_after_resumed_story", "settle_merge_confirmation"))  # fmt: skip
+    # The shims read through the fake gh; inflight_compute keeps the in-flight readers.
+    body = (_function("find_linked_pr_json") + _function("find_merged_linked_pr") + stubs
+            + _function("run_resume_pass") + swap
+            + f'resume_row_story() {{ [[ "$2" == {STORY} ]] && "$1" "$2"; }}\n'
+            + "finish_story() { echo finish; }\n"
+            + "resume_in_merge_story() {\n    local issue_num=$1 pr_json merged_pr\n"
+            + '    pr_json=$(find_linked_pr_json "$issue_num")\n'
+            + '    if [[ -n "$pr_json" && "$(jq -r \'.draft\' <<< "$pr_json")" != "true" ]]; then echo merge; return 0; fi\n'
+            + _finish_segment() + "    echo none\n}\n"
+            + "".join(f"{fn}() {{ echo {word}; }}\n" for fn, word in (
+                ("resume_fix_round", "fix_round"), ("resume_continue_draft", "continue"),
+                ("resume_pending_hand_off", "hand_off"), ("resume_review_story", "review")))
+            + 'RESUME_SESSIONS=0 LOG_PREFIX=""\nout=$(run_resume_pass | tail -n 1)\necho "${out:-none}"')  # fmt: skip
+    rc, out = bash(tmp, f, body)
+    assert rc == 0, out
+    return out
+
+
+@pytest.mark.parametrize("case", sorted(STEP_CASES))
+def test_708_poll_resume_and_board_take_the_step_finish_and_draft_signal_from_the_plan(case, tmp_path, monkeypatch):
+    """AC 3: the same PRs and comments through the poll, the resume pass and the board give one answer.
+
+    A change to any entry (the poll's facts, the resume pass's finish shim, the board's status names) makes
+    its word differ from the plan's.
+    """
+
+    f, expected = STEP_CASES[case]
+    board = status_decision(f, monkeypatch)
+
+    assert poll_answer(tmp_path / "poll", f) == expected
+    assert resume_answer(tmp_path / "resume", f) == RESUMED.get(expected, "none")
+    if case == "comments-unreadable":
+        assert board == "unreadable"  # unknown on the board: no status is guessed, and no work starts
+    else:
+        assert board == BOARD[expected]
+
+
+def test_708_unreadable_comments_keep_a_story_without_a_pr_out_of_new_work(tmp_path, monkeypatch):
+    """AC 4: the named case ``comments-unreadable``: the poll (and the resume pass, which reads the same plan)
+    puts the story in flight, so the scheduler never starts it; the board shows it unknown."""
+
+    f, _ = STEP_CASES["comments-unreadable"]
+    plan = inflight(tmp_path, f)
+
+    assert plan is not None and STORY in plan["in_flight"] and STORY not in plan["in_implementation"]
+    assert not any(e["number"] == STORY for step in in_flight_mod.STEPS for e in plan[step])
+    assert CASES["in_flight_step"]["comments-unreadable"][1]["in_flight.py:plan_in_flight + in-flight.sh:inflight_compute"] == "in flight"
+    assert status_decision(f, monkeypatch) == "unreadable"
+
+
+def test_708_the_plan_rule_reads_unreadable_comments_as_kept_out():
+    """AC 4: the rule itself: a row with no PR and a failed comment read is in flight; read comments decide as before."""
+
+    row = {"number": STORY, "pr": None, "merged": False, "story_comments": None}
+    plan = in_flight_mod.plan_in_flight([{**row, "comments_unreadable": True}], dispatcher=BOT, bookkeeping=BK, po=PO)
+    merged = in_flight_mod.plan_in_flight([{**row, "merged": True, "comments_unreadable": True}], dispatcher=BOT,
+                                          bookkeeping=BK, po=PO)  # fmt: skip
+    read = in_flight_mod.plan_in_flight([{**row, "story_comments": []}], dispatcher=BOT, bookkeeping=BK, po=PO)
+
+    assert plan["in_flight"] == [STORY]
+    assert [e["number"] for e in merged["finish"]] == [STORY]
+    assert read["in_flight"] == [] and read["in_implementation"] == []
+
+
+@pytest.mark.parametrize("step", ["merge", "review", "draft"])
+def test_708_the_board_names_the_step_the_plan_gives(step, monkeypatch):
+    """AC 1, AC 3: ``derive_status`` decides no step: with the plan answering ``step`` for any PR, the board
+    shows that step's status, so a board that decided by itself would fail here."""
+
+    def planted(rows, **_: Any) -> dict[str, Any]:
+        entry = {"number": rows[0]["number"], "title": "", "executors": [], "pr": rows[0]["pr"]["number"], "head": None}
+        plan = {name: [] for name in in_flight_mod.STEPS} | {"in_implementation": [], "in_flight": []}
+        if step != "draft":
+            plan[step] = [entry]
+        return plan
+
+    monkeypatch.setattr(in_flight_mod, "plan_in_flight", planted)
+    for pr_fact in ({"number": PR, "draft": True, "gates_pass": False}, {"number": PR, "draft": False, "gates_pass": True}):
+        status, _ = derive_status({"type": "story", "state": "open", "unreadable": None, "blocked": False,
+                                   "refined": True, "ready": True, "parent_open_epic": True, "spec_merged": True,
+                                   "spec_pr": False, "prs": [pr_fact]})  # fmt: skip
+        assert status == BOARD[step]
+
+
+def _planted_hpw(tmp: Path, finish: bool | None) -> str:
+    """An ``hpw`` whose ``in-flight plan`` answers with or without the story in ``finish`` (``None``: it fails)."""
+
+    plan = {name: [] for name in in_flight_mod.STEPS} | {"in_implementation": [], "in_flight": [], "result": "read"}
+    if finish:
+        plan["finish"] = [{"number": STORY, "title": "", "executors": [], "pr": None, "head": None}]
+    fake = tmp / "planted-hpw"
+    answer = "exit 3" if finish is None else f"echo '{json.dumps(plan)}'"
+    fake.write_text(f'#!/usr/bin/env bash\n[[ "$2 $3" == "in-flight plan" ]] && {{ cat > /dev/null; {answer}; exit; }}\n'
+                    'exec "$REAL_HPW" "$@"\n', encoding="utf-8", newline="\n")  # fmt: skip
+    fake.chmod(0o755)
+    return f'REAL_HPW="$HPW_BIN"; export REAL_HPW; HPW_BIN="{fake.as_posix()}"\n'
+
+
+@pytest.mark.parametrize(("case", "finish", "expected"), [("merged", False, "none"), ("draft-and-merged", True, "finish")])
+def test_708_the_resume_finish_shim_acts_on_the_plan_answer(case, finish, expected, tmp_path):
+    """AC 2, AC 3: ``find_merged_linked_pr`` passes the facts to ``hpw dispatcher in-flight plan`` and acts on its
+    answer: a plan that says otherwise than the facts suggest wins."""
+
+    f, _ = STEP_CASES[case]
+    swap = _planted_hpw(tmp_path, finish)
+
+    rc, out = bash(tmp_path / "shim", f, _invoke_readers() + _function("find_merged_linked_pr") + swap
+                   + f"find_merged_linked_pr {STORY}")  # fmt: skip
+
+    assert rc == 0 and out == ("800" if finish else "")
+    resumed = resume_answer(tmp_path / "resume", facts(closed=[MERGED]) if case == "draft-and-merged" else f, swap)
+    assert resumed == expected
+
+
+def test_708_a_failing_plan_call_finishes_nothing(tmp_path):
+    """AC 5: when the plan cannot run or be read, the shim returns 1 and the resume pass finishes nothing,
+    as on a failed read of the closed PRs."""
+
+    f, _ = STEP_CASES["merged"]
+    swap = _planted_hpw(tmp_path, None)
+
+    rc, out = bash(tmp_path / "shim", f, _invoke_readers() + _function("find_merged_linked_pr") + swap
+                   + f"find_merged_linked_pr {STORY}")  # fmt: skip
+    rc_read, _ = bash(tmp_path / "read", facts(closed=[MERGED], fail=("closed",)), _invoke_readers()
+                      + _function("find_merged_linked_pr") + f"find_merged_linked_pr {STORY}")  # fmt: skip
+
+    assert (rc, out) == (1, "") and rc_read == 1
+    assert resume_answer(tmp_path / "resume", f, swap) == "none"
+
+
+def test_708_the_registry_lists_no_copy_of_the_three_plan_rules_in_the_shell_or_the_board():
+    """AC 1: ``merged_pr_finish`` has one implementation; ``in_flight_step`` and ``draft_ready_signal`` keep only the
+    copies other stories own (the Codex worker, ``conflict-round.sh``), none in the in-flight shell, the invoke
+    script or ``status.py``."""
+
+    from headless_pr_workflow.dispatcher import rule_guard
+    from headless_pr_workflow.dispatcher.rules import RULES
+
+    rules = {rule.name: rule for rule in RULES}
+    moved = {"scripts/lib/in-flight.sh", "scripts/dispatcher-invoke.sh", "src/headless_pr_workflow/dispatcher/status.py"}
+
+    assert rules["merged_pr_finish"].duplicates == ()
+    for name in ("merged_pr_finish", "in_flight_step", "draft_ready_signal"):
+        assert not {impl.path for impl in rules[name].duplicates} & moved, name
+    assert rule_guard.find_violations(REPO_ROOT, list(RULES)) == []

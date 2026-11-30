@@ -50,15 +50,20 @@
 #   in_implementation  numbers for `scheduler next --in-implementation`: a `continue`
 #                entry or a fix round due (a draft PR with no session at work is in_flight)
 #   in_flight    numbers for `scheduler next --in-flight`: every other story
-#                with an open linked PR (a draft PR too), and every one with an open
+#                with an open linked PR (a draft PR too), every one with an open
 #                dependency, external, conflict or resource blocker that no
-#                later PO /unblock line resolves
+#                later PO /unblock line resolves, and every one with no PR whose
+#                comments could not be read (fail closed, issue #708)
 # Each step entry is {number, title, executors, pr, head} (pr and head are
 # null when there is no PR); the two number lists are plain arrays.
 #
+# inflight_compute decides no step itself (issue #708): it reads the facts, and
+# the step, the finish and the draft/ready signal are the plan's answer.
+#
 # A gate script that cannot be run or read counts as not passing, so the story
 # stays in the review step. A comment list that cannot be read adds no fix
-# round, hand-off or blocker for that story and logs a warning.
+# round or hand-off for that story and logs a warning; the row says so
+# (comments_unreadable), and a story with no PR is then kept out of new work.
 
 INFLIGHT_JSON=""
 
@@ -126,7 +131,7 @@ inflight_report_rate_limit() {
 inflight_compute() {
     local prs issues closed stories row n comments_count executors review_loop
     local pr_json pr_number pr_head pr_draft merged gates story_comments pr_comments
-    local tmp rows out links rc=0 green_at
+    local tmp rows out links rc=0 green_at unreadable
     INFLIGHT_JSON=""
     prs=$(inflight_get_all "repos/$REPO/pulls?state=open") || {
         inflight_report_rate_limit "read open pull requests" "repos/$REPO/pulls?state=open"
@@ -162,29 +167,29 @@ inflight_compute() {
         pr_number=$(jq -r '.number // empty' <<< "$pr_json" 2>/dev/null || true)
         pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json" 2>/dev/null || true)
         pr_draft=$(jq -r '.draft // false' <<< "$pr_json" 2>/dev/null || echo false)
-        merged=false gates=false story_comments=null pr_comments=null green_at=null
+        merged=false gates=false story_comments=null pr_comments=null green_at=null unreadable=false
 
         if [[ -z "$pr_number" ]]; then
             merged=$(jq -r --arg n "$n" '.merged[$n] != null' <<< "$links") || merged=false
             # A story with comments may carry an open blocker: it is in flight until /unblock.
-            if [[ "$merged" != "true" && "$comments_count" -gt 0 ]]; then
+            if [[ "$comments_count" -gt 0 ]]; then
                 story_comments=$(inflight_get_all "repos/$REPO/issues/$n/comments") || {
-                    echo "[IN-FLIGHT] Warning: could not read the comments of #$n; its blockers are not checked in this run" >&2
-                    story_comments=null; }
+                    echo "[IN-FLIGHT] Warning: could not read the comments of #$n; it is kept out of new work in this run" >&2
+                    story_comments=null unreadable=true; }
             fi
         else
             if $review_loop && [[ -n "$INFLIGHT_BOT" ]]; then
                 if ! story_comments=$(inflight_get_all "repos/$REPO/issues/$n/comments") \
                         || ! pr_comments=$(inflight_get_all "repos/$REPO/issues/$pr_number/comments"); then
                     echo "[IN-FLIGHT] Warning: could not read the comments of #$n or PR #$pr_number; no fix round or hand-off is found for it in this run" >&2
-                    story_comments=null pr_comments=null
+                    story_comments=null pr_comments=null unreadable=true
                 fi
             fi
             if [[ "$pr_draft" == "true" && "$story_comments" == "null" && -n "$INFLIGHT_BOT" ]]; then
                 # Issue #578: a draft PR may be continued; the rule reads the story's blockers and markers.
                 story_comments=$(inflight_get_all "repos/$REPO/issues/$n/comments") || {
                     echo "[IN-FLIGHT] Warning: could not read the comments of #$n; its draft PR #$pr_number is not continued in this run" >&2
-                    story_comments=null; }
+                    story_comments=null unreadable=true; }
             fi
             if [[ "$pr_draft" == "true" && "$story_comments" != "null" ]]; then
                 green_at=$(inflight_green_completed_at "$pr_head") || green_at=null
@@ -196,10 +201,12 @@ inflight_compute() {
         # Comment lists go through stdin, not the argument list, so a long thread fits.
         printf '%s\n%s\n' "$story_comments" "$pr_comments" | jq -sc --argjson base "$row" \
             --argjson rl "$review_loop" --argjson merged "$merged" --argjson gates "$gates" \
-            --arg pr "$pr_number" --arg head "$pr_head" --argjson draft "${pr_draft:-false}" --argjson green "$green_at" '
+            --arg pr "$pr_number" --arg head "$pr_head" --argjson draft "${pr_draft:-false}" --argjson green "$green_at" \
+            --argjson unreadable "$unreadable" '
             {number: $base.number, title: $base.title, executors: $base.executors, review_loop: $rl,
              pr: (if $pr == "" then null else {number: ($pr | tonumber), draft: $draft, head: $head} end),
-             merged: $merged, gates_pass: $gates, green_completed_at: $green, story_comments: .[0], pr_comments: .[1]}' >> "$rows" \
+             merged: $merged, gates_pass: $gates, green_completed_at: $green, story_comments: .[0], pr_comments: .[1],
+             comments_unreadable: $unreadable}' >> "$rows" \
             || { echo "[IN-FLIGHT] unreadable: the facts of #$n could not be put together" >&2; rm -rf "$tmp"; return 1; }
     done <<< "$stories"
 

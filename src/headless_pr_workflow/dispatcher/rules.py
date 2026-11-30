@@ -86,9 +86,10 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_poll_pagination.sh test_dispatcher_status.py test_codex_worker.py "
           "test_dispatcher_review_loop.py test_dispatcher_parity_in_flight.py"),
     _rule("merged_pr_finish", "A story with no open linked PR and a merged one goes to the finish step.", IN_FLIGHT,
-          [(IN_FLIGHT, "plan_in_flight"), (IN_FLIGHT_SH, "inflight_compute"), (INVOKE, "find_merged_linked_pr")],
+          [(IN_FLIGHT, "plan_in_flight")],
           "poll resume",
-          "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_dispatcher_cleanup_script.py"),
+          "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_dispatcher_cleanup_script.py "
+          "test_dispatcher_parity_in_flight.py"),
     _rule("merge_gates_pass", "Whether the merge gates pass on the PR's current head.", GATEWAY,
           [(GATEWAY, "decide_merge_gates")],
           "poll resume",
@@ -97,13 +98,11 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_merge_script.py"),
     _rule("in_flight_step", "Which resume step a story is in, and the in-implementation and in-flight lists.",
           IN_FLIGHT,
-          [(IN_FLIGHT, "plan_in_flight"), (IN_FLIGHT_SH, "inflight_compute"), (CODEX_WORKER, "work_in_flight"),
-           (STATUS, "derive_status")],
+          [(IN_FLIGHT, "plan_in_flight"), (CODEX_WORKER, "work_in_flight")],
           "poll invoke resume codex-worker",
           "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_codex_session_runbook.py "
-          "test_dispatcher_status.py",
-          "`work_in_flight` counts any open closing PR and does not separate drafts; `derive_status` picks a "
-          "gated PR among all linked PRs, `plan_in_flight` uses only the first."),
+          "test_dispatcher_status.py test_dispatcher_parity_in_flight.py",
+          "`work_in_flight` counts any open closing PR and does not separate drafts."),
     _rule("wip_limit", "No new /implement once the in-implementation count reaches `WIP_LIMIT_IMPLEMENTATION`.",
           ADMISSION, [(ADMISSION, "wip_reached")],
           "poll invoke codex-worker",
@@ -221,10 +220,10 @@ RULES: tuple[Rule, ...] = (
           "run by `started_at`, the gate its required-checks evaluation."),
     _rule("draft_ready_signal", "A draft PR means implementing; a ready PR means review, merge or the review queue. A draft PR is continued after a failed session or a silent stop and holds no WIP place while no session works on it (#578).",
           IN_FLIGHT,
-          [(IN_FLIGHT, "plan_in_flight"), (STATUS, "derive_status"), (CONFLICT_ROUND_SH, "not-open"),
-           (CODEX_RESERVE, "waiting_codex_prs")],
+          [(IN_FLIGHT, "plan_in_flight"), (CONFLICT_ROUND_SH, "not-open"), (CODEX_RESERVE, "waiting_codex_prs")],
           "poll invoke resume codex-worker",
-          "test_dispatcher_in_flight.py test_dispatcher_status.py test_codex_reserve.py",
+          "test_dispatcher_in_flight.py test_dispatcher_status.py test_codex_reserve.py "
+          "test_dispatcher_parity_in_flight.py",
           "`waiting_codex_prs` finds Codex PRs by the branch prefix, not by the linked issue."),
     _rule("open_blocker", "Whether a story has an open Blocked Declaration.", SESSION_BLOCKER,
           [(SESSION_BLOCKER, "decide_open_blocker")],
