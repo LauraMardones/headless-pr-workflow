@@ -1070,3 +1070,16 @@ def test_709_no_push_round_rule(blocker, markers, prc, expected):
     out = no_push_round_expected(blocker, T_FIND, markers, prc)
 
     assert (out["expected"], out["reason"], out["missing_request"]) == expected
+
+
+def test_709_an_unreadable_outcome_answer_posts_the_blocker(tmp_path):
+    """The hand-off fails closed when the one outcome rule cannot answer: the generic blocker, exit 1."""
+
+    f = facts()
+    body = ('post_mid_cycle_blocker() { echo "BLOCKER generic"; }\n'
+            'HPW_BIN=false; hand_off_to_codex_review_loop "" "" 2>&1')
+
+    rc, out = bash(tmp_path, f, body)
+
+    assert "could not decide the end of /implement" in out and "BLOCKER generic" in out
+    assert "handed to the Codex review loop" not in out and rc == 1
