@@ -1823,7 +1823,7 @@ unpushed_commit_count() {
 push_stopped_session_commits() {
     local issue="$1" branch count dirty=false cause head had_upstream=false rc=0
     SESSION_PUSH_RAN=true SESSION_PUSH_PUSHED=0 SESSION_PUSH_TEXT="" SESSION_PUSH_STATE=""
-    branch=$(git -C "$REPO_ROOT" symbolic-ref --short -q HEAD 2>/dev/null || true)
+    branch=$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
     [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]] && dirty=true
     if [[ -z "$branch" || "$branch" == "main" || ! "$branch" =~ issue-${issue}([^0-9]|$) ]]; then
         SESSION_PUSH_TEXT="no story branch checked out; nothing pushed"
