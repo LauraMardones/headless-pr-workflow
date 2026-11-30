@@ -123,8 +123,8 @@ For a Claude-implemented story (`executor:claude-code-*`), the review is request
 | Clean, a required check failed | Post the Session Summary naming the check (`Next: implementation`); no board status is written. |
 | Codex review with findings | Post the Session Summary linking the review (`Next: implementation`); no board status is written. |
 | Usage-limit reply, or a request with no answer | Nothing until the back-off has passed, then one new review request. |
-| No request for the current head | One review request. |
-| Reply in an unknown format | No Session Summary; one `Type: external` blocker on the story naming the reply. |
+| No request for the current head, or a head whose only Codex reply is the connector's "not served" reply ("To use Codex here, create a Codex account and connect to github", the answer to a request from an account Codex does not serve, such as the GitHub App) | One review request. The not-served reply is read as no answer; it counts toward the request maximum after the job's own request. |
+| Reply in an unknown format (any Codex reply other than the not-served reply, a usage-limit reply, a progress comment, a clean result or findings) | No Session Summary; one `Type: external` blocker on the story naming the reply. |
 | The job has posted its maximum number of requests for the head and another is due | One `Type: resource` blocker on the story; no further request for that head. |
 
 Rules:

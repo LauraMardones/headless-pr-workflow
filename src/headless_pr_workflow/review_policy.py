@@ -33,8 +33,10 @@ CODEX_BOT_LOGIN = "chatgpt-codex-connector"
 # written into an issue, a PR description or any other comment.
 CODEX_REVIEW_TRIGGER_PHRASE = "@codex review"
 # `status` is the progress comment Codex keeps up to date on a PR. It is not a
-# reply to a request, so the bookkeeping job ignores it.
-CODEX_EVENT_KINDS = ("clean", "findings", "usage-limit", "status", "unknown")
+# reply to a request, so the bookkeeping job ignores it. `not-served` is the
+# connector's reply to a request from an account it does not serve (the GitHub
+# App); no review runs, so the job reads it as no answer.
+CODEX_EVENT_KINDS = ("clean", "findings", "usage-limit", "status", "not-served", "unknown")
 
 _REVIEWER_PROVIDER_LINE = re.compile(
     rf"^[ \t]*{re.escape(REVIEWER_PROVIDER_LABEL)}[ \t]*(.*?)[ \t]*$", re.IGNORECASE | re.MULTILINE
@@ -43,6 +45,11 @@ _FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
 _CODEX_CLEAN_START = re.compile(r"^Codex Review:\s*Didn['’]t find any major issues\.")
 _CODEX_REVIEWED_COMMIT = re.compile(r"\*\*Reviewed commit:\*\*[ \t]*`([0-9a-fA-F]{7,40})`")
 _CODEX_USAGE_LIMIT_START = "You have reached your Codex usage limits."
+_CODEX_NOT_SERVED = re.compile(
+    r"^To use Codex here, (?:\[create a Codex account and connect to github\]\([^)\s]*\)|"
+    r"create a Codex account and connect to github)\.?$",
+    re.IGNORECASE,
+)
 _CODEX_STATUS_START = "<!-- codex-pull-request-review-summary -->"
 _CODEX_FINDINGS_START = "### 💡 Codex Review"
 # Codex may put this receipt marker in front of a clean-result comment or a
@@ -547,6 +554,8 @@ def _codex_comment_kind(body: str | None) -> str:
         return "clean"
     if text.startswith(_CODEX_USAGE_LIMIT_START):
         return "usage-limit"
+    if _CODEX_NOT_SERVED.match(" ".join(text.split())):
+        return "not-served"
     return "unknown"
 
 

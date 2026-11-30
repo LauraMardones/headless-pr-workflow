@@ -2068,3 +2068,79 @@ def test_a_blocker_without_a_part_of_the_next_step_fails_the_parser():
     for broken in (line.replace("`/unblock`", ""), line.replace("#290", "#"), line.split("; then")[0] + "."):
         with pytest.raises(NextStepError):
             parse(broken)
+
+
+# --- #715: the connector's "not served" reply is no answer ------------------------
+
+NOT_SERVED_LINK = (
+    "To use Codex here, [create a Codex account and connect to github]"
+    "(https://chatgpt.com/codex/cloud/settings/connectors)."
+)
+NOT_SERVED_PLAIN = "To use Codex here, create a Codex account and connect to github."
+
+
+def app_request(created_at: str = SIX_HOURS_AGO) -> TimelineEvent:
+    return conversation_comment(
+        CODEX_REVIEW_TRIGGER_PHRASE,
+        created_at=created_at,
+        author="hpw-automation[bot]",
+        author_type="Bot",
+        url="https://x/app-request",
+    )
+
+
+def not_served(created_at: str = SIX_HOURS_AGO, body: str = NOT_SERVED_LINK) -> TimelineEvent:
+    return replace(codex_comment(body, url="https://x/not-served"), created_at=created_at)
+
+
+@pytest.mark.parametrize("body", [NOT_SERVED_LINK, NOT_SERVED_PLAIN, f"  {NOT_SERVED_PLAIN}\n", NOT_SERVED_PLAIN.rstrip(".")])
+def test_classifier_reads_the_not_served_reply_as_its_own_kind(body):
+    assert classify_codex_event(codex_comment(body)) == "not-served"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "To use Codex here, upgrade your plan.",
+        f"{NOT_SERVED_PLAIN} Also something else.",
+        f"Note: {NOT_SERVED_PLAIN}",
+    ],
+)
+def test_other_bot_text_stays_unknown(body):
+    assert classify_codex_event(codex_comment(body)) == "unknown"
+    assert classify_codex_event(conversation_comment(NOT_SERVED_PLAIN, created_at=SIX_HOURS_AGO)) is None
+
+
+def test_pr_714_app_request_and_not_served_reply_gets_a_job_request():
+    decision = decision_for(pr(app_request(), not_served()))
+
+    assert (decision.action, decision.codex_result) == (ACTION_REQUEST_REVIEW, "none")
+    assert decision.requests_posted == 0
+    assert review_request_body(HEAD_SHA, ordinal=1).count(f"action=request-review head={HEAD_SHA} source=request-1") == 1
+
+
+def test_head_reads_pending_after_the_job_request_and_then_follows_the_result():
+    waiting = decision_for(pr(app_request(), not_served(), job_request(1, TWO_HOURS_AGO)))
+    clean = decision_for(pr(app_request(), not_served(), job_request(1, TWO_HOURS_AGO), codex_comment()))
+    findings = decision_for(
+        pr(app_request(), not_served(), job_request(1, TWO_HOURS_AGO), codex_pr_298_findings_review(HEAD_SHA))
+    )
+
+    assert (waiting.action, waiting.codex_result, waiting.requests_posted) == (ACTION_NONE, "pending", 1)
+    assert (clean.action, clean.codex_result) == (ACTION_MOVE_IN_MERGE, "clean")
+    assert (findings.action, findings.codex_result) == (ACTION_MOVE_IN_IMPLEMENTATION, "findings")
+
+
+def test_not_served_replies_count_toward_the_request_bound():
+    posted = (app_request(), not_served(), job_request(1), job_request(2), job_request(3))
+    decision = decision_for(pr(*posted, not_served(SIX_HOURS_AGO)))
+
+    assert decision.action == ACTION_BLOCKER_RESOURCE
+    assert decision.requests_posted == 3
+
+
+def test_another_unknown_reply_after_an_app_request_is_still_an_external_blocker():
+    decision = decision_for(pr(app_request(), codex_comment(CODEX_TASK_REPLY_BODY, url=UNKNOWN_URL)))
+
+    assert decision.action == ACTION_BLOCKER_EXTERNAL
+    assert decision_for(pr(request(SIX_HOURS_AGO), usage_limit(TWO_HOURS_AGO))).action == ACTION_NONE
