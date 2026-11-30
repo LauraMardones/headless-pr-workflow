@@ -137,13 +137,11 @@ inflight_compute() {
     closed=$(inflight_get_page "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100") || {
         echo "[IN-FLIGHT] Warning: the closed pull requests could not be read; no merged PR is finished in this run" >&2
         closed='[]'; }
-    stories=$(jq -c '[.[] | select(has("pull_request") | not)
-        | select(([.labels[]?.name] | any(IN("type:story", "type:task", "type:bug")))
-                 or ((.type.name? // "") | ascii_downcase | IN("story", "task", "bug")))
-        | {number, title: (.title // ""), comments: (.comments // 0),
-           executors: [.labels[]?.name | select(startswith("executor:")) | ltrimstr("executor:")]}]
-        | sort_by(.number) | .[]' <<< "$issues") \
-        || { echo "[IN-FLIGHT] unreadable: the open issues are not a list" >&2; return 1; }
+    # Which issues are executable stories, and their executor labels: the one rule (admission.py, #707).
+    stories=$("$HPW_BIN" dispatcher admission stories <<< "$issues") \
+        && jq -e '.ok == true and .result == "read"' <<< "$stories" >/dev/null 2>&1 \
+        && stories=$(jq -c '.stories[]' <<< "$stories") \
+        || { echo "[IN-FLIGHT] unreadable: hpw dispatcher admission stories could not decide the executable stories" >&2; return 1; }
 
     links=$(inflight_linked "$(jq -sc 'map(.number)' <<< "$stories")" "$prs" "$closed") || {
         echo "[IN-FLIGHT] unreadable: hpw dispatcher in-flight linked could not decide the linked PRs" >&2; return 1; }

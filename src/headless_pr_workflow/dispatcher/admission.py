@@ -19,7 +19,7 @@ from typing import Any
 
 from .facts import KNOWN_TYPES, STORY_TYPES, files_affected
 
-__all__ = ["check_start", "classify_executable_type", "executor_labels", "known_type", "overlapping_paths", "wip_reached"]
+__all__ = ["check_start", "classify_executable_type", "executable_stories", "executor_labels", "known_type", "overlapping_paths", "wip_reached"]
 
 
 def known_type(labels: Iterable[str]) -> str | None:
@@ -58,6 +58,26 @@ def executor_labels(labels: Iterable[str]) -> list[str]:
     """The suffix of every ``executor:`` label, in label order."""
 
     return [label[len("executor:"):] for label in labels if label.startswith("executor:")]
+
+
+def executable_stories(issues: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The open issues that are executable Stories, Tasks or Bugs, by number, for the in-flight list.
+
+    Each item carries ``number``, ``title``, ``comments`` and the ``executors`` (``executor_labels``). A pull request
+    is no story. The type comes from ``classify_executable_type`` (the ``type:`` label, else the native type).
+    """
+
+    out: list[dict[str, Any]] = []
+    for issue in issues:
+        if "pull_request" in issue:
+            continue
+        labels = [str(label.get("name") or "") for label in issue.get("labels") or [] if isinstance(label, Mapping)]
+        native = issue.get("type")
+        executable, _ = classify_executable_type(labels, str(native.get("name") or "") if isinstance(native, Mapping) else "")
+        if executable:
+            out.append({"number": issue["number"], "title": issue.get("title") or "",
+                        "comments": issue.get("comments") or 0, "executors": executor_labels(labels)})  # fmt: skip
+    return sorted(out, key=lambda item: item["number"])
 
 
 def wip_reached(in_implementation: int, limit: int) -> bool:
