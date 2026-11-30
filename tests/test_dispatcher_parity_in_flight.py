@@ -1177,3 +1177,20 @@ def test_708_a_failing_plan_call_finishes_nothing(tmp_path):
 
     assert (rc, out) == (1, "") and rc_read == 1
     assert resume_answer(tmp_path / "resume", f, swap) == "none"
+
+
+def test_708_the_registry_lists_no_copy_of_the_three_plan_rules_in_the_shell_or_the_board():
+    """AC 1: ``merged_pr_finish`` has one implementation; ``in_flight_step`` and ``draft_ready_signal`` keep only the
+    copies other stories own (the Codex worker, ``conflict-round.sh``), none in the in-flight shell, the invoke
+    script or ``status.py``."""
+
+    from headless_pr_workflow.dispatcher import rule_guard
+    from headless_pr_workflow.dispatcher.rules import RULES
+
+    rules = {rule.name: rule for rule in RULES}
+    moved = {"scripts/lib/in-flight.sh", "scripts/dispatcher-invoke.sh", "src/headless_pr_workflow/dispatcher/status.py"}
+
+    assert rules["merged_pr_finish"].duplicates == ()
+    for name in ("merged_pr_finish", "in_flight_step", "draft_ready_signal"):
+        assert not {impl.path for impl in rules[name].duplicates} & moved, name
+    assert rule_guard.find_violations(REPO_ROOT, list(RULES)) == []
