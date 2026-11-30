@@ -923,7 +923,8 @@ def _codex_result(
             continue
         kind = classify_codex_event(event)
         # Codex's progress comment is not a reply: a request stays pending while it says "Running".
-        if kind is None or kind == "status" or _names_older_commit(event, kind, head_sha):
+        # The not-served reply means no review runs for that request: it is no answer either.
+        if kind is None or kind in {"status", "not-served"} or _names_older_commit(event, kind, head_sha):
             continue
         latest_index, latest = index, event
 
