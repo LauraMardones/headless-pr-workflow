@@ -7,6 +7,7 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -172,6 +173,22 @@ def test_read_with_no_answer_times_out_and_keeps_the_file(fake_codex, target, mo
     assert ca.main(["read"], env_for(target)) == 1
     assert "no app-server answer within 2 seconds" in capsys.readouterr().err
     assert target.read_bytes() == before
+
+
+def test_read_timeout_stops_a_launcher_and_its_silent_child(fake_codex, target, tmp_path, monkeypatch, capsys):
+    """A launcher that keeps the app-server as a child must not hold ``read`` past its timeout."""
+    bin_dir = tmp_path / "bin"
+    impl = tmp_path / "fake_app_server.py"
+    if os.name == "nt":
+        (bin_dir / "codex.cmd").write_text(f'@echo off\r\n"{sys.executable}" "{impl}"\r\n', encoding="utf-8")
+    else:
+        (bin_dir / "codex").write_text(f'#!/bin/sh\n"{sys.executable}" "{impl}"\nexit 0\n', encoding="utf-8")
+    fake_codex.answer(GOOD, mode="silence")
+    monkeypatch.setattr(ca, "READ_TIMEOUT_SECONDS", 1.0)
+    started = time.monotonic()
+    assert ca.main(["read"], env_for(target)) == 1
+    assert time.monotonic() - started < 20  # the silent child sleeps 60 seconds
+    assert "no app-server answer within 1 seconds" in capsys.readouterr().err
 
 
 def test_read_without_codex_on_path_exits_1(target, monkeypatch, capsys):

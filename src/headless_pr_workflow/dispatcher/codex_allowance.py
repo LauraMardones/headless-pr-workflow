@@ -12,6 +12,7 @@ import json
 import os
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -131,7 +132,8 @@ def query_rate_limits(timeout: float | None = None) -> dict[str, dict[str, objec
         raise AllowanceError("codex was not found on PATH")
     try:
         proc = subprocess.Popen([codex, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace")  # fmt: skip
+                                stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace",
+                                **_tree_popen_kwargs())  # fmt: skip
     except (OSError, ValueError) as exc:
         raise AllowanceError(f"codex app-server did not start: {type(exc).__name__}") from None
     lines: queue.Queue = queue.Queue()
@@ -144,7 +146,8 @@ def query_rate_limits(timeout: float | None = None) -> dict[str, dict[str, objec
             pass
         lines.put(None)
 
-    threading.Thread(target=pump, daemon=True).start()
+    reader = threading.Thread(target=pump, daemon=True)
+    reader.start()
     deadline = time.monotonic() + seconds
     try:
         try:
@@ -159,26 +162,56 @@ def query_rate_limits(timeout: float | None = None) -> dict[str, dict[str, objec
             raise AllowanceError("the app-server closed its input") from None
         return parse_rate_limits(_await_answer(lines, 2, deadline))
     finally:
-        _stop(proc)
+        _stop(proc, reader)
 
 
-def _stop(proc: subprocess.Popen) -> None:
+def _tree_popen_kwargs() -> dict[str, object]:
+    """Put ``codex`` in its own process group, so a launcher and its children can be stopped together."""
+
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+    return {"start_new_session": True}
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill ``proc`` and every process it started (a ``codex`` launcher such as a Windows ``.cmd`` shim)."""
+
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=10, check=False)  # fmt: skip
+        except (OSError, subprocess.SubprocessError):
+            pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def _stop(proc: subprocess.Popen, reader: threading.Thread) -> None:
     try:
         if proc.stdin:
             proc.stdin.close()
     except OSError:
         pass
-    if proc.poll() is None:
-        proc.kill()
+    _kill_tree(proc)
     try:
         proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
         pass
-    try:
-        if proc.stdout:
-            proc.stdout.close()
-    except (OSError, ValueError):
-        pass
+    # The pipe closes once the whole tree is gone; closing it while the reader still holds it could block.
+    reader.join(timeout=5)
+    if not reader.is_alive():
+        try:
+            if proc.stdout:
+                proc.stdout.close()
+        except (OSError, ValueError):
+            pass
 
 
 def write_file(path: Path, windows: dict[str, dict[str, object]], now: datetime | None = None) -> None:
