@@ -976,7 +976,7 @@ A profile cannot be combined with `sandbox_mode`: set `default_permissions` and 
 - `ignore_default_excludes = true`, so `GH_TOKEN` is passed on. The default removes every variable whose name contains `TOKEN`.
 - `GH_CONFIG_DIR` points at a folder the sandbox can read (the sandbox cannot read `AppData\Roaming`, so a folder under the user's home works where the default `gh` folder does not).
 - The hook that prints the allowance file (`CODEX_ALLOWANCE_COMMAND`, see [Eligibility command](#eligibility-command)) is set as described there.
-- `CLAUDE_CODE_OAUTH_TOKEN` is not in the Codex task's environment. It belongs to the scheduled job that reads the allowance outside the sandbox (PO decision 2026-11-21, #639). That is the target setup, not yet a working one: `scripts/dispatcher-allowance.sh`, the default `CLAUDE_ALLOWANCE_COMMAND`, still needs the token in the task's environment (see [Eligibility command](#eligibility-command)), and without it the eligibility hook answers `allowance-unreadable` and no new work starts. Until #639 delivers the outside-the-sandbox cached allowance and this section names it, a task that must start new work either keeps the token out of this setup and accepts `allowance-unreadable`, or passes it on with the same `ignore_default_excludes` rule as `GH_TOKEN`, which puts a subscription token in the sandbox; the PO chooses. The task's network stays limited to `api.github.com` and `github.com`.
+- `CLAUDE_CODE_OAUTH_TOKEN` is not in the Codex task's environment. `scripts/dispatcher-allowance.sh`, the default `CLAUDE_ALLOWANCE_COMMAND`, still needs the token in the task's environment (see [Eligibility command](#eligibility-command)), and without it the eligibility hook answers `allowance-unreadable` and no new work starts. The Claude reading stays as it is; the Codex reading has its own outside-the-sandbox file (see [Codex allowance file](#codex-allowance-file)). A task that must start new work either keeps the token out of this setup and accepts `allowance-unreadable`, or passes it on with the same `ignore_default_excludes` rule as `GH_TOKEN`, which puts a subscription token in the sandbox; the PO chooses. The task's network stays limited to `api.github.com` and `github.com`.
 - Do not add a Git credential helper through the environment: `GIT_CONFIG_COUNT` with `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*` entries in `[shell_environment_policy.set]` replace the app's own ten `GIT_CONFIG_KEY_*` entries for its `chatgpt.com` hosts (PO test, 2026-11-21), so they are not part of the setup.
 
 **Token rules.**
@@ -1010,7 +1010,9 @@ Checks run cheapest first, and a refusal stops the rest: variables, the Codex re
 | `CODEX_RESERVE_FIVE_HOUR_PERCENT` | Share of the Codex five-hour allowance that must be left. Whole number 0–100; empty is the default. | `10` |
 | `CODEX_RESERVE_WEEKLY_PERCENT` | The same for the weekly allowance. | `20` |
 | `CODEX_REVIEW_QUEUE_MAX` | New Codex work starts only when fewer Codex PRs than this wait for a Claude review. Whole number of 1 or more. | `1` |
-| `CODEX_ALLOWANCE_COMMAND` | Required. A command on the PO's computer that prints one JSON object, `{"five_hour": {"remaining_percent": <0-100>, "resets_at": "<iso>"}, "weekly": {...}}`, from the signed-in Codex app or CLI, with exit `0`. It must not make a metered API call. Unset or any other result is `allowance-unreadable`. | unset: nothing starts |
+| `CODEX_ALLOWANCE_COMMAND` | Required. A command on the PO's computer that prints one JSON object, `{"five_hour": {"remaining_percent": <0-100>, "resets_at": "<iso>"}, "weekly": {...}}`, with exit `0`. Set it to `scripts/codex-allowance.sh print`, which prints the file the scheduled job keeps current (see [Codex allowance file](#codex-allowance-file)). It must not make a metered API call. Unset or any other result is `allowance-unreadable`. | unset: nothing starts |
+| `CODEX_ALLOWANCE_FILE` | Path of the Codex allowance file, for `scripts/codex-allowance.sh read` and `print`. | `~/.hpw/codex-allowance.json` |
+| `CODEX_ALLOWANCE_MAX_AGE_SECONDS` | Longest age of the file's `read_at` that `print` accepts. Whole number of 60 or more, decimal digits only; empty is the default. | `900` |
 | `CODEX_ALLOWANCE_TIMEOUT` | Seconds the Codex reading may take. | `20` |
 | `CLAUDE_ALLOWANCE_COMMAND` | Test hook: replaces `scripts/dispatcher-allowance.sh`, which runs unchanged (exit `0` start, `1` refuse, anything else unreadable) with `RESERVE_FIVE_HOUR_PERCENT` and `RESERVE_WEEKLY_PERCENT`, so no second Claude reserve exists. | the allowance script |
 | `CODEX_CLAUDE_PROBE_TIMEOUT` | Seconds the Claude probe may take (it also gets `ALLOWANCE_PROBE_TIMEOUT` `25` unless set). | `35` |
@@ -1019,7 +1021,7 @@ The worker gives the hook 60 seconds, so keep the two probe timeouts together be
 
 ```text
 CODEX_WORKER_ELIGIBILITY_COMMAND="C:/Program Files/Git/bin/bash.exe" "C:/work/headless-pr-workflow/scripts/codex-eligibility.sh"
-CODEX_ALLOWANCE_COMMAND="C:/Program Files/Git/bin/bash.exe" "C:/work/headless-pr-workflow/scripts/<codex-allowance-reader>.sh"
+CODEX_ALLOWANCE_COMMAND="C:/Program Files/Git/bin/bash.exe" "C:/work/headless-pr-workflow/scripts/codex-allowance.sh" print
 CLAUDE_ALLOWANCE_COMMAND="C:/Program Files/Git/bin/bash.exe" "C:/work/headless-pr-workflow/scripts/dispatcher-allowance.sh"
 ```
 
@@ -1045,6 +1047,23 @@ The task: create one automation in the Codex app for the repository's project, r
 > Run `scripts/codex-worker.sh claim --repo LauraMardones/headless-pr-workflow`. If it exits non-zero, stop. Otherwise read `invocation` from its JSON line and follow `invocation.command_file` for `invocation.issue`. When `invocation.resume` is set, continue on that branch and PR from that head; never open a new branch or PR. After each push run the `invocation.progress` command with the branch, the full head SHA and the PR. At the end run the `invocation.finish` command: `--result done --head <full-sha>` (the full 40-character SHA, as `git rev-parse HEAD` prints it) after the hand-off, or `--result wait --reason <word>` (for example `usage-limit` with `--until <reset time>`) when the session cannot finish.
 
 Thirty minutes keeps at most one idle read of the board per half hour; the lease, not the interval, bounds how long a stopped session blocks its item.
+
+#### Codex allowance file
+
+`scripts/codex-allowance.sh` (issue #639, `src/headless_pr_workflow/dispatcher/codex_allowance.py`) has two commands:
+
+- `read` runs outside the Codex sandbox, where `codex app-server` can read the signed-in account. It sends `initialize`, `initialized` and `account/rateLimits/read` and nothing else, maps the window of 300 minutes to `five_hour` and the window of 10080 minutes to `weekly` (by length, not by position), and writes the file through a temporary file and a rename. Any changed shape, error answer, missing `codex` or no answer within 30 seconds exits `1` with one line on stderr and leaves the old file as it is, so it ages out.
+- `print` is the hook for `CODEX_ALLOWANCE_COMMAND`. It reads only the file, starts no process and prints `{"five_hour": {...}, "weekly": {...}}`. A file that is missing, not JSON, has a window or `read_at` missing or invalid, is older than the maximum age or has a `read_at` more than 60 seconds in the future makes it print nothing, write one line on stderr and exit `1`; the eligibility hook then answers `allowance-unreadable`.
+
+The file is `~/.hpw/codex-allowance.json` (or `CODEX_ALLOWANCE_FILE`), one object: `{"read_at": "<ISO 8601 UTC>", "five_hour": {"remaining_percent": <0-100>, "resets_at": "<iso>"}, "weekly": {...}}`. It lives under the user's home folder, which the Codex sandbox can read. Set `CODEX_ALLOWANCE_FILE` in both the job and the worker when they do not share one home folder.
+
+Windows scheduled job: in Task Scheduler create a task that runs every 5 minutes as your own user (the same user as the Codex app), with the full Git Bash path as the program and these arguments:
+
+```text
+"C:/work/headless-pr-workflow/scripts/codex-allowance.sh" read
+```
+
+The program is `C:/Program Files/Git/bin/bash.exe` (the path Git for Windows installed). `codex` must be on the job's `PATH`. See [Sandbox, network and GitHub token](#sandbox-network-and-github-token) for what the task can reach.
 
 ### Queue and claim
 
