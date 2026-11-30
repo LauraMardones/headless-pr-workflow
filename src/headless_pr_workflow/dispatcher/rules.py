@@ -120,8 +120,7 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_facts_block.py test_dispatcher_scheduler.py test_wip_queue_limits.py "
           "test_dispatcher_admission.py"),
     _rule("next_new_work_selection", "Which issue to refine or implement next, and in what order.", SCHEDULER,
-          [(SCHEDULER, "choose_next"), (SCHEDULER_SH, "scheduler_next"), (INVOKE, "ask_scheduler"),
-           (INVOKE, "next_new_work"), (CODEX_WORKER, "_queue")],
+          [(SCHEDULER, "choose_next"), (CODEX_WORKER, "_queue")],
           "poll invoke codex-worker",
           "test_dispatcher_scheduler.py test_dispatcher_scheduler_new_work.py test_codex_worker.py",
           "`_queue` picks by board status and the lowest `prio:` label; `choose_next` sorts by step, group, "
@@ -133,18 +132,15 @@ RULES: tuple[Rule, ...] = (
           "the facts take the first `executor:` label, `_queue` needs exactly `executor:codex`: a story with "
           "`executor:codex` first and a second executor label is skipped by both."),
     _rule("executable_issue_type", "Whether an issue counts as a Story, Task or Bug.", ADMISSION,
-          [(ADMISSION, "classify_executable_type"), (IN_FLIGHT_SH, "inflight_compute"),
-           (CODEX_WORKER, "TYPE_LABELS")],
+          [(ADMISSION, "classify_executable_type"), (CODEX_WORKER, "TYPE_LABELS")],
           "poll invoke resume codex-worker",
           "test_dispatcher_invoke_non_executable.sh test_dispatcher_facts_block.py test_dispatcher_admission.py",
-          "the in-flight jq filter accepts any of several `type:` labels (in-flight rules: #556); `TYPE_LABELS` "
-          "ignores the native issue type (Codex worker queue: Epic #518)."),
+          "`TYPE_LABELS` ignores the native issue type (Codex worker queue: Epic #518)."),
     _rule("executor_label_routing", "Which executor label decides a story and whether the dispatcher starts it.",
-          ADMISSION, [(ADMISSION, "executor_labels"), (IN_FLIGHT_SH, "inflight_compute")],
+          ADMISSION, [(ADMISSION, "executor_labels")],
           "poll invoke resume",
           "test_dispatcher_invoke_non_executable.sh test_dispatcher_codex_pr_review.py test_dispatcher_admission.py",
-          "the in-flight jq counts the `executor:` labels itself (in-flight rules: #556); a story with two labels "
-          "gets /implement and a hand-off but never a fix round."),
+          "a story with two labels gets /implement and a hand-off but never a fix round."),
     _rule("review_path_routing", "A dispatcher /review session or the Codex review loop for a PR.", REVIEW_ROUTING_SH,
           [(REVIEW_ROUTING_SH, "REVIEW_EXECUTOR_ROUTING"), (REVIEW_ROUTING_SH, "CODEX_REVIEW_LOOP_ROUTING"),
            (REVIEW_ROUTING_SH, "review_by_dispatcher_session"), (INVOKE, "is_review_loop_story")],

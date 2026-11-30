@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from .admission import check_start, classify_executable_type, executor_labels
+from .admission import check_start, classify_executable_type, executable_stories, executor_labels
 from .board_sync import sync_board
 from .facts import _Facts, read_facts
 from .failure_stop import InvalidRecord, validate_record
@@ -327,6 +327,7 @@ def build_parser() -> argparse.ArgumentParser:
     a_type.add_argument("--native", default="")
     a_executor = admission_ops.add_parser("executor", add_help=False)
     a_executor.add_argument("--labels", default="")
+    admission_ops.add_parser("stories", add_help=False)  # reads the open issues (a JSON list) from stdin
     admission_ops.add_parser("start", add_help=False)  # reads {"target_body", "active", "limit"} from stdin
     return parser
 
@@ -353,6 +354,17 @@ def _run_admission(args: argparse.Namespace) -> int:
         labels = executor_labels(args.labels.split())
         return emit("executor", bool(labels), result="found" if labels else "none", labels=labels,
                     first=labels[0] if labels else "", count=len(labels))  # fmt: skip
+    if args.operation == "stories":
+        try:
+            issues = json.loads(sys.stdin.read())
+            if not isinstance(issues, list) or not all(isinstance(i, dict) and isinstance(i.get("number"), int) for i in issues):
+                raise ValueError("the open issues are not a list of issues")
+            stories = executable_stories(issues)
+        except (ValueError, TypeError, AttributeError) as exc:
+            print(json.dumps({"ok": False, "block": "admission", "operation": "stories", "result": "unreadable",
+                              "error": mask_tokens(f"input: {exc}")}))  # fmt: skip
+            return EXIT_UNREADABLE
+        return emit("stories", True, result="read", stories=stories)
     try:
         data = json.loads(sys.stdin.read())
         body, active, limit = str(data["target_body"]), list(data["active"]), int(data["limit"])
@@ -406,7 +418,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher codex-worker claim|progress|finish|status ... "
             "| hpw dispatcher catch-all numbers "
             "| hpw dispatcher failure-stop check|record ... "
-            "| hpw dispatcher admission limits|type|executor|start ... "
+            "| hpw dispatcher admission limits|type|executor|stories|start ... "
             "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
     if args.block in ("catch-all", "admission"):
         return  # reads a constant: no repository

@@ -48,6 +48,7 @@ from typing import Any
 
 import pytest
 
+from headless_pr_workflow.dispatcher.admission import classify_executable_type, executor_labels
 from headless_pr_workflow.dispatcher import scheduler as scheduler_mod
 from headless_pr_workflow.dispatcher.codex_worker import claim, scheduler_refine_due
 from headless_pr_workflow.dispatcher.facts import STORY_TYPES, read_facts
@@ -639,7 +640,7 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "backticks-and-note": (overlap(("`src/a.py` (new file)",), ("src/a.py",)), same(OVERLAP, "overlap src/a.py")),
         "crlf-body": (overlap(("src/a.py",), ("src/a.py",), newline="\r\n"), same(OVERLAP, "overlap src/a.py")),
         "running-story-without-parent-epic": (overlap(("src/a.py",), ("src/a.py",), parent=None),
-                                              but(OVERLAP, "overlap src/a.py", files_affected="no overlap")),
+                                              same(OVERLAP, "overlap src/a.py")),
         "running-comments-unreadable": (overlap(("src/a.py",), ("src/a.py",), fail=(f"comments {RUNNING}",)),
                                         same(OVERLAP, "no overlap")),  # a fix round it cannot read is no work in implementation (#578)
         "open-issues-unreadable": (overlap(("src/a.py",), ("src/a.py",), fail=("issues",)), same(OVERLAP, "unreadable")),
@@ -680,13 +681,13 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "type-epic": (typed("type:epic"), same(TYPES, "not executable")),
         "capitalised-label": (typed("type:Story"), same(TYPES, "not executable")),
         "story-and-feature-labels": (typed("type:story", "type:feature"),
-                                     but(TYPES, "executable", classify_issue_type="not executable")),
+                                     but(TYPES, "executable", classify_issue_type="not executable",
+                                         inflight_compute="not executable")),
         "feature-and-story-labels": (typed("type:feature", "type:story"),
-                                     but(TYPES, "not executable", inflight_compute="executable", TYPE_LABELS="executable")),
+                                     but(TYPES, "not executable", TYPE_LABELS="executable")),
         "native-type-only": (typed(native="Bug"), but(TYPES, "not executable", classify_issue_type="executable",
                                                       inflight_compute="executable")),
-        "other-type-label-and-native-story": (typed("type:spike", native="Story"),
-                                              but(TYPES, "not executable", inflight_compute="executable")),
+        "other-type-label-and-native-story": (typed("type:spike", native="Story"), same(TYPES, "not executable")),
         "issues-unreadable": (typed("type:story", fail=("issues",)), same(TYPES, "unreadable")),
     },
     "executor_label_routing": {
@@ -715,19 +716,15 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
                     "facts too, not from the board status."),
     ("wip_limit", "board-only-in-implementation"): ("contract", "As board-lags-pr-facts."),
     ("wip_limit", "target-in-implementation"): (
-        "contract", "A story with a draft linked PR already holds its WIP place (DISPATCHER-CONFIG.md, fix rounds): "
+        "contract", "Resolved by #707: the one rule keeps both answers under their own names (check_start counts the stories without the target; the in-flight list and the scheduler decide whether it is started again). The earlier note: A story with a draft linked PR already holds its WIP place (DISPATCHER-CONFIG.md, fix rounds): "
                     "the count leaves it out, as Step 5 does (#496); that it is not started again is the in-flight "
                     "rule's decision, which the scheduler applies through --in-implementation."),
     ("wip_limit", "fix-round-pr-comments-unreadable"): (
         "read defect", "inflight_compute drops a due fix round when the PR comments cannot be read, so the story "
                        "frees its WIP slot: fail closed and start nothing new while the count is unknown."),
     ("wip_limit", "running-story-unreadable"): (
-        "read defect", "Step 5 stops when a running story cannot be read; the scheduler needs no such read. The "
+        "read defect", "Resolved by #707: the one rule keeps both answers under their own names (check_start counts the stories without the target; the in-flight list and the scheduler decide whether it is started again). The earlier note: Step 5 stops when a running story cannot be read; the scheduler needs no such read. The "
                        "consolidated rule keeps the fail-closed read, since the file overlap needs that body."),
-    ("file_overlap", "running-story-without-parent-epic"): (
-        "read defect", "The facts give files_affected only for an issue under an open Epic, so the scheduler skips the "
-                       "check for a running story without one; read the files of every story in implementation, as "
-                       "Step 6 does."),
     ("next_new_work_selection", "board-in-implementation-first"): (
         "contract", "ADR-010 (Decision 2): the next action comes from GitHub facts, never from the board status; the "
                     "Codex queue order by status (DISPATCHER-CONFIG.md, Queue and claim) gives way to it."),
@@ -744,25 +741,22 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
         "contract", "DISPATCHER-CONFIG.md (Queue and claim) needs exactly one executor: label, executor:codex: the "
                     "facts' first-label rule must count the labels too, or nobody refines the story."),
     ("executable_issue_type", "story-and-feature-labels"): (
-        "contract", "DISPATCHER-CONFIG.md (Executable Issue Types): more than one type: label is non-executable, as "
+        "contract", "Resolved by #707: the in-flight list takes the type from classify_executable_type. The earlier note: DISPATCHER-CONFIG.md (Executable Issue Types): more than one type: label is non-executable, as "
                     "classify_issue_type decides."),
-    ("executable_issue_type", "feature-and-story-labels"): ("contract", "As story-and-feature-labels."),
+    ("executable_issue_type", "feature-and-story-labels"): ("contract", "Resolved by #707: as story-and-feature-labels; only the Codex worker copy (Epic #518) still differs. As story-and-feature-labels."),
     ("executable_issue_type", "native-type-only"): (
-        "contract", "DISPATCHER-CONFIG.md (Executable Issue Types): with no type: label the native Story, Task or Bug "
+        "contract", "Resolved by #707: the in-flight list takes the native type from classify_executable_type; the remaining copies are the facts, _kind and TYPE_LABELS. The earlier note: DISPATCHER-CONFIG.md (Executable Issue Types): with no type: label the native Story, Task or Bug "
                     "type is executable; the facts, _kind and TYPE_LABELS read the native type too."),
-    ("executable_issue_type", "other-type-label-and-native-story"): (
-        "contract", "DISPATCHER-CONFIG.md: the native type is only a fallback when there is no type: label; another "
-                    "type: label is non-executable, so the in-flight filter follows classify_issue_type."),
     ("executor_label_routing", "codex"): (
-        "contract", "ADR-012 and DISPATCHER-CONFIG.md: the dispatcher starts no /implement for executor:codex (no "
+        "contract", "Resolved by #707: the copies answer two documented questions and executor_labels returns both (the first label for Step 2, the count for the review loop); the in-flight list reads its labels from it. The earlier note: ADR-012 and DISPATCHER-CONFIG.md: the dispatcher starts no /implement for executor:codex (no "
                     "EXECUTOR_PROVIDER row), the Codex worker does; resume and in-flight route its PR to review."),
-    ("executor_label_routing", "codex-then-claude"): ("contract", "As codex: Step 2 takes the first label."),
+    ("executor_label_routing", "codex-then-claude"): ("contract", "Resolved by #707: as codex. As codex: Step 2 takes the first label."),
     ("executor_label_routing", "claude-then-codex"): (
-        "contract", "DISPATCHER-CONFIG.md: a review-loop story has exactly one executor: label (MERGE-POLICY.md too): "
+        "contract", "Resolved by #707: as codex. DISPATCHER-CONFIG.md: a review-loop story has exactly one executor: label (MERGE-POLICY.md too): "
                     "Step 2 must count the labels, or the story gets /implement and a hand-off but never a fix round."),
-    ("executor_label_routing", "two-claude-tiers"): ("contract", "As claude-then-codex."),
+    ("executor_label_routing", "two-claude-tiers"): ("contract", "Resolved by #707: as codex. As claude-then-codex."),
     ("executor_label_routing", "no-executor-label"): (
-        "contract", "DISPATCHER-CONFIG.md (Executable Issue Types): the executor-label check stays fatal for an "
+        "contract", "Resolved by #707: as codex. DISPATCHER-CONFIG.md (Executable Issue Types): the executor-label check stays fatal for an "
                     "executable story; resume skips it and in-flight only tracks it, which needs no label."),
     ("stale_spec_gate", "stale-record-buffer-full"): (
         "contract", "DISPATCHER-CONFIG.md (Stale spec record, F2.7): no session for a stale story until it is "
@@ -786,6 +780,25 @@ REQUIRED_KINDS = {
     # Unknown mergeability: no rule of this group reads it (module docstring).
 }  # fmt: skip
 
+# Cases of the rules of #707 that are no longer divergences: their copies agree, and the doc row says "Resolved by #707".
+RESOLVED: dict[tuple[str, str], tuple[str, str]] = {
+    ("executable_issue_type", "other-type-label-and-native-story"): (
+        "contract", "The in-flight list takes the type from classify_executable_type: another type: label is "
+                    "non-executable, the native type is only a fallback."),
+    ("file_overlap", "running-story-without-parent-epic"): (
+        "read defect", "The facts read files_affected of every story, so the scheduler sees a running story's files "
+                       "without an open Epic, as Step 6 does."),
+}
+# Every divergence row that issue #707 names: the doc row starts with "Resolved by #707".
+RESOLVED_BY_707 = {
+    "wip_limit": ("target-in-implementation", "running-story-unreadable"),
+    "file_overlap": ("running-story-without-parent-epic",),
+    "executable_issue_type": ("story-and-feature-labels", "feature-and-story-labels", "native-type-only",
+                              "other-type-label-and-native-story"),
+    "executor_label_routing": ("codex", "codex-then-claude", "claude-then-codex", "two-claude-tiers",
+                               "no-executor-label"),
+}  # fmt: skip
+
 DEFERRED: set[str] = set()
 
 ALL_CASES = [(rule, case) for rule, cases in CASES.items() for case in cases]
@@ -804,6 +817,7 @@ def test_ac1_each_copy_decides_as_recorded(rule, case, tmp_path, monkeypatch):
 def test_ac2_a_case_is_listed_as_a_divergence_exactly_when_its_copies_differ(rule, case):
     decisions = set(CASES[rule][case][1].values())
     assert (len(decisions) > 1) == ((rule, case) in DIVERGENCES)
+    assert not ((rule, case) in DIVERGENCES and (rule, case) in RESOLVED)
 
 
 def test_ac2_each_divergence_has_a_resolution_class_and_a_known_case():
@@ -859,3 +873,67 @@ def test_doc_links_each_rule_to_its_fixtures_and_lists_each_divergence():
         assert f"`{rule}`" in section, rule
     for (rule, case), (kind, _) in DIVERGENCES.items():
         assert re.search(rf"`{rule}`[^\n]*`{case}`[^\n]*{kind}", section), (rule, case)
+
+
+def test_ac4_each_divergence_row_of_issue_707_starts_with_resolved_by_707_and_names_its_case():
+    doc = (REPO_ROOT / "docs" / "DISPATCHER-DECISIONS.md").read_text(encoding="utf-8")
+    for rule, cases in RESOLVED_BY_707.items():
+        for case in cases:
+            assert case in CASES[rule], (rule, case)
+            row = next(line for line in doc.splitlines() if line.startswith(f"| `{rule}` | `{case}` |"))
+            assert row.split(" | ")[5].startswith("Resolved by #707"), (rule, case)
+            if (rule, case) in DIVERGENCES:
+                assert DIVERGENCES[(rule, case)][1].startswith("Resolved by #707"), (rule, case)
+            else:
+                assert (rule, case) in RESOLVED, (rule, case)
+
+
+def test_ac4_a_resolved_case_is_recorded_with_agreeing_copies():
+    for rule, case in RESOLVED:
+        assert len(set(CASES[rule][case][1].values())) == 1, (rule, case)
+
+
+# ── Entry equivalence of the rules of issue #707 ─────────────────────────────
+
+_EQUIVALENCE_INPUTS = {
+    "type-story": typed("type:story"),
+    "type-epic": typed("type:epic"),
+    "two-type-labels": typed("type:feature", "type:story"),
+    "native-bug": typed(native="Bug"),
+    "other-label-native-story": typed("type:spike", native="Story"),
+    "claude-then-codex": routed(OPUS, CODEX),
+    "no-executor-label": routed(),
+}
+
+
+@pytest.mark.parametrize("name", list(_EQUIVALENCE_INPUTS))
+def test_707_in_flight_and_new_work_decide_the_executable_type_and_the_executor_alike(name, tmp_path):
+    f = _EQUIVALENCE_INPUTS[name]
+    issue = next(i for i in f["issues"] if i["number"] == STORY)
+    labels = [label["name"] for label in issue["labels"]]
+    native = (issue.get("type") or {}).get("name") or ""
+    executable, _ = classify_executable_type(labels, native)
+
+    rows = plan_rows(tmp_path / "in-flight", f)
+    assert rows is not None
+    assert (STORY in rows) == executable
+    if executable:
+        assert rows[STORY]["executors"] == executor_labels(labels)
+    _, step, _ = bash(tmp_path / "step", f, "\n".join([STEP1, STEP1B, "echo EXECUTABLE"]))
+    assert step.endswith("EXECUTABLE") == executable
+
+
+def test_707_the_in_flight_list_the_new_work_path_and_the_scheduler_start_the_same_issue(tmp_path, monkeypatch):
+    f = select(codex_story(STORY, "prio:P2"), codex_story(RUNNING, "prio:P1"))
+
+    decisions = next_new_work_selection_decisions(f, tmp_path, monkeypatch)
+
+    expected = f"implement #{RUNNING}"
+    assert decisions["scheduler.sh:scheduler_next (dispatcher-poll.sh; scheduler.py:choose_next)"] == expected
+    assert decisions["dispatcher-invoke.sh:next_new_work + ask_scheduler"] == expected
+    in_flight = plan_rows(tmp_path / "rows", f)
+    assert in_flight is not None and set(in_flight) == {STORY, RUNNING}
+
+
+def test_707_the_open_issues_stay_unreadable_through_the_in_flight_list(tmp_path):
+    assert plan_rows(tmp_path / "in-flight", routed(OPUS, fail=("issues",))) is None

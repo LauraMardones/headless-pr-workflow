@@ -57,7 +57,7 @@ FAKE
 cat > "$BIN/hpw" << FAKE
 #!/usr/bin/env bash
 case "\${1:-} \${2:-}" in
-    "dispatcher state"|"dispatcher in-flight")
+    "dispatcher state"|"dispatcher in-flight"|"dispatcher admission")
         shift; PYTHONPATH="$REPO_ROOT/src" exec "$PYTHON" -m headless_pr_workflow.dispatcher "\$@" ;;
     "dispatcher scheduler")
         echo '{"ok":true,"block":"scheduler","operation":"next","result":"idle","action":null,"skipped":[]}'

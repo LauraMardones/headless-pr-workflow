@@ -386,18 +386,18 @@ def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, 
     if "body" not in issue:
         entry["reasons"] = ["unreadable: body"]
         return entry
+    body = str(issue.get("body") or "").replace("\r\n", "\n")
+    entry["files_affected"] = files_affected(body)  # read for every story: a running one needs no open Epic (#707)
     if parent is None:
         entry["reasons"] = ["no-parent"]
         return entry
     if parent not in epics:
         entry["reasons"] = ["parent-not-open-epic"]
         return entry
-    body = str(issue.get("body") or "").replace("\r\n", "\n")
     group = _match(_FEATURE_GROUP, body)
     entry["feature"] = int(group) if group and kind in STORY_TYPES else None
     if kind == "feature":
         entry["criterion_prefix"] = (_match(_CRITERION_PREFIX, body) or "").upper() or None
-    entry["files_affected"] = files_affected(body)
     spec = epics[parent]["spec"]
     try:
         entry["record"] = facts.record(body, parent, spec)
