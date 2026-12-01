@@ -64,6 +64,11 @@ FAKE
     # issue #432 reaches the fake gh the way the script's old direct call did.
     cat > "$T/scripts/hpw" <<'FAKE'
 #!/usr/bin/env bash
+if [[ "$1 $2 $3" == "dispatcher marker po-login" ]]; then
+    # The one PO login read (#710): the real block, which reads the environment only.
+    shift
+    PYTHONPATH="$HPW_TEST_REPO_ROOT/src" exec "$HPW_TEST_PYTHON" -m headless_pr_workflow.dispatcher "$@"
+fi
 if [[ "$1 $2" == "dispatcher state" ]]; then
     # Block 3 (issue #434): the real state block. $T/unreadable makes the actionable-events file
     # unreadable (chmod 000 does not block root or Windows Git Bash).
