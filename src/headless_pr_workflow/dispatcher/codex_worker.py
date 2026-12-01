@@ -345,14 +345,14 @@ def _codex_card(card: Any) -> bool:
 
 
 def _new_work_card(card: Any, action: Mapping[str, Any]) -> bool:
-    """The scheduler's own rules for its new work: the first ``executor:`` label is ``executor:codex`` and the type
-    is the facts' Story, Task or Bug, as in ``choose_next`` (issue #712). An answer with no type (a test's) is
-    classified by ``classify_executable_type``."""
+    """The scheduler's new work for this worker: one ``executor:`` label, ``executor:codex``, and the facts' Story,
+    Task or Bug type, as in ``choose_next`` (issue #712). An answer with no type (a test's) is classified by
+    ``classify_executable_type``."""
 
     from .facts import STORY_TYPES
 
     kind = action.get("type")  # the facts' type, the one the scheduler decided with
-    return (executor_labels(card.labels)[:1] == [CODEX_EXECUTOR_LABEL.split(":", 1)[1]]
+    return (executor_labels(card.labels) == [CODEX_EXECUTOR_LABEL.split(":", 1)[1]]
             and (kind in STORY_TYPES if kind else classify_executable_type(card.labels)[0]))  # fmt: skip
 
 

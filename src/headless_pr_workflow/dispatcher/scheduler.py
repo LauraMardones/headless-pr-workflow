@@ -327,6 +327,12 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
     def codex_story(c: _Candidate) -> bool:
         return c.entry.get("type") in STORY_TYPES and c.entry.get("executor") == CODEX_EXECUTOR_LABEL
 
+    # A story with more than one executor: label is picked by neither runner; the skip reason reports it (#712).
+    conflicting = {c.entry["number"]: c.entry["executor"] for c in candidates
+                   if c.entry.get("type") in STORY_TYPES and " " in str(c.entry.get("executor") or "")}  # fmt: skip
+    for number, labels in conflicting.items():
+        skip(number, f"conflicting-executor-labels {labels}")
+    candidates = [c for c in candidates if c.entry["number"] not in conflicting]
     if executor == "codex":
         candidates = [c for c in candidates if c.kind in ("refine", "implement") and codex_story(c)]
     else:

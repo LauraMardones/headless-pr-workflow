@@ -670,7 +670,7 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
     "refine_executor_split": {
         "codex-story": (unrefined("type:story", CODEX), same(SPLIT, "codex")),
         "claude-story": (unrefined("type:story", OPUS), same(SPLIT, "not codex")),
-        "codex-label-first-of-two": (unrefined("type:story", CODEX, OPUS), same(SPLIT, "codex")),
+        "codex-label-first-of-two": (unrefined("type:story", CODEX, OPUS), same(SPLIT, "not codex")),
         "claude-label-first-of-two": (unrefined("type:story", OPUS, CODEX), same(SPLIT, "not codex")),
         "codex-task": (unrefined("type:task", CODEX), same(SPLIT, "codex")),
         "story-comments-unreadable": (unrefined("type:story", CODEX, fail=(f"comments {STORY}",)), same(SPLIT, "not codex")),
@@ -771,7 +771,7 @@ RESOLVED.update({
     ("next_new_work_selection", "two-prio-labels"): ("PO decision", "Resolved by #712: the PO's Decision a on #712, the scheduler's order: the first prio: label counts."),
     ("next_new_work_selection", "epic-prio-first"): ("PO decision", "Resolved by #712: the PO's Decision a on #712, the scheduler's order: the Epic prio first."),
     ("next_new_work_selection", "story-comments-unreadable"): ("read defect", "Resolved by #712: both start nothing and write nothing; claim skips the story as the scheduler does."),
-    ("refine_executor_split", "codex-label-first-of-two"): ("contract", "Resolved by #712: " + RESOLVED_712 + " The first executor: label decides, as in Step 2."),
+    ("refine_executor_split", "codex-label-first-of-two"): ("contract", "Resolved by #712: " + RESOLVED_712 + " The facts count every executor: label; a story with two is picked by neither runner (PO, 2026-12-01)."),
     ("executable_issue_type", "feature-and-story-labels"): ("contract", "Resolved by #712: " + RESOLVED_712),
     ("stale_spec_gate", "stale-record-buffer-full"): ("contract", "Resolved by #712: claim starts /implement only as choose_next decides, which checks the record."),
     ("stale_spec_gate", "record-unreadable"): ("read defect", "Resolved by #712: claim reports the failed read and starts nothing, as the scheduler does."),
