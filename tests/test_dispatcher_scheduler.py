@@ -737,3 +737,19 @@ def test_catch_all_issue_with_an_open_decision_blocker_releases_the_breakdown():
     d = decide(epics, items)
     assert skips(d)[60] == "open-decision-blocker"
     assert chosen(d) == ("refine", 21, 4, "not-refined")
+
+
+# ── Issue #712: a story with more than one executor: label is picked by neither runner ──
+
+
+@pytest.mark.parametrize("labels", ["executor:codex executor:claude-code-opus", "executor:claude-code-opus executor:codex"])
+@pytest.mark.parametrize("refined", [True, False])
+def test_712_two_executor_labels_are_skipped_by_both_runners_and_reported(labels, refined):
+    story = {**issue(30, refined=refined, prio="prio:P0"), "executor": labels}
+    other = issue(31, prio="prio:P2")
+    f = facts([epic()], [feature(), story, other])
+    for executor in ("claude", "codex"):
+        d = choose_next(f, in_implementation=[], limits=LIMITS, executor=executor)
+        assert skips(d)[30] == f"conflicting-executor-labels {labels}"
+        assert (d.action or {}).get("issue") != 30
+    assert chosen(choose_next(f, in_implementation=[], limits=LIMITS))[1] == 31
