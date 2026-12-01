@@ -25,14 +25,12 @@ POLL = "scripts/dispatcher-poll.sh"
 MERGE = "scripts/dispatcher-merge.sh"
 IN_FLIGHT_SH = "scripts/lib/in-flight.sh"
 CONFLICT_ROUND_SH = "scripts/lib/conflict-round.sh"
-REVIEW_ROUTING_SH = "scripts/lib/review-routing.sh"
 SCHEDULER_SH = "scripts/lib/scheduler.sh"
 LIMITS_SH = "scripts/lib/limits.sh"
 CLAUDE_SESSION_SH = "scripts/lib/claude-session.sh"
 MERGE_GATE = "scripts/merge-gate-summary"
 NOTIFY_RETRY = "scripts/dispatcher-notify-retry.sh"
 BOOKKEEPING = "src/headless_pr_workflow/codex_review_bookkeeping.py"
-REVIEW_POLICY = "src/headless_pr_workflow/review_policy.py"
 IN_FLIGHT = _PY + "in_flight.py"
 SCHEDULER = _PY + "scheduler.py"
 ADMISSION = _PY + "admission.py"
@@ -140,11 +138,11 @@ RULES: tuple[Rule, ...] = (
           "poll invoke resume",
           "test_dispatcher_invoke_non_executable.sh test_dispatcher_codex_pr_review.py test_dispatcher_admission.py",
           "a story with two labels gets /implement and a hand-off but never a fix round."),
-    _rule("review_path_routing", "A dispatcher /review session or the Codex review loop for a PR.", REVIEW_ROUTING_SH,
-          [(REVIEW_ROUTING_SH, "REVIEW_EXECUTOR_ROUTING"), (REVIEW_ROUTING_SH, "CODEX_REVIEW_LOOP_ROUTING"),
-           (REVIEW_ROUTING_SH, "review_by_dispatcher_session"), (INVOKE, "is_review_loop_story")],
+    _rule("review_path_routing", "A dispatcher /review session or the Codex review loop for a PR.", ADMISSION,
+          [(ADMISSION, "review_path"), (ADMISSION, "REVIEW_EXECUTOR_ROUTING"), (ADMISSION, "CODEX_REVIEW_LOOP_ROUTING")],
           "poll invoke resume",
-          "test_dispatcher_review_loop.py test_dispatcher_codex_pr_review.py"),
+          "test_dispatcher_review_loop.py test_dispatcher_codex_pr_review.py test_dispatcher_admission.py "
+          "test_dispatcher_parity_review_loop.py"),
     _rule("model_selection", "Which model runs a session.", INVOKE,
           [(INVOKE, "EXECUTOR_MODEL"), (INVOKE, "REFINE_TIER_BY_TYPE"), (INVOKE, "refine_executor_label")],
           "invoke resume",
@@ -171,11 +169,10 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_review_loop.py test_dispatcher_po_blocker_notify.py",
           "`plan_in_flight` does not apply the maximum, so a story over it stays in implementation and "
           "resumable."),
-    _rule("no_push_round_expected", "Whether a fix round that pushed nothing is allowed.", REVIEW_POLICY,
-          [(REVIEW_POLICY, "is_codex_review_request"), (INVOKE, "no_push_round_is_expected"),
-           (INVOKE, "review_request_after")],
+    _rule("no_push_round_expected", "Whether a fix round that pushed nothing is allowed.", SESSION_BLOCKER,
+          [(SESSION_BLOCKER, "no_push_round_expected")],
           "invoke resume",
-          "test_dispatcher_review_loop.py"),
+          "test_dispatcher_review_loop.py test_dispatcher_session_blocker.py test_dispatcher_parity_review_loop.py"),
     _rule("hand_off_pending", "Whether an earlier run left a hand-off to finish, matched by PR, not by head.",
           IN_FLIGHT,
           [(IN_FLIGHT, "hand_off_pending")],
@@ -184,9 +181,9 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_parity_review_loop.py test_dispatcher_rule_guard.py"),
     _rule("post_implement_outcome", "After /implement: no PR, a draft PR, a round that pushed nothing, or a hand-off.",
           SESSION_BLOCKER,
-          [(SESSION_BLOCKER, "open_session_blocker"), (INVOKE, "hand_off_to_codex_review_loop")],
+          [(SESSION_BLOCKER, "post_implement_outcome")],
           "invoke resume",
-          "test_dispatcher_session_blocker.py test_dispatcher_review_loop.py"),
+          "test_dispatcher_session_blocker.py test_dispatcher_review_loop.py test_dispatcher_parity_review_loop.py"),
     _rule("conflict_round_owed", "A conflict round, or tried, blocked, unknown or ownerless, for a review-loop PR.",
           CONFLICT_ROUND_SH,
           [(CONFLICT_ROUND_SH, "conflict_round_rule"), (INVOKE, "conflict_round_state"),

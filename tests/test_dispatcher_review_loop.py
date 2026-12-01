@@ -10,12 +10,17 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import textwrap
+
+import sys
+from pathlib import Path
 
 import pytest
 
 from headless_pr_workflow import codex_review_bookkeeping as bookkeeping
+from headless_pr_workflow.dispatcher import admission
 from tests.dispatcher_fakes import (
     BASH, BOARD_OPTIONS, BOT, INVOKE, PO, REPO_ROOT, Dispatcher, bookkeeping_marker, needs_tools,
     poll_fakes, scheduler_output,
@@ -46,7 +51,9 @@ def owned(d: Dispatcher, head: str = HEAD, pr: int = PR) -> None:
 
 
 def table(name: str) -> dict[str, str]:
-    """Rows of a ``declare -A`` table in dispatcher-invoke.sh."""
+    """Rows of a ``declare -A`` table in dispatcher-invoke.sh, or of a review-path table (``admission.py``, #709)."""
+    if name in ("REVIEW_EXECUTOR_ROUTING", "CODEX_REVIEW_LOOP_ROUTING"):
+        return dict(getattr(admission, name))
     text = INVOKE.read_text(encoding="utf-8") + "\n" + ROUTING_LIB.read_text(encoding="utf-8")
     block = re.search(rf"^declare -A {name}=\(\n(.*?)^\)$", text, re.MULTILINE | re.DOTALL)
     assert block, f"{name} not found in {INVOKE} or {ROUTING_LIB}"
@@ -477,13 +484,18 @@ def test_ac5_executor_names_appear_only_in_tables():
 
 @needs_tools
 def test_ac5_executor_with_no_review_path_gets_the_blocker(d, tmp_path, monkeypatch):
-    """A copy of the script with the loop row for one tier removed: that tier fails closed."""
+    """A copy of the script and of the rule with the loop row for one tier removed: that tier fails closed."""
     scripts = tmp_path / "repo" / "scripts"
     scripts.mkdir(parents=True)
     (scripts / "dispatcher-invoke.sh").write_text(INVOKE.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
     routing = ROUTING_LIB.read_text(encoding="utf-8")
-    row = '    ["claude-code-haiku"]="Codex Cloud"\n'
-    assert row in routing
+    # The review-path tables live in admission.py (#709): the rule's copy loses the row.
+    src = tmp_path / "src"
+    shutil.copytree(REPO_ROOT / "src", src, ignore=shutil.ignore_patterns("__pycache__"))
+    rule = src / "headless_pr_workflow" / "dispatcher" / "admission.py"
+    row = '    "claude-code-haiku": "Codex Cloud",\n'
+    assert row in rule.read_text(encoding="utf-8")
+    rule.write_text(rule.read_text(encoding="utf-8").replace(row, ""), encoding="utf-8", newline="\n")
     (scripts / "dispatcher-usage-limit.sh").write_text(
         (REPO_ROOT / "scripts" / "dispatcher-usage-limit.sh").read_text(encoding="utf-8"),
         encoding="utf-8", newline="\n")
@@ -493,7 +505,7 @@ def test_ac5_executor_with_no_review_path_gets_the_blocker(d, tmp_path, monkeypa
         (scripts / "lib" / lib).write_text(
             (REPO_ROOT / "scripts" / "lib" / lib).read_text(encoding="utf-8"),
             encoding="utf-8", newline="\n")
-    (scripts / "lib" / "review-routing.sh").write_text(routing.replace(row, ""), encoding="utf-8", newline="\n")
+    (scripts / "lib" / "review-routing.sh").write_text(routing, encoding="utf-8", newline="\n")
     commands = tmp_path / "repo" / ".claude" / "commands"
     commands.mkdir(parents=True)
     for name in ("implement", "review", "merge", "cleanup"):
@@ -505,7 +517,12 @@ def test_ac5_executor_with_no_review_path_gets_the_blocker(d, tmp_path, monkeypa
 
     monkeypatch.setattr("tests.dispatcher_fakes.INVOKE", scripts / "dispatcher-invoke.sh")
 
-    proc = d.run_issue(STORY)
+    hpw = d.bin / "hpw"  # the admission rule (review routing) runs from the copy
+    hpw.write_text(hpw.read_text(encoding="utf-8").replace("#!/usr/bin/env bash\n", "#!/usr/bin/env bash\n"
+                   'if [[ "${1:-} ${2:-}" == "dispatcher admission" ]]; then shift; '
+                   f'PYTHONPATH="{src.as_posix()}" exec "{Path(sys.executable).as_posix()}" -m headless_pr_workflow.dispatcher "$@"; fi\n',
+                   1), encoding="utf-8", newline="\n")  # fmt: skip
+    proc = d.run_issue(STORY, env={"HPW_FAKE_SRC": src.as_posix()})
 
     assert proc.returncode == 1
     assert d.sessions == [f"implement {STORY}"]

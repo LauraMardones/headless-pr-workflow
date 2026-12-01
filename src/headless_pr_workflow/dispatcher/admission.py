@@ -10,6 +10,8 @@ One implementation of each rule, called by the scheduler (``scheduler.choose_nex
 * WIP limit and file overlap: ``wip_reached`` and ``overlapping_paths``
 * limits loading: ``scheduler.load_limits`` (the rule lives in the scheduler; ``hpw dispatcher admission limits``
   is its entry for Bash)
+* review routing: ``review_path`` over ``REVIEW_EXECUTOR_ROUTING`` and ``CODEX_REVIEW_LOOP_ROUTING`` (issue #709);
+  ``hpw dispatcher admission executor`` gives it to the poll, the new-work path and the resume pass
 """
 
 from __future__ import annotations
@@ -19,7 +21,8 @@ from typing import Any
 
 from .facts import KNOWN_TYPES, STORY_TYPES, files_affected
 
-__all__ = ["check_start", "classify_executable_type", "executable_stories", "executor_labels", "known_type", "overlapping_paths", "wip_reached"]
+__all__ = ["CODEX_REVIEW_LOOP_ROUTING", "REVIEW_EXECUTOR_ROUTING", "check_start", "classify_executable_type", "executable_stories",
+           "executor_labels", "known_type", "overlapping_paths", "review_path", "wip_reached"]
 
 
 def known_type(labels: Iterable[str]) -> str | None:
@@ -60,10 +63,44 @@ def executor_labels(labels: Iterable[str]) -> list[str]:
     return [label[len("executor:"):] for label in labels if label.startswith("executor:")]
 
 
+# The review-path tables (issues #263, #293, #315; ADR-006, ADR-012), looked up by the /implement executor label
+# suffix. An executor has a row in exactly one of them (OSS invariant: lookup tables, not branches on a name):
+#   REVIEW_EXECUTOR_ROUTING   — a /review session started by the dispatcher on the story's PR, under the executor
+#                               named by the value (resume entry for a story in the review step).
+#   CODEX_REVIEW_LOOP_ROUTING — no dispatcher session: the story is handed to the Codex review loop (ADR-006), and
+#                               the value names the reviewer for the log.
+REVIEW_EXECUTOR_ROUTING: dict[str, str] = {
+    "codex": "claude-code-opus",
+}
+CODEX_REVIEW_LOOP_ROUTING: dict[str, str] = {
+    "claude-code-haiku": "Codex Cloud",
+    "claude-code-sonnet": "Codex Cloud",
+    "claude-code-opus": "Codex Cloud",
+}
+
+
+def review_path(executors: Sequence[str]) -> dict[str, str]:
+    """The review path of a story with these ``executor:`` label suffixes (issue #709).
+
+    ``path`` is ``session`` (exactly one label, with a ``REVIEW_EXECUTOR_ROUTING`` row: a dispatcher /review
+    session under ``review_executor``), ``loop`` (exactly one label, with a ``CODEX_REVIEW_LOOP_ROUTING`` row: the
+    Codex review loop, with fix rounds) or ``none``. ``hand_off`` names the reviewer of the first label's loop row
+    whatever the count: after /implement a story with two labels is handed to the loop but gets no fix round.
+    """
+
+    first = executors[0] if executors else ""
+    one = len(executors) == 1
+    path = ("session" if one and first in REVIEW_EXECUTOR_ROUTING
+            else "loop" if one and first in CODEX_REVIEW_LOOP_ROUTING else "none")  # fmt: skip
+    return {"path": path, "review_executor": REVIEW_EXECUTOR_ROUTING.get(first, "") if one else "",
+            "hand_off": CODEX_REVIEW_LOOP_ROUTING.get(first, "")}  # fmt: skip
+
+
 def executable_stories(issues: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """The open issues that are executable Stories, Tasks or Bugs, by number, for the in-flight list.
 
-    Each item carries ``number``, ``title``, ``comments`` and the ``executors`` (``executor_labels``). A pull request
+    Each item carries ``number``, ``title``, ``comments``, the ``executors`` (``executor_labels``) and
+    ``review_loop`` (``review_path`` is ``loop``). A pull request
     is no story. The type comes from ``classify_executable_type`` (the ``type:`` label, else the native type).
     """
 
@@ -75,8 +112,10 @@ def executable_stories(issues: Iterable[Mapping[str, Any]]) -> list[dict[str, An
         native = issue.get("type")
         executable, _ = classify_executable_type(labels, str(native.get("name") or "") if isinstance(native, Mapping) else "")
         if executable:
+            executors = executor_labels(labels)
             out.append({"number": issue["number"], "title": issue.get("title") or "",
-                        "comments": issue.get("comments") or 0, "executors": executor_labels(labels)})  # fmt: skip
+                        "comments": issue.get("comments") or 0, "executors": executors,
+                        "review_loop": review_path(executors)["path"] == "loop"})  # fmt: skip
     return sorted(out, key=lambda item: item["number"])
 
 

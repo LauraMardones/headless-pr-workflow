@@ -271,9 +271,10 @@ if [[ "$(echo "$REVIEW_CANDIDATES" | jq 'length')" -gt 0 ]]; then
         mapfile -t EXEC_SUFFIXES < <(echo "$row" | jq -r '.executors[]')
         STORY_NUMBER=$(echo "$row" | jq '.number')
         PR_NUMBER=$(echo "$row" | jq -r '.pr')
-        if review_by_dispatcher_session "${EXEC_SUFFIXES[@]}"; then
+        REVIEW_PATH=$(review_path_of "${EXEC_SUFFIXES[@]}")  # the one review-routing rule (admission.py, #709)
+        if [[ "$REVIEW_PATH" == session ]]; then
             REVIEW_DUE=$(echo "$REVIEW_DUE" | jq -c --argjson r "$row" '. + [{number: $r.number, title: $r.title}]')
-        elif [[ ${#EXEC_SUFFIXES[@]} -eq 1 && -n "${CODEX_REVIEW_LOOP_ROUTING[${EXEC_SUFFIXES[0]}]:-}" ]]; then
+        elif [[ "$REVIEW_PATH" == loop ]]; then
             PR_DETAIL=$(curl -sf \
                 -H "Authorization: Bearer $TOKEN" \
                 -H "Accept: application/vnd.github+json" \

@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
-from .admission import check_start, classify_executable_type, executable_stories, executor_labels
+from .admission import check_start, classify_executable_type, executable_stories, executor_labels, review_path
 from .board_sync import sync_board
 from .facts import _Facts, read_facts
 from .failure_stop import InvalidRecord, validate_record
@@ -33,7 +33,8 @@ from . import no_feature_note
 from .marker import (AUTHORS, DEFAULT_AUTHOR, InvalidMarker, decide_marker, decide_merge_owner_result, list_markers,
                      marker_holds, marker_text, merge_owner_evidence, whoami, write_marker)
 from .scheduler import InvalidLimits, load_limits, next_action
-from .session_blocker import BLOCKED_TYPES, decide_open_blocker_result, read_open_blocker, read_session_blocker
+from .session_blocker import (BLOCKED_TYPES, decide_open_blocker_result, post_implement_outcome_result, read_open_blocker,
+                              read_session_blocker)
 from .state import FILE_NAMES, read_pending, read_state, write_state
 from .status import read_status
 from .write import (
@@ -149,6 +150,8 @@ def build_parser() -> argparse.ArgumentParser:
     sb_open = session_blocker_ops.add_parser("open", add_help=False)
     sb_open.add_argument("--repo", required=True)
     sb_open.add_argument("--issue", type=_positive, required=True)
+    # The outcome after /implement (#709): reads the facts hand_off_to_codex_review_loop collected (one JSON object) from stdin.
+    session_blocker_ops.add_parser("outcome", add_help=False)
     for sb_rule in (sb_decide, sb_open):
         sb_rule.add_argument("--type", action="append", dest="types", default=None)  # repeatable; none: all five
         sb_rule.add_argument("--any-type", action="store_true")  # every declaration, with or without a Type: line
@@ -352,8 +355,10 @@ def _run_admission(args: argparse.Namespace) -> int:
         return emit("type", executable, result="executable" if executable else "not-executable", detail=detail)
     if args.operation == "executor":
         labels = executor_labels(args.labels.split())
+        route = review_path(labels)  # the review path (#709): session, loop or none, and the hand-off reviewer
         return emit("executor", bool(labels), result="found" if labels else "none", labels=labels,
-                    first=labels[0] if labels else "", count=len(labels))  # fmt: skip
+                    first=labels[0] if labels else "", count=len(labels), review_path=route["path"],
+                    review_executor=route["review_executor"], hand_off=route["hand_off"])  # fmt: skip
     if args.operation == "stories":
         try:
             issues = json.loads(sys.stdin.read())
@@ -413,15 +418,15 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher scheduler next ... "
             "| hpw dispatcher status read|sync ... "
             "| hpw dispatcher in-flight plan|linked|fix-round|hand-off ... "
-            "| hpw dispatcher session-blocker read|decide|open ... "
+            "| hpw dispatcher session-blocker read|decide|open|outcome ... "
             "| hpw dispatcher merge-gates decide|read ... "
             "| hpw dispatcher codex-worker claim|progress|finish|status ... "
             "| hpw dispatcher catch-all numbers "
             "| hpw dispatcher failure-stop check|record ... "
             "| hpw dispatcher admission limits|type|executor|stories|start ... "
             "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
-    if args.block in ("catch-all", "admission"):
-        return  # reads a constant: no repository
+    if args.block in ("catch-all", "admission") or (args.block, args.operation) == ("session-blocker", "outcome"):
+        return  # reads a constant or its input: no repository
     if args.block == "session-blocker" and args.operation in ("decide", "open"):
         unknown = sorted({t.lower() for t in args.types or []} - set(BLOCKED_TYPES))
         if unknown:
@@ -767,6 +772,12 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _run_merge_owner_decide(args)
     if args.block == "session-blocker" and args.operation == "decide":
         return _run_open_blocker_decide(args, settings or Settings.from_env())
+    if args.block == "session-blocker" and args.operation == "outcome":
+        try:
+            facts = json.loads(sys.stdin.read())
+        except ValueError:
+            facts = None  # unreadable: the rule reports it, and the shim fails closed
+        return _emit(post_implement_outcome_result(facts))
     if args.block == "in-flight" and args.operation in ("fix-round", "hand-off"):
         return _run_in_flight(args, settings or Settings.from_env())  # no gateway: no repository
     if args.block == "merge-gates":

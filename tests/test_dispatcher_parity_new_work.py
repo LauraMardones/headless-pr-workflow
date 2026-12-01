@@ -244,7 +244,7 @@ STEP1B = _between("# ─── Step 1b", "# ─── Step 2")
 STEP2 = _between("# ─── Step 2: Executor label routing", "# ─── Step 5: WIP limit check")
 STEP5 = _between("# ─── Step 5: WIP limit check", "# ─── Step 6: File overlap check")
 STEP6 = _between("# ─── Step 6: File overlap check", "# ─── All checks passed")
-HAND_OFF_CHECK = 'if [[ -n "${CODEX_REVIEW_LOOP_ROUTING[$EXECUTOR_LABEL]:-}" ]]; then'  # the review path after /implement
+HAND_OFF_CHECK = 'if [[ -n "$STORY_HAND_OFF_REVIEWER" ]]; then'  # the review path after /implement (admission.py, #709)
 assert HAND_OFF_CHECK in INVOKE_TEXT, "the review-path check after /implement was not found"
 INVOKE_PIECES = "\n".join([
     _declare("EXECUTOR_ROUTING"), _declare("EXECUTOR_PROVIDER"), _declare("EXECUTOR_MODEL"),

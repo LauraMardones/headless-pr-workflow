@@ -10,8 +10,8 @@
 # ADR-014: a rule that decides from GitHub facts is written in Python). It reads
 # no marker itself: the rule checks each marker against the account given.
 #
-# Source this file after scripts/lib/review-routing.sh (CODEX_REVIEW_LOOP_ROUTING),
-# define the two readers below, set the inputs, and call:
+# Source this file (the review-loop flag of a row comes from `hpw dispatcher
+# admission stories`, admission.py review_path, #709), define the two readers below, set the inputs, and call:
 #
 #   inflight_compute        → 0 and INFLIGHT_JSON set, or 1 (a read failed)
 #
@@ -159,10 +159,7 @@ inflight_compute() {
         n=$(jq -r '.number' <<< "$row")
         comments_count=$(jq -r '.comments' <<< "$row")
         executors=$(jq -c '.executors' <<< "$row")
-        review_loop=false
-        if [[ "$(jq 'length' <<< "$executors")" -eq 1 ]]; then
-            [[ -n "${CODEX_REVIEW_LOOP_ROUTING[$(jq -r '.[0]' <<< "$executors")]:-}" ]] && review_loop=true
-        fi
+        review_loop=$(jq -r '.review_loop == true' <<< "$row")  # admission.py review_path (#709)
         pr_json=$(jq -c --arg n "$n" '.linked[$n] // empty' <<< "$links")
         pr_number=$(jq -r '.number // empty' <<< "$pr_json" 2>/dev/null || true)
         pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json" 2>/dev/null || true)

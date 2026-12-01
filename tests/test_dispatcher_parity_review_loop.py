@@ -35,8 +35,9 @@ import pytest
 from headless_pr_workflow.dispatcher.gateway import GatewayError
 from headless_pr_workflow.dispatcher.in_flight import fix_round, plan_in_flight
 from headless_pr_workflow.dispatcher.marker import decide_holds, marker_holds, merge_owner_evidence
-from headless_pr_workflow.dispatcher.session_blocker import read_session_blocker
-from headless_pr_workflow.review_policy import CODEX_REVIEW_TRIGGER_PHRASE, is_codex_review_request
+from headless_pr_workflow.dispatcher.admission import executable_stories, review_path
+from headless_pr_workflow.dispatcher.session_blocker import no_push_round_expected, post_implement_outcome, read_session_blocker
+from headless_pr_workflow.review_policy import CODEX_REVIEW_TRIGGER_PHRASE
 from tests.dispatcher_fakes import BASH, REPO_ROOT, needs_tools
 from tests.script_tools import windows_env
 from tests.test_dispatcher_parity_in_flight import MERGE_GATE, RESOLUTION_CLASSES
@@ -147,8 +148,8 @@ INVOKE_FUNCTIONS = (
     "fix_round_attempt_marker", "hand_off_pending_marker",
     "hand_off_pending_facts", "hand_off_done_marker", "complete_pending_hand_off", "merge_owner_marker",
     "head_merge_owner_evidence", "merge_attempt_marker", "pytest_green_on_head", "conflict_round_state",
-    "conflict_round_attempt_marker", "is_review_loop_story", "codex_review_trigger_phrase", "review_request_after", "hand_off_to_codex_review_loop",
-    "find_linked_pr_json", "pr_conflicts_with_main", "no_push_round_is_expected", "latest_decision_blocker_json",
+    "conflict_round_attempt_marker", "is_review_loop_story", "admission_executor", "hand_off_to_codex_review_loop",
+    "find_linked_pr_json", "pr_conflicts_with_main", "no_push_round_facts", "latest_decision_blocker_json",
 )  # fmt: skip
 
 
@@ -184,10 +185,14 @@ def bash(tmp: Path, f: dict[str, Any], body: str) -> tuple[int, str]:
     gh.write_text(FAKE_GH, encoding="utf-8", newline="\n")
     gh.chmod(0o755)
     hpw = tmp / "hpw"
+    real = (f'"{Path(sys.executable).as_posix()}" '
+            "-c 'import sys; from headless_pr_workflow.cli import main; sys.exit(main())' \"$@\"")
+    # The facts the hand-off shim passes to the one outcome rule are kept in outcome-in.json (#709).
     hpw.write_text("#!/usr/bin/env bash\n"
-                   f'PYTHONPATH="{(REPO_ROOT / "src").as_posix()}" exec "{Path(sys.executable).as_posix()}" '
-                   "-c 'import sys; from headless_pr_workflow.cli import main; sys.exit(main())' \"$@\"\n",
-                   encoding="utf-8", newline="\n")  # fmt: skip
+                   f'export PYTHONPATH="{(REPO_ROOT / "src").as_posix()}"\n'
+                   'if [[ "$1 $2 $3" == "dispatcher session-blocker outcome" ]]; then\n'
+                   f'    tee "$FACTS/outcome-in.json" | {real}; exit "${{PIPESTATUS[1]}}"\nfi\n'
+                   f"exec {real}\n", encoding="utf-8", newline="\n")  # fmt: skip
     hpw.chmod(0o755)
     labels = " ".join(f'"{label}"' for label in f["labels"])
     script = "\n".join([
@@ -195,14 +200,15 @@ def bash(tmp: Path, f: dict[str, Any], body: str) -> tuple[int, str]:
         f'REPO="{REPO}"', f'HPW_BIN="{hpw.as_posix()}"', f'DISPATCHER_LOGIN="{BOT}"',
         f'CODEX_BOOKKEEPING_LOGIN="{BK}"', 'LOG_PREFIX=""',
         f'export DECISION_BLOCKER_PO_LOGIN="{PO}"',  # set for every dispatcher job by .github/workflows/dispatcher.yml
-        f'REVIEW_POLICY_FILE="{(REPO_ROOT / "src" / "headless_pr_workflow" / "review_policy.py").as_posix()}"',
         "DRY_RUN=false", f'ISSUE_NUMBER={STORY}', 'TARGET_TITLE="Story"', 'DECLARED_BY=dispatcher',
-        'LAST_ACTION=""', 'DISPATCH_HANDLED=false', "declare -A CODEX_REVIEW_LOOP_ROUTING=([claude-code-opus]=codex)",
+        'LAST_ACTION=""', 'DISPATCH_HANDLED=false',
         "RESUME_SESSIONS=0", 'NON_EXECUTABLE_ISSUES=""', 'post_comment() { echo "posted"; }',
-        f"LABELS=({labels})", 'STORY_EXECUTOR_LABEL_COUNT=${#LABELS[@]}', 'EXECUTOR_LABEL="${LABELS[0]:-}"',
+        f"LABELS=({labels})",
         f'source "{(LIB / "review-routing.sh").as_posix()}"', f'source "{(LIB / "conflict-round.sh").as_posix()}"',
         f'source "{(LIB / "in-flight.sh").as_posix()}"',  # inflight_linked, which find_linked_pr_json calls (#556)
-        *(_function(name) for name in INVOKE_FUNCTIONS), "bookkeeping_fix_marker_init", body])  # fmt: skip
+        *(_function(name) for name in INVOKE_FUNCTIONS), "bookkeeping_fix_marker_init",
+        # The story's executor labels and review path, from the one rule as load_story_context reads them (#709).
+        "admission_executor \"$(printf 'executor:%s ' \"${LABELS[@]}\")\" || true", body])  # fmt: skip
     proc = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=windows_env(), timeout=120,
                           check=False)  # fmt: skip
     return proc.returncode, proc.stdout.strip()
@@ -324,18 +330,25 @@ def fix_round_max_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
     }
 
 
-def no_push_round_expected_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
-    """Whether the PR's one comment after ``T_EARLY`` counts as a fresh review request: ``request`` or ``none``."""
+NO_PUSH_BLOCKER = {"created_at": T_FIND, "unblocked": True, "unblocked_at": T_EARLY}  # the PO's /unblock at T_EARLY
 
-    rc, _ = bash(tmp, f, f"review_request_after {PR} {T_EARLY}")
-    if "prc" in f["fail"]:
-        python = "none"  # the caller reads no comment, so finds no request
-    else:
-        events = [SimpleNamespace(kind="comment", author_type=c["user"]["type"], body=c["body"]) for c in f["prc"]
-                  if c["created_at"] > T_EARLY]  # fmt: skip
-        python = "request" if any(is_codex_review_request(e) for e in events) else "none"
-    return {"review_policy.py:is_codex_review_request": python,
-            "dispatcher-invoke.sh:review_request_after": "request" if rc == 0 else "none"}  # fmt: skip
+
+def no_push_round_expected_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
+    """Whether the PR's one comment after the PO's ``/unblock`` (``T_EARLY``) counts as a fresh review request in the
+    post-waiver round: ``request`` (the round may push nothing) or ``none`` (the missing-request blocker).
+
+    The shim ``no_push_round_facts`` reads the markers and the PR comments with the latest decision blocker planted,
+    and its inputs go through the one outcome rule as the hand-off passes them."""
+
+    body = (f"latest_decision_blocker_json() {{ echo '{json.dumps(NO_PUSH_BLOCKER)}'; }}\n"
+            f'printf \'{{"pr":{{"number":{PR},"draft":false,"head":"{HEAD}"}},"head_before":"{HEAD}","due":true,'
+            f'"no_push":%s}}\' "$(no_push_round_facts "" {PR})" | "$HPW_BIN" dispatcher session-blocker outcome')
+    rc, out = bash(tmp, f, body)
+    shim = json.loads(out).get("outcome") if rc == 0 else "unreadable"
+    prc = None if "prc" in f["fail"] else f["prc"]
+    python = no_push_round_expected(NO_PUSH_BLOCKER, "", [], prc)
+    return {"session_blocker.py:no_push_round_expected": "request" if python["expected"] else "none",
+            "dispatcher-invoke.sh:no_push_round_facts (hand-off)": "request" if shim == "hand_off" else "none"}  # fmt: skip
 
 
 def poll_hand_off(f: dict[str, Any]) -> str:
@@ -450,22 +463,25 @@ def pytest_check_green_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]
 def review_path_routing_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
     """The review path for the story's executor labels: ``session``, ``loop`` or ``none``."""
 
-    _, poll = bash(tmp / "poll", f, 'if review_by_dispatcher_session "${LABELS[@]}"; then echo session\n'
-                                    'elif [[ ${#LABELS[@]} -eq 1 && -n "${CODEX_REVIEW_LOOP_ROUTING[${LABELS[0]}]:-}" ]]; '
-                                    "then echo loop; else echo none; fi")  # fmt: skip
+    _, poll = bash(tmp / "poll", f, 'review_path_of "${LABELS[@]}"')
     _, invoke = bash(tmp / "invoke", f, "if is_review_loop_story; then echo loop\n"
-                                        'elif review_by_dispatcher_session "${LABELS[@]}"; then echo session; '
-                                        "else echo none; fi")  # fmt: skip
-    return {"review-routing.sh:review_by_dispatcher_session + CODEX_REVIEW_LOOP_ROUTING (poll)": poll,
-            "dispatcher-invoke.sh:is_review_loop_story": invoke}
+                                        'elif [[ "$STORY_EXECUTOR_LABEL_COUNT" -eq 1 && -n "$STORY_REVIEW_EXECUTOR" ]]; '
+                                        "then echo session; else echo none; fi")  # fmt: skip
+    return {"admission.py:review_path": review_path(list(f["labels"]))["path"],
+            "review-routing.sh:review_path_of (poll)": poll,
+            "dispatcher-invoke.sh:admission_executor + is_review_loop_story (new work, resume)": invoke}
+
+
+OUTCOME_WORDS = {"open_blocker": "declaration kept", "finding": "finding", "draft_conflict": "conflict blocker",
+                 "waits_for_po": "waits for PO", "hand_off": "hand-off"}  # every other outcome posts the blocker
 
 
 def post_implement_outcome_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
     """What /implement's end does: ``declaration kept`` (the story's own open Blocked Declaration stays the record),
     ``blocker`` (the dispatcher declares one), ``conflict blocker``, ``waits for PO`` or ``hand-off``.
 
-    ``open_session_blocker`` decides only the no-PR branch; the facts of a story with a linked PR reach the hand-off
-    alone, so only the no-PR cases record both copies (the overlap the story names under Risks)."""
+    The shim ``hand_off_to_codex_review_loop`` reads the facts and acts on the one rule's answer; the Python rule
+    decides over the same facts, kept from the shim's call (#709)."""
 
     # post_failed_session_blocker (#503) takes the same arguments and posts through the same blocker.
     body = ('post_mid_cycle_blocker() { if [[ "${5:-}" == *"conflicts with main"* ]]; then echo "BLOCKER conflict"; '
@@ -476,13 +492,10 @@ def post_implement_outcome_decisions(f: dict[str, Any], tmp: Path) -> dict[str, 
     shell = ("declaration kept" if "open Blocked Declaration" in out else "finding" if "finding recorded in" in out else "conflict blocker" if "BLOCKER conflict" in out
              else "blocker" if "BLOCKER" in out else "waits for PO" if "waiting for the PO" in out
              else "hand-off" if "handed to the Codex review loop" in out else f"none ({rc})")
-    decisions = {"dispatcher-invoke.sh:hand_off_to_codex_review_loop": shell}
-    if f.get("no_pr") and "list" not in f["fail"]:
-        result = read_session_blocker(FakeGateway(f), STORY, env=ENV)
-        decisions["session_blocker.py:open_session_blocker"] = (
-            "declaration kept" if result.fields.get("outcome") == "open_blocker"
-            else "finding" if result.fields.get("outcome") == "finding" else "blocker")  # unreadable: the caller keeps its own
-    return decisions
+    facts_in = json.loads((tmp / "outcome-in.json").read_text(encoding="utf-8"))
+    python = OUTCOME_WORDS.get(post_implement_outcome(facts_in)["outcome"], "blocker")
+    return {"session_blocker.py:post_implement_outcome": python,
+            "dispatcher-invoke.sh:hand_off_to_codex_review_loop (shim)": shell}
 
 
 DECIDE: dict[str, Callable[[dict[str, Any], Path], dict[str, str]]] = {
@@ -515,7 +528,7 @@ DUE = ("in_flight.py:decide_fix_round (plan_in_flight + review step, poll and re
 TRIED = ("in_flight.py:decide_fix_round", "dispatcher-invoke.sh:fix_round_facts (resume_fix_round)",
          "conflict-round.sh:conflict_round_rule (resume)")
 MAX = ("dispatcher-invoke.sh:CODEX_FIX_ROUND_MAX (resume_fix_round)", "in_flight.py:plan_in_flight")
-REQUEST = ("review_policy.py:is_codex_review_request", "dispatcher-invoke.sh:review_request_after")
+REQUEST = ("session_blocker.py:no_push_round_expected", "dispatcher-invoke.sh:no_push_round_facts (hand-off)")
 HAND_OFF = ("in_flight.py:hand_off_pending (plan_in_flight, poll and resume)",
             "dispatcher-invoke.sh:hand_off_pending_facts (in-flight hand-off)",
             "dispatcher-invoke.sh:complete_pending_hand_off (resume_pending_hand_off, resume_fix_round)")  # fmt: skip
@@ -529,10 +542,10 @@ HOLDS = ("marker.py:decide_holds", "dispatcher-poll.sh:conflict_round_rule (mark
          "dispatcher-invoke.sh:marker_holds (resume shim, marker holds)")  # fmt: skip
 CONFLICT = ("conflict-round.sh:conflict_round_rule (dispatcher-invoke.sh:check_review_loop_pr)", "dispatcher-poll.sh:CONFLICT_DUE")
 GREEN = ("merge-gate-summary:_checks_value", "dispatcher-invoke.sh:pytest_green_on_head")
-ROUTING = ("review-routing.sh:review_by_dispatcher_session + CODEX_REVIEW_LOOP_ROUTING (poll)", "dispatcher-invoke.sh:is_review_loop_story")
+ROUTING = ("admission.py:review_path", "review-routing.sh:review_path_of (poll)",
+           "dispatcher-invoke.sh:admission_executor + is_review_loop_story (new work, resume)")
 PHRASE = CODEX_REVIEW_TRIGGER_PHRASE
-OUTCOME = ("session_blocker.py:open_session_blocker", "dispatcher-invoke.sh:hand_off_to_codex_review_loop")
-SHELL_ONLY = ("dispatcher-invoke.sh:hand_off_to_codex_review_loop",)
+OUTCOME = ("session_blocker.py:post_implement_outcome", "dispatcher-invoke.sh:hand_off_to_codex_review_loop (shim)")
 
 
 def declaration(by: str, kind: str = "dependency", at: str = T0, author: str = PO, association: str = "OWNER") -> dict[str, Any]:
@@ -691,20 +704,20 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "no-pr-story-comments-unreadable": (no_pr(story=[declaration("claude-code-session")], fail=("story",)),
                                             same(OUTCOME, "blocker")),
         "pr-list-unreadable": (no_pr(story=[declaration("claude-code-session")], fail=("list",)),
-                                same(SHELL_ONLY, "declaration kept")),
-        "draft-pr": (facts(draft=True), same(SHELL_ONLY, "blocker")),
-        "draft-pr-conflicting": (facts(draft=True, mergeable=False), same(SHELL_ONLY, "conflict blocker")),
-        "draft-pr-mergeability-unknown": (facts(draft=True, mergeable=None), same(SHELL_ONLY, "blocker")),
-        "draft-pr-unreadable": (facts(draft=True, fail=("pr",)), same(SHELL_ONLY, "blocker")),
-        "ready-pr": (facts(), same(SHELL_ONLY, "hand-off")),
-        "ready-pr-with-session-declaration": (facts(story=[declaration("claude-code-session")]), same(SHELL_ONLY, "hand-off")),
-        "round-pushed-nothing": (facts(prc=FOUND, head_before=HEAD), same(SHELL_ONLY, "blocker")),
-        "round-pushed-a-commit": (facts(prc=FOUND, head_before=OLD), same(SHELL_ONLY, "hand-off")),
+                                same(OUTCOME, "declaration kept")),
+        "draft-pr": (facts(draft=True), same(OUTCOME, "blocker")),
+        "draft-pr-conflicting": (facts(draft=True, mergeable=False), same(OUTCOME, "conflict blocker")),
+        "draft-pr-mergeability-unknown": (facts(draft=True, mergeable=None), same(OUTCOME, "blocker")),
+        "draft-pr-unreadable": (facts(draft=True, fail=("pr",)), same(OUTCOME, "blocker")),
+        "ready-pr": (facts(), same(OUTCOME, "hand-off")),
+        "ready-pr-with-session-declaration": (facts(story=[declaration("claude-code-session")]), same(OUTCOME, "hand-off")),
+        "round-pushed-nothing": (facts(prc=FOUND, head_before=HEAD), same(OUTCOME, "blocker")),
+        "round-pushed-a-commit": (facts(prc=FOUND, head_before=OLD), same(OUTCOME, "hand-off")),
         "round-pushed-nothing-waiting-for-po": (
             facts(prc=FOUND, head_before=HEAD, story=[declaration("claude-code-session", "decision")]),
-            same(SHELL_ONLY, "waits for PO")),
+            same(OUTCOME, "waits for PO")),
         "round-pushed-nothing-pr-comments-unreadable": (facts(prc=FOUND, head_before=HEAD, fail=("prc",)),
-                                                        same(SHELL_ONLY, "hand-off")),
+                                                        same(OUTCOME, "hand-off")),
     },
 }  # fmt: skip
 
@@ -972,3 +985,101 @@ def test_648_each_entry_calls_the_one_rule():
     in_flight = (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "in_flight.py").read_text(encoding="utf-8")
     plan_source = in_flight.split("def plan_in_flight(", 1)[1].split("\ndef ", 1)[0]
     assert "hand_off_pending(" in plan_source
+
+
+# ── Entry equivalence of the review-loop rules (issue #709, AC 3) ─────────────
+# The same labels, PR and comments go through every entry that applies each rule and through the Python rule:
+# the review path through the poll (review_path_of), the new-work path and the resume pass (admission_executor,
+# is_review_loop_story and the hand-off check) and the in-flight list (admission stories); the no-push round and
+# the outcome after /implement through hand_off_to_codex_review_loop, which the new-work path, the fix round and
+# the resume pass all call. An entry changed to decide by itself (a table of its own, another count) fails here.
+
+ROUTING_LABELS = [("claude-code-opus",), ("claude-code-haiku",), ("claude-code-sonnet",), ("codex",),
+                  ("codex", "claude-code-opus"), ("claude-code-opus", "codex"), ("someone",), ()]  # fmt: skip
+
+
+@pytest.mark.parametrize("labels", ROUTING_LABELS, ids=["+".join(x) or "none" for x in ROUTING_LABELS])
+def test_709_every_entry_routes_the_review_alike(labels, tmp_path):
+    f = facts(labels=labels)
+    route = review_path(list(labels))
+
+    _, poll = bash(tmp_path / "poll", f, 'review_path_of "${LABELS[@]}"')
+    _, story = bash(tmp_path / "story", f, 'echo "$STORY_REVIEW_PATH|$STORY_REVIEW_EXECUTOR|$STORY_HAND_OFF_REVIEWER"; '
+                                           "is_review_loop_story && echo loop || echo other")  # fmt: skip
+    issue = {"number": STORY, "labels": [{"name": "type:story"}, *({"name": f"executor:{x}"} for x in labels)]}
+    in_flight = executable_stories([issue])[0]["review_loop"]
+
+    assert poll == route["path"]
+    assert story.splitlines() == [f'{route["path"]}|{route["review_executor"]}|{route["hand_off"]}',
+                                  "loop" if route["path"] == "loop" else "other"]  # fmt: skip
+    assert in_flight == (route["path"] == "loop")
+
+
+def test_709_an_unreadable_routing_answer_routes_nothing(tmp_path):
+    f = facts(labels=("claude-code-opus",))
+    body = 'HPW_BIN=false; review_path_of claude-code-opus; admission_executor "executor:claude-code-opus"; echo "rc=$? $STORY_REVIEW_PATH [$STORY_HAND_OFF_REVIEWER]"'
+
+    _, out = bash(tmp_path, f, body)
+
+    assert out.splitlines() == ["none", "rc=1 none []"]
+
+
+POST_IMPLEMENT_ENTRIES = ("new work", "fix round", "resume")
+
+
+@pytest.mark.parametrize("case", sorted(CASES["post_implement_outcome"]))
+def test_709_the_hand_off_acts_on_the_one_outcome_rule(case, tmp_path):
+    f, baseline = CASES["post_implement_outcome"][case]
+
+    decisions = post_implement_outcome_decisions(f, tmp_path)
+
+    assert set(decisions.values()) == {baseline[OUTCOME[0]]}, case
+
+
+def test_709_each_entry_calls_the_one_rule():
+    routing = (LIB / "review-routing.sh").read_text(encoding="utf-8")
+    assert "dispatcher admission executor" in routing and "declare -A" not in routing
+    assert "review_path_of " in POLL_TEXT and "ROUTING[" not in POLL_TEXT
+    in_flight_sh = (LIB / "in-flight.sh").read_text(encoding="utf-8")
+    assert "ROUTING[" not in in_flight_sh and ".review_loop" in in_flight_sh
+    assert "CODEX_REVIEW_LOOP_ROUTING[" not in INVOKE_TEXT and "REVIEW_EXECUTOR_ROUTING[" not in INVOKE_TEXT
+    assert '"$HPW_BIN" dispatcher admission executor' in _function("admission_executor")
+    assert _function("is_review_loop_story").count("\n") == 3  # one test of the rule's answer
+    for gone in ("review_by_dispatcher_session", "no_push_round_is_expected", "review_request_after",
+                 "codex_review_trigger_phrase", "NO_PUSH_ROUND_REASON"):
+        assert not re.search(rf"\b{gone}\b", INVOKE_TEXT + POLL_TEXT + routing), gone
+    hand_off = _function("hand_off_to_codex_review_loop")
+    assert '"$HPW_BIN" dispatcher session-blocker outcome' in hand_off and "no_push_round_facts " in hand_off
+    assert "is_codex_review_request" in (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher"
+                                         / "session_blocker.py").read_text(encoding="utf-8")  # fmt: skip
+    # Every entry that ends /implement for a review-loop story reaches the same shim.
+    assert INVOKE_TEXT.count("hand_off_to_codex_review_loop \"") >= len(POST_IMPLEMENT_ENTRIES)
+
+
+@pytest.mark.parametrize(("blocker", "markers", "prc", "expected"), [
+    (None, [], [], (False, "", False)),
+    ({"created_at": T1, "unblocked": False}, [], [], (True, "waiting for the PO's decision", False)),
+    ({"created_at": T_FIND, "unblocked": False}, [], [], (False, "", False)),  # the blocker from before the session
+    (NO_PUSH_BLOCKER, [{"created_at": T0}], [comment(MEMBER, PHRASE, T1)], (False, "", False)),  # newer findings
+    (NO_PUSH_BLOCKER, None, [comment(MEMBER, PHRASE, T1)], (False, "", False)),  # markers unreadable
+    (NO_PUSH_BLOCKER, [], None, (False, "", True)),  # PR comments unreadable: no request
+    (NO_PUSH_BLOCKER, [], [comment(MEMBER, PHRASE, T1)],
+     (True, "post-waiver round: the PO's /unblock follows the decision blocker", False)),
+])  # fmt: skip
+def test_709_no_push_round_rule(blocker, markers, prc, expected):
+    out = no_push_round_expected(blocker, T_FIND, markers, prc)
+
+    assert (out["expected"], out["reason"], out["missing_request"]) == expected
+
+
+def test_709_an_unreadable_outcome_answer_posts_the_blocker(tmp_path):
+    """The hand-off fails closed when the one outcome rule cannot answer: the generic blocker, exit 1."""
+
+    f = facts()
+    body = ('post_mid_cycle_blocker() { echo "BLOCKER generic"; }\n'
+            'HPW_BIN=false; hand_off_to_codex_review_loop "" "" 2>&1')
+
+    rc, out = bash(tmp_path, f, body)
+
+    assert "could not decide the end of /implement" in out and "BLOCKER generic" in out
+    assert "handed to the Codex review loop" not in out and rc == 1

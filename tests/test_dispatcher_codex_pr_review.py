@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import re
 
+import sys
+from pathlib import Path
+
 import pytest
 
 from tests.dispatcher_fakes import REPO_ROOT, Dispatcher, needs_tools
@@ -207,14 +210,21 @@ def test_ac2_executor_without_a_provider_row_starts_nothing(d, tmp_path, monkeyp
     repo = tmp_path / "repo"
     shutil.copytree(REPO_ROOT / "scripts", repo / "scripts")
     shutil.copytree(REPO_ROOT / ".claude" / "commands", repo / ".claude" / "commands")
-    lib = repo / "scripts" / "lib" / "review-routing.sh"
+    # The review table lives in admission.py (#709): the rule's copy names codex as the reviewer.
+    shutil.copytree(REPO_ROOT / "src", repo / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    lib = repo / "src" / "headless_pr_workflow" / "dispatcher" / "admission.py"
     text = lib.read_text(encoding="utf-8")
-    assert '["codex"]="claude-code-opus"' in text
-    lib.write_text(text.replace('["codex"]="claude-code-opus"', '["codex"]="codex"'), encoding="utf-8", newline="\n")
+    assert '"codex": "claude-code-opus"' in text
+    lib.write_text(text.replace('"codex": "claude-code-opus"', '"codex": "codex"'), encoding="utf-8", newline="\n")
     monkeypatch.setattr("tests.dispatcher_fakes.INVOKE", repo / "scripts" / "dispatcher-invoke.sh")
     codex_in_review(d)
 
-    proc = d.resume()
+    hpw = d.bin / "hpw"  # the admission rule (review routing) runs from the copy
+    hpw.write_text(hpw.read_text(encoding="utf-8").replace("#!/usr/bin/env bash\n", "#!/usr/bin/env bash\n"
+                   'if [[ "${1:-} ${2:-}" == "dispatcher admission" ]]; then shift; '
+                   f'PYTHONPATH="{(repo / "src").as_posix()}" exec "{Path(sys.executable).as_posix()}" -m headless_pr_workflow.dispatcher "$@"; fi\n',
+                   1), encoding="utf-8", newline="\n")  # fmt: skip
+    proc = d.resume(env={"HPW_FAKE_SRC": (repo / "src").as_posix()})
 
     assert proc.returncode != 0
     assert "Error: No provider/model entry for executor 'codex' in EXECUTOR_PROVIDER/EXECUTOR_MODEL." in proc.stderr
