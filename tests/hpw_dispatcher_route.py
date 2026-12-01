@@ -32,14 +32,15 @@ def fake_hpw_route(fake_gh: Path, bash: str) -> str:
 
 
 def fake_state_route() -> str:
-    """Bash lines for a fake ``hpw``: ``hpw dispatcher state ...`` runs the real Block 3 (issue #434).
+    """Bash lines for a fake ``hpw``: ``hpw dispatcher state ...`` runs the real Block 3 (issue #434), and
+    ``hpw dispatcher marker po-login`` the real PO login read (#710).
 
-    Block 3 reads and writes local files only, so it needs no ``gh`` fake.
+    Block 3 reads and writes local files only and the login read reads the environment, so they need no ``gh`` fake.
     """
 
     python = Path(sys.executable).as_posix()
     return (
-        'if [[ "${1:-} ${2:-}" == "dispatcher state" ]]; then\n'
+        'if [[ "${1:-} ${2:-}" == "dispatcher state" || "${1:-} ${2:-} ${3:-}" == "dispatcher marker po-login" ]]; then\n'
         f'    shift; PYTHONPATH="{(REPO_ROOT / "src").as_posix()}" exec "{python}" -m headless_pr_workflow.dispatcher "$@"\n'
         "fi\n"
     )

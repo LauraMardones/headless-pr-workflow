@@ -750,10 +750,7 @@ notify_open_decision_blocker() {
 # the story again on the next run, and the board writer shows its status.
 
 # The PO account: the environment value, else the one default of `hpw dispatcher` (#710).
-DECISION_BLOCKER_PO_LOGIN=$("$HPW_BIN" dispatcher marker po-login | jq -er '.login') || {
-    echo "Error: could not read the PO login from hpw." >&2
-    exit 1
-}
+DECISION_BLOCKER_PO_LOGIN=$("$HPW_BIN" dispatcher marker po-login | jq -er '.login') || { echo "Error: could not read the PO login from hpw." >&2; exit 1; }
 
 # ─── Utility: notify Slack on feature/epic closure after a story completes ───
 # Uses the BOARD_DATA snapshot from the start of the run. Treats every story
