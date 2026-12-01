@@ -302,6 +302,7 @@ def evidence_retry_max_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]
 
 
 DECIDE: dict[str, Callable[[dict[str, Any], Path], dict[str, str]]] = {
+    "codex_new_work": codex_eligibility_reserve_decisions,
     "codex_eligibility_reserve": codex_eligibility_reserve_decisions,
     "codex_resume_branch": codex_resume_branch_decisions,
     "claude_allowance_usage_gate": claude_allowance_usage_gate_decisions,
@@ -335,7 +336,7 @@ def retry(value: str | None, **kw: Any) -> dict[str, Any]:
 CODEX_PR = pr(901, ref=CODEX_REF)
 CLAUDE_PR = pr(ref=CLAUDE_REF)
 CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
-    "codex_eligibility_reserve": {
+    "codex_new_work": {
         "no-branch-no-pr": (facts(), same(NEW, "new work")),
         "branch-and-pr": (facts(branches=(CODEX_REF,), open_prs=[CODEX_PR]), same(NEW, "not new work")),
         "branch-without-pr": (facts(branches=(CODEX_REF,)), {**same(NEW, "new work"), NEW[0]: "not new work"}),
@@ -343,6 +344,8 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "more-than-100-open-prs": (facts(branches=(CODEX_REF,), open_prs=fillers() + [CODEX_PR]), same(NEW, "not new work")),
         "branches-unreadable": (facts(fail=("branches",)), {**same(NEW, "new work"), NEW[0]: "unreadable"}),
         "open-prs-unreadable": (facts(fail=("open",)), same(NEW, "unreadable")),
+    },
+    "codex_eligibility_reserve": {
         "codex-at-reserve": (reserve(10, 20), same(RESERVE, "start")),
         "codex-weekly-below-reserve": (reserve(10, 19.5), same(RESERVE, "refuse")),
         "codex-reserve-invalid": (reserve(50, 50, CODEX_RESERVE_WEEKLY_PERCENT="101"), same(RESERVE, "reserve-config")),
@@ -389,19 +392,20 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
 
 # Every case whose copies decide differently, with its resolution class under the #525 divergence decision.
 DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
-    ("codex_eligibility_reserve", "branch-without-pr"): (
-        "contract", "DISPATCHER-CONFIG.md (Codex worker reserve) defines new Codex work as a story with no "
-                    "codex/issue-<n>-* branch, Work in flight from PR facts defines the scheduler's in-flight story by "
-                    "an open linked PR: two documented questions. The consolidated rule keeps both and names them apart."),
-    ("codex_eligibility_reserve", "claude-pr-no-branch"): (
-        "contract", "As branch-without-pr: is_new_work counts the Claude reserve for new Codex work by branch; the "
+    ("codex_new_work", "branch-without-pr"): (
+        "contract", "Resolved by #711: DISPATCHER-CONFIG.md (Codex worker reserve) defines new Codex work as a story "
+                    "with no codex/issue-<n>-* branch, Work in flight from PR facts defines the scheduler's in-flight story "
+                    "by an open linked PR: two documented questions, each with its own rule (codex_new_work, in_flight_step)."),
+    ("codex_new_work", "claude-pr-no-branch"): (
+        "contract", "Resolved by #711 as branch-without-pr: is_new_work counts the Claude reserve for new Codex work by branch; the "
                     "foreign PR then stops the worker in resolve_resume (foreign-pr)."),
-    ("codex_eligibility_reserve", "branches-unreadable"): (
-        "contract", "ADR-012: when the review capacity cannot be confirmed the worker waits; is_new_work fails closed "
+    ("codex_new_work", "branches-unreadable"): (
+        "contract", "Resolved by #711: ADR-012: when the review capacity cannot be confirmed the worker waits; is_new_work fails closed "
                     "on its branch read. The in-flight rule does not read branches, so it has nothing to fail on."),
     ("codex_resume_branch", "own-pr-listed-before-foreign-pr"): (
-        "contract", "DISPATCHER-CONFIG.md (Codex worker, Recovery): no open PR from another branch may close the "
-                    "issue, so every linked PR counts; inflight_linked keeps only the first, follow resolve_resume."),
+        "contract", "Resolved by #711: DISPATCHER-CONFIG.md (Codex worker, Recovery): no open PR from another branch may "
+                    "close the issue, so resolve_resume asks about every linked PR (codex_resume_branch); the in-flight "
+                    "rule asks which PR is the story's linked PR, the first (linked_pr_lookup). Two questions, two rules."),
     ("evidence_retry_max", "non-numeric"): (
         "PO decision", "EVIDENCE_RETRY_MAX is not in the DISPATCHER-CONFIG.md variable table: write.py falls back to 3, "
                        "the shell aborts the run (set -u on an unbound name). Other limits reject an invalid value and "
@@ -415,13 +419,13 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 REQUIRED_KINDS = {
-    "unreadable facts": [("codex_eligibility_reserve", "branches-unreadable"),
-                         ("codex_eligibility_reserve", "open-prs-unreadable"),
+    "unreadable facts": [("codex_new_work", "branches-unreadable"),
+                         ("codex_new_work", "open-prs-unreadable"),
                          ("codex_resume_branch", "open-prs-unreadable"),
                          ("claude_allowance_usage_gate", "usage-limit-invalid"),
                          ("claude_allowance_usage_gate", "allowance-unreadable")],
     "failed marker read": [("evidence_retry_max", "story-comments-unreadable")],
-    "more than 100 open PRs": [("codex_eligibility_reserve", "more-than-100-open-prs"),
+    "more than 100 open PRs": [("codex_new_work", "more-than-100-open-prs"),
                                ("codex_resume_branch", "more-than-100-open-prs")],
 }  # fmt: skip
 
@@ -459,7 +463,7 @@ def test_ac1_the_cases_cover_read_errors_and_paging():
 
 
 def test_ac1_each_rule_of_the_group_is_recorded_or_deferred():
-    group = {"codex_eligibility_reserve", "codex_resume_branch", "claude_allowance_usage_gate", "evidence_retry_max"}
+    group = {"codex_new_work", "codex_eligibility_reserve", "codex_resume_branch", "claude_allowance_usage_gate", "evidence_retry_max"}
     assert set(CASES) | DEFERRED == group and not set(CASES) & DEFERRED
 
 

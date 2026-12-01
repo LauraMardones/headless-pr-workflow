@@ -222,15 +222,27 @@ def is_new_work(gateway: Gateway, issue: int) -> bool:
 
 def waiting_codex_prs(gateway: Gateway) -> int:
     """Open, ready-for-review Codex PRs (branch ``codex/issue-<n>-*``) with no submitted review of their current
-    head from anyone but the Codex connector. Counted from PR facts."""
+    head from anyone but the Codex connector. Counted from PR facts.
+
+    Which open PRs are Codex PRs is this rule's own question (the branch prefix, ``WORKTREE-MODEL.md``). Whether
+    a PR is ready for review is the one draft/ready signal of ``in_flight.plan_in_flight`` (issue #711): a ready
+    PR is in its ``merge`` or ``review`` step, a draft PR in no step.
+    """
+
+    from .facts import DEFAULT_PO_LOGIN
+    from .in_flight import plan_in_flight
 
     try:
+        codex = [pr for pr in gateway.list_open_prs() if str((pr.get("head") or {}).get("ref") or "").startswith(CODEX_PREFIX)]
+        rows = [{"number": int(pr["number"]), "pr": {"number": int(pr["number"]), "draft": bool(pr.get("draft")),
+                                                     "head": (pr.get("head") or {}).get("sha")}} for pr in codex]  # fmt: skip
+        plan = plan_in_flight(rows, dispatcher="", bookkeeping="", po=DEFAULT_PO_LOGIN)
+        ready = {entry["pr"] for step in ("merge", "review") for entry in plan[step]}
         waiting = 0
-        for pr in gateway.list_open_prs():
-            head = pr.get("head") or {}
-            if pr.get("draft") or not str(head.get("ref") or "").startswith(CODEX_PREFIX):
+        for pr in codex:
+            if int(pr["number"]) not in ready:
                 continue
-            sha = str(head.get("sha") or "")
+            sha = str((pr.get("head") or {}).get("sha") or "")
             reviewed = any(
                 str(review.get("commit_id") or "") == sha and review.get("state") in FORMAL_REVIEW_STATES
                 and (review.get("user") or {}).get("login") != CODEX_BOT_LOGIN

@@ -517,34 +517,42 @@ def fix_round_blocker(issue: int, pr: int, head: str, maximum: int) -> str:
 
 
 def work_in_flight(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str, str]) -> list[int]:
-    """The open stories, tasks and bugs with work in flight, as ``scripts/lib/in-flight.sh`` finds them.
+    """The open stories, tasks and bugs with work in flight: the numbers ``plan_in_flight`` puts in
+    ``in_implementation`` or ``in_flight`` (issue #711).
 
-    A story is in flight when an open PR closes it (draft or not), or, without such a PR, when it has an open
-    dependency, external, conflict or resource blocker that no later PO ``/unblock`` lifts. Open PRs that cannot be
-    read raise ``GatewayError``; comments that cannot be read add no blocker for that story, as on the Actions path.
+    A shim: it reads the open PRs and the comments of a story with no PR, passes them to the one in-flight rule
+    (``in_flight.plan_in_flight``) and returns its answer. Open PRs that cannot be read raise ``GatewayError``;
+    comments that cannot be read add no blocker for that story, as before.
     """
 
-    from .facts import STORY_TYPES, _Facts
-    from .status import other_blocker_open
+    from .facts import DEFAULT_PO_LOGIN, STORY_TYPES, linked_pr
+    from .in_flight import plan_in_flight
 
     open_prs = gateway.list_open_prs()
-    trust = _Facts(gateway, env)
-    flight: list[int] = []
+    rows: list[dict[str, Any]] = []
     for entry in facts.get("issues") or []:
         number = entry.get("number")
         if not isinstance(number, int) or entry.get("type") not in STORY_TYPES:
             continue
-        if any(closes_issue(str(p.get("body") or ""), number) for p in open_prs):
-            flight.append(number)
+        pr = linked_pr(open_prs, number)
+        if pr is not None:
+            rows.append({"number": number, "pr": _plan_pr(pr)})
             continue
         try:
             comments = gateway.list_comments(number)
         except GatewayError as exc:
             log(f"[CODEX-WORKER] Warning: could not read the comments of #{number}; its blockers are not checked: {exc}")
             continue
-        if other_blocker_open(trust, comments, po_unblock=True):
-            flight.append(number)
-    return sorted(flight)
+        rows.append({"number": number, "pr": None, "story_comments": comments})
+    po = (env.get("DECISION_BLOCKER_PO_LOGIN") or "").strip() or DEFAULT_PO_LOGIN
+    plan = plan_in_flight(rows, dispatcher="", bookkeeping="", po=po)
+    return sorted({*plan["in_implementation"], *plan["in_flight"]})
+
+
+def _plan_pr(pr: Mapping[str, Any]) -> dict[str, Any]:
+    """The linked-PR fields of a ``plan_in_flight`` row."""
+
+    return {"number": pr.get("number"), "draft": bool(pr.get("draft")), "head": (pr.get("head") or {}).get("sha")}
 
 
 def scheduler_refine_due(gateway: Gateway, repo: str, env: Mapping[str, str]) -> RefineDue:

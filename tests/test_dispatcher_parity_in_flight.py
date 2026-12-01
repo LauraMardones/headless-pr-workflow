@@ -371,8 +371,8 @@ def in_flight_step_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pytest.M
 def draft_ready_signal_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     """What the PR's draft state signals: ``draft`` (implementing) or ``ready`` (review, merge or queue).
 
-    ``conflict_round_rule``: ``not-open`` → draft, any other word → ready. ``waiting_codex_prs``: the PR is
-    counted → ready, not counted → draft.
+    ``conflict_round_rule``: ``not-open`` → draft, any other word → ready. ``waiting_codex_prs`` reads the
+    signal from the plan since #711 and is tested in ``test_711_*``.
     """
 
     plan = story_category(inflight(tmp / "inflight", f))
@@ -380,14 +380,12 @@ def draft_ready_signal_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pyte
     status = status_decision(f, monkeypatch)
     _, word = bash(tmp / "conflict", f, f'conflict_round_rule "{BOT}" "{BK}" "{PO}"',
                    stdin=json.dumps(f["open"][-1]) + "\n[]\n[]\n")  # fmt: skip
-    queue = waiting_codex_prs(FakeGateway(f))  # type: ignore[arg-type]
     return {
         # Issue #578: a draft PR with no session at work is in flight, so the draft signal reads the PR too.
         "in_flight.py:plan_in_flight": "draft" if plan == "implementing" or (plan == "in flight" and draft_pr)
                                        else {"in flight": "ready"}.get(plan, plan),
         "status.py:derive_status": "draft" if status == "In implementation" else "ready",
         "conflict-round.sh:not-open": "draft" if word == "not-open" else "ready",
-        "codex_reserve.py:waiting_codex_prs": "ready" if queue else "draft",
     }
 
 
@@ -554,12 +552,12 @@ CASES["in_flight_step"] = {
     "open-prs-unreadable": (facts(open_prs=[pr()], fail=("open",)), same(STEP, "unreadable")),
 }
 
-SIGNAL = "in_flight.py:plan_in_flight", "status.py:derive_status", "conflict-round.sh:not-open", "codex_reserve.py:waiting_codex_prs"  # fmt: skip
+SIGNAL = "in_flight.py:plan_in_flight", "status.py:derive_status", "conflict-round.sh:not-open"  # fmt: skip
 CASES["draft_ready_signal"] = {
     "codex-draft": (facts(open_prs=[pr(draft=True, ref="codex/issue-500-x")]), same(SIGNAL, "draft")),
     "codex-ready": (facts(open_prs=[pr(ref="codex/issue-500-x")], gates={PR: gate_line(threads="1")}), same(SIGNAL, "ready")),
     "codex-ready-mergeability-unknown": (facts(open_prs=[pr(ref="codex/issue-500-x", mergeable=None)]), same(SIGNAL, "ready")),
-    "ready-pr-on-claude-branch": (facts(open_prs=[pr()]), {**same(SIGNAL, "ready"), SIGNAL[3]: "draft"}),
+    "ready-pr-on-claude-branch": (facts(open_prs=[pr()]), same(SIGNAL, "ready")),
 }
 
 BLOCKER = ("status.py:other_blocker_open (in-flight plan)", "status.py:other_blocker_open (board status)",
@@ -607,18 +605,16 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
                        "the /merge gate (GateResult, MERGE-POLICY.md)."),
     ("merge_gates_pass", "mergeability-unknown"): ("PO decision", "Resolved by #650 as not-mergeable, for mergeable=unknown."),
     ("in_flight_step", "draft-pr"): (
-        "contract", "The board shows a draft linked PR as In implementation (derive_status); plan_in_flight and "
-                    "work_in_flight give a draft PR with no session at work no WIP place (issue #578)."),
+        "contract", "Resolved by #711 for work_in_flight: it takes the step from plan_in_flight, so a draft PR with no "
+                    "session at work is in flight, no WIP place (issue #578), as in the poll. derive_status shows the board "
+                    "In implementation (PROJECT-STATUS.md)."),
     ("in_flight_step", "draft-first-then-gated-pr"): (
-        "contract", "derive_status takes the first linked PR since #556 (PO decision (2)) and shows it In "
-                    "implementation, as in draft-pr; the plan and work_in_flight hold no WIP place for it."),
+        "contract", "Resolved by #711 for work_in_flight, as draft-pr: it reads the plan, which takes the first linked PR "
+                    "(PO decision (2) of #556) and holds no WIP place for it. derive_status shows it In implementation."),
     ("in_flight_step", "comments-unreadable"): (
         "read defect", "Resolved by #708 for inflight_compute: the plan keeps a story with no PR whose comments cannot "
                        "be read in flight, out of new work, as derive_status shows it unknown (fail closed); "
-                       "work_in_flight (the Codex worker, another story under #525) still treats it as no blocker."),
-    ("draft_ready_signal", "ready-pr-on-claude-branch"): (
-        "contract", "WORKTREE-MODEL.md names the branch by agent, so the codex/ prefix is the documented sign of a "
-                    "Codex PR; the reserve counts only Codex PRs and keeps its copy."),
+                       "work_in_flight keeps its warning and starts the story (#711 changes no read behaviour)."),
     ("open_blocker", "po-dependency"): (
         "contract", "Resolved by #649 as a caller input: PROJECT-STATUS.md gives each Blocked Declaration type its own "
                     "rule, so the one rule takes the types as an input; latest_decision_blocker_json asks for decision "
@@ -648,6 +644,10 @@ RESOLVED: dict[tuple[str, str], tuple[str, str]] = {
     ("po_unblock", "default-po-login"): (
         "contract", "Resolved by #546: _Facts falls back to DEFAULT_PO_LOGIN and logs it, so every entry point gets the "
                     "configured or default PO login."),
+    ("draft_ready_signal", "ready-pr-on-claude-branch"): (
+        "contract", "Resolved by #711: the draft/ready signal is the plan's alone; the reserve takes it from the plan "
+                    "and keeps only its own question, which PRs are Codex PRs (the codex/ branch prefix of "
+                    "WORKTREE-MODEL.md), as the registered rule codex_review_queue."),
     ("open_blocker", "comments-unreadable"): (
         "read defect", "Resolved by #708: the one rule reads no comments; inflight_compute now passes the failed read "
                        "to the plan, which keeps the story out of new work, as every other caller fails closed."),
@@ -1198,3 +1198,60 @@ def test_708_the_registry_lists_no_copy_of_the_three_plan_rules_in_the_shell_or_
     for name in ("merged_pr_finish", "in_flight_step", "draft_ready_signal"):
         assert not {impl.path for impl in rules[name].duplicates} & moved, name
     assert rule_guard.find_violations(REPO_ROOT, list(RULES)) == []
+
+
+# ── Entry equivalence: the Codex worker takes the in-flight step and the draft/ready signal from the plan (#711) ──
+
+from headless_pr_workflow.dispatcher import codex_reserve as codex_reserve_mod  # noqa: E402
+
+
+def _codex_flight(f: dict[str, Any]) -> list[int]:
+    return work_in_flight(FakeGateway(f), {"issues": [{"number": STORY, "type": "story"}]},  # type: ignore[arg-type]
+                          {"DECISION_BLOCKER_PO_LOGIN": PO})  # fmt: skip
+
+
+@pytest.mark.parametrize("case", ["draft-pr", "ready-gates-fail", "ready-gates-pass", "no-pr-no-blocker",
+                                  "dependency-blocker-no-pr"])
+def test_711_the_codex_worker_and_the_poll_give_the_same_in_flight_answer(case, tmp_path):
+    """AC 3: the same PRs and comments through the poll's in-flight list and the Codex worker's: a draft PR, a
+    ready PR and no PR get the same answer (in implementation or in flight, or neither)."""
+
+    f, _ = STEP_CASES[case]
+    plan = inflight(tmp_path, f)
+
+    assert plan is not None
+    assert (STORY in _codex_flight(f)) == (STORY in plan["in_flight"] + plan["in_implementation"])
+
+
+@pytest.mark.parametrize(("planted", "expected"), [({"in_flight": [STORY]}, [STORY]), ({"in_implementation": [STORY]}, [STORY]),
+                                                   ({}, [])])  # fmt: skip
+def test_711_work_in_flight_acts_on_the_plan_answer(planted, expected, monkeypatch):
+    """AC 1, AC 3: the Codex worker decides nothing: whatever the plan answers for a draft PR wins."""
+
+    plan = {name: [] for name in in_flight_mod.STEPS} | {"in_implementation": [], "in_flight": []} | planted
+    monkeypatch.setattr(in_flight_mod, "plan_in_flight", lambda rows, **_: plan)
+
+    assert _codex_flight(facts(open_prs=[pr(draft=True)])) == expected
+
+
+@pytest.mark.parametrize(("step", "expected"), [("review", 1), ("merge", 1), (None, 0)])
+def test_711_waiting_codex_prs_takes_the_ready_signal_from_the_plan(step, expected, monkeypatch):
+    """AC 1, AC 3: a Codex PR counts only when the plan puts it in a ready step, whatever its draft flag says."""
+
+    def planted(rows, **_: Any) -> dict[str, Any]:
+        plan = {name: [] for name in in_flight_mod.STEPS} | {"in_implementation": [], "in_flight": []}
+        if step:
+            plan[step] = [{"number": rows[0]["number"], "pr": rows[0]["pr"]["number"]}]
+        return plan
+
+    monkeypatch.setattr(in_flight_mod, "plan_in_flight", planted)
+
+    assert waiting_codex_prs(FakeGateway(facts(open_prs=[pr(draft=True, ref="codex/issue-500-x")]))) == expected  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("draft", "ref", "expected"), [(False, "codex/issue-500-x", 1), (True, "codex/issue-500-x", 0),
+                                                        (False, "claude/issue-500-x", 0)])  # fmt: skip
+def test_711_the_review_queue_counts_ready_codex_prs_only(draft, ref, expected):
+    """Named case ``ready-pr-on-claude-branch``: a ready PR on a Claude branch is ready for the plan but not a Codex PR."""
+
+    assert codex_reserve_mod.waiting_codex_prs(FakeGateway(facts(open_prs=[pr(draft=draft, ref=ref)]))) == expected  # type: ignore[arg-type]
