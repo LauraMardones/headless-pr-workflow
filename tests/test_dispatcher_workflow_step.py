@@ -32,7 +32,7 @@ POLL = ('#!/usr/bin/env bash\necho "poll $*" >> "$STEP_LOG"\n'
 SLACK = '#!/usr/bin/env bash\necho "slack $*" >> "$STEP_LOG"\n[ -n "${SLACK_FAIL:-}" ] && exit 1\nexit 0\n'
 USAGE = ('#!/usr/bin/env bash\necho "usage-limit $*" >> "$STEP_LOG"\n'
          '[ "$1" = status ] && echo \'{"sessions_today":10,"limit":10}\'\nexit 0\n')
-GH = '#!/usr/bin/env bash\necho "gh $*" >> "$STEP_LOG"\n'
+GH = '#!/usr/bin/env bash\necho "gh $*" >> "$STEP_LOG"\nif [ -n "${GH_FAIL:-}" ]; then echo "boom ${GH_TOKEN:-}" >&2; exit 1; fi\n'
 
 
 class Sandbox:
@@ -50,7 +50,8 @@ class Sandbox:
             "dispatcher-poll.sh": POLL, "dispatcher-invoke.sh": LOGGER.format(name="invoke"),
             "dispatcher-trigger-check.sh": LOGGER.format(name="trigger-check"),
             "hpw": ('#!/usr/bin/env bash\necho "hpw $*" >> "$STEP_LOG"\n'
-                    'echo \'{"result":"synced"}\'\nexit "${HPW_EXIT:-0}"\n'),
+                    'echo "${SYNC_JSON:-{\\"result\\":\\"synced\\"\\}}"\n'
+                    'echo "[SYNC] line" >&2\nexit "${HPW_EXIT:-0}"\n'),
             "dispatcher-notify-retry.sh": LOGGER.format(name="retry"), "slack-notify.sh": SLACK,
             "dispatcher-usage-limit.sh": USAGE,
         }.items():
@@ -225,6 +226,50 @@ def test_status_sync_runs_the_writer_dry_unless_the_state_writer(sb, writer, fla
 @pytest.mark.parametrize("code,expected", [(0, 0), (1, 1), (2, 2), (3, 3), (7, 1)])
 def test_status_sync_maps_the_exit_code_of_the_writer(sb, code, expected):
     assert sb.run("status-sync", STATE_WRITER="true", HPW_EXIT=str(code)).returncode == expected
+
+
+def sync_json(*corrections: tuple[str, str]) -> str:
+    return json.dumps({"result": "synced", "fields": {"corrections": [
+        {"issue": 711, "before": "In implementation", "after": after, "result": result} for after, result in corrections]}})
+
+
+BOOKKEEPING = "gh workflow run codex-review-bookkeeping.yml --repo o/r"
+
+
+@pytest.mark.parametrize("code,expected", [(0, 0), (1, 1), (2, 2), (3, 3), (7, 1)])
+def test_status_sync_starts_one_bookkeeping_run_after_a_written_in_review_correction(sb, code, expected):
+    payload = sync_json(("In review", "written"), ("In review", "written"))
+    proc = sb.run("status-sync", STATE_WRITER="true", HPW_EXIT=str(code), SYNC_JSON=payload)
+    assert proc.returncode == expected
+    assert sb.calls() == ["hpw dispatcher status sync --repo o/r", BOOKKEEPING]
+    assert proc.stdout == payload + "\n"
+    assert "[SYNC] line" in proc.stderr
+
+
+@pytest.mark.parametrize("writer,payload", [
+    ("false", sync_json(("In review", "written"))),
+    ("true", sync_json(("Blocked", "written"))),
+    ("true", sync_json(("In review", "failed"))),
+    ("true", sync_json()),
+    ("true", '{"result":"synced"}'),
+])
+@pytest.mark.parametrize("code", [0, 1, 2, 3])
+def test_status_sync_starts_no_bookkeeping_run_without_a_written_in_review_correction(sb, writer, payload, code):
+    proc = sb.run("status-sync", STATE_WRITER=writer, HPW_EXIT=str(code), SYNC_JSON=payload)
+    assert proc.returncode == code
+    assert not any(c.startswith("gh ") for c in sb.calls())
+    assert proc.stdout == payload + "\n"
+
+
+@pytest.mark.parametrize("code,expected", [(0, 0), (2, 2)])
+def test_a_failed_bookkeeping_start_is_one_warning_and_keeps_the_exit_code(sb, code, expected):
+    payload = sync_json(("In review", "written"))
+    proc = sb.run("status-sync", STATE_WRITER="true", HPW_EXIT=str(code), SYNC_JSON=payload, GH_FAIL="1", GH_TOKEN="s3cret")
+    assert proc.returncode == expected
+    assert proc.stdout == payload + "\n"
+    warnings = [line for line in proc.stderr.splitlines() if line.startswith("::warning::")]
+    assert len(warnings) == 1 and "codex-review-bookkeeping.yml" in warnings[0]
+    assert "s3cret" not in proc.stderr and "boom" not in proc.stderr
 
 
 @pytest.mark.parametrize("step_name", ["poll", "invoke", "status-sync", "trigger-check", "retry", "usage-limit-notify"])
