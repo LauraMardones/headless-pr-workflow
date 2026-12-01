@@ -212,6 +212,17 @@ def test_a_stale_story_in_review_is_due_for_refinement_whatever_the_ready_buffer
     assert codex_worker.scheduler_refine_due(gh, REPO, LIMIT_ENV)() == [10]
 
 
+def test_a_draft_pr_and_a_ready_pr_are_in_flight_for_the_refine_queue_as_for_the_poll(gh, read_facts_returns):  # noqa: F811
+    """Issue #711: the refine queue takes its in-flight list from the one in-flight rule, so a draft PR and a ready
+    PR give the same answer as the poll's in-flight list (a stale record is refined in both cases)."""
+
+    read_facts_returns(stale_story_and_full_buffer())
+    gh.story(10, "In implementation", "type:story", "executor:codex")
+    gh.add_pr(30, "codex/issue-10-x", H1, body="Closes #10")
+    gh.prs[30]["draft"] = True
+    assert codex_worker.scheduler_refine_due(gh, REPO, LIMIT_ENV)() == [10]
+
+
 def test_work_in_flight_lists_linked_prs_and_open_blockers_as_the_actions_path(gh):  # noqa: F811
     rows = facts({"number": 10}, {"number": 11}, {"number": 12}, {"number": 13})
     gh.add_pr(30, "codex/issue-10-x", H1, body="Closes #10")
