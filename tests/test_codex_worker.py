@@ -135,6 +135,22 @@ def _env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+def scheduler_answer(gateway: WorkerGitHub):
+    """The scheduler's new work for these cards (``scheduler.codex_queue``, #712): each open executable
+    ``executor:codex`` story whose card shows Ready to implement or In implementation stands for a ready story, by
+    number. The scheduler's own order is tested in ``test_dispatcher_parity_new_work.py``; these tests decide only
+    what the worker does with its answer."""
+
+    return lambda: [{"kind": "implement", "issue": card.number} for card in sorted(gateway.cards, key=lambda c: c.number)
+                    if card.status in ("Ready to implement", "In implementation")
+                    and codex_worker._codex_card(card)]  # fmt: skip
+
+
+@pytest.fixture(autouse=True)
+def _scheduler(monkeypatch):
+    monkeypatch.setattr(codex_worker, "scheduler_new_work", lambda gateway, repo, env: scheduler_answer(gateway))
+
+
 class Gate:
     """The #524 eligibility hook, recorded."""
 
@@ -186,7 +202,15 @@ def test_a_run_claims_the_first_eligible_codex_item_and_prints_its_invocation(gh
 def test_work_in_implementation_is_resumed_before_new_work(gh, settings):
     gh.story(2, "Ready to implement", "type:story", "executor:codex", "prio:P0")
     gh.story(5, "In implementation")
+    gh.add_pr(12, BRANCH, H1, body="Closes #5")  # the draft PR is the work in flight; the card alone is not
     assert do_claim(gh, settings).fields["issue"] == 5
+
+
+def test_712_a_card_in_implementation_without_work_in_flight_is_new_work_in_the_schedulers_order(gh, settings):
+    # next_new_work_selection / board-in-implementation-first (#712): no claim and no PR, so the scheduler orders it.
+    gh.story(2, "Ready to implement", "type:story", "executor:codex", "prio:P0")
+    gh.story(5, "In implementation")
+    assert do_claim(gh, settings).fields["issue"] == 2
 
 
 def test_nothing_queued_is_idle_and_writes_nothing(gh, settings):
@@ -1076,7 +1100,7 @@ def test_the_dispatcher_config_documents_the_worker_protocol():
     for word in ("codex-claim", "codex-progress", "codex-renew", "codex-end", "codex-wait", "CODEX_WORKER_ID", "CODEX_WORKER_RUN_ID",
                  "CODEX_WORKER_ELIGIBILITY_COMMAND", "CODEX_WORKER_LEASE_MINUTES", "CODEX_WORKER_RETRY_MINUTES",
                  "scripts/codex-worker.sh claim", "interrupted", "usage-limit", "eligibility-unconfigured",
-                 "lowest comment id", "OPENAI_API_KEY", *codex_worker.COMMAND_BY_STATUS):
+                 "lowest comment id", "OPENAI_API_KEY", codex_worker.CONTINUE_STATUS, "scheduler.codex_queue"):
         assert word in section, word
     for reason in ("head-diverged", "branch-missing", "pr-closed", "pr-missing", "pr-branch-mismatch", "foreign-pr",
                    "ambiguous-branch", "ambiguous-pr", "conflicting-claim", "retry-later", "handed-off-on-head",

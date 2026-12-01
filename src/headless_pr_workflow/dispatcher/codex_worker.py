@@ -340,7 +340,7 @@ def _codex_issues(cards: list[Any]) -> list[int]:
 def _codex_card(card: Any) -> bool:
     """An open card of an executable Story, Task or Bug whose one ``executor:`` label is ``executor:codex``."""
 
-    return (card.number is not None and card.state == "open" and executor_labels(card.labels) == [CODEX_EXECUTOR_LABEL]
+    return (card.number is not None and card.state == "open" and executor_labels(card.labels) == [CODEX_EXECUTOR_LABEL.split(":", 1)[1]]
             and classify_executable_type(card.labels)[0])  # fmt: skip
 
 
