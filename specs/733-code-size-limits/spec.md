@@ -15,6 +15,7 @@ In:
 - One size rule for code, test and documentation files: a warning at 500 lines and a stop at 1,000 lines per file.
 - A ratchet in the required `pytest` check: a new file must stay at or under the stop limit, a file at or under it must not grow past it, and a file already over it must not grow. A file over the warning limit gives a visible warning and does not stop the pull request.
 - Splitting every tracked HPW file that is over 1,000 lines, except `scripts/dispatcher-invoke.sh`.
+- Every new file that such a split creates starts with a few lines that say what it is responsible for.
 - The check as a reusable part: a repository built with HPW can switch it on without copying HPW code, and `docs/ADAPTERS.md` describes it as a repo adapter.
 - Refinement: a story that would take a file past the stop limit plans the split of that file before implementation. This builds on #731.
 - The agent instruction: `/implement` tells the session to split a file rather than take it past the stop limit.
@@ -44,6 +45,8 @@ Out:
   - **Verified by:** a test that reads the rule in `.claude/commands/implement.md`, and the first merged pull request after the change that brings a file near the limit.
 - **E7:** Every planned handoff at the turn budget is recorded as a story too large for one session (#730).
   - **Verified by:** the record of the first planned handoff after the change, with the story, its listed file count, the files its pull request changed, and its number of `/implement` sessions.
+- **E8:** Every file created by this Epic's splits says at its top what it is responsible for, so a session can tell from the first lines whether it needs to read further.
+  - **Verified by:** a named test lists the files the splits created and checks that each starts with such a description.
 
 ## Decisions
 
@@ -77,6 +80,11 @@ Out:
 **Chosen:** Refinement plans the split before implementation, the `/implement` instruction tells the session to split rather than cross the limit, and the measurement of planned handoffs (#730) moves into this Epic.
 **Rejected:** The check alone — oversized stories would be found only when the pull request turns red, after the session has spent its turns.
 
+### A description at the top of each file a split creates — 2026-12-01
+
+**Chosen:** Every new file that a split in this Epic creates starts with a few lines that say what it is responsible for. They become the file level of the code atlas, which gets its own Epic, so the split files need not be revisited later.
+**Rejected:** Leaving the descriptions to the atlas Epic — the split files would be touched twice.
+
 ## Checked Against
 
 - ADR-008, ADR-011 — this spec is written on a spec branch and approved by the PO's merge of the spec PR. No conflict.
@@ -95,6 +103,7 @@ Out:
 - Slicing into Features and stories, and their order.
 - When the ratchet is switched on relative to the open #519 stories, so that none of them is left unable to finish.
 - How each large file is split, and in which order.
+- The form of the description at the top of a split file, until the atlas Epic sets one.
 - How the ratchet records the current size of the files over the limit, and how that record shrinks.
 - How the warning at 500 lines is shown in the `pytest` check output.
 - The exact file set the rule covers and its exclusions, such as generated files, fixtures, lockfiles and binary files, within the PO's decision that code, test and documentation files count.
