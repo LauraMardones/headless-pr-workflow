@@ -147,7 +147,7 @@ INVOKE_FUNCTIONS = (
     "marker_list_json", "bookkeeping_fix_marker_init", "bookkeeping_login", "fix_round_facts",
     "fix_round_attempt_marker", "hand_off_pending_marker",
     "hand_off_pending_facts", "hand_off_done_marker", "complete_pending_hand_off", "merge_owner_marker",
-    "head_merge_owner_evidence", "merge_attempt_marker", "pytest_green_on_head", "conflict_round_state",
+    "head_merge_owner_evidence", "build_attempt_marker", "merge_attempt_marker", "pytest_green_on_head", "conflict_round_state",
     "conflict_round_attempt_marker", "is_review_loop_story", "admission_executor", "hand_off_to_codex_review_loop",
     "find_linked_pr_json", "pr_conflicts_with_main", "no_push_round_facts", "latest_decision_blocker_json",
 )  # fmt: skip

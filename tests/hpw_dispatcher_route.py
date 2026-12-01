@@ -32,14 +32,15 @@ def fake_hpw_route(fake_gh: Path, bash: str) -> str:
 
 
 def fake_state_route() -> str:
-    """Bash lines for a fake ``hpw``: ``hpw dispatcher state ...`` runs the real Block 3 (issue #434).
+    """Bash lines for a fake ``hpw``: ``hpw dispatcher state ...`` runs the real Block 3 (issue #434), and
+    ``hpw dispatcher marker po-login`` the real PO login read (#710).
 
-    Block 3 reads and writes local files only, so it needs no ``gh`` fake.
+    Block 3 reads and writes local files only and the login read reads the environment, so they need no ``gh`` fake.
     """
 
     python = Path(sys.executable).as_posix()
     return (
-        'if [[ "${1:-} ${2:-}" == "dispatcher state" ]]; then\n'
+        'if [[ "${1:-} ${2:-}" == "dispatcher state" || "${1:-} ${2:-} ${3:-}" == "dispatcher marker po-login" ]]; then\n'
         f'    shift; PYTHONPATH="{(REPO_ROOT / "src").as_posix()}" exec "{python}" -m headless_pr_workflow.dispatcher "$@"\n'
         "fi\n"
     )
@@ -49,7 +50,7 @@ def fake_in_flight_route() -> str:
     """Bash lines for a fake ``hpw``: ``hpw dispatcher in-flight ...``, ``hpw dispatcher admission ...`` and
     ``hpw dispatcher marker decide ...``, ``hpw dispatcher marker merge-owner-decide ...``,
     ``hpw dispatcher session-blocker decide ...`` and ``hpw dispatcher merge-gates decide ...`` run the real rule
-    (issues #475, #557, #628, #649, #650, #651).
+    (issues #475, #557, #628, #649, #650, #651); ``marker attempt`` and ``marker po-login`` (#710) read no GitHub.
 
     The rules decide from the facts in their input only, so they need no ``gh`` fake.
     """
@@ -59,6 +60,8 @@ def fake_in_flight_route() -> str:
         'if [[ "${1:-} ${2:-}" == "dispatcher in-flight" || "${1:-} ${2:-}" == "dispatcher admission"\n'
         '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker decide"\n'
         '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker merge-owner-decide"\n'
+        '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker attempt"\n'
+        '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker po-login"\n'
         '      || "${1:-} ${2:-} ${3:-}" == "dispatcher session-blocker decide"\n'
         '      || "${1:-} ${2:-} ${3:-}" == "dispatcher merge-gates decide" ]]; then\n'
         f'    shift; PYTHONPATH="{(REPO_ROOT / "src").as_posix()}" exec "{python}" -m headless_pr_workflow.dispatcher "$@"\n'

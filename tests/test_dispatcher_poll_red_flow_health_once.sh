@@ -56,6 +56,9 @@ echo '[]'
 FAKE
 cat > "$BIN/hpw" << FAKE
 #!/usr/bin/env bash
+if [[ "\${1:-} \${2:-} \${3:-}" == "dispatcher marker po-login" ]]; then  # #710: the real PO login read
+    shift; PYTHONPATH="$REPO_ROOT/src" exec "$PYTHON" -m headless_pr_workflow.dispatcher "\$@"
+fi
 case "\${1:-} \${2:-}" in
     "dispatcher state"|"dispatcher in-flight"|"dispatcher admission")
         shift; PYTHONPATH="$REPO_ROOT/src" exec "$PYTHON" -m headless_pr_workflow.dispatcher "\$@" ;;

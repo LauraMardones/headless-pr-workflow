@@ -94,7 +94,7 @@ class Settings:
         return cls(
             retry_delay=max(delay, 0.0),
             evidence_retry_max=max(retry_max, 1),
-            po_login=(env.get("DECISION_BLOCKER_PO_LOGIN") or DEFAULT_PO_LOGIN).strip(),
+            po_login=(env.get("DECISION_BLOCKER_PO_LOGIN") or "").strip() or DEFAULT_PO_LOGIN,
         )
 
 

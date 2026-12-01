@@ -49,8 +49,16 @@ exit 0
 CURLMOCK
 chmod +x "$FAKE_BIN/curl"
 
-cat > "$FAKE_BIN/hpw" << 'HPWMOCK'
+# The one PO login read (#710) runs for real before the poll does any work; it reads the environment only.
+PYTHON=$(command -v python3 || command -v python || true)
+[[ -n "$PYTHON" ]] || { echo "SKIP: python not available"; exit 0; }
+cat > "$FAKE_BIN/hpw" << HPWMOCK
 #!/usr/bin/env bash
+if [[ "\${1:-} \${2:-} \${3:-}" == "dispatcher marker po-login" ]]; then
+    shift; PYTHONPATH="$REPO_ROOT/src" exec "$PYTHON" -m headless_pr_workflow.dispatcher "\$@"
+fi
+HPWMOCK
+cat >> "$FAKE_BIN/hpw" << 'HPWMOCK'
 echo "hpw called: $*" >> "$MOCK_CALL_LOG"
 exit 1
 HPWMOCK

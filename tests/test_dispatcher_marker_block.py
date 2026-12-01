@@ -7,15 +7,22 @@ from __future__ import annotations
 
 import io
 import json
+import re
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from headless_pr_workflow.dispatcher import cli
 from headless_pr_workflow.dispatcher.gateway import GatewayError
-from headless_pr_workflow.dispatcher.marker import decide_holds, decide_merge_owner, dispatcher_marker, marker_text
+from headless_pr_workflow.dispatcher.marker import (InvalidMarker, attempt_marker, decide_holds, decide_merge_owner,
+                                                    dispatcher_marker, marker_text)
 from headless_pr_workflow.dispatcher.write import Settings, _gave_up, evidence_pending_comment
 
+from tests.dispatcher_fakes import BASH, REPO_ROOT, needs_tools
+from tests.script_tools import windows_env
 from tests.test_dispatcher_write_block import BOT, PO, FakeGateway
 
 OTHER = "someone-else"
@@ -279,6 +286,46 @@ def test_write_that_is_not_confirmed_exits_1(gw, settings, capsys):
 def test_marker_text_equals_the_text_the_bash_builders_print(action, fields, old):
     assert marker_text(action, fields) == old
     assert dispatcher_marker(old) == f"<!-- hpw:dispatcher {old} -->"
+
+
+# ── Issue #710: one attempt marker per head for /merge and /review ────────────
+
+
+def _shim_attempt_markers(pr: int, head: str) -> dict[str, str]:
+    """What ``merge_attempt_marker`` and ``review_attempt_marker`` in ``dispatcher-invoke.sh`` print (the shims)."""
+
+    text = (REPO_ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    functions = "".join(re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, re.M | re.S).group(0)  # type: ignore[union-attr]
+                        for name in ("build_attempt_marker", "merge_attempt_marker", "review_attempt_marker"))
+    real = (f'PYTHONPATH="{(REPO_ROOT / "src").as_posix()}" "{Path(sys.executable).as_posix()}" '
+            "-c 'import sys; from headless_pr_workflow.cli import main; sys.exit(main())'")
+    script = (f'hpw() {{ {real} "$@"; }}\nHPW_BIN=hpw\n{functions}'
+              f'merge_attempt_marker {pr} {head} || echo FAILED\nreview_attempt_marker {pr} {head} || echo FAILED\n')
+    proc = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=windows_env(), timeout=120,
+                          check=True)  # fmt: skip
+    merge, review = proc.stdout.strip().splitlines()
+    return {"merge": merge, "review": review}
+
+
+@needs_tools
+@pytest.mark.parametrize("kind", ["merge", "review"])
+def test_710_each_attempt_check_allows_one_attempt_per_head(kind):
+    """The shell shims print the one marker; it holds on its head, not on a new head, and a PO /unblock lifts it."""
+
+    head, new_head = "a" * 40, "b" * 40
+    shims = _shim_attempt_markers(5, head)
+    marker = attempt_marker(kind, 5, head)
+    assert shims[kind] == marker  # a shim that builds another text decides differently
+    assert decide_holds([c(BOT, marker, T0)], BOT, marker, po_login=PO)[0] == "holds"
+    assert decide_holds([c(BOT, marker, T0)], BOT, attempt_marker(kind, 5, new_head), po_login=PO)[0] == "absent"
+    assert decide_holds([c(BOT, marker, T0), c(PO, "/unblock", T1)], BOT, marker, po_login=PO)[0] == "unblocked"
+    other = "review" if kind == "merge" else "merge"
+    assert decide_holds([c(BOT, attempt_marker(other, 5, head), T0)], BOT, marker, po_login=PO)[0] == "absent"
+
+
+def test_710_an_unknown_attempt_kind_is_refused():
+    with pytest.raises(InvalidMarker):
+        attempt_marker("implement", 5, "a" * 40)
 
 
 # ── Issue #628: one marker-holds rule ─────────────────────────────────────────

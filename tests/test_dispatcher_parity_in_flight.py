@@ -158,10 +158,14 @@ def _function(name: str) -> str:
     return match.group(0)
 
 
-def _literal(text: str, name: str) -> str:
-    match = re.search(rf'^{name}="([^"]*)"$', text, re.MULTILINE)
+def _shim_login(tmp: Path, f: dict[str, Any], text: str, name: str) -> str:
+    """The login the script's one-line ``po-login`` shim (#710) reads with no ``DECISION_BLOCKER_PO_LOGIN`` set."""
+
+    match = re.search(rf'^{name}=\$\("\$HPW_BIN" dispatcher marker po-login .*$', text, re.MULTILINE)
     assert match, name
-    return match.group(1)
+    rc, out = bash(tmp, f, f'unset DECISION_BLOCKER_PO_LOGIN\n{match.group(0)}\necho "${name}"')
+    assert rc == 0 and out, (name, rc, out)
+    return out
 
 
 def bash(tmp: Path, f: dict[str, Any], body: str, *, stdin: str | None = None) -> tuple[int, str]:
@@ -446,8 +450,8 @@ def po_unblock_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pytest.Monke
     """
 
     word = {True: "lifted", False: "not lifted"}
-    poll_po = _literal(POLL_TEXT, "PO_LOGIN") if default_logins else PO
-    invoke_po = _literal(INVOKE_TEXT, "DECISION_BLOCKER_PO_LOGIN") if default_logins else PO
+    poll_po = _shim_login(tmp / "poll-login", f, POLL_TEXT, "PO_LOGIN") if default_logins else PO
+    invoke_po = _shim_login(tmp / "invoke-login", f, INVOKE_TEXT, "DECISION_BLOCKER_PO_LOGIN") if default_logins else PO
     write_po = DEFAULT_PO_LOGIN if default_logins else PO
     env = {} if default_logins else {"DECISION_BLOCKER_PO_LOGIN": PO}
     comments = f["comments"]

@@ -30,7 +30,7 @@ from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
 from . import no_feature_note
-from .marker import (AUTHORS, DEFAULT_AUTHOR, InvalidMarker, decide_marker, decide_merge_owner_result, list_markers,
+from .marker import (ATTEMPT_KINDS, AUTHORS, DEFAULT_AUTHOR, InvalidMarker, attempt_marker, decide_marker, decide_merge_owner_result, list_markers,
                      marker_holds, marker_text, merge_owner_evidence, whoami, write_marker)
 from .scheduler import InvalidLimits, load_limits, next_action
 from .session_blocker import (BLOCKED_TYPES, decide_open_blocker_result, post_implement_outcome_result, read_open_blocker,
@@ -249,6 +249,13 @@ def build_parser() -> argparse.ArgumentParser:
     m_owner_decide.add_argument("--head", required=True)
     m_owner_decide.add_argument("--input", default="-")  # one JSON array of the PR's comments; "-" reads stdin
 
+    m_attempt = marker_ops.add_parser("attempt", add_help=False)  # the per-head attempt marker text (#710)
+    m_attempt.add_argument("--kind", choices=ATTEMPT_KINDS, required=True)
+    m_attempt.add_argument("--pr", type=_positive, required=True)
+    m_attempt.add_argument("--head", required=True)
+
+    marker_ops.add_parser("po-login", add_help=False)  # the configured or default PO login (#710)
+
     m_list = marker_ops.add_parser("list", add_help=False)
     m_list.add_argument("--number", type=_positive, required=True)
     m_list.add_argument("--marker", default="")
@@ -442,6 +449,10 @@ def _validate(args: argparse.Namespace) -> None:
             raise InvalidArguments("--head must be a commit SHA")
         if args.operation == "decide":
             return  # decides over a gate line it is given: no repository
+    if args.block == "marker" and args.operation in ("attempt", "po-login"):
+        if args.operation == "attempt" and not _SHA.match(args.head):
+            raise InvalidArguments("--head must be a commit SHA")
+        return  # builds text or reads the environment: no repository
     if args.block == "marker" and args.operation == "decide":
         if not args.marker.strip():
             raise InvalidArguments("--marker must not be empty")
@@ -766,6 +777,12 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _run_catch_all_numbers()
     if args.block == "admission":
         return _run_admission(args)
+    if args.block == "marker" and args.operation == "attempt":
+        return _emit(Result("attempt", "read", fields={"marker": attempt_marker(args.kind, args.pr, args.head)},
+                            block="marker"))  # fmt: skip
+    if args.block == "marker" and args.operation == "po-login":
+        return _emit(Result("po-login", "read", fields={"login": (settings or Settings.from_env()).po_login},
+                            block="marker"))  # fmt: skip
     if args.block == "marker" and args.operation == "decide":
         return _run_marker_decide(args, settings or Settings.from_env())
     if args.block == "marker" and args.operation == "merge-owner-decide":

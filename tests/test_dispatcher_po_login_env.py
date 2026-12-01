@@ -70,19 +70,74 @@ def test_without_the_po_login_the_default_counts():
     assert facts.decision_blocker(comments())["state"] == "unblocked"
 
 
-@pytest.mark.parametrize(
-    "path, pattern",
-    [
-        ("scripts/dispatcher-poll.sh", r'^PO_LOGIN="([^"]*)"'),
-        ("scripts/dispatcher-invoke.sh", r'^DECISION_BLOCKER_PO_LOGIN="([^"]*)"'),
-        ("scripts/dispatcher-notify-retry.sh", r'^DECISION_BLOCKER_PO_LOGIN="\$\{DECISION_BLOCKER_PO_LOGIN:-([^}]*)\}"'),
-        ("src/headless_pr_workflow/codex_review_bookkeeping.py", r'^DECISION_BLOCKER_PO_LOGIN = "([^"]*)"'),
-    ],
+READERS = (
+    "scripts/dispatcher-poll.sh",
+    "scripts/dispatcher-invoke.sh",
+    "scripts/dispatcher-notify-retry.sh",
+    "src/headless_pr_workflow/codex_review_bookkeeping.py",
+    "src/headless_pr_workflow/dispatcher/facts.py",
 )
-def test_other_readers_hold_the_default_po_login(path, pattern):
+
+
+@pytest.mark.parametrize("path", READERS)
+def test_other_readers_write_no_po_login_literal(path):
+    """The default PO login and the `/unblock` pattern live once, in `write.py` (#710)."""
     text = (REPO_ROOT / path).read_text(encoding="utf-8")
-    found = re.findall(pattern, text, re.MULTILINE)
-    assert found == [DEFAULT_PO_LOGIN], (path, found)
+    assert DEFAULT_PO_LOGIN not in re.sub(r"PO \(@[A-Za-z]+\)", "", text), path
+    assert "_UNBLOCK_LINE = re.compile" not in text, path
+
+
+def hpw_marker(op, env, *extra):
+    import json
+    import os
+    import subprocess
+    import sys
+
+    run_env = {k: v for k, v in os.environ.items() if k != "DECISION_BLOCKER_PO_LOGIN"} | env
+    run_env["PYTHONPATH"] = str(REPO_ROOT / "src")
+    done = subprocess.run([sys.executable, "-m", "headless_pr_workflow.dispatcher", "marker", op, *extra],
+                          capture_output=True, text=True, env=run_env, check=True)
+    return json.loads(done.stdout)
+
+
+@pytest.mark.parametrize("env, expected", [({}, DEFAULT_PO_LOGIN), ({"DECISION_BLOCKER_PO_LOGIN": "  "}, DEFAULT_PO_LOGIN),
+                                           ({"DECISION_BLOCKER_PO_LOGIN": "other-po"}, "other-po")])
+def test_po_login_command_reads_the_environment_then_the_default(env, expected):
+    assert hpw_marker("po-login", env)["login"] == expected
+
+
+@pytest.mark.parametrize("login", [None, "other-po"])
+def test_every_entry_lifts_the_blocker_alike_with_and_without_the_env(login, monkeypatch):
+    """Poll, new-work, resume (facts and write) and the Codex bookkeeping answer alike for the same comments."""
+    from headless_pr_workflow.codex_review_bookkeeping import open_decision_blocker
+    from headless_pr_workflow.dispatcher.write import _po_unblocked_after
+
+    po = login or DEFAULT_PO_LOGIN
+    if login:
+        monkeypatch.setenv("DECISION_BLOCKER_PO_LOGIN", login)
+    else:
+        monkeypatch.delenv("DECISION_BLOCKER_PO_LOGIN", raising=False)
+    raw = comments()
+    for who in (po, "someone-else"):
+        raw[1]["user"]["login"] = who
+        lifted = who == po
+        env = {"DECISION_BLOCKER_PO_LOGIN": login} if login else {}
+        assert (_Facts(cast(Gateway, None), env).decision_blocker(raw)["state"] == "unblocked") is lifted
+        flat = [{"user": c["user"], "body": c["body"], "created_at": c["created_at"]} for c in raw]
+        assert _po_unblocked_after(flat, po, raw[0]["created_at"]) is lifted
+        book = [{"body": c["body"], "author": c["user"]["login"], "author_type": "User",
+                 "association": c["author_association"], "created_at": c["created_at"]} for c in raw]
+        assert (open_decision_blocker(book) is None) is lifted
+
+
+def test_the_attempt_command_builds_one_marker_per_kind_and_head():
+    head = "a" * 40
+    merge = hpw_marker("attempt", {}, "--kind", "merge", "--pr", "7", "--head", head)["marker"]
+    review = hpw_marker("attempt", {}, "--kind", "review", "--pr", "7", "--head", head)["marker"]
+    assert merge == f"<!-- hpw:dispatcher action=merge-attempt pr=7 head={head} -->"
+    assert review == f"<!-- hpw:dispatcher action=review-attempt pr=7 head={head} -->"
+    other = hpw_marker("attempt", {}, "--kind", "merge", "--pr", "7", "--head", "b" * 40)["marker"]
+    assert other != merge
 
 
 @pytest.mark.parametrize("name", ["dispatcher.yml", "board-status.yml"])
