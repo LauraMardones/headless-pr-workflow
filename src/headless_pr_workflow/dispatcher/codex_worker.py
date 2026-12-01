@@ -344,6 +344,14 @@ def _codex_card(card: Any) -> bool:
             and classify_executable_type(card.labels)[0])  # fmt: skip
 
 
+def _new_work_card(card: Any, action: Mapping[str, Any]) -> bool:
+    """The scheduler's own rules for its new work: the first ``executor:`` label is ``executor:codex``, as in the
+    facts, and ``classify_executable_type`` with the native type the facts read as fallback (issue #712)."""
+
+    return (executor_labels(card.labels)[:1] == [CODEX_EXECUTOR_LABEL.split(":", 1)[1]]
+            and classify_executable_type(card.labels, str(action.get("type") or ""))[0])  # fmt: skip
+
+
 def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str) -> set[int]:
     """The In implementation cards with work in flight on GitHub: this account's claims, or an open linked PR."""
 
@@ -361,15 +369,17 @@ def _queue(cards: list[Any], new_work: list[dict[str, Any]], in_flight: set[int]
     listed by number.
     """
 
-    status = {card.number: card.status for card in cards}
+    by_number = {card.number: card for card in cards if card.number is not None and card.state == "open"}
     queue = [{"issue": card.number, "status": card.status, "command": "implement"}
              for card in sorted(cards, key=lambda c: c.number or 0) if card.number in in_flight]  # fmt: skip
     seen = {item["issue"] for item in queue}
     for action in new_work:
         issue = int(action["issue"])
-        if issue not in seen and action.get("kind") in COMMANDS:
-            seen.add(issue)
-            queue.append({"issue": issue, "status": status.get(issue), "command": action["kind"]})
+        card = by_number.get(issue)
+        if card is None or issue in seen or action.get("kind") not in COMMANDS or not _new_work_card(card, action):
+            continue
+        seen.add(issue)
+        queue.append({"issue": issue, "status": card.status, "command": action["kind"]})
     return queue
 
 
@@ -539,8 +549,9 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
     """``plan_in_flight``'s ``in_implementation`` and ``in_flight`` lists, the scheduler's inputs (issue #712).
 
     A shim: it reads the open PRs and the comments of a story with no PR, passes them to the one in-flight rule
-    (``in_flight.plan_in_flight``) and returns its answer. Open PRs that cannot be read raise ``GatewayError``;
-    comments that cannot be read add no blocker for that story, as before.
+    (``in_flight.plan_in_flight``) and returns its answer. Open PRs or the comments of an open linked PR that
+    cannot be read raise ``GatewayError``; story comments that cannot be read add no blocker for that story, as
+    before. ``CODEX_BOOKKEEPING_LOGIN`` names the bookkeeping account whose findings make a fix round due.
     """
 
     from .facts import DEFAULT_PO_LOGIN, STORY_TYPES, linked_pr
@@ -554,7 +565,9 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
             continue
         pr = linked_pr(open_prs, number)
         if pr is not None:
-            rows.append({"number": number, "pr": _plan_pr(pr)})
+            # A fix round due on the PR head holds a WIP place (issue #578): its comments are read, and a failed
+            # read stops new work (fail closed, issue #712) rather than free the place.
+            rows.append({"number": number, "pr": _plan_pr(pr), "pr_comments": gateway.list_comments(int(pr["number"]))})
             continue
         try:
             comments = gateway.list_comments(number)
@@ -563,7 +576,8 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
             continue
         rows.append({"number": number, "pr": None, "story_comments": comments})
     po = (env.get("DECISION_BLOCKER_PO_LOGIN") or "").strip() or DEFAULT_PO_LOGIN
-    plan = plan_in_flight(rows, dispatcher="", bookkeeping="", po=po)
+    bookkeeping = (env.get("CODEX_BOOKKEEPING_LOGIN") or "").strip()
+    plan = plan_in_flight(rows, dispatcher="", bookkeeping=bookkeeping, po=po)
     return {"in_implementation": plan["in_implementation"], "in_flight": plan["in_flight"]}
 
 

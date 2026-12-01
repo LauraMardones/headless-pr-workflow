@@ -50,7 +50,7 @@ import pytest
 
 from headless_pr_workflow.dispatcher.admission import classify_executable_type, executor_labels
 from headless_pr_workflow.dispatcher import scheduler as scheduler_mod
-from headless_pr_workflow.dispatcher.codex_worker import claim, scheduler_refine_due
+from headless_pr_workflow.dispatcher.codex_worker import claim, scheduler_new_work
 from headless_pr_workflow.dispatcher.facts import STORY_TYPES, read_facts
 from headless_pr_workflow.dispatcher.gateway import BoardCard, BoardSnapshot, GatewayError
 from headless_pr_workflow.dispatcher.scheduler import (InvalidLimits, choose_next, codex_refine_due, load_limits,
@@ -337,11 +337,12 @@ def plan_rows(tmp: Path, f: dict[str, Any]) -> dict[int, dict[str, Any]] | None:
 
 
 def codex_claim(f: dict[str, Any]) -> str:
-    """``scripts/codex-worker.sh claim`` under ``--dry-run``: the item it would claim, with its refine source (#535)."""
+    """``scripts/codex-worker.sh claim`` under ``--dry-run``: the item it would claim, with its new-work source
+    ``scheduler_new_work`` (#535, #712)."""
 
-    gateway, env = World(f), {**f["limits"], "DECISION_BLOCKER_PO_LOGIN": PO}
+    gateway, env = World(f), {**f["limits"], "DECISION_BLOCKER_PO_LOGIN": PO, "CODEX_BOOKKEEPING_LOGIN": BK}
     result = claim(gateway, REPO, owner="laptop", eligibility=lambda repo, number, command: (True, "eligible"),
-                   env=env, dry_run=True, refine_due=scheduler_refine_due(gateway, REPO, env))  # fmt: skip
+                   env=env, dry_run=True)  # fmt: skip
     if result.result == "dry-run":
         call = result.fields["invocation"]
         return f"{call['command']} #{call['issue']}"
@@ -360,14 +361,14 @@ def wip_limit_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pytest.Monkey
 
     seen: dict[str, Any] = {}
 
-    def capture(facts: Any, **kw: Any) -> list[int]:
+    def capture(facts: Any, **kw: Any) -> list[dict[str, Any]]:
         seen.update(kw, facts=facts)
         return []
 
-    monkeypatch.setattr(scheduler_mod, "codex_refine_due", capture)
+    monkeypatch.setattr(scheduler_mod, "codex_queue", capture)
     gateway = World(f)
     try:
-        scheduler_refine_due(gateway, REPO, {**f["limits"], "DECISION_BLOCKER_PO_LOGIN": PO})()
+        scheduler_new_work(gateway, REPO, {**f["limits"], "DECISION_BLOCKER_PO_LOGIN": PO, "CODEX_BOOKKEEPING_LOGIN": BK})()
     except GatewayError:
         codex = "unreadable"
     else:
@@ -378,7 +379,7 @@ def wip_limit_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pytest.Monkey
     return {
         "scheduler.py:choose_next (dispatcher-poll.sh)": started(scheduler_poll(tmp / "poll", f)[0]),
         "dispatcher-invoke.sh:IN_IMPL_COUNT (Step 5)": {"start": "start", "unreadable": "unreadable"}.get(word, "no start"),
-        "codex_worker.py:scheduler_refine_due (its list through choose_next)": codex,
+        "codex_worker.py:scheduler_new_work (its list through choose_next)": codex,
     }
 
 
@@ -414,7 +415,7 @@ def next_new_work_selection_decisions(f: dict[str, Any], tmp: Path, monkeypatch:
 
     return {"scheduler.sh:scheduler_next (dispatcher-poll.sh; scheduler.py:choose_next)": scheduler_poll(tmp / "poll", f)[0],
             "dispatcher-invoke.sh:next_new_work + ask_scheduler": scheduler_invoke(tmp / "invoke", f),
-            "codex_worker.py:_queue (claim)": codex_claim(f)}  # fmt: skip
+            "codex_worker.py:claim (scheduler.codex_queue)": codex_claim(f)}  # fmt: skip
 
 
 def refine_executor_split_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
@@ -422,14 +423,14 @@ def refine_executor_split_decisions(f: dict[str, Any], tmp: Path, monkeypatch: p
 
     facts = facts_of(f)
     if facts["result"] != "read":
-        return dict.fromkeys(SPLIT, "unreadable") | {"codex_worker.py:_queue (claim)": codex_claim(f)}
+        return dict.fromkeys(SPLIT, "unreadable") | {"codex_worker.py:claim (scheduler.codex_queue)": codex_claim(f)}
     limits = load_limits(f["limits"])
     actions = choose_next(facts, in_implementation=[], limits=limits)
     codex_due = codex_refine_due(facts, in_implementation=[], limits=limits)
     return {
         "scheduler.py:choose_next (codex-assigned)": "codex" if {"issue": STORY, "reason": "codex-assigned"} in actions.skipped else "not codex",
         "scheduler.py:codex_refine_due": "codex" if STORY in codex_due else "not codex",
-        "codex_worker.py:_queue (claim)": {f"refine #{STORY}": "codex", "unreadable": "unreadable"}.get(codex_claim(f), "not codex"),
+        "codex_worker.py:claim (scheduler.codex_queue)": {f"refine #{STORY}": "codex", "unreadable": "unreadable"}.get(codex_claim(f), "not codex"),
     }  # fmt: skip
 
 
@@ -454,7 +455,7 @@ def executable_issue_type_decisions(f: dict[str, Any], tmp: Path, monkeypatch: p
             "unreadable" if "could not be read" in resume else yes(not resume.startswith("not an executable")),
         "in-flight.sh:inflight_compute": "unreadable" if rows is None else yes(STORY in rows),
         "status.py:_kind": "unreadable" if "issues" in f["fail"] else yes(_kind(target) in STORY_TYPES),
-        "codex_worker.py:TYPE_LABELS (claim)": "unreadable" if claimed == "unreadable" else yes(claimed == f"implement #{STORY}"),
+        "codex_worker.py:claim (classify_executable_type)": "unreadable" if claimed == "unreadable" else yes(claimed == f"implement #{STORY}"),
     }  # fmt: skip
 
 
@@ -528,15 +529,15 @@ def but(copies: tuple[str, ...], decision: str, **others: str) -> dict[str, str]
 
 
 WIP = ("scheduler.py:choose_next (dispatcher-poll.sh)", "dispatcher-invoke.sh:IN_IMPL_COUNT (Step 5)",
-       "codex_worker.py:scheduler_refine_due (its list through choose_next)")  # fmt: skip
+       "codex_worker.py:scheduler_new_work (its list through choose_next)")  # fmt: skip
 LIMIT = ("scheduler.py:load_limits", "limits.sh:load_limits")
 OVERLAP = ("facts.py:files_affected + scheduler.py:choose_next", "dispatcher-invoke.sh:extract_files (Step 6)")
 SELECT = ("scheduler.sh:scheduler_next (dispatcher-poll.sh; scheduler.py:choose_next)",
-          "dispatcher-invoke.sh:next_new_work + ask_scheduler", "codex_worker.py:_queue (claim)")  # fmt: skip
-SPLIT = ("scheduler.py:choose_next (codex-assigned)", "scheduler.py:codex_refine_due", "codex_worker.py:_queue (claim)")
+          "dispatcher-invoke.sh:next_new_work + ask_scheduler", "codex_worker.py:claim (scheduler.codex_queue)")  # fmt: skip
+SPLIT = ("scheduler.py:choose_next (codex-assigned)", "scheduler.py:codex_refine_due", "codex_worker.py:claim (scheduler.codex_queue)")
 TYPES = ("facts.py:STORY_TYPES", "dispatcher-invoke.sh:classify_issue_type (Step 1b)",
          "dispatcher-invoke.sh:classify_issue_type (load_story_context)", "in-flight.sh:inflight_compute",
-         "status.py:_kind", "codex_worker.py:TYPE_LABELS (claim)")  # fmt: skip
+         "status.py:_kind", "codex_worker.py:claim (classify_executable_type)")  # fmt: skip
 ROUTE = ("dispatcher-invoke.sh:EXECUTOR_ROUTING + ROUTING_ENTRY + skip_story_and_continue (Step 2, hand-off)",
          "dispatcher-invoke.sh:load_story_context + is_review_loop_story (resume)",
          "in-flight.sh:inflight_compute (review_loop)")  # fmt: skip
@@ -606,15 +607,15 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "below-limit": (running("2"), same(WIP, "start")),
         "at-limit": (running("1"), same(WIP, "no start")),
         "board-lags-pr-facts": (running("1", board={RUNNING: "Ready to implement", STORY: "Ready to implement"}),
-                                but(WIP, "no start", scheduler_refine_due="start")),
+                                but(WIP, "no start", scheduler_new_work="start")),
         "board-only-in-implementation": (running("1", prs=[], board={RUNNING: "In implementation"}),
-                                         but(WIP, "start", scheduler_refine_due="no start")),
+                                         but(WIP, "start", scheduler_new_work="no start")),
         "target-in-implementation": (running("1", prs=[pr(900, STORY)], board={STORY: "In implementation"}),
                                      but(WIP, "no start", IN_IMPL_COUNT="start")),
         "fix-round-due": (running("1", prs=[pr(901, RUNNING, draft=False)], prc=FIX_ROUND), same(WIP, "no start")),
         "fix-round-pr-comments-unreadable": (running("1", prs=[pr(901, RUNNING, draft=False)], prc=FIX_ROUND,
                                                      fail=("comments 901",)),
-                                             but(WIP, "start", scheduler_refine_due="no start")),
+                                             but(WIP, "start", scheduler_new_work="no start")),
         "open-prs-unreadable": (running("1", fail=("open",)), same(WIP, "unreadable")),
         "running-story-unreadable": (running("2", fail=(f"issue {RUNNING}",)), but(WIP, "start", IN_IMPL_COUNT="unreadable")),
         "more-than-100-open-prs": (running("1", prs=[*fillers(), pr(901, RUNNING, draft=False)]), same(WIP, "no start")),
@@ -651,17 +652,17 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
                        same(SELECT, f"implement #{RUNNING}")),
         "board-in-implementation-first": (
             select(codex_story(STORY, "prio:P2", status="In implementation"), codex_story(RUNNING, "prio:P1")),
-            but(SELECT, f"implement #{RUNNING}", _queue=f"implement #{STORY}")),
+            but(SELECT, f"implement #{RUNNING}", claim=f"implement #{STORY}")),
         "two-prio-labels": (select(codex_story(STORY, "prio:P3", "prio:P0"), codex_story(RUNNING, "prio:P1")),
-                            but(SELECT, f"implement #{RUNNING}", _queue=f"implement #{STORY}")),
+                            but(SELECT, f"implement #{RUNNING}", claim=f"implement #{STORY}")),
         "epic-prio-first": (select(codex_story(STORY, "prio:P2", parent=OTHER_EPIC), codex_story(RUNNING, "prio:P1")),
-                            but(SELECT, f"implement #{STORY}", _queue=f"implement #{RUNNING}")),
+                            but(SELECT, f"implement #{STORY}", claim=f"implement #{RUNNING}")),
         "story-in-review": (select(codex_story(STORY, status="In review"), prs=[pr(900, STORY, draft=False)]),
                             same(SELECT, "none")),
         "issues-unreadable": (select(codex_story(STORY), fail=("issues",)), same(SELECT, "unreadable")),
         "open-prs-unreadable": (select(codex_story(STORY), fail=("open",)), same(SELECT, "unreadable")),
         "story-comments-unreadable": (select(codex_story(STORY), fail=(f"comments {STORY}",)),
-                                      but(SELECT, "none", _queue="unreadable")),
+                                      but(SELECT, "none", claim="unreadable")),
         "more-than-100-open-prs": (select(codex_story(STORY, status="In review"), codex_story(RUNNING),
                                           prs=[*fillers(), pr(900, STORY, draft=False)]),
                                    same(SELECT, f"implement #{RUNNING}")),
@@ -669,7 +670,7 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
     "refine_executor_split": {
         "codex-story": (unrefined("type:story", CODEX), same(SPLIT, "codex")),
         "claude-story": (unrefined("type:story", OPUS), same(SPLIT, "not codex")),
-        "codex-label-first-of-two": (unrefined("type:story", CODEX, OPUS), but(SPLIT, "codex", _queue="not codex")),
+        "codex-label-first-of-two": (unrefined("type:story", CODEX, OPUS), but(SPLIT, "codex", claim="not codex")),
         "claude-label-first-of-two": (unrefined("type:story", OPUS, CODEX), same(SPLIT, "not codex")),
         "codex-task": (unrefined("type:task", CODEX), same(SPLIT, "codex")),
         "story-comments-unreadable": (unrefined("type:story", CODEX, fail=(f"comments {STORY}",)), same(SPLIT, "not codex")),
@@ -684,7 +685,7 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
                                      but(TYPES, "executable", classify_issue_type="not executable",
                                          inflight_compute="not executable")),
         "feature-and-story-labels": (typed("type:feature", "type:story"),
-                                     but(TYPES, "not executable", TYPE_LABELS="executable")),
+                                     but(TYPES, "not executable", claim="executable")),
         "native-type-only": (typed(native="Bug"), but(TYPES, "not executable", classify_issue_type="executable",
                                                       inflight_compute="executable")),
         "other-type-label-and-native-story": (typed("type:spike", native="Story"), same(TYPES, "not executable")),

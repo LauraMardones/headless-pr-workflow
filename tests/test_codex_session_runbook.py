@@ -33,6 +33,18 @@ def facts(*stories: dict) -> dict:
     return {"result": "read", "epics": [epic], "issues": [feature, *rows]}
 
 
+def refine(*numbers: int):
+    """A scheduler answer (``scheduler.codex_queue``) that refines these stories, in this order (issue #712)."""
+
+    return lambda: [{"kind": "refine", "issue": n} for n in numbers]
+
+
+def refine_due(gh, env: dict) -> list[int]:
+    """The stories the worker's new-work source (``scheduler_new_work``) refines."""
+
+    return [a["issue"] for a in codex_worker.scheduler_new_work(gh, REPO, env)() if a["kind"] == "refine"]
+
+
 def due(*stories: dict, executor: str = "claude"):
     return scheduler.choose_next(facts(*stories), in_implementation=[], limits=LIMITS, executor=executor)
 
@@ -70,7 +82,7 @@ def test_claim_queues_a_due_codex_story_with_command_refine(gh, settings):  # no
     gh.story(10, "Backlog", "type:story", "executor:codex")
     gh.story(11, "Backlog", "type:story", "executor:codex")
     result = claim(gh, REPO, owner="po", run="r1", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,
-                   settings=settings, env={}, refine_due=lambda: [10])  # fmt: skip
+                   settings=settings, env={}, new_work=refine(10))  # fmt: skip
     call = result.fields["invocation"]
     assert result.result == "claimed" and call["issue"] == 10 and call["command"] == "refine"
     assert call["command_file"] == ".claude/commands/refine.md" and call["branch_prefix"].startswith("codex/issue-10")
@@ -87,7 +99,7 @@ def test_claim_does_not_queue_a_due_story_of_another_executor_or_a_feature(gh, s
     gh.story(10, "Backlog", "type:story", "executor:claude-code-opus")
     gh.story(11, "Backlog", "type:feature", "executor:codex")
     result = claim(gh, REPO, owner="po", run="r1", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,
-                   settings=settings, env={}, refine_due=lambda: [10, 11])  # fmt: skip
+                   settings=settings, env={}, new_work=refine(10, 11))  # fmt: skip
     assert result.result == "idle"
 
 
@@ -97,14 +109,14 @@ def test_claim_is_unreadable_when_refinement_facts_cannot_be_read(gh, settings):
 
     gh.story(5, "Ready to implement")
     result = claim(gh, REPO, owner="po", run="r1", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,
-                   settings=settings, env={}, refine_due=broken)  # fmt: skip
+                   settings=settings, env={}, new_work=broken)  # fmt: skip
     assert result.result == "unreadable" and gh.writes() == []
 
 
 def test_a_claimed_refinement_ends_done_or_waits_for_a_decision(gh, settings):  # noqa: F811
     gh.story(10, "Backlog", "type:story", "executor:codex")
     run = lambda: claim(gh, REPO, owner="po", run="r1", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,  # noqa: E731
-                        settings=settings, env={}, refine_due=lambda: [10])  # fmt: skip
+                        settings=settings, env={}, new_work=refine(10))  # fmt: skip
     assert run().result == "claimed"
     ended = finish(gh, REPO, 10, 1, "r1", result="wait", reason="decision-blocker", head=None, until=None,
                    config=CONFIG, settings=settings)  # fmt: skip
@@ -113,14 +125,14 @@ def test_a_claimed_refinement_ends_done_or_waits_for_a_decision(gh, settings):  
     assert end.fields["result"] == "wait" and end.fields["reason"] == "decision-blocker"
 
 
-def test_scheduler_refine_due_queues_nothing_when_the_limits_are_unusable(gh):  # noqa: F811
-    assert codex_worker.scheduler_refine_due(gh, REPO, {})() == []
+def test_scheduler_new_work_queues_nothing_when_the_limits_are_unusable(gh):  # noqa: F811
+    assert refine_due(gh, {}) == []
 
 
 def test_the_api_key_refusal_still_applies_to_a_refine_claim(gh, settings):  # noqa: F811
     gh.story(10, "Backlog", "type:story", "executor:codex")
     result = claim(gh, REPO, owner="po", run="r1", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,
-                   settings=settings, env={"OPENAI_API_KEY": "x"}, refine_due=lambda: [10])  # fmt: skip
+                   settings=settings, env={"OPENAI_API_KEY": "x"}, new_work=refine(10))  # fmt: skip
     assert result.result == "refused" and result.fields["reason"] == "api-key-set"
 
 
@@ -144,7 +156,7 @@ def test_the_docs_describe_the_runbook(needle):
 def test_a_finished_refinement_does_not_suppress_the_first_implementation_claim(gh, settings):  # noqa: F811
     gh.story(10, "Backlog", "type:story", "executor:codex")
     first = claim(gh, REPO, owner="po", run="r1", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,
-                  settings=settings, env={}, refine_due=lambda: [10])  # fmt: skip
+                  settings=settings, env={}, new_work=refine(10))  # fmt: skip
     assert first.fields["invocation"]["command"] == "refine"
     branch = first.fields["invocation"]["branch_prefix"] + "refine"
     gh.branches[branch] = H1  # the refinement session published its branch at the main SHA
@@ -153,26 +165,26 @@ def test_a_finished_refinement_does_not_suppress_the_first_implementation_claim(
     gh.cards.clear()
     gh.story(10, "Ready to implement", "type:story", "executor:codex")
     second = claim(gh, REPO, owner="po", run="r2", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,
-                   settings=settings, env={})  # fmt: skip
+                   settings=settings, env={}, new_work=lambda: [{"kind": "implement", "issue": 10}])  # fmt: skip
     assert second.result == "claimed" and second.fields["invocation"]["command"] == "implement"
 
 
 def test_a_finished_refinement_does_not_suppress_a_later_re_refinement(gh, settings):  # noqa: F811
     gh.story(10, "Backlog", "type:story", "executor:codex")
     first = claim(gh, REPO, owner="po", run="r1", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,
-                  settings=settings, env={}, refine_due=lambda: [10])  # fmt: skip
+                  settings=settings, env={}, new_work=refine(10))  # fmt: skip
     gh.branches[first.fields["invocation"]["branch_prefix"] + "refine"] = H1
     finish(gh, REPO, 10, 1, "r1", result="done", reason="refined", head=H1, until=None, config=CONFIG,
            settings=settings)  # fmt: skip
     second = claim(gh, REPO, owner="po", run="r2", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,
-                   settings=settings, env={}, refine_due=lambda: [10])  # fmt: skip
+                   settings=settings, env={}, new_work=refine(10))  # fmt: skip
     assert second.result == "claimed" and second.fields["invocation"]["command"] == "refine"
 
 
 def test_a_due_refinement_is_queued_for_a_story_already_in_implementation(gh, settings):  # noqa: F811
     gh.story(10, "In implementation", "type:story", "executor:codex")
     result = claim(gh, REPO, owner="po", run="r1", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,
-                   settings=settings, env={}, refine_due=lambda: [10])  # fmt: skip
+                   settings=settings, env={}, new_work=refine(10))  # fmt: skip
     assert result.result == "claimed" and result.fields["invocation"]["command"] == "refine"
 
 
@@ -207,9 +219,9 @@ def read_facts_returns(monkeypatch):
 def test_a_stale_story_in_review_is_due_for_refinement_whatever_the_ready_buffer(gh, read_facts_returns):  # noqa: F811
     read_facts_returns(stale_story_and_full_buffer())
     gh.story(10, "In review", "type:story", "executor:codex")
-    assert codex_worker.scheduler_refine_due(gh, REPO, LIMIT_ENV)() == []  # no PR yet: the buffer is full
+    assert refine_due(gh, LIMIT_ENV) == []  # no PR yet: the buffer is full
     gh.add_pr(30, "codex/issue-10-x", H1, body="Closes #10")  # a non-draft PR in review
-    assert codex_worker.scheduler_refine_due(gh, REPO, LIMIT_ENV)() == [10]
+    assert refine_due(gh, LIMIT_ENV) == [10]
 
 
 def test_a_draft_pr_and_a_ready_pr_are_in_flight_for_the_refine_queue_as_for_the_poll(gh, read_facts_returns):  # noqa: F811
@@ -220,7 +232,7 @@ def test_a_draft_pr_and_a_ready_pr_are_in_flight_for_the_refine_queue_as_for_the
     gh.story(10, "In implementation", "type:story", "executor:codex")
     gh.add_pr(30, "codex/issue-10-x", H1, body="Closes #10")
     gh.prs[30]["draft"] = True
-    assert codex_worker.scheduler_refine_due(gh, REPO, LIMIT_ENV)() == [10]
+    assert refine_due(gh, LIMIT_ENV) == [10]
 
 
 def test_work_in_flight_lists_linked_prs_and_open_blockers_as_the_actions_path(gh):  # noqa: F811
