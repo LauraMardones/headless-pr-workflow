@@ -890,9 +890,10 @@ def test_712_each_divergence_row_it_names_starts_with_resolved_by_712_and_names_
         for case in cases:
             assert case in CASES[rule], (rule, case)
             row = next(line for line in doc.splitlines() if line.startswith(f"| `{rule}` | `{case}` |"))
-            assert row.split(" | ")[5].startswith("Resolved by #712"), (rule, case)
+            # A row #707 resolved first starts "Resolved by #707 and #712", so the #707 test still holds.
+            assert re.match(r"Resolved by #(707 and #)?712", row.split(" | ")[5]), (rule, case)
             entry = DIVERGENCES.get((rule, case)) or RESOLVED[(rule, case)]
-            assert "Resolved by #712" in entry[1], (rule, case)
+            assert re.search(r"Resolved by #(707 and #)?712", entry[1]), (rule, case)
 
 
 def test_ac4_a_resolved_case_is_recorded_with_agreeing_copies():

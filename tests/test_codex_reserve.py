@@ -20,7 +20,9 @@ from headless_pr_workflow.dispatcher.codex_reserve import Allowance, Config, Win
 from headless_pr_workflow.dispatcher.gateway import GatewayError
 
 from tests.script_tools import find_bash, host_env, requires
-from tests.test_codex_worker import BRANCH, CONFIG, H1, REPO, T0, WorkerGitHub, claims, do_claim, settings  # noqa: F401
+from tests.test_codex_worker import (  # noqa: F401
+    BRANCH, CONFIG, H1, REPO, T0, WorkerGitHub, _scheduler, claims, do_claim, settings,
+)  # _scheduler serves the scheduler's new work for the cards (#712)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RESET = "2026-11-13T15:00:00Z"

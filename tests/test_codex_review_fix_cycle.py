@@ -17,10 +17,11 @@ from headless_pr_workflow.dispatcher.codex_worker import finish, record_progress
 from tests.dispatcher_fakes import Dispatcher, needs_tools
 from tests.test_codex_worker import (
     BRANCH, CONFIG, H1, H2, H3, REPO, REVIEW_SUMMARY, Gate, WorkerGitHub, blockers, claims, do_claim, gh, handed_off,
-    settings,
+    _scheduler, settings,
 )
 
-__all__ = ["gh", "settings"]  # the fixtures of tests/test_codex_worker.py
+__all__ = ["_scheduler", "gh", "settings"]  # the fixtures of tests/test_codex_worker.py; _scheduler serves the
+# scheduler's new work for the cards (#712)
 
 H4 = "4" * 40
 STORY = 5
