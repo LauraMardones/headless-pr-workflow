@@ -81,6 +81,11 @@ class WorkerGitHub(FakeGateway):
         self.calls.append(f"branches {prefix}")
         return {name: sha for name, sha in self.branches.items() if name.startswith(prefix)}
 
+    def list_open_issues(self) -> list[dict]:
+        self.calls.append("open-issues")
+        return [{"number": c.number, "title": "", "labels": [{"name": label} for label in c.labels]}
+                for c in self.cards if c.number is not None and c.state == "open"]  # fmt: skip
+
     def list_open_prs(self) -> list[dict]:
         self.calls.append("open-prs")
         return [pr for pr in self.prs.values() if pr["state"] == "open"]

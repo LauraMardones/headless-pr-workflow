@@ -45,10 +45,10 @@ from typing import Any, Callable, Mapping
 
 from ..next_step import GITHUB_REPLY, render as render_next_step
 from ..review_policy import CODEX_BOT_LOGIN, CODEX_EXECUTOR_LABEL
-from .admission import classify_executable_type, executor_labels
+from .admission import classify_executable_type, executable_stories, executor_labels
 from .facts import closes_issue, linked_pr
 from .gateway import Gateway, GatewayError
-from .marker import Unreadable, dispatcher_marker, marker_text, resolve_logins, write_marker
+from .marker import Unreadable, dispatcher_marker, marker_text, resolve_login, resolve_logins, write_marker
 from .write import EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author, _by, log
 
 BLOCK = "codex-worker"
@@ -345,11 +345,15 @@ def _codex_card(card: Any) -> bool:
 
 
 def _new_work_card(card: Any, action: Mapping[str, Any]) -> bool:
-    """The scheduler's own rules for its new work: the first ``executor:`` label is ``executor:codex``, as in the
-    facts, and ``classify_executable_type`` with the native type the facts read as fallback (issue #712)."""
+    """The scheduler's own rules for its new work: the first ``executor:`` label is ``executor:codex`` and the type
+    is the facts' Story, Task or Bug, as in ``choose_next`` (issue #712). An answer with no type (a test's) is
+    classified by ``classify_executable_type``."""
 
+    from .facts import STORY_TYPES
+
+    kind = action.get("type")  # the facts' type, the one the scheduler decided with
     return (executor_labels(card.labels)[:1] == [CODEX_EXECUTOR_LABEL.split(":", 1)[1]]
-            and classify_executable_type(card.labels, str(action.get("type") or ""))[0])  # fmt: skip
+            and (kind in STORY_TYPES if kind else classify_executable_type(card.labels)[0]))  # fmt: skip
 
 
 def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str) -> set[int]:
@@ -558,26 +562,33 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
     from .in_flight import plan_in_flight
 
     open_prs = gateway.list_open_prs()
+    routing = {s["number"]: s for s in executable_stories(gateway.list_open_issues())}
+    try:
+        dispatcher = resolve_login(gateway, "dispatcher", env)
+    except Unreadable as exc:
+        raise GatewayError("resolve the dispatcher login", str(exc)) from exc
     rows: list[dict[str, Any]] = []
     for entry in facts.get("issues") or []:
         number = entry.get("number")
         if not isinstance(number, int) or entry.get("type") not in STORY_TYPES:
             continue
         pr = linked_pr(open_prs, number)
+        route = {k: v for k, v in routing.get(number, {}).items() if k in ("executors", "review_loop")}
         if pr is not None:
-            # A fix round due on the PR head holds a WIP place (issue #578): its comments are read, and a failed
-            # read stops new work (fail closed, issue #712) rather than free the place.
-            rows.append({"number": number, "pr": _plan_pr(pr), "pr_comments": gateway.list_comments(int(pr["number"]))})
+            # A fix round due on the PR head holds a WIP place (issue #578): the story and PR comments are read,
+            # and a failed read stops new work (fail closed, issue #712) rather than free the place.
+            rows.append({"number": number, "pr": _plan_pr(pr), **route, "story_comments": gateway.list_comments(number),
+                         "pr_comments": gateway.list_comments(int(pr["number"]))})  # fmt: skip
             continue
         try:
             comments = gateway.list_comments(number)
         except GatewayError as exc:
             log(f"[CODEX-WORKER] Warning: could not read the comments of #{number}; its blockers are not checked: {exc}")
             continue
-        rows.append({"number": number, "pr": None, "story_comments": comments})
+        rows.append({"number": number, "pr": None, **route, "story_comments": comments})
     po = (env.get("DECISION_BLOCKER_PO_LOGIN") or "").strip() or DEFAULT_PO_LOGIN
     bookkeeping = (env.get("CODEX_BOOKKEEPING_LOGIN") or "").strip()
-    plan = plan_in_flight(rows, dispatcher="", bookkeeping=bookkeeping, po=po)
+    plan = plan_in_flight(rows, dispatcher=dispatcher, bookkeeping=bookkeeping, po=po)
     return {"in_implementation": plan["in_implementation"], "in_flight": plan["in_flight"]}
 
 
@@ -598,7 +609,7 @@ def scheduler_new_work(gateway: Gateway, repo: str, env: Mapping[str, str]) -> N
     """
 
     from .facts import read_facts
-    from .scheduler import InvalidLimits, codex_queue, load_limits
+    from .scheduler import InvalidLimits, choose_next, codex_queue, load_limits
 
     def new_work() -> list[dict[str, Any]]:
         try:
@@ -611,6 +622,16 @@ def scheduler_new_work(gateway: Gateway, repo: str, env: Mapping[str, str]) -> N
             raise GatewayError("read scheduler facts", read.error or "unreadable")
         facts = read.to_dict()
         plan = in_flight_lists(gateway, facts, env)
+        first = choose_next(facts, in_implementation=plan["in_implementation"], in_flight=plan["in_flight"],
+                            limits=limits, executor="codex")  # fmt: skip
+        codex = {i.get("number") for i in facts.get("issues") or [] if i.get("executor") == CODEX_EXECUTOR_LABEL}
+        failed = next((s for s in first.skipped if s.get("issue") in codex
+                       and str(s.get("reason") or "").startswith("unreadable")
+                       and "comments" not in str(s.get("reason"))), None)  # fmt: skip
+        # A story whose spec record or facts cannot be read: report the failed read and start nothing (fail
+        # closed). Comments that cannot be read only skip that story, as on the Actions path.
+        if failed:
+            raise GatewayError(f"read the facts of #{failed['issue']}", str(failed["reason"]))
         return codex_queue(facts, in_implementation=plan["in_implementation"], in_flight=plan["in_flight"],
                            limits=limits)  # fmt: skip
 
