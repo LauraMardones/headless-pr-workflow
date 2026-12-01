@@ -18,6 +18,10 @@
 # (exit code 3, a warning) send nothing. SLACK_WEBHOOK_URL is read by the notify
 # step only. See docs/HEADLESS-PR-WORKFLOW.md -> "Codex review loop".
 #
+# The board writer step (`status-sync`, issue #727) starts one run of this workflow
+# by manual dispatch, with no pr_number, right after it writes `In review`, so the
+# job does not wait for the schedule when Codex answered before that write.
+#
 # The job always checks out the default branch, never the PR's code.
 # See docs/HEADLESS-PR-WORKFLOW.md -> "Codex review loop".
 #
