@@ -227,8 +227,8 @@ load_token_login() {
     TOKEN_LOGINS=$(jq -r '.trusted // .dispatcher // empty' <<< "$who" 2>/dev/null) || TOKEN_LOGINS=""
     [[ -n "$TOKEN_LOGIN" ]]
 }
-# The PO account, as DECISION_BLOCKER_PO_LOGIN in dispatcher-invoke.sh.
-PO_LOGIN="LauraMardones"
+# The PO account: the one source of `hpw dispatcher marker po-login` (#710).
+PO_LOGIN=$("$HPW_BIN" dispatcher marker po-login | jq -er '.login') || { echo "Error: could not read the PO login." >&2; exit 1; }
 
 # ─── Work in flight from pull request facts (issue #475, ADR-010) ────────────
 

@@ -199,7 +199,7 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_in_merge_owner_missing.py test_dispatcher_conflict_round.py "
           "test_dispatcher_merge_script.py"),
     _rule("attempt_once_per_head", "No second /merge or /review session on the same head.", MARKER,
-          [(MARKER, "marker_holds"), (INVOKE, "merge_attempt_marker"), (INVOKE, "review_attempt_marker")],
+          [(MARKER, "attempt_marker")],
           "resume",
           "test_dispatcher_marker_block.py test_dispatcher_codex_pr_review.py "
           "test_dispatcher_invoke_merge_cleanup_scripts.py"),
@@ -229,9 +229,7 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_facts_block.py test_dispatcher_status.py test_dispatcher_conflict_round.py "
           "test_dispatcher_in_flight.py"),
     _rule("po_unblock", "Whether a standalone PO `/unblock` line after a time lifts a blocker or marker.", WRITE,
-          [(WRITE, "_po_unblocked_after"), (FACTS, "_UNBLOCK_LINE"),
-           (POLL, "PO_LOGIN"), (INVOKE, "DECISION_BLOCKER_PO_LOGIN"),
-           (NOTIFY_RETRY, "DECISION_BLOCKER_PO_LOGIN"), (BOOKKEEPING, "DECISION_BLOCKER_PO_LOGIN")],
+          [(WRITE, "_po_unblocked_after")],
           "poll invoke resume codex-worker",
           "test_dispatcher_po_login_env.py test_dispatcher_marker_block.py test_dispatcher_in_flight.py "
           "test_dispatcher_invoke_resume.sh",

@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol
 
+from .dispatcher.write import _UNBLOCK_LINE, Settings
 from .ci_summary import CiSummary, summarize_ci
 from .github import (
     GHCommandError,
@@ -81,9 +82,6 @@ MARKER_PREFIX = f"<!-- hpw:{COMMAND_NAME}"
 AUTOMATION_DEVIATION = f"produced by the {COMMAND_NAME} job without a model session"
 DECLARED_BY = f"{COMMAND_NAME} (GitHub Actions)"
 BLOCKER_OWNER = "PO (@LauraMardones)"
-# The PO account whose standalone `/unblock` line lifts a decision blocker
-# (docs/PROJECT-STATUS.md, Decision blockers; DECISION_BLOCKER_PO_LOGIN in the dispatcher).
-DECISION_BLOCKER_PO_LOGIN = "LauraMardones"
 # Who may declare a decision blocker: repository writers and GitHub Apps/Actions.
 # Anyone can comment on a public repository, so a forged declaration must not hold a story.
 TRUSTED_DECLARER_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
@@ -399,9 +397,15 @@ def linked_story_or_reason(context: PullRequestContext) -> tuple[LinkedIssue | N
     return story, None
 
 
+def _po_login() -> str:
+    """The PO account whose standalone `/unblock` line lifts a decision blocker: the one dispatcher source."""
+
+    return Settings.from_env().po_login
+
+
 def _trusted_declarer(comment: Mapping[str, Any]) -> bool:
     return (
-        comment.get("author") == DECISION_BLOCKER_PO_LOGIN
+        comment.get("author") == _po_login()
         or comment.get("association") in TRUSTED_DECLARER_ASSOCIATIONS
         or comment.get("author_type") == "Bot"
     )
@@ -427,11 +431,12 @@ def open_decision_blocker(comments: Iterable[Mapping[str, Any]]) -> Mapping[str,
     if not declared:
         return None
     latest = declared[-1]
+    po_login = _po_login()
     for c in items:
         if (
-            c.get("author") == DECISION_BLOCKER_PO_LOGIN
+            c.get("author") == po_login
             and (c.get("created_at") or "") > (latest.get("created_at") or "")
-            and any(line.strip() == "/unblock" for line in (c.get("body") or "").split("\n"))
+            and any(_UNBLOCK_LINE.match(line) for line in (c.get("body") or "").split("\n"))
         ):
             return None
     return latest

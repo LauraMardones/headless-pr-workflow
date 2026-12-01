@@ -749,7 +749,11 @@ notify_open_decision_blocker() {
 # and the in-flight rule read the `/unblock` line, so the scheduler may pick
 # the story again on the next run, and the board writer shows its status.
 
-DECISION_BLOCKER_PO_LOGIN="LauraMardones"
+# The PO account: the environment value, else the one default of `hpw dispatcher` (#710).
+DECISION_BLOCKER_PO_LOGIN=$("$HPW_BIN" dispatcher marker po-login | jq -er '.login') || {
+    echo "Error: could not read the PO login from hpw." >&2
+    exit 1
+}
 
 # ─── Utility: notify Slack on feature/epic closure after a story completes ───
 # Uses the BOARD_DATA snapshot from the start of the run. Treats every story
@@ -1173,6 +1177,15 @@ resolve_dispatcher_login() {
     # A login set by the workflow: no whoami call; the App's login and the bookkeeping account count too.
     [[ -n "${DISPATCHER_MARKER_LOGINS:-}" ]] || DISPATCHER_MARKER_LOGINS=$(jq -rn --arg d "$DISPATCHER_LOGIN" --arg b "${CODEX_BOOKKEEPING_LOGIN:-}"         '[$d, "hpw-automation[bot]", $b] | map(select(. != "")) | unique_by(.) | join(",")' 2>/dev/null) || return 1
     [[ -n "${DISPATCHER_MARKER_LOGINS:-}" ]]
+}
+
+# build_attempt_marker <merge|review> <pr> <head> — the per-head attempt marker text,
+# built by `hpw dispatcher marker attempt` (#710); a failure returns 1 and the
+# callers stop, so no session starts on a marker that could not be built.
+build_attempt_marker() {
+    local out
+    out=$("$HPW_BIN" dispatcher marker attempt --kind "$1" --pr "$2" --head "$3" | jq -er '.marker') || return 1
+    echo "$out"
 }
 
 # marker_holds <issue> <marker> <on-read-error> [<cancel-marker>]
@@ -2682,7 +2695,7 @@ pr_is_merged() {
 }
 
 merge_attempt_marker() {
-    dispatcher_marker "action=merge-attempt pr=$1 head=$2"
+    build_attempt_marker merge "$1" "$2"
 }
 
 # decision_files_text <space-separated files> — the first 5 files, then
@@ -3209,7 +3222,7 @@ resume_in_merge_story() {
 # allowance check inside invoke_executor_command() still applies.
 resume_fix_round() {
     local issue_num="$1" item_id="$2"
-    local pr_json pr_number pr_draft pr_head round attempt_marker blocker_before fix_rc=0
+    local pr_json pr_number pr_draft pr_head round attempt_marker_text blocker_before fix_rc=0
     load_story_context "$issue_num" "$item_id" || return 0
     is_review_loop_story || return 0
 
@@ -3255,7 +3268,7 @@ resume_fix_round() {
     # lifts it) and no newer findings marker for the head supersedes it (issue
     # #357: after the post-waiver no-push round a new Blocker that Codex finds
     # on the unchanged head must start a round).
-    attempt_marker=$(fix_round_attempt_marker "$pr_number" "$pr_head")
+    attempt_marker_text=$(fix_round_attempt_marker "$pr_number" "$pr_head")
     if [[ "$(jq -r '.attempted' <<< "$FIX_ROUND_JSON")" == "true" ]]; then
         # A round that ended without a push (issue #357) records its attempt
         # before the "In review" write; if that write failed, the pending
@@ -3287,7 +3300,7 @@ resume_fix_round() {
     [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "implement" "$issue_num" "$issue_num"
     if [[ $session_rc -ne 0 ]]; then
         check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
-        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker"
+        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker_text"
         record_failed_session_owner "$issue_num" "$pr_head"
         DISPATCH_HANDLED=true
         exit 1
@@ -3306,7 +3319,7 @@ resume_fix_round() {
 # before the session, and ends a failed session as any failed /implement session ends.
 resume_continue_draft() {
     local issue_num="$1" item_id="$2" entry reason minutes
-    local pr_json pr_number pr_draft pr_head attempt_marker blocker_before
+    local pr_json pr_number pr_draft pr_head attempt_marker_text blocker_before
     load_story_context "$issue_num" "$item_id" || return 0
     entry=$(jq -c --argjson n "$issue_num" '[.continue[]? | select(.number == $n)][0] // empty' <<< "$INFLIGHT_JSON")
     reason=$(jq -r '.reason // empty' <<< "$entry")
@@ -3323,8 +3336,8 @@ resume_continue_draft() {
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the linked PR is no longer an open draft; nothing to continue"
         return 0; }
 
-    attempt_marker=$(continue_attempt_marker "$pr_number" "$pr_head")
-    if marker_holds "$issue_num" "$attempt_marker" 0; then
+    attempt_marker_text=$(continue_attempt_marker "$pr_number" "$pr_head")
+    if marker_holds "$issue_num" "$attempt_marker_text" 0; then
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /implement was already continued on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line"
         return 0
     fi
@@ -3355,7 +3368,7 @@ resume_continue_draft() {
     fi
     if [[ $session_rc -ne 0 ]]; then
         check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
-        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
+        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker_text" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
         record_failed_session_owner "$issue_num" "$pr_head"
         DISPATCH_HANDLED=true
         exit 1
@@ -3366,7 +3379,7 @@ resume_continue_draft() {
     # refused by the usage limit or the allowance, or a pause at a provider limit, leaves the draft eligible.
     # A session that ran and left the PR a draft is not continued again on this head.
     if ! $DRY_RUN; then
-        post_comment "$issue_num" "$attempt_marker" 1 || echo "Warning: the continue attempt marker for PR #$pr_number could not be written." >&2
+        post_comment "$issue_num" "$attempt_marker_text" 1 || echo "Warning: the continue attempt marker for PR #$pr_number could not be written." >&2
     fi
     notify_open_decision_blocker "$issue_num" "$TARGET_TITLE"
     record_merge_owner "$issue_num" "$pr_head" || exit 1
@@ -3706,7 +3719,7 @@ resume_pending_hand_off() {
 # blocker, and a later run skips that head until the PR has a new head or the
 # PO posts /unblock (same rule as "one merge attempt per head").
 review_attempt_marker() {
-    dispatcher_marker "action=review-attempt pr=$1 head=$2"
+    build_attempt_marker review "$1" "$2"
 }
 
 resume_review_story() {

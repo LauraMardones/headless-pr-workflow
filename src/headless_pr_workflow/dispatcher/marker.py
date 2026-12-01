@@ -47,6 +47,17 @@ def dispatcher_marker(text: str) -> str:
     return f"<!-- hpw:dispatcher {text} -->"
 
 
+ATTEMPT_KINDS = ("merge", "review")
+
+
+def attempt_marker(kind: str, pr: int, head: str) -> str:
+    """The one-attempt-per-head marker of a ``/merge`` or ``/review`` session on ``head`` of PR ``pr`` (#710)."""
+
+    if kind not in ATTEMPT_KINDS:
+        raise InvalidMarker(f"kind must be one of {', '.join(ATTEMPT_KINDS)}")
+    return dispatcher_marker(f"action={kind}-attempt pr={pr} head={head}")
+
+
 class InvalidMarker(ValueError):
     pass
 

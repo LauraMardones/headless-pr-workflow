@@ -96,12 +96,14 @@
 set -uo pipefail
 
 FAILURE_BOUND=3
-DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-LauraMardones}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 STATE_DIR="${DISPATCHER_STATE_DIR:-$REPO_ROOT/.dispatcher-state}"
 HPW_BIN="${HPW_BIN:-$SCRIPT_DIR/hpw}"  # the verified write of ADR-014 (issue #432); overridable for tests
+# The PO account: the environment value, else the one default of `hpw dispatcher` (#710).
+DECISION_BLOCKER_PO_LOGIN=$("$HPW_BIN" dispatcher marker po-login | jq -er '.login') \
+    || { echo "Error: could not read the PO login from hpw." >&2; exit 2; }
 
 die() { echo "Error: $*" >&2; exit 2; }
 

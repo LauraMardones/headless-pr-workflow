@@ -18,7 +18,7 @@ import re
 from typing import Any, Mapping
 
 from .gateway import Gateway, GatewayError
-from .write import DEFAULT_PO_LOGIN, Result, log
+from .write import _UNBLOCK_LINE, DEFAULT_PO_LOGIN, Result, log
 
 BLOCK = "facts"
 OPERATION = "read"
@@ -37,7 +37,6 @@ _REFINE_COMMAND = re.compile(r"^[ \t]*Command:\s*refine(?:-[A-Za-z]+)?[ \t]*$", 
 _CHECK_RESULT = re.compile(
     r"^[ \t]*Checks run:[^\n]*?(?<![\w-])refine-check\s*[—–-]+\s*(pass|fail|unreadable)\b", re.I | re.M
 )
-_UNBLOCK_LINE = re.compile(r"^\s*/unblock\s*$")
 
 # The linked-PR rule (issue #556, PO decision of 2026-11-16, option A): a PR is linked to issue <n> when its
 # body names it after one of GitHub's closing keywords, and of several open linked PRs the first in the list
