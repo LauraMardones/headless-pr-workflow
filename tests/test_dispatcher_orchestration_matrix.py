@@ -601,3 +601,14 @@ def test_680_row_ids_name_the_rows_in_order_and_every_row_runs_or_points():
     assert len(set(ROW_IDS)) == len(ROW_IDS)
     for row in ROWS:
         assert (row.setup is None) == (row.covered_by is not None), row.id
+
+
+def test_680_the_doc_names_every_row_the_measurement_and_the_baselines():
+    doc = (REPO_ROOT / "docs" / "DISPATCHER-DECISIONS.md").read_text(encoding="utf-8")
+    section = doc.split("## Orchestration matrix and shell size", 1)[1]
+    for row_id in ROW_IDS:
+        assert f"`{row_id}`" in section, row_id
+    for text in ("wc -l", "4,137", "6,976", "never raise it"):
+        assert text in section, text
+    config = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
+    assert "DISPATCHER-DECISIONS.md#orchestration-matrix-and-shell-size" in config
