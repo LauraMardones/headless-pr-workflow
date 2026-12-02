@@ -440,3 +440,42 @@ def test_a_fix_round_due_is_not_continued_and_stays_in_implementation():
 def test_unread_comments_continue_nothing_and_hold_no_wip_place():
     result = plan_at({**draft_row(green="2026-11-26T08:00:00Z"), "story_comments": None})
     assert continued(result) == [] and result["in_implementation"] == [] and result["in_flight"] == [3]
+
+
+# ── The one green-time selection (issue #745) ────────────────────────────────
+
+
+def _check(started: str, conclusion: str | None, completed: str | None = None, name: str = "pytest") -> dict:
+    return {"name": name, "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
+            "started_at": started, "completed_at": completed}
+
+
+def test_green_completed_at_is_the_completed_at_of_the_newest_successful_pytest_run():
+    from headless_pr_workflow.dispatcher.in_flight import green_completed_at
+
+    runs = {"check_runs": [_check("2026-11-26T07:00:00Z", "failure", "2026-11-26T07:10:00Z"),
+                           _check("2026-11-26T08:00:00Z", "success", "2026-11-26T08:10:00Z"),
+                           _check("2026-11-26T09:00:00Z", "success", "2026-11-26T09:30:00Z", name="lint")]}
+    assert green_completed_at(runs) == "2026-11-26T08:10:00Z"
+
+
+@pytest.mark.parametrize("runs", [
+    {"check_runs": [_check("2026-11-26T08:00:00Z", "failure", "2026-11-26T08:10:00Z")]},
+    {"check_runs": [_check("2026-11-26T08:00:00Z", None)]},
+    {"check_runs": [_check("2026-11-26T07:00:00Z", "success", "2026-11-26T07:10:00Z"),
+                    _check("2026-11-26T08:00:00Z", "failure", "2026-11-26T08:10:00Z")]},
+    {"check_runs": []}, {}, None, "x",
+])  # fmt: skip
+def test_green_completed_at_is_none_for_a_red_pending_superseded_or_absent_run(runs):
+    from headless_pr_workflow.dispatcher.in_flight import green_completed_at
+
+    assert green_completed_at(runs) is None
+
+
+def test_a_row_with_check_runs_continues_a_silent_stop_and_a_row_with_green_completed_at_still_works():
+    runs = {"check_runs": [_check("2026-11-26T08:00:00Z", "success", "2026-11-26T08:10:00Z")]}
+    base = row(3, pr=93, draft=True, review_loop=False)
+    assert plan_at({**base, "check_runs": runs})["in_implementation"] == [3]
+    assert plan_at({**base, "check_runs": runs}, minutes=1000)["in_implementation"] == []
+    assert plan_at({**base, "green_completed_at": "2026-11-26T08:10:00Z"})["in_implementation"] == [3]
+    assert plan_at({**base, "green_completed_at": None, "check_runs": runs})["in_implementation"] == []

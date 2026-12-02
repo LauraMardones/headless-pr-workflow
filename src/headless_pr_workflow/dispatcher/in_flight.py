@@ -243,6 +243,21 @@ def failed_session_unblocked(story_comments: list[dict[str, Any]], dispatcher: s
     return _po_unblocked_after(story_comments, po, max(str(c.get("created_at") or "") for c in found))
 
 
+def green_completed_at(check_runs: Any) -> str | None:
+    """The one green-time selection (issue #745): the ``completed_at`` of the newest ``pytest`` check run on a
+    head, by ``started_at``, when that run completed with success; else ``None`` (red, pending, absent or no
+    document). ``check_runs`` is the commit's check-runs document (``{"check_runs": [...]}``)."""
+
+    runs = check_runs.get("check_runs") if isinstance(check_runs, Mapping) else None
+    pytest_runs = [r for r in runs or [] if isinstance(r, Mapping) and r.get("name") == "pytest"]
+    if not pytest_runs:
+        return None
+    newest = max(pytest_runs, key=lambda r: str(r.get("started_at") or ""))
+    if newest.get("status") == "completed" and newest.get("conclusion") == "success":
+        return newest.get("completed_at") or None
+    return None
+
+
 def continue_reason(row: Mapping[str, Any], *, dispatcher: str, po: str, trust: _Facts,
                     after_minutes: int, now: datetime) -> str | None:
     """``"failed"`` or ``"silent"`` when the draft PR of ``row`` is continued, else ``None`` (issue #578, E10).
@@ -267,7 +282,9 @@ def continue_reason(row: Mapping[str, Any], *, dispatcher: str, po: str, trust: 
         return None
     if failed_session_unblocked(comments, dispatcher, po):
         return "failed"
-    green = _parse_time(row.get("green_completed_at"))
+    # A row that carries ``green_completed_at`` keeps it; else the time comes from the row's check-runs document.
+    given = row.get("green_completed_at") if "green_completed_at" in row else green_completed_at(row.get("check_runs"))
+    green = _parse_time(given)
     if green is not None and now - green >= timedelta(minutes=after_minutes):
         return "silent"
     return None
@@ -292,7 +309,8 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
     ``gates_pass`` (the merge gates of the non-draft PR pass on its head, ignoring mergeability), and
     ``story_comments`` / ``pr_comments`` (``None`` when not read), ``comments_unreadable`` (a read of the
     story's comments failed), and ``green_completed_at`` (the ``completed_at`` of the newest ``pytest``
-    check run on the PR head when it succeeded, else ``None``). An empty login finds no marker of it.
+    check run on the PR head when it succeeded, else ``None``) or, instead, ``check_runs`` (the head's
+    check-runs document, from which ``green_completed_at()`` selects it). An empty login finds no marker of it.
 
     The one source of the in-flight step, the merged-PR finish and the draft/ready signal (issue #708):
     the poll and the resume pass read it through ``scripts/lib/in-flight.sh`` and the
