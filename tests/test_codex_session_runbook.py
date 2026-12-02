@@ -271,6 +271,18 @@ def test_work_in_flight_of_a_story_with_only_a_native_type_is_continued(gh, monk
         {"issue": 10, "status": "In implementation", "command": "implement"}]
 
 
+def test_continuation_fails_closed_when_the_open_issues_cannot_be_read(gh, settings, monkeypatch):  # noqa: F811
+    def broken():
+        raise GatewayError("read open issues", "HTTP 502")
+
+    gh.story(10, "In implementation", "type:story", "executor:codex")
+    gh.add_pr(30, "codex/issue-10-x", H1, body="Closes #10")
+    monkeypatch.setattr(gh, "list_open_issues", broken)
+    result = claim(gh, REPO, owner="po", run="r1", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,
+                   settings=settings, env={}, new_work=lambda: [])  # fmt: skip
+    assert result.result == "unreadable" and not gh.writes()
+
+
 def test_a_claude_draft_due_for_silent_continuation_holds_a_wip_place_for_the_worker(gh, read_facts_returns):  # noqa: F811
     """AC 7 of #712 (divergence wip_limit / claude-draft-continuation, exact facts in #745): with
     WIP_LIMIT_IMPLEMENTATION=1, a draft PR of an executor:claude-code-* story whose pytest check went green long
