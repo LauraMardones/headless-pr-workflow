@@ -167,6 +167,9 @@ class World(FakeGateway):
     def viewer_login(self) -> str:
         return BOT
 
+    def check_runs(self, sha: str) -> dict[str, Any]:  # no check runs: no draft is due for a silent continuation (#745)
+        return {"check_runs": []}
+
     def matching_branches(self, prefix: str) -> dict[str, str]:
         return {}
 
