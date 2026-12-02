@@ -2,7 +2,7 @@
 
 Prints exactly one JSON object on one line to stdout, on success and on
 failure. Exit codes: ``0`` yes, ``1`` no, ``2`` invalid arguments, ``3``
-(``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``codex-worker`` and ``failure-stop``) unreadable, ``4`` (``write retry-pending`` only) retrying
+(``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``codex-worker`` and ``failure-stop``) unreadable, ``4`` (``write retry-pending`` only) retrying
 stopped until the PO's ``/unblock``.
 """
 
@@ -30,7 +30,7 @@ from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
 from . import no_feature_note
-from . import merge_step
+from . import cleanup_retry, merge_step
 from .marker import (ATTEMPT_KINDS, AUTHORS, DEFAULT_AUTHOR, InvalidMarker, attempt_marker, decide_marker, decide_merge_owner_result, list_markers,
                      marker_holds, marker_text, merge_owner_evidence, whoami, write_marker)
 from .scheduler import InvalidLimits, load_limits, next_action
@@ -59,7 +59,7 @@ _SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 # The worker compares heads with GitHub's own: only a full SHA is accepted, and it is kept in lower case (#528).
 _FULL_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9_./-]+$")
-_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note")
+_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note")
 
 
 class InvalidArguments(Exception):
@@ -175,6 +175,19 @@ def build_parser() -> argparse.ArgumentParser:
     ms_confirm.add_argument("--pr", type=_positive, required=True)
     ms_confirm.add_argument("--issue", type=_positive, required=True)
     ms_confirm.add_argument("--retry-rc", type=int, required=True)
+
+    # The cleanup outcome and the cleanup retry (#754).
+    cleanup_block = blocks.add_parser("cleanup-retry", add_help=False)
+    cleanup_ops = cleanup_block.add_subparsers(dest="operation", parser_class=_Parser)
+    cr_outcome = cleanup_ops.add_parser("outcome", add_help=False)
+    cr_outcome.add_argument("--repo", required=True)
+    cr_outcome.add_argument("--issue", type=_positive, required=True)
+    cr_outcome.add_argument("--label-rc", type=int, default=None)
+    cr_list = cleanup_ops.add_parser("list", add_help=False)
+    cr_list.add_argument("--repo", required=True)
+    cr_retry = cleanup_ops.add_parser("retry", add_help=False)
+    cr_retry.add_argument("--repo", required=True)
+    cr_retry.add_argument("--retry-rc", type=int, required=True)
 
     # The one merge-gate rule (#629): ``decide`` over merge-gate-summary output already read, ``read`` over the PR now.
     merge_gates = blocks.add_parser("merge-gates", add_help=False)
@@ -442,6 +455,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher session-blocker read|decide|open|outcome ... "
             "| hpw dispatcher merge-gates decide|read ... "
             "| hpw dispatcher merge-step merge|confirmation ... "
+            "| hpw dispatcher cleanup-retry outcome|list|retry ... "
             "| hpw dispatcher codex-worker claim|progress|finish|status ... "
             "| hpw dispatcher catch-all numbers "
             "| hpw dispatcher failure-stop check|record ... "
@@ -826,6 +840,12 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         if args.operation == "merge":
             return _emit(merge_step.read_merge(gateway, args.pr, args.merge_rc))
         return _emit(merge_step.read_confirmation(gateway, args.pr, args.issue, args.retry_rc, settings=settings))
+    if args.block == "cleanup-retry":
+        if args.operation == "outcome":
+            return _emit(cleanup_retry.read_outcome(gateway, args.issue, args.label_rc))
+        if args.operation == "list":
+            return _emit(cleanup_retry.read_list(gateway))
+        return _emit(cleanup_retry.read_retry(args.retry_rc))
     if args.block == "marker":
         return _run_marker(args, gateway, settings)
     if args.block == "no-feature-note":
