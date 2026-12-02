@@ -14,7 +14,7 @@ import pytest
 from headless_pr_workflow.dispatcher import codex_worker, scheduler
 from headless_pr_workflow.dispatcher.codex_worker import claim, finish
 from headless_pr_workflow.dispatcher.gateway import GatewayError
-from tests.test_codex_worker import CONFIG, H1, REPO, Gate, WorkerGitHub, gh, settings  # noqa: F401
+from tests.test_codex_worker import BOT, CONFIG, H1, REPO, Gate, WorkerGitHub, gh, settings  # noqa: F401
 
 DOC = (Path(__file__).resolve().parents[1] / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
 LIMITS = scheduler.Limits(wip=2, buffer_min=2, buffer_max=4)
@@ -305,6 +305,23 @@ def test_a_claude_draft_due_for_silent_continuation_holds_a_wip_place_for_the_wo
     assert codex_worker.scheduler_new_work(gh, REPO, env)() == []
     assert [a["issue"] for a in codex_worker.scheduler_new_work(gh, REPO, {**env, "WIP_LIMIT_IMPLEMENTATION": "2"})()
             if a["kind"] == "implement"] == [10]  # fmt: skip
+
+
+def test_a_due_fix_round_of_the_default_bookkeeping_account_holds_a_wip_place(gh, read_facts_returns):  # noqa: F811
+    """Codex finding on PR #728 (head a2ebf76): with CODEX_BOOKKEEPING_LOGIN unset, the bookkeeping account is the
+    authenticated one (marker.resolve_login), so its findings marker on a ready Claude PR makes the fix round due
+    and the story holds the only WIP place."""
+
+    read_facts_returns(facts({"number": 10, "executor": "executor:codex", "refined": True, "ready": True},
+                             {"number": 11, "executor": "executor:claude-code-opus", "refined": True}))  # fmt: skip
+    gh.story(10, "Ready to implement", "type:story", "executor:codex")
+    gh.story(11, "In implementation", "type:story", "executor:claude-code-opus")
+    gh.add_pr(31, "claude/issue-11-x", H1, body="Closes #11")
+    gh.add(31, f"<!-- hpw:codex-review-bookkeeping action=move-in-implementation head={H1} source=x -->", login=BOT)
+    env = {**LIMIT_ENV, "WIP_LIMIT_IMPLEMENTATION": "1"}
+    assert "CODEX_BOOKKEEPING_LOGIN" not in env
+    assert codex_worker.in_flight_lists(gh, read_facts_returns.rows, env) == {"in_implementation": [11], "in_flight": []}
+    assert codex_worker.scheduler_new_work(gh, REPO, env)() == []
 
 
 def test_work_in_flight_fails_closed_when_the_open_prs_cannot_be_read(gh, monkeypatch):  # noqa: F811

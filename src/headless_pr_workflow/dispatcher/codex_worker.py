@@ -569,7 +569,8 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
     A shim: it reads the open PRs and the comments of a story with no PR, passes them to the one in-flight rule
     (``in_flight.plan_in_flight``) and returns its answer. Open PRs or the comments of an open linked PR that
     cannot be read raise ``GatewayError``; story comments that cannot be read add no blocker for that story, as
-    before. ``CODEX_BOOKKEEPING_LOGIN`` names the bookkeeping account whose findings make a fix round due.
+    before. ``CODEX_BOOKKEEPING_LOGIN`` names the bookkeeping account whose findings make a fix round due; unset, it is
+    the authenticated account (``marker.resolve_login``).
     """
 
     from .facts import DEFAULT_PO_LOGIN, STORY_TYPES, linked_pr
@@ -579,8 +580,10 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
     routing = {s["number"]: s for s in executable_stories(gateway.list_open_issues())}
     try:
         dispatcher = resolve_login(gateway, "dispatcher", env)
+        # The bookkeeping account defaults to the authenticated account, as everywhere (Codex finding on PR #728).
+        bookkeeping = resolve_login(gateway, "bookkeeping", env)
     except Unreadable as exc:
-        raise GatewayError("resolve the dispatcher login", str(exc)) from exc
+        raise GatewayError("resolve the dispatcher and bookkeeping logins", str(exc)) from exc
     rows: list[dict[str, Any]] = []
     for entry in facts.get("issues") or []:
         number = entry.get("number")
@@ -601,7 +604,6 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
             continue
         rows.append({"number": number, "pr": None, **route, "story_comments": comments})
     po = (env.get("DECISION_BLOCKER_PO_LOGIN") or "").strip() or DEFAULT_PO_LOGIN
-    bookkeeping = (env.get("CODEX_BOOKKEEPING_LOGIN") or "").strip()
     plan = plan_in_flight(rows, dispatcher=dispatcher, bookkeeping=bookkeeping, po=po)
     # Fail closed until #745 supplies the continuation check facts (green_completed_at): every draft PR of an
     # executor:claude-code-* story holds a WIP and file-overlap place, so the worker never starts work the Actions
