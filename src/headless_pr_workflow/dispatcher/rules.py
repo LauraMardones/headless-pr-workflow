@@ -42,6 +42,7 @@ WRITE = _PY + "write.py"
 SESSION_BLOCKER = _PY + "session_blocker.py"
 CODEX_WORKER = _PY + "codex_worker.py"
 CODEX_RESERVE = _PY + "codex_reserve.py"
+MERGE_STEP = _PY + "merge_step.py"
 
 
 @dataclass(frozen=True)
@@ -193,6 +194,12 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_marker_block.py test_dispatcher_parity_review_loop.py test_dispatcher_rule_guard.py "
           "test_dispatcher_in_merge_owner_missing.py test_dispatcher_conflict_round.py "
           "test_dispatcher_merge_script.py"),
+    _rule("merge_step_outcome", "What follows the merge script: the merge confirmation, a blocker or a retry, and "
+          "whether a completed merge carries its confirmation so cleanup may follow.", MERGE_STEP,
+          [(MERGE_STEP, "decide_merge"), (MERGE_STEP, "decide_confirmation"), (MERGE_STEP, "po_merged_decision")],
+          "resume",
+          "test_dispatcher_merge_step.py test_dispatcher_invoke_merge_cleanup_scripts.py "
+          "test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py"),
     _rule("attempt_once_per_head", "No second /merge or /review session on the same head.", MARKER,
           [(MARKER, "attempt_marker")],
           "resume",

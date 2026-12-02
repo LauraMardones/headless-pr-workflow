@@ -315,3 +315,90 @@ def test_allowance_code_has_no_merge_or_cleanup_wording():
     func = re.search(r"allowance_comment\(\) \{.*?\n\}\n", INVOKE, re.S).group(0)
     assert '"merge"' not in func and "/merge" not in func and "/cleanup" not in func
     assert "/review, /merge or /cleanup" not in INVOKE
+
+
+# ── Issue #681: the merge-step outcome decided in Python ─────────────────────
+
+def hpw_failing(d, operation):
+    """``HPW_BIN`` that fails ``hpw dispatcher merge-step <operation>`` and runs the fake ``hpw`` otherwise."""
+    wrapper = d.bin / "hpw-failing"
+    wrapper.write_text(f'#!/usr/bin/env bash\n[[ "$1 $2 $3" == "dispatcher merge-step {operation}" ]] && exit 1\n'
+                       f'exec "{(d.bin / "hpw").as_posix()}" "$@"\n', encoding="utf-8", newline="\n")
+    wrapper.chmod(0o755)
+    return {"HPW_BIN": wrapper.as_posix()}
+
+
+def merge_facts(d, case):
+    d.add_story(STORY, "Mergeable")
+    d.add_pr(PR, STORY)
+    if case == "merge-fails":
+        d.fail("merge")
+    elif case == "decision-documents":
+        d.fail("merge", exit_code=3)
+
+
+def decision(d, proc):
+    blockers = [b for b in d.posted(STORY) if "## Blocked Declaration" in b]
+    return proc.returncode, d.phases, [re.sub(r"\d{4}-\d\d-\d\dT[\d:]+Z", "<time>", b) for b in blockers]
+
+
+@pytest.mark.parametrize("case", ["merged", "merge-fails", "decision-documents"])
+def test_681_issue_and_scheduled_runs_reach_the_merge_step_through_the_resume_pass(tmp_path, case):
+    """AC 3: the same facts through --resume, --issue and a scheduled run give the same merge-step decision."""
+    decisions = {}
+    for entry, run in (("resume", Dispatcher.resume), ("issue", lambda d: d.run_issue(STORY)),
+                       ("scheduled", lambda d: d.run())):
+        (tmp_path / entry).mkdir()
+        d = Dispatcher(tmp_path / entry)
+        merge_facts(d, case)
+        decisions[entry] = decision(d, run(d))
+    assert decisions["issue"] == decisions["resume"] == decisions["scheduled"], decisions
+    rc, phases, blockers = decisions["resume"]
+    expected = {"merged": (0, [f"merge {PR}", f"cleanup {STORY}"], 0),
+                "merge-fails": (1, [f"merge {PR}"], 1),
+                "decision-documents": (1, [f"merge {PR}"], 1)}[case]
+    assert (rc, phases, len(blockers)) == expected
+    if case == "decision-documents":
+        assert "changes decision documents (ADR-011)" in blockers[0]
+    invoke_callers = re.findall(r"^\s*run_merge_or_block ", INVOKE, re.M)
+    assert len(invoke_callers) == 1  # only resume_in_merge_story runs the merge
+
+
+def test_681_a_failed_hpw_call_after_merge_exit_0_is_a_completed_merge(tmp_path):
+    """AC 4: the merge script exited 0 and the rule cannot be asked: no merge blocker, cleanup follows."""
+    d = Dispatcher(tmp_path)
+    merge_facts(d, "merged")
+    proc = d.resume(env=hpw_failing(d, "merge"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "the merge script exited 0, so the merge is complete" in proc.stderr
+    assert f"✓ /merge completed for PR #{PR}" in proc.stdout
+    assert d.phases == [f"merge {PR}", f"cleanup {STORY}"]
+    assert not any("## Blocked Declaration" in b or "action=merge-attempt" in b for b in d.posted(STORY))
+
+
+def test_681_a_failed_hpw_call_after_a_merge_failure_posts_the_merge_blocker(tmp_path):
+    d = Dispatcher(tmp_path)
+    merge_facts(d, "merge-fails")
+    proc = d.resume(env=hpw_failing(d, "merge"))
+    assert proc.returncode == 1
+    blockers = d.posted(STORY)
+    assert len(blockers) == 1 and f"action=merge-attempt pr={PR} head=" in blockers[0]
+    assert d.phases == [f"merge {PR}"]
+
+
+def test_681_an_undecided_confirmation_waits_without_counting_a_failure(tmp_path):
+    d = Dispatcher(tmp_path)
+    merge_facts(d, "merged")
+    proc = d.resume(env=hpw_failing(d, "confirmation"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "could not be decided; cleanup waits for the next run" in proc.stderr
+    assert d.phases == [f"merge {PR}"] and d.posted(STORY) == []
+    assert d.resume().returncode == 0 and d.phases[-1] == f"cleanup {STORY}"  # the next run finishes it
+
+
+def test_681_the_shims_hold_no_copy_of_the_rule():
+    for gone in ("po_merged_decision_pr() {", "evidence_is_pending() {", "pr_is_merged() {"):
+        assert gone not in INVOKE, gone
+    for name in ("run_merge_or_block", "settle_merge_confirmation"):
+        func = re.search(rf"{name}\(\) \{{.*?\n\}}\n", INVOKE, re.S).group(0)
+        assert "merge_step " in func and "Merge gate:" not in func and "action=evidence-pending" not in func
