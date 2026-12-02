@@ -1451,6 +1451,17 @@ label_pending_cleanup() {
     dispatcher_write label --number "$1" --add "$EVIDENCE_PENDING_LABEL"
 }
 
+# merge_step <operation> [args...] — the merge-step outcome (merge_step.py,
+# issue #681). MERGE_STEP_JSON holds the answer and MERGE_STEP_OUTCOME its
+# outcome, empty when the call failed.
+merge_step() {
+    MERGE_STEP_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" \
+        CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}" \
+        DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" \
+        "$HPW_BIN" dispatcher merge-step "$@" 2>/dev/null) || true
+    MERGE_STEP_OUTCOME=$(jq -r '.outcome // empty' <<< "$MERGE_STEP_JSON" 2>/dev/null) || MERGE_STEP_OUTCOME=""
+}
+
 # retry_pending_cleanup_summaries — posts the pending closing summary of every
 # story that carries the label, and removes the label once nothing is pending.
 # Never stops the run: other stories are not blocked by it.
@@ -2601,94 +2612,41 @@ ensure_merge_owner() {
     [[ $? -eq 0 ]]
 }
 
-# po_merged_decision_pr <pr> — issue #505. 0 when PR <pr> is a decision-document
-# PR the PO merged by hand (ADR-011): /merge refuses it, so no `Merge gate:`
-# confirmation can exist. All three facts are read from GitHub now: the PR is
-# merged and its body closes this story, merged_by is DECISION_BLOCKER_PO_LOGIN,
-# and a changed file matches the decision-document rule of dispatcher-merge.sh
-# (same regex; keep the two in step). A failed read is not evidence: 1, with
-# the reason logged.
-po_merged_decision_pr() {
-    local pr_number="$1" facts files decision_files
-    if ! facts=$(gh api "repos/$REPO/pulls/$pr_number" --jq \
-        '[((.merged_at != null) | tostring), (.merged_by.login // ""),
-          (((.body // "") | ascii_downcase | test("(closes|fixes|resolves)[[:space:]]+#'"$ISSUE_NUMBER"'\\b")) | tostring)] | join("|")' 2>/dev/null); then
-        echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: PR #$pr_number could not be read for the PO-merge check; handled as an unconfirmed merge" >&2
-        return 1
-    fi
-    local merged merger closes
-    IFS='|' read -r merged merger closes <<< "$facts"
-    [[ "$merged" == "true" && "$closes" == "true" ]] || return 1
-    if [[ -z "$merger" ]]; then
-        echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: merged_by of PR #$pr_number is not readable; handled as an unconfirmed merge" >&2
-        return 1
-    fi
-    [[ -n "$DECISION_BLOCKER_PO_LOGIN" && "$merger" == "$DECISION_BLOCKER_PO_LOGIN" ]] || return 1
-    if ! files=$(gh api --paginate "repos/$REPO/pulls/$pr_number/files?per_page=100" --jq '.[].filename' 2>/dev/null); then
-        echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: the changed files of PR #$pr_number could not be read; handled as an unconfirmed merge" >&2
-        return 1
-    fi
-    # Source of the rule: scripts/dispatcher-merge.sh (decision documents, ADR-011).
-    decision_files=$(grep -E '^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$)' <<< "$files" || true)
-    [[ -n "$decision_files" ]]
-}
-
 # settle_merge_confirmation <pr> — after a completed merge: posts a pending
-# confirmation once. 0: the confirmation is on the PR (or nothing is pending),
-# cleanup may follow; 1: it is still missing. The story then stays in the merge step:
-# the next run retries it, and after the give-up blocker it waits for the PO.
+# confirmation once, then follows the confirmation rule (merge_step.py
+# decide_confirmation, issues #348, #505, #681). 0: cleanup may follow; 1: the
+# confirmation is still missing and the story stays in the merge step (the next
+# run retries it); 2: retrying stopped, waiting for the PO's /unblock.
 settle_merge_confirmation() {
-    local pr_number="$1" rc own gave
-    evidence_retry "$pr_number" "merge-confirmation" "pr$pr_number" "$ISSUE_NUMBER" "$TARGET_TITLE"
-    rc=$?
-    [[ $rc -eq 0 ]] || return "$rc"
-    # No pending comment does not prove the confirmation exists: the merge
-    # script can fail after the merge before it wrote either (for example when
-    # the summary cannot be generated). Require the dispatcher's own
-    # confirmation (its exact `Merge gate:` line) on the PR.
-    if own=$(bot_comments_json "$pr_number") \
-        && jq -e 'any(.[]; ((.body // "") | contains("action=evidence-pending") | not)
-                           and ((.body // "") | test("(^|\n)Merge gate:")))' <<< "$own" >/dev/null; then
-        return 0
-    fi
-    # Issue #505: the PO merged a decision-document PR by hand; the dispatcher
-    # never merges it, so no confirmation is expected. No marker, no failure.
-    if po_merged_decision_pr "$pr_number"; then
-        echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: PR #$pr_number changes decision documents and the PO merged it; no merge confirmation from the dispatcher is expected"
-        return 0
-    fi
-    # The PO accepted the gap: the give-up blocker was posted and then unblocked.
-    gave=$(evidence_gave_up_marker "merge-confirmation-missing" "pr$pr_number")
-    if own=$(bot_comments_json "$ISSUE_NUMBER") \
-        && jq -e --arg g "$gave" 'any(.[]; (.body // "") | contains($g))' <<< "$own" >/dev/null \
-        && ! marker_holds "$ISSUE_NUMBER" "$gave" 0; then
-        echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: the missing merge confirmation on PR #$pr_number was waived with /unblock"
-        return 0
-    fi
-    # The give-up blocker stands: no further failure is recorded until /unblock.
-    if marker_holds "$ISSUE_NUMBER" "$gave" 0; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: PR #$pr_number is merged but carries no merge confirmation from the dispatcher; retrying stopped after $EVIDENCE_RETRY_MAX runs, waiting for a PO /unblock line"
-        return 2
-    fi
+    local pr_number="$1" rc=0 note
+    evidence_retry "$pr_number" "merge-confirmation" "pr$pr_number" "$ISSUE_NUMBER" "$TARGET_TITLE" || rc=$?
+    merge_step confirmation --repo "$REPO" --pr "$pr_number" --issue "$ISSUE_NUMBER" --retry-rc "$rc"
+    while IFS= read -r note; do
+        [[ -z "$note" ]] || echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: $note" >&2
+    done < <(jq -r '.notes[]?' <<< "$MERGE_STEP_JSON" 2>/dev/null || true)
+    case "$MERGE_STEP_OUTCOME" in
+        retry) return "$(jq -r '.rc // 1' <<< "$MERGE_STEP_JSON")" ;;
+        confirmed) return 0 ;;
+        po_merged)
+            echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: PR #$pr_number changes decision documents and the PO merged it; no merge confirmation from the dispatcher is expected"
+            return 0 ;;
+        waived)
+            echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: the missing merge confirmation on PR #$pr_number was waived with /unblock"
+            return 0 ;;
+        gave_up)
+            echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: PR #$pr_number is merged but carries no merge confirmation from the dispatcher; retrying stopped after $EVIDENCE_RETRY_MAX runs, waiting for a PO /unblock line"
+            return 2 ;;
+        missing) ;;
+        *)
+            echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: the merge confirmation on PR #$pr_number could not be decided; cleanup waits for the next run" >&2
+            return $(( rc == 0 ? 1 : rc )) ;;
+    esac
     echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: PR #$pr_number is merged but carries no merge confirmation from the dispatcher; cleanup waits" >&2
+    rc=0
     evidence_record_failure "$ISSUE_NUMBER" "$TARGET_TITLE" "merge-confirmation-missing" "pr$pr_number" \
         "the merge confirmation on PR #$pr_number (no confirmation and no pending text exist)" \
-        "$pr_number" "$(pr_merged_at "$pr_number")" merge-gate
-    rc=$?
+        "$pr_number" "$(pr_merged_at "$pr_number")" merge-gate || rc=$?
     return $(( rc == 0 ? 1 : rc ))
-}
-
-# evidence_is_pending <target> <item> — 0 when the dispatcher's own account left
-# an evidence-pending comment for <item> on <target>.
-evidence_is_pending() {
-    local own
-    own=$(bot_comments_json "$1") || return 1
-    jq -e --arg m "action=evidence-pending item=$2 " \
-        'any(.[]; (.body // "") | contains($m))' <<< "$own" >/dev/null
-}
-
-pr_is_merged() {
-    [[ "$(gh api "repos/$REPO/pulls/$1" --jq '(.merged_at != null) | tostring' 2>/dev/null)" == "true" ]]
 }
 
 merge_attempt_marker() {
@@ -2722,19 +2680,24 @@ run_merge_or_block() {
     merge_err=$(mktemp) || merge_err=/dev/null
     run_phase_script "$MERGE_SCRIPT" "/merge" --pr "$pr_number" 2>"$merge_err" || merge_rc=$?
     [[ "$merge_err" == /dev/null ]] || cat "$merge_err" >&2
-    if [[ $merge_rc -ne 0 ]]; then
-        # The script exits 1 after a completed merge only when the confirmation
-        # comment was not posted. That is not a merge blocker (#348): the
-        # evidence-pending comment it left is retried by settle_merge_confirmation.
-        # Only when the script left the pending comment: a failure before it
-        # (for example the summary generation) must still block.
-        if pr_is_merged "$pr_number" && evidence_is_pending "$pr_number" "merge-confirmation"; then
+    # What follows the exit code is the merge-step rule (merge_step.py decide_merge, issue #681).
+    # Exit 0 is a completed merge even when the rule cannot be asked (AC 4):
+    # the merge is on GitHub, and the confirmation step reads it next.
+    merge_step merge --repo "$REPO" --pr "$pr_number" --merge-rc "$merge_rc"
+    if [[ -z "$MERGE_STEP_OUTCOME" && $merge_rc -eq 0 ]]; then
+        echo "Warning: the merge-step rule could not be read for PR #$pr_number; the merge script exited 0, so the merge is complete." >&2
+        MERGE_STEP_OUTCOME=merged
+    fi
+    case "$MERGE_STEP_OUTCOME" in
+        merged)
+            [[ "$merge_err" == /dev/null ]] || rm -f "$merge_err"
+            echo "✓ /merge completed for PR #$pr_number"
+            return 0 ;;
+        confirmation_retry)
+            [[ "$merge_err" == /dev/null ]] || rm -f "$merge_err"
             echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: PR #$pr_number is merged but its confirmation comment was not posted; retried on a later run"
-            return 0
-        fi
-        if [[ $merge_rc -eq 3 ]]; then
-            # Exit 3: the PR changes decision documents; the PO merges it
-            # personally (ADR-011). A planned step, not a failure (issue #502).
+            return 0 ;;
+        decision_documents)
             local files cause
             files=$(sed -n 's/^.*Files: //p' "$merge_err" | head -n 1)
             files=$(decision_files_text "$files")
@@ -2743,17 +2706,14 @@ run_merge_or_block() {
                 "The PO has reviewed and merged PR #$pr_number in GitHub, then replies with a line that is exactly /unblock." \
                 "waiting for the PO to review and merge PR #$pr_number; the story stays in the merge step" \
                 "/unblock" "$ISSUE_NUMBER" "a reply on GitHub" \
-                "the dispatcher continues after the PO has reviewed and merged PR #$pr_number in GitHub"
-        else
+                "the dispatcher continues after the PO has reviewed and merged PR #$pr_number in GitHub" ;;
+        *)
             post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "merge" "$marker" "" "" "" \
-                "/merge" "$pr_number"
-        fi
-        [[ "$merge_err" == /dev/null ]] || rm -f "$merge_err"
-        DISPATCH_HANDLED=true
-        exit 1
-    fi
+                "/merge" "$pr_number" ;;
+    esac
     [[ "$merge_err" == /dev/null ]] || rm -f "$merge_err"
-    echo "✓ /merge completed for PR #$pr_number"
+    DISPATCH_HANDLED=true
+    exit 1
 }
 
 # cleanup_evidence_recorded <issue> — 0 when the dispatcher's own account left
