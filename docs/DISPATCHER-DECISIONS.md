@@ -188,3 +188,29 @@ Fixtures per rule: `codex_new_work`, `codex_eligibility_reserve`, `codex_resume_
 | `evidence_retry_max` | `leading-zero-eight` | `EVIDENCE_RETRY_MAX=08` | `write.py`: eight (retry on runs 1 to 4); shell: invalid octal, retrying stops on run 1 with no blocker | PO decision | As `non-numeric`; `DISPATCHER-CONFIG.md` reads `08` as eight for `USAGE_LIMIT_SESSIONS_PER_DAY`. |
 
 Cases where the copies agree are recorded in the same file without a row here. `claude_allowance_usage_gate` agrees on every case: a refusal by the usage limit or the reserve ends the run with exit 0, an invalid limit or an unreadable allowance with exit 1, and every entry point pauses on a limit stop, including a stream with only a rejected `rate_limit_event`. The `evidence_retry_max` Suspected note holds only in part: the clamp to at least 1 changes nothing, because `0` and `-1` give a blocker on the first failed run in both copies; the fallback and the octal reading diverge. An unreadable story keeps both copies retrying without a blocker. In `codex_resume_branch`, the 101st open PR is seen by both copies, because both read every page.
+
+## Orchestration matrix and shell size
+
+Before any orchestration rule moves under Feature #526, two tests hold today's dispatcher (issue #680). A story under #526 runs both; a move that changes a recorded outcome or grows the shell code fails them.
+
+**Matrix.** `tests/test_dispatcher_orchestration_matrix.py` runs `scripts/dispatcher-invoke.sh` (the resume pass `--resume`, new work `--issue N` or the scheduler's pick, `--refine N`) and `scripts/dispatcher-poll.sh` against the fakes of `tests/dispatcher_fakes.py`. Each row asserts the next step (sessions and script-only phases started, or the poll's routing), the blocker type posted (or none), the `Merge gate:` line the step read (or none), the GitHub writes (marker kinds, comments by heading, labels, board writes) and the exit code. The expected values are literals in the test file, not computed by the code under test. The rows, as `ROW_IDS` names them:
+
+- Refinement: `refinement_start`, `refinement_start_poll`.
+- Implementation and the Codex review loop: `implementation_start`, `review_loop_hand_off`, `review_step`.
+- Fix and conflict rounds: `fix_round_due`, `fix_round_due_poll`, `conflict_round`, `conflict_round_poll`.
+- Merge: `merge_gates_pass`, `merge_gates_pass_poll`, `merge_gates_fail`, `merge_owner_missing`, `merge_owner_missing_poll`.
+- Cleanup: `cleanup`, `cleanup_retry`.
+- Allowance and usage: `allowance_below_reserve`, `usage_limit_pause`, and the pointer rows `allowance_below_reserve_entries` and `usage_limit_pause_entries`, which name the `claude_allowance_usage_gate` cases of `tests/test_dispatcher_parity_codex.py` that already run the same decision through every invoke entry point.
+- Failure paths: `unreadable_facts`, `unreadable_facts_poll`, `failed_github_write` (a failed blocker comment), `failed_session`, `session_time_bound`.
+
+A pointer row runs nothing; a test fails when the parity case it names is gone.
+
+**Shell size.** `tests/test_dispatcher_shell_size.py` counts physical lines as `wc -l` does, comments and blank lines included (#680 → Decisions → Measurement method), for `scripts/dispatcher-invoke.sh` and for the counted set: every `scripts/dispatcher-*.sh` plus every `scripts/lib/*.sh` that one of them sources. The set is read from the `source` lines, so a new sourced library is counted without a test change.
+
+| Measure | Baseline at `41217dc` | Ceiling (count at #680) | Target |
+|---|---|---|---|
+| `scripts/dispatcher-invoke.sh` | 4,137 | 4,171 | at most 2,895 (#686) |
+| Counted set | 6,976 | 7,527 | below 6,976 |
+| Any other counted file | — | 502 | 502 |
+
+The test fails when a count passes its ceiling, and its message names the target. A story may lower a ceiling to its new count and never raise it.
