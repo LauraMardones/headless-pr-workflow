@@ -1451,9 +1451,9 @@ label_pending_cleanup() {
     dispatcher_write label --number "$1" --add "$EVIDENCE_PENDING_LABEL"
 }
 
-# merge_step <operation> [args...] — the merge-step outcome and the cleanup retry
-# (merge_step.py, issue #681). MERGE_STEP_JSON holds the answer and
-# MERGE_STEP_OUTCOME its outcome, empty when the call failed.
+# merge_step <operation> [args...] — the merge-step outcome (merge_step.py,
+# issue #681). MERGE_STEP_JSON holds the answer and MERGE_STEP_OUTCOME its
+# outcome, empty when the call failed.
 merge_step() {
     MERGE_STEP_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" \
         CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}" \
@@ -1463,25 +1463,22 @@ merge_step() {
 }
 
 # retry_pending_cleanup_summaries — posts the pending closing summary of every
-# story the rule picks from the label's listing, and removes the label when the
-# rule says so. Never stops the run: other stories are not blocked by it.
+# story that carries the label, and removes the label once nothing is pending.
+# Never stops the run: other stories are not blocked by it.
 retry_pending_cleanup_summaries() {
-    local listing issues n title rc
+    local issues n title rc
     resolve_dispatcher_login || return 0
-    listing=$(gh api --paginate "repos/$REPO/issues?state=all&labels=$EVIDENCE_PENDING_LABEL_PATH&per_page=100" 2>/dev/null \
-        | jq -sc 'add // []' 2>/dev/null) || listing=""
-    merge_step cleanup-list <<< "$listing"
-    if [[ "$(jq -r '.ok' <<< "$MERGE_STEP_JSON" 2>/dev/null)" != true ]]; then
+    issues=$(gh api --paginate "repos/$REPO/issues?state=all&labels=$EVIDENCE_PENDING_LABEL_PATH&per_page=100" \
+        --jq '.[] | select(.pull_request == null) | .number' 2>/dev/null) || {
         echo "Warning: could not list the issues labelled $EVIDENCE_PENDING_LABEL; pending cleanup summaries are retried on a later run." >&2
         return 0
-    fi
-    issues=$(jq -r '.issues[]' <<< "$MERGE_STEP_JSON")
+    }
     for n in $issues; do
         title=$(gh api "repos/$REPO/issues/$n" --jq '.title' 2>/dev/null) || title=""
         rc=0
         evidence_retry "$n" "cleanup-summary" "issue$n" "$n" "$title" || rc=$?
-        merge_step cleanup-retry --retry-rc "$rc"
-        [[ "$MERGE_STEP_OUTCOME" == remove_label ]] || continue
+        # 0: posted now or earlier, or nothing of the dispatcher's own is pending.
+        [[ $rc -eq 0 ]] || continue
         $DRY_RUN && echo "[DRY RUN] Would remove the $EVIDENCE_PENDING_LABEL label from #$n"
         if ! dispatcher_write label --number "$n" --remove "$EVIDENCE_PENDING_LABEL"; then
             echo "Warning: could not remove the $EVIDENCE_PENDING_LABEL label from #$n; removed on a later run." >&2
@@ -2684,7 +2681,13 @@ run_merge_or_block() {
     run_phase_script "$MERGE_SCRIPT" "/merge" --pr "$pr_number" 2>"$merge_err" || merge_rc=$?
     [[ "$merge_err" == /dev/null ]] || cat "$merge_err" >&2
     # What follows the exit code is the merge-step rule (merge_step.py decide_merge, issue #681).
+    # Exit 0 is a completed merge even when the rule cannot be asked (AC 4):
+    # the merge is on GitHub, and the confirmation step reads it next.
     merge_step merge --repo "$REPO" --pr "$pr_number" --merge-rc "$merge_rc"
+    if [[ -z "$MERGE_STEP_OUTCOME" && $merge_rc -eq 0 ]]; then
+        echo "Warning: the merge-step rule could not be read for PR #$pr_number; the merge script exited 0, so the merge is complete." >&2
+        MERGE_STEP_OUTCOME=merged
+    fi
     case "$MERGE_STEP_OUTCOME" in
         merged)
             [[ "$merge_err" == /dev/null ]] || rm -f "$merge_err"
@@ -2713,6 +2716,19 @@ run_merge_or_block() {
     exit 1
 }
 
+# cleanup_evidence_recorded <issue> — 0 when the dispatcher's own account left
+# the cleanup closing summary on the story, or left its pending copy and the
+# story carries the label that leads a later run back to it.
+cleanup_evidence_recorded() {
+    local own
+    own=$(bot_comments_json "$1") || return 1
+    if jq -e 'any(.[]; (.body // "") | test("(^|\n)Command: cleanup\n"))' <<< "$own" >/dev/null; then
+        return 0
+    fi
+    jq -e 'any(.[]; (.body // "") | contains("action=evidence-pending item=cleanup-summary "))' <<< "$own" >/dev/null \
+        && label_pending_cleanup "$1"
+}
+
 finish_story() {
     LAST_ACTION="invoking /cleanup for #$ISSUE_NUMBER"
     echo ""
@@ -2720,20 +2736,13 @@ finish_story() {
     # Issue #478: no "Done" is written; the board writer shows it from the
     # merged PR. /cleanup runs from the merged-PR fact alone.
     # Cleanup failure is non-fatal: the PR is merged; log and continue to loop.
-    local cleanup_rc=0
-    run_phase_script "$CLEANUP_SCRIPT" "/cleanup" --issue "$ISSUE_NUMBER" || cleanup_rc=$?
-    # Whether a failed cleanup left its evidence is the cleanup rule (merge_step.py decide_cleanup, #348, #681).
-    merge_step cleanup --repo "$REPO" --issue "$ISSUE_NUMBER" --cleanup-rc "$cleanup_rc"
-    if [[ "$MERGE_STEP_OUTCOME" != done ]]; then
+    if ! run_phase_script "$CLEANUP_SCRIPT" "/cleanup" --issue "$ISSUE_NUMBER"; then
         echo "Warning: /cleanup failed for #$ISSUE_NUMBER; the PR is merged but cleanup did not complete." >&2
-        # Only the pending copy is on the story: the label leads a later run back to it.
-        if [[ "$MERGE_STEP_OUTCOME" == label_pending ]] && ! label_pending_cleanup "$ISSUE_NUMBER"; then
-            MERGE_STEP_OUTCOME=unrecorded
-        fi
-        # Issue #348: nothing leads a later run back to the story. While it stays
-        # open with its merged PR, the finish step of the next run
+        # Issue #348: when neither the closing summary nor its labelled pending
+        # text is on the story, nothing leads a later run back to it. While the
+        # story stays open with its merged PR, the finish step of the next run
         # (scripts/lib/in-flight.sh) reruns cleanup, until the give-up limit.
-        if [[ "$MERGE_STEP_OUTCOME" != recorded && "$MERGE_STEP_OUTCOME" != label_pending ]]; then
+        if ! cleanup_evidence_recorded "$ISSUE_NUMBER"; then
             local rc=0 merged_pr merged_at=""
             merged_pr=$(find_merged_linked_pr "$ISSUE_NUMBER" 2>/dev/null || true)
             [[ -z "$merged_pr" ]] || merged_at=$(pr_merged_at "$merged_pr")

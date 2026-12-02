@@ -163,7 +163,7 @@ def build_parser() -> argparse.ArgumentParser:
         sb_rule.add_argument("--refine-pass-at", default="")
         sb_rule.add_argument("--dry-run", action="store_true")  # accepted: the command never writes
 
-    # The merge-step outcome and the cleanup retry (#681): what follows the merge and cleanup scripts' exit codes.
+    # The merge-step outcome (#681): what follows the merge script's exit code.
     merge_step_block = blocks.add_parser("merge-step", add_help=False)
     merge_step_ops = merge_step_block.add_subparsers(dest="operation", parser_class=_Parser)
     ms_merge = merge_step_ops.add_parser("merge", add_help=False)
@@ -175,13 +175,6 @@ def build_parser() -> argparse.ArgumentParser:
     ms_confirm.add_argument("--pr", type=_positive, required=True)
     ms_confirm.add_argument("--issue", type=_positive, required=True)
     ms_confirm.add_argument("--retry-rc", type=int, required=True)
-    ms_cleanup = merge_step_ops.add_parser("cleanup", add_help=False)
-    ms_cleanup.add_argument("--repo", required=True)
-    ms_cleanup.add_argument("--issue", type=_positive, required=True)
-    ms_cleanup.add_argument("--cleanup-rc", type=int, required=True)
-    merge_step_ops.add_parser("cleanup-list", add_help=False)  # reads the evidence:pending listing (a JSON array) from stdin
-    ms_retry = merge_step_ops.add_parser("cleanup-retry", add_help=False)
-    ms_retry.add_argument("--retry-rc", type=int, required=True)
 
     # The one merge-gate rule (#629): ``decide`` over merge-gate-summary output already read, ``read`` over the PR now.
     merge_gates = blocks.add_parser("merge-gates", add_help=False)
@@ -448,7 +441,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher in-flight plan|linked|fix-round|hand-off ... "
             "| hpw dispatcher session-blocker read|decide|open|outcome ... "
             "| hpw dispatcher merge-gates decide|read ... "
-            "| hpw dispatcher merge-step merge|confirmation|cleanup|cleanup-list|cleanup-retry ... "
+            "| hpw dispatcher merge-step merge|confirmation ... "
             "| hpw dispatcher codex-worker claim|progress|finish|status ... "
             "| hpw dispatcher catch-all numbers "
             "| hpw dispatcher failure-stop check|record ... "
@@ -456,8 +449,6 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
     if args.block in ("catch-all", "admission") or (args.block, args.operation) == ("session-blocker", "outcome"):
         return  # reads a constant or its input: no repository
-    if args.block == "merge-step" and args.operation in ("cleanup-list", "cleanup-retry"):
-        return  # decides over its input: no repository
     if args.block == "session-blocker" and args.operation in ("decide", "open"):
         unknown = sorted({t.lower() for t in args.types or []} - set(BLOCKED_TYPES))
         if unknown:
@@ -818,15 +809,6 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         except ValueError:
             facts = None  # unreadable: the rule reports it, and the shim fails closed
         return _emit(post_implement_outcome_result(facts))
-    if args.block == "merge-step" and args.operation == "cleanup-list":
-        try:
-            listing = json.loads(sys.stdin.read())
-        except ValueError:
-            listing = None  # unreadable: the rule reports it, and the shim retries nothing this run
-        return _emit(merge_step.cleanup_list_result(listing))
-    if args.block == "merge-step" and args.operation == "cleanup-retry":
-        return _emit(Result("cleanup-retry", "read", fields=merge_step.decide_cleanup_retry(args.retry_rc),
-                            block=merge_step.BLOCK))  # fmt: skip
     if args.block == "in-flight" and args.operation in ("fix-round", "hand-off"):
         return _run_in_flight(args, settings or Settings.from_env())  # no gateway: no repository
     if args.block == "merge-gates":
@@ -843,9 +825,7 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
     if args.block == "merge-step":
         if args.operation == "merge":
             return _emit(merge_step.read_merge(gateway, args.pr, args.merge_rc))
-        if args.operation == "confirmation":
-            return _emit(merge_step.read_confirmation(gateway, args.pr, args.issue, args.retry_rc, settings=settings))
-        return _emit(merge_step.read_cleanup(gateway, args.issue, args.cleanup_rc))
+        return _emit(merge_step.read_confirmation(gateway, args.pr, args.issue, args.retry_rc, settings=settings))
     if args.block == "marker":
         return _run_marker(args, gateway, settings)
     if args.block == "no-feature-note":

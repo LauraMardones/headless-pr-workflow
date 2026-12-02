@@ -1,8 +1,7 @@
-"""The merge-step outcome and the cleanup retry (issue #681, Epic #519, Feature #526).
+"""The merge-step outcome (issue #681, Epic #519, Feature #526).
 
-``scripts/dispatcher-invoke.sh`` runs ``scripts/dispatcher-merge.sh`` and ``scripts/dispatcher-cleanup.sh``, writes
-the comments, markers and labels and keeps the exit codes (ADR-014 §2). What follows each result is decided here,
-through ``hpw dispatcher merge-step <operation>``:
+``scripts/dispatcher-invoke.sh`` runs ``scripts/dispatcher-merge.sh``, writes the comments and markers and keeps the
+exit codes (ADR-014 §2). What follows its result is decided here, through ``hpw dispatcher merge-step <operation>``:
 
 * ``merge``: what follows the merge script's exit code (``decide_merge``): the merge confirmation, a blocker, or the
   retry of a confirmation the script left pending (#348; the decision-document blocker of #502).
@@ -10,10 +9,6 @@ through ``hpw dispatcher merge-step <operation>``:
   (``decide_confirmation``): a pending copy retried (#348), the dispatcher's own ``Merge gate:`` line, a decision
   document the PO merged by hand (#505, ``po_merged_decision``), a gap the PO waived with ``/unblock``, the
   give-up blocker standing, or a missing confirmation that is counted.
-* ``cleanup``: whether a failed cleanup left its evidence on the story (``decide_cleanup``, #348).
-* ``cleanup-list`` and ``cleanup-retry``: which stories' pending cleanup summaries are retried (``cleanup_retry_issues``)
-  and when the ``evidence:pending`` label comes off (``decide_cleanup_retry``). ``write.retry_pending`` counts the
-  failed runs and gives up after ``EVIDENCE_RETRY_MAX`` (the ``evidence_retry_max`` rule).
 
 Every decision is the one today's Bash made; a fact that cannot be read is decided as Bash decided it, never as a
 pass. The readers read lazily: a fact is read only when the decision needs it.
@@ -32,17 +27,14 @@ BLOCK = "merge-step"
 
 MERGE_OUTCOMES = ("merged", "confirmation_retry", "decision_documents", "merge_blocker")
 CONFIRMATION_OUTCOMES = ("retry", "confirmed", "po_merged", "waived", "gave_up", "missing")
-CLEANUP_OUTCOMES = ("done", "recorded", "label_pending", "unrecorded")
 
 # The merge script's exit code for a PR that changes decision documents (ADR-011, #502).
 DECISION_DOCUMENTS_RC = 3
 # Source of the rule: scripts/dispatcher-merge.sh (decision documents, ADR-011); keep the two in step.
 DECISION_DOCUMENT = re.compile(r"^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$)")
 CONFIRMATION_PENDING = "action=evidence-pending item=merge-confirmation "
-CLEANUP_PENDING = "action=evidence-pending item=cleanup-summary "
 _EVIDENCE_PENDING = "action=evidence-pending"
 _MERGE_GATE_LINE = re.compile(r"(^|\n)Merge gate:")
-_CLEANUP_SUMMARY = re.compile(r"(^|\n)Command: cleanup\n")
 
 
 def _rc(value: Any) -> int | None:
@@ -223,87 +215,7 @@ def _po_merged(gateway: Gateway, pr: int, issue: int, po_login: str, notes: list
     return found
 
 
-# ── cleanup ───────────────────────────────────────────────────────────────────
-
-
-def decide_cleanup(facts: Mapping[str, Any]) -> dict[str, Any]:
-    """Whether a cleanup left its evidence on the story; ``outcome`` is one of ``CLEANUP_OUTCOMES``.
-
-    ``facts``: ``cleanup_rc`` (``scripts/dispatcher-cleanup.sh``'s exit code), ``summary`` (the dispatcher's own
-    closing summary, a ``Command: cleanup`` line, is on the story) and ``pending`` (its own evidence-pending copy
-    of ``cleanup-summary`` is). Unread or unreadable facts count as no.
-
-    * exit 0: ``done``;
-    * a failure with the summary on the story: ``recorded``;
-    * with only the pending copy: ``label_pending``, the shim adds the ``evidence:pending`` label that leads a later
-      run back to it (``cleanup-list``); when the label cannot be added it is ``unrecorded``;
-    * otherwise ``unrecorded``: the failure is counted (#348) and the finish step of the next run reruns cleanup.
-    """
-
-    if _rc(facts.get("cleanup_rc")) == 0:
-        return {"outcome": "done"}
-    if facts.get("summary") is True:
-        return {"outcome": "recorded"}
-    if facts.get("pending") is True:
-        return {"outcome": "label_pending"}
-    return {"outcome": "unrecorded"}
-
-
-def read_cleanup(gateway: Gateway, issue: int, cleanup_rc: int, *, env: Mapping[str, str] | None = None) -> Result:
-    """``merge-step cleanup``: ``decide_cleanup``, reading the story's own comments only after a failure."""
-
-    facts: dict[str, Any] = {"cleanup_rc": cleanup_rc, "summary": None, "pending": None}
-    if cleanup_rc != 0:
-        own = list_markers(gateway, issue, env=env)
-        if own.result == "read":
-            bodies = _bodies(own.fields["comments"])
-            facts["summary"] = any(_CLEANUP_SUMMARY.search(body) for body in bodies)
-            facts["pending"] = any(CLEANUP_PENDING in body for body in bodies)
-    return Result("cleanup", "read", fields={**decide_cleanup(facts), "facts": facts}, block=BLOCK)
-
-
-# ── the cleanup retry ─────────────────────────────────────────────────────────
-
-
-def cleanup_retry_issues(listing: Any) -> list[int] | None:
-    """The stories whose pending cleanup summary is retried: every issue (not a PR) in the listing of the
-    ``evidence:pending`` label, in listing order; ``None`` when the listing is not a list (unreadable)."""
-
-    if not isinstance(listing, list):
-        return None
-    numbers = []
-    for item in listing:
-        if isinstance(item, Mapping) and item.get("pull_request") is None and _rc(item.get("number")):
-            numbers.append(int(item["number"]))
-    return numbers
-
-
-def decide_cleanup_retry(retry_rc: Any) -> dict[str, Any]:
-    """After ``evidence_retry`` of one story's ``cleanup-summary``: whether the ``evidence:pending`` label comes off.
-
-    0 (posted now or earlier, or nothing of the dispatcher's own is pending): ``remove_label``. 1 (failed, retried on
-    a later run) and 2 (retrying stopped until the PO's ``/unblock``, ``write.retry_pending`` gave up): ``keep_label``.
-    """
-
-    return {"outcome": "remove_label" if _rc(retry_rc) == 0 else "keep_label"}
-
-
-def cleanup_list_result(listing: Any) -> Result:
-    """``merge-step cleanup-list``: the listing (one JSON array) the shim read; anything else is unreadable."""
-
-    numbers = cleanup_retry_issues(listing)
-    if numbers is None:
-        return Result("cleanup-list", "unreadable", error="input: the listing is not a JSON array",
-                      fields={"issues": []}, block=BLOCK)  # fmt: skip
-    return Result("cleanup-list", "read", fields={"issues": numbers}, block=BLOCK)
-
-
-def unreadable(operation: str, error: str) -> Result:
-    return Result(operation, "unreadable", error=error, fields={"outcome": None}, block=BLOCK)
-
-
 __all__ = [
-    "BLOCK", "CLEANUP_OUTCOMES", "CONFIRMATION_OUTCOMES", "MERGE_OUTCOMES", "cleanup_list_result",
-    "cleanup_retry_issues", "decide_cleanup", "decide_cleanup_retry", "decide_confirmation", "decide_merge",
-    "po_merged_decision", "read_cleanup", "read_confirmation", "read_merge", "unreadable",
+    "BLOCK", "CONFIRMATION_OUTCOMES", "MERGE_OUTCOMES", "decide_confirmation", "decide_merge", "po_merged_decision",
+    "read_confirmation", "read_merge",
 ]
