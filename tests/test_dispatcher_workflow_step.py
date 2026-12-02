@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from headless_pr_workflow.dispatcher import board_sync
 from tests.dispatcher_fakes import BASH, needs_tools
 from tests.script_tools import host_env
 from tests.test_dispatcher_workflow_allowance import step, step_if, steps
@@ -228,9 +229,11 @@ def test_status_sync_maps_the_exit_code_of_the_writer(sb, code, expected):
     assert sb.run("status-sync", STATE_WRITER="true", HPW_EXIT=str(code)).returncode == expected
 
 
-def sync_json(*corrections: tuple[str, str]) -> str:
-    return json.dumps({"result": "synced", "fields": {"corrections": [
-        {"issue": 711, "before": "In implementation", "after": after, "result": result} for after, result in corrections]}})
+def sync_json(*corrections: tuple[str, str], issue: int = 711, before: str = "In implementation") -> str:
+    """The writer's JSON line, built from its own result type so the fake cannot drift from the real shape."""
+    return json.dumps(board_sync._result(
+        "synced", [{"issue": issue, "before": before, "after": after, "result": result} for after, result in corrections],
+        [], [], False, None).to_dict())
 
 
 BOOKKEEPING = "gh workflow run codex-review-bookkeeping.yml --repo o/r"
@@ -258,6 +261,17 @@ def test_status_sync_starts_no_bookkeeping_run_without_a_written_in_review_corre
     proc = sb.run("status-sync", STATE_WRITER=writer, HPW_EXIT=str(code), SYNC_JSON=payload)
     assert proc.returncode == code
     assert not any(c.startswith("gh ") for c in sb.calls())
+    assert proc.stdout == payload + "\n"
+
+
+@pytest.mark.parametrize("code", [0, 1, 2, 3])
+def test_status_sync_starts_one_run_for_the_pr_728_board_status_line(sb, code):
+    # Board status run 46817499248: story #712 In implementation -> In review, written.
+    payload = sync_json(("In review", "written"), issue=712)
+    assert '"corrections": [{"issue": 712' in payload and '"fields"' not in payload
+    proc = sb.run("status-sync", STATE_WRITER="true", HPW_EXIT=str(code), SYNC_JSON=payload)
+    assert proc.returncode == code
+    assert sb.calls() == ["hpw dispatcher status sync --repo o/r", BOOKKEEPING]
     assert proc.stdout == payload + "\n"
 
 

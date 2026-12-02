@@ -215,7 +215,7 @@ step_status_sync() {
     # Issue #727: the writer has written and read back an `In review`; start one
     # bookkeeping run now instead of waiting for GitHub's schedule. A failed
     # start is a warning only: the board write is done and the schedule backs it up.
-    if [[ -z "$flag" ]] && jq -e -s '[.[] | objects | .fields.corrections[]? | select(.after == "In review" and .result == "written")] | length > 0' <<< "$out" >/dev/null 2>&1; then
+    if [[ -z "$flag" ]] && jq -e -s '[.[] | objects | .corrections[]? | select(.after == "In review" and .result == "written")] | length > 0' <<< "$out" >/dev/null 2>&1; then
         echo "[SYNC] a story moved to In review: starting one codex-review-bookkeeping run" >&2
         gh workflow run codex-review-bookkeeping.yml --repo "$REPO" >/dev/null 2>&1 \
             || echo "::warning::dispatcher-workflow-step: starting codex-review-bookkeeping.yml failed; the schedule still runs it" >&2
