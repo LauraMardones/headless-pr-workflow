@@ -113,6 +113,12 @@ class FakeGateway:
     def pr_reviews(self, number: int) -> list[dict[str, Any]]:
         return []
 
+    def list_open_issues(self) -> list[dict[str, Any]]:  # the executors and review loop of the stories (#712)
+        return []
+
+    def viewer_login(self) -> str:  # the dispatcher login whose markers ``plan_in_flight`` reads (#712)
+        return BOT
+
 
 # ── Running the shell copies ─────────────────────────────────────────────────
 

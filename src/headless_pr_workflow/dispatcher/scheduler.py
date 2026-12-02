@@ -168,7 +168,8 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
     """The next action from the facts (the ``read`` output of ``hpw dispatcher facts read``). No GitHub call.
 
     ``executor="claude"`` (the Actions scheduler) never refines an ``executor:codex`` story, task or bug: the local
-    Codex worker refines it (issue #535). ``executor="codex"`` returns only that story refinement (``codex_refine_due``).
+    Codex worker refines it (issue #535). ``executor="codex"`` returns only the refinement and the implementation
+    start of such stories, in the same order (``codex_queue``, issue #712).
     """
 
     implementing = set(in_implementation)  # counts for the WIP limit and the file overlap
@@ -326,8 +327,14 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
     def codex_story(c: _Candidate) -> bool:
         return c.entry.get("type") in STORY_TYPES and c.entry.get("executor") == CODEX_EXECUTOR_LABEL
 
+    # A story with more than one executor: label is picked by neither runner; the skip reason reports it (#712).
+    conflicting = {c.entry["number"]: c.entry["executor"] for c in candidates
+                   if c.entry.get("type") in STORY_TYPES and " " in str(c.entry.get("executor") or "")}  # fmt: skip
+    for number, labels in conflicting.items():
+        skip(number, f"conflicting-executor-labels {labels}")
+    candidates = [c for c in candidates if c.entry["number"] not in conflicting]
     if executor == "codex":
-        candidates = [c for c in candidates if c.kind == "refine" and codex_story(c)]
+        candidates = [c for c in candidates if c.kind in ("refine", "implement") and codex_story(c)]
     else:
         for c in candidates:
             if c.kind == "refine" and codex_story(c):
@@ -351,13 +358,22 @@ def codex_refine_due(facts: Mapping[str, Any], *, in_implementation: Sequence[in
                      in_flight: Sequence[int] = ()) -> list[int]:  # fmt: skip
     """The ``executor:codex`` stories, tasks and bugs due for story refinement, in the scheduler's order (issue #535)."""
 
-    due: list[int] = []
+    return [int(a["issue"]) for a in codex_queue(facts, in_implementation=in_implementation, limits=limits,
+                                                 in_flight=in_flight) if a["kind"] == "refine"]  # fmt: skip
+
+
+def codex_queue(facts: Mapping[str, Any], *, in_implementation: Sequence[int], limits: Limits,
+                in_flight: Sequence[int] = ()) -> list[dict[str, Any]]:  # fmt: skip
+    """The Codex worker's new work: each ``choose_next`` action for an ``executor:codex`` story, task or bug, in the
+    scheduler's order (issue #712). The worker claims the first of them it may claim; no other order exists."""
+
+    actions: list[dict[str, Any]] = []
     while True:
-        action = choose_next(facts, in_implementation=in_implementation, limits=limits, exclude=due,
-                             in_flight=in_flight, executor="codex").action
+        action = choose_next(facts, in_implementation=in_implementation, limits=limits,
+                             exclude=[a["issue"] for a in actions], in_flight=in_flight, executor="codex").action
         if not action:
-            return due
-        due.append(int(action["issue"]))
+            return actions
+        actions.append(action)
 
 
 def _unreadable(error: str, limits: Limits | None) -> SchedulerResult:

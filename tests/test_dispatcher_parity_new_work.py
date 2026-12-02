@@ -50,7 +50,7 @@ import pytest
 
 from headless_pr_workflow.dispatcher.admission import classify_executable_type, executor_labels
 from headless_pr_workflow.dispatcher import scheduler as scheduler_mod
-from headless_pr_workflow.dispatcher.codex_worker import claim, scheduler_refine_due
+from headless_pr_workflow.dispatcher.codex_worker import claim, scheduler_new_work
 from headless_pr_workflow.dispatcher.facts import STORY_TYPES, read_facts
 from headless_pr_workflow.dispatcher.gateway import BoardCard, BoardSnapshot, GatewayError
 from headless_pr_workflow.dispatcher.scheduler import (InvalidLimits, choose_next, codex_refine_due, load_limits,
@@ -337,11 +337,12 @@ def plan_rows(tmp: Path, f: dict[str, Any]) -> dict[int, dict[str, Any]] | None:
 
 
 def codex_claim(f: dict[str, Any]) -> str:
-    """``scripts/codex-worker.sh claim`` under ``--dry-run``: the item it would claim, with its refine source (#535)."""
+    """``scripts/codex-worker.sh claim`` under ``--dry-run``: the item it would claim, with its new-work source
+    ``scheduler_new_work`` (#535, #712)."""
 
-    gateway, env = World(f), {**f["limits"], "DECISION_BLOCKER_PO_LOGIN": PO}
+    gateway, env = World(f), {**f["limits"], "DECISION_BLOCKER_PO_LOGIN": PO, "CODEX_BOOKKEEPING_LOGIN": BK}
     result = claim(gateway, REPO, owner="laptop", eligibility=lambda repo, number, command: (True, "eligible"),
-                   env=env, dry_run=True, refine_due=scheduler_refine_due(gateway, REPO, env))  # fmt: skip
+                   env=env, dry_run=True)  # fmt: skip
     if result.result == "dry-run":
         call = result.fields["invocation"]
         return f"{call['command']} #{call['issue']}"
@@ -360,14 +361,14 @@ def wip_limit_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pytest.Monkey
 
     seen: dict[str, Any] = {}
 
-    def capture(facts: Any, **kw: Any) -> list[int]:
+    def capture(facts: Any, **kw: Any) -> list[dict[str, Any]]:
         seen.update(kw, facts=facts)
         return []
 
-    monkeypatch.setattr(scheduler_mod, "codex_refine_due", capture)
+    monkeypatch.setattr(scheduler_mod, "codex_queue", capture)
     gateway = World(f)
     try:
-        scheduler_refine_due(gateway, REPO, {**f["limits"], "DECISION_BLOCKER_PO_LOGIN": PO})()
+        scheduler_new_work(gateway, REPO, {**f["limits"], "DECISION_BLOCKER_PO_LOGIN": PO, "CODEX_BOOKKEEPING_LOGIN": BK})()
     except GatewayError:
         codex = "unreadable"
     else:
@@ -378,7 +379,7 @@ def wip_limit_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pytest.Monkey
     return {
         "scheduler.py:choose_next (dispatcher-poll.sh)": started(scheduler_poll(tmp / "poll", f)[0]),
         "dispatcher-invoke.sh:IN_IMPL_COUNT (Step 5)": {"start": "start", "unreadable": "unreadable"}.get(word, "no start"),
-        "codex_worker.py:scheduler_refine_due (its list through choose_next)": codex,
+        "codex_worker.py:scheduler_new_work (its list through choose_next)": codex,
     }
 
 
@@ -414,7 +415,7 @@ def next_new_work_selection_decisions(f: dict[str, Any], tmp: Path, monkeypatch:
 
     return {"scheduler.sh:scheduler_next (dispatcher-poll.sh; scheduler.py:choose_next)": scheduler_poll(tmp / "poll", f)[0],
             "dispatcher-invoke.sh:next_new_work + ask_scheduler": scheduler_invoke(tmp / "invoke", f),
-            "codex_worker.py:_queue (claim)": codex_claim(f)}  # fmt: skip
+            "codex_worker.py:claim (scheduler.codex_queue)": codex_claim(f)}  # fmt: skip
 
 
 def refine_executor_split_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
@@ -422,14 +423,14 @@ def refine_executor_split_decisions(f: dict[str, Any], tmp: Path, monkeypatch: p
 
     facts = facts_of(f)
     if facts["result"] != "read":
-        return dict.fromkeys(SPLIT, "unreadable") | {"codex_worker.py:_queue (claim)": codex_claim(f)}
+        return dict.fromkeys(SPLIT, "unreadable") | {"codex_worker.py:claim (scheduler.codex_queue)": codex_claim(f)}
     limits = load_limits(f["limits"])
     actions = choose_next(facts, in_implementation=[], limits=limits)
     codex_due = codex_refine_due(facts, in_implementation=[], limits=limits)
     return {
         "scheduler.py:choose_next (codex-assigned)": "codex" if {"issue": STORY, "reason": "codex-assigned"} in actions.skipped else "not codex",
         "scheduler.py:codex_refine_due": "codex" if STORY in codex_due else "not codex",
-        "codex_worker.py:_queue (claim)": {f"refine #{STORY}": "codex", "unreadable": "unreadable"}.get(codex_claim(f), "not codex"),
+        "codex_worker.py:claim (scheduler.codex_queue)": {f"refine #{STORY}": "codex", "unreadable": "unreadable"}.get(codex_claim(f), "not codex"),
     }  # fmt: skip
 
 
@@ -454,7 +455,7 @@ def executable_issue_type_decisions(f: dict[str, Any], tmp: Path, monkeypatch: p
             "unreadable" if "could not be read" in resume else yes(not resume.startswith("not an executable")),
         "in-flight.sh:inflight_compute": "unreadable" if rows is None else yes(STORY in rows),
         "status.py:_kind": "unreadable" if "issues" in f["fail"] else yes(_kind(target) in STORY_TYPES),
-        "codex_worker.py:TYPE_LABELS (claim)": "unreadable" if claimed == "unreadable" else yes(claimed == f"implement #{STORY}"),
+        "codex_worker.py:claim (classify_executable_type)": "unreadable" if claimed == "unreadable" else yes(claimed == f"implement #{STORY}"),
     }  # fmt: skip
 
 
@@ -528,15 +529,15 @@ def but(copies: tuple[str, ...], decision: str, **others: str) -> dict[str, str]
 
 
 WIP = ("scheduler.py:choose_next (dispatcher-poll.sh)", "dispatcher-invoke.sh:IN_IMPL_COUNT (Step 5)",
-       "codex_worker.py:scheduler_refine_due (its list through choose_next)")  # fmt: skip
+       "codex_worker.py:scheduler_new_work (its list through choose_next)")  # fmt: skip
 LIMIT = ("scheduler.py:load_limits", "limits.sh:load_limits")
 OVERLAP = ("facts.py:files_affected + scheduler.py:choose_next", "dispatcher-invoke.sh:extract_files (Step 6)")
 SELECT = ("scheduler.sh:scheduler_next (dispatcher-poll.sh; scheduler.py:choose_next)",
-          "dispatcher-invoke.sh:next_new_work + ask_scheduler", "codex_worker.py:_queue (claim)")  # fmt: skip
-SPLIT = ("scheduler.py:choose_next (codex-assigned)", "scheduler.py:codex_refine_due", "codex_worker.py:_queue (claim)")
+          "dispatcher-invoke.sh:next_new_work + ask_scheduler", "codex_worker.py:claim (scheduler.codex_queue)")  # fmt: skip
+SPLIT = ("scheduler.py:choose_next (codex-assigned)", "scheduler.py:codex_refine_due", "codex_worker.py:claim (scheduler.codex_queue)")
 TYPES = ("facts.py:STORY_TYPES", "dispatcher-invoke.sh:classify_issue_type (Step 1b)",
          "dispatcher-invoke.sh:classify_issue_type (load_story_context)", "in-flight.sh:inflight_compute",
-         "status.py:_kind", "codex_worker.py:TYPE_LABELS (claim)")  # fmt: skip
+         "status.py:_kind", "codex_worker.py:claim (classify_executable_type)")  # fmt: skip
 ROUTE = ("dispatcher-invoke.sh:EXECUTOR_ROUTING + ROUTING_ENTRY + skip_story_and_continue (Step 2, hand-off)",
          "dispatcher-invoke.sh:load_story_context + is_review_loop_story (resume)",
          "in-flight.sh:inflight_compute (review_loop)")  # fmt: skip
@@ -606,15 +607,15 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "below-limit": (running("2"), same(WIP, "start")),
         "at-limit": (running("1"), same(WIP, "no start")),
         "board-lags-pr-facts": (running("1", board={RUNNING: "Ready to implement", STORY: "Ready to implement"}),
-                                but(WIP, "no start", scheduler_refine_due="start")),
+                                same(WIP, "no start")),
         "board-only-in-implementation": (running("1", prs=[], board={RUNNING: "In implementation"}),
-                                         but(WIP, "start", scheduler_refine_due="no start")),
+                                         same(WIP, "start")),
         "target-in-implementation": (running("1", prs=[pr(900, STORY)], board={STORY: "In implementation"}),
                                      but(WIP, "no start", IN_IMPL_COUNT="start")),
         "fix-round-due": (running("1", prs=[pr(901, RUNNING, draft=False)], prc=FIX_ROUND), same(WIP, "no start")),
         "fix-round-pr-comments-unreadable": (running("1", prs=[pr(901, RUNNING, draft=False)], prc=FIX_ROUND,
                                                      fail=("comments 901",)),
-                                             but(WIP, "start", scheduler_refine_due="no start")),
+                                             but(WIP, "start", scheduler_new_work="unreadable")),
         "open-prs-unreadable": (running("1", fail=("open",)), same(WIP, "unreadable")),
         "running-story-unreadable": (running("2", fail=(f"issue {RUNNING}",)), but(WIP, "start", IN_IMPL_COUNT="unreadable")),
         "more-than-100-open-prs": (running("1", prs=[*fillers(), pr(901, RUNNING, draft=False)]), same(WIP, "no start")),
@@ -651,17 +652,17 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
                        same(SELECT, f"implement #{RUNNING}")),
         "board-in-implementation-first": (
             select(codex_story(STORY, "prio:P2", status="In implementation"), codex_story(RUNNING, "prio:P1")),
-            but(SELECT, f"implement #{RUNNING}", _queue=f"implement #{STORY}")),
+            same(SELECT, f"implement #{RUNNING}")),
         "two-prio-labels": (select(codex_story(STORY, "prio:P3", "prio:P0"), codex_story(RUNNING, "prio:P1")),
-                            but(SELECT, f"implement #{RUNNING}", _queue=f"implement #{STORY}")),
+                            same(SELECT, f"implement #{RUNNING}")),
         "epic-prio-first": (select(codex_story(STORY, "prio:P2", parent=OTHER_EPIC), codex_story(RUNNING, "prio:P1")),
-                            but(SELECT, f"implement #{STORY}", _queue=f"implement #{RUNNING}")),
+                            same(SELECT, f"implement #{STORY}")),
         "story-in-review": (select(codex_story(STORY, status="In review"), prs=[pr(900, STORY, draft=False)]),
                             same(SELECT, "none")),
         "issues-unreadable": (select(codex_story(STORY), fail=("issues",)), same(SELECT, "unreadable")),
         "open-prs-unreadable": (select(codex_story(STORY), fail=("open",)), same(SELECT, "unreadable")),
         "story-comments-unreadable": (select(codex_story(STORY), fail=(f"comments {STORY}",)),
-                                      but(SELECT, "none", _queue="unreadable")),
+                                      same(SELECT, "none")),
         "more-than-100-open-prs": (select(codex_story(STORY, status="In review"), codex_story(RUNNING),
                                           prs=[*fillers(), pr(900, STORY, draft=False)]),
                                    same(SELECT, f"implement #{RUNNING}")),
@@ -669,7 +670,7 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
     "refine_executor_split": {
         "codex-story": (unrefined("type:story", CODEX), same(SPLIT, "codex")),
         "claude-story": (unrefined("type:story", OPUS), same(SPLIT, "not codex")),
-        "codex-label-first-of-two": (unrefined("type:story", CODEX, OPUS), but(SPLIT, "codex", _queue="not codex")),
+        "codex-label-first-of-two": (unrefined("type:story", CODEX, OPUS), same(SPLIT, "not codex")),
         "claude-label-first-of-two": (unrefined("type:story", OPUS, CODEX), same(SPLIT, "not codex")),
         "codex-task": (unrefined("type:task", CODEX), same(SPLIT, "codex")),
         "story-comments-unreadable": (unrefined("type:story", CODEX, fail=(f"comments {STORY}",)), same(SPLIT, "not codex")),
@@ -684,7 +685,7 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
                                      but(TYPES, "executable", classify_issue_type="not executable",
                                          inflight_compute="not executable")),
         "feature-and-story-labels": (typed("type:feature", "type:story"),
-                                     but(TYPES, "not executable", TYPE_LABELS="executable")),
+                                     same(TYPES, "not executable")),
         "native-type-only": (typed(native="Bug"), but(TYPES, "not executable", classify_issue_type="executable",
                                                       inflight_compute="executable")),
         "other-type-label-and-native-story": (typed("type:spike", native="Story"), same(TYPES, "not executable")),
@@ -702,50 +703,29 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
     "stale_spec_gate": {
         "current-record": (staled(RECORD_OK[:7]), same(STALE_COPIES, "allowed")),
         "stale-record-buffer-open": (staled(STALE), same(STALE_COPIES, "blocked")),
-        "stale-record-buffer-full": (staled(STALE, READY_BUFFER_MIN="0"), but(STALE_COPIES, "blocked", claim="allowed")),
-        "record-unreadable": (staled(UNREAD, fail=(UNREAD,)), but(STALE_COPIES, "unreadable", claim="allowed")),
+        "stale-record-buffer-full": (staled(STALE, READY_BUFFER_MIN="0"), same(STALE_COPIES, "blocked")),
+        "record-unreadable": (staled(UNREAD, fail=(UNREAD,)), same(STALE_COPIES, "unreadable")),
         "specs-unreadable": (staled(RECORD_OK[:7], fail=("specs",)), same(STALE_COPIES, "unreadable")),
     },
 }  # fmt: skip
 
 # Every case whose copies decide differently, with its resolution class under the #525 divergence decision.
 DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
-    ("wip_limit", "board-lags-pr-facts"): (
-        "contract", "ADR-010 (Decision 2: the board never triggers work) and DISPATCHER-CONFIG.md (--in-implementation "
-                    "from PR facts): the Codex worker's refine source counts the stories in implementation from PR "
-                    "facts too, not from the board status."),
-    ("wip_limit", "board-only-in-implementation"): ("contract", "As board-lags-pr-facts."),
     ("wip_limit", "target-in-implementation"): (
         "contract", "Resolved by #707: the one rule keeps both answers under their own names (check_start counts the stories without the target; the in-flight list and the scheduler decide whether it is started again). The earlier note: A story with a draft linked PR already holds its WIP place (DISPATCHER-CONFIG.md, fix rounds): "
                     "the count leaves it out, as Step 5 does (#496); that it is not started again is the in-flight "
                     "rule's decision, which the scheduler applies through --in-implementation."),
     ("wip_limit", "fix-round-pr-comments-unreadable"): (
-        "read defect", "inflight_compute drops a due fix round when the PR comments cannot be read, so the story "
+        "read defect", "Resolved by #712: the Codex worker reads the PR comments and fails closed when they cannot be read; the inflight_compute part stays. The earlier note: inflight_compute drops a due fix round when the PR comments cannot be read, so the story "
                        "frees its WIP slot: fail closed and start nothing new while the count is unknown."),
     ("wip_limit", "running-story-unreadable"): (
         "read defect", "Resolved by #707: the one rule keeps both answers under their own names (check_start counts the stories without the target; the in-flight list and the scheduler decide whether it is started again). The earlier note: Step 5 stops when a running story cannot be read; the scheduler needs no such read. The "
                        "consolidated rule keeps the fail-closed read, since the file overlap needs that body."),
-    ("next_new_work_selection", "board-in-implementation-first"): (
-        "contract", "ADR-010 (Decision 2): the next action comes from GitHub facts, never from the board status; the "
-                    "Codex queue order by status (DISPATCHER-CONFIG.md, Queue and claim) gives way to it."),
-    ("next_new_work_selection", "two-prio-labels"): (
-        "PO decision", "No documented contract says which of two prio: labels counts: the facts take the first, the "
-                       "Codex queue the lowest."),
-    ("next_new_work_selection", "epic-prio-first"): (
-        "PO decision", "DISPATCHER-CONFIG.md documents both orders, the scheduler's (Epic prio first) and the Codex "
-                       "queue's (story prio, then number); the PO chooses one."),
-    ("next_new_work_selection", "story-comments-unreadable"): (
-        "read defect", "Both start nothing; the scheduler reports idle where claim reports unreadable. Report the "
-                       "failed read, as claim does."),
-    ("refine_executor_split", "codex-label-first-of-two"): (
-        "contract", "DISPATCHER-CONFIG.md (Queue and claim) needs exactly one executor: label, executor:codex: the "
-                    "facts' first-label rule must count the labels too, or nobody refines the story."),
     ("executable_issue_type", "story-and-feature-labels"): (
         "contract", "Resolved by #707: the in-flight list takes the type from classify_executable_type. The earlier note: DISPATCHER-CONFIG.md (Executable Issue Types): more than one type: label is non-executable, as "
                     "classify_issue_type decides."),
-    ("executable_issue_type", "feature-and-story-labels"): ("contract", "Resolved by #707: as story-and-feature-labels; only the Codex worker copy (Epic #518) still differs. As story-and-feature-labels."),
     ("executable_issue_type", "native-type-only"): (
-        "contract", "Resolved by #707: the in-flight list takes the native type from classify_executable_type; the remaining copies are the facts, _kind and TYPE_LABELS. The earlier note: DISPATCHER-CONFIG.md (Executable Issue Types): with no type: label the native Story, Task or Bug "
+        "contract", "Resolved by #707 and #712: the Codex worker takes the scheduler's type (TYPE_LABELS is gone); the facts and _kind remain. The earlier resolution: Resolved by #707: the in-flight list takes the native type from classify_executable_type; the remaining copies are the facts, _kind and TYPE_LABELS. The earlier note: DISPATCHER-CONFIG.md (Executable Issue Types): with no type: label the native Story, Task or Bug "
                     "type is executable; the facts, _kind and TYPE_LABELS read the native type too."),
     ("executor_label_routing", "codex"): (
         "contract", "Resolved by #707: the copies answer two documented questions and executor_labels returns both (the first label for Step 2, the count for the review loop); the in-flight list reads its labels from it. The earlier note: ADR-012 and DISPATCHER-CONFIG.md: the dispatcher starts no /implement for executor:codex (no "
@@ -758,12 +738,6 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
     ("executor_label_routing", "no-executor-label"): (
         "contract", "Resolved by #707: as codex. DISPATCHER-CONFIG.md (Executable Issue Types): the executor-label check stays fatal for an "
                     "executable story; resume skips it and in-flight only tracks it, which needs no label."),
-    ("stale_spec_gate", "stale-record-buffer-full"): (
-        "contract", "DISPATCHER-CONFIG.md (Stale spec record, F2.7): no session for a stale story until it is "
-                    "re-refined; claim must check the record before /implement, not only through the refine queue."),
-    ("stale_spec_gate", "record-unreadable"): (
-        "read defect", "claim starts /implement when the story's record cannot be read: fail closed, as the scheduler "
-                       "and resume_session_allowed do."),
 }
 
 REQUIRED_KINDS = {
@@ -789,6 +763,28 @@ RESOLVED: dict[tuple[str, str], tuple[str, str]] = {
         "read defect", "The facts read files_affected of every story, so the scheduler sees a running story's files "
                        "without an open Epic, as Step 6 does."),
 }
+RESOLVED_712 = "The Codex worker claims the scheduler's new work (scheduler.codex_queue) with its type and executor rules."
+RESOLVED.update({
+    ("wip_limit", "board-lags-pr-facts"): ("contract", "Resolved by #712: " + RESOLVED_712 + " The in-implementation list comes from PR facts (ADR-010)."),
+    ("wip_limit", "board-only-in-implementation"): ("contract", "Resolved by #712: as board-lags-pr-facts."),
+    ("next_new_work_selection", "board-in-implementation-first"): ("contract", "Resolved by #712: " + RESOLVED_712 + " No board order (ADR-010)."),
+    ("next_new_work_selection", "two-prio-labels"): ("PO decision", "Resolved by #712: the PO's Decision a on #712, the scheduler's order: the first prio: label counts."),
+    ("next_new_work_selection", "epic-prio-first"): ("PO decision", "Resolved by #712: the PO's Decision a on #712, the scheduler's order: the Epic prio first."),
+    ("next_new_work_selection", "story-comments-unreadable"): ("read defect", "Resolved by #712: both start nothing and write nothing; claim skips the story as the scheduler does."),
+    ("refine_executor_split", "codex-label-first-of-two"): ("contract", "Resolved by #712: " + RESOLVED_712 + " The facts count every executor: label; a story with two is picked by neither runner (PO, 2026-12-01)."),
+    ("executable_issue_type", "feature-and-story-labels"): ("contract", "Resolved by #712: " + RESOLVED_712),
+    ("stale_spec_gate", "stale-record-buffer-full"): ("contract", "Resolved by #712: claim starts /implement only as choose_next decides, which checks the record."),
+    ("stale_spec_gate", "record-unreadable"): ("read defect", "Resolved by #712: claim reports the failed read and starts nothing, as the scheduler does."),
+})  # fmt: skip
+# Every divergence row that issue #712 names: the doc row starts with "Resolved by #712".
+RESOLVED_BY_712 = {
+    "wip_limit": ("board-lags-pr-facts", "board-only-in-implementation", "fix-round-pr-comments-unreadable"),
+    "next_new_work_selection": ("board-in-implementation-first", "two-prio-labels", "epic-prio-first",
+                                "story-comments-unreadable"),
+    "refine_executor_split": ("codex-label-first-of-two",),
+    "executable_issue_type": ("native-type-only", "feature-and-story-labels"),
+    "stale_spec_gate": ("stale-record-buffer-full", "record-unreadable"),
+}  # fmt: skip
 # Every divergence row that issue #707 names: the doc row starts with "Resolved by #707".
 RESOLVED_BY_707 = {
     "wip_limit": ("target-in-implementation", "running-story-unreadable"),
@@ -886,6 +882,18 @@ def test_ac4_each_divergence_row_of_issue_707_starts_with_resolved_by_707_and_na
                 assert DIVERGENCES[(rule, case)][1].startswith("Resolved by #707"), (rule, case)
             else:
                 assert (rule, case) in RESOLVED, (rule, case)
+
+
+def test_712_each_divergence_row_it_names_starts_with_resolved_by_712_and_names_its_case():
+    doc = (REPO_ROOT / "docs" / "DISPATCHER-DECISIONS.md").read_text(encoding="utf-8")
+    for rule, cases in RESOLVED_BY_712.items():
+        for case in cases:
+            assert case in CASES[rule], (rule, case)
+            row = next(line for line in doc.splitlines() if line.startswith(f"| `{rule}` | `{case}` |"))
+            # A row #707 resolved first starts "Resolved by #707 and #712", so the #707 test still holds.
+            assert re.match(r"Resolved by #(707 and #)?712", row.split(" | ")[5]), (rule, case)
+            entry = DIVERGENCES.get((rule, case)) or RESOLVED[(rule, case)]
+            assert re.search(r"Resolved by #(707 and #)?712", entry[1]), (rule, case)
 
 
 def test_ac4_a_resolved_case_is_recorded_with_agreeing_copies():

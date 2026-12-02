@@ -364,6 +364,13 @@ def _label(labels: list[str], prefix: str) -> str | None:
     return next((label for label in labels if label.startswith(prefix)), None)
 
 
+def _executor(labels: list[str]) -> str | None:
+    """Every ``executor:`` label, space-separated (issue #712): one label is the executor; two or more are a conflict
+    that neither runner picks (``scheduler.choose_next`` skips it as ``conflicting-executor-labels``)."""
+
+    return " ".join(label for label in labels if label.startswith("executor:")) or None
+
+
 def _labels(issue: dict[str, Any]) -> list[str]:
     return [str(label.get("name")) for label in issue.get("labels") or [] if isinstance(label, dict) and label.get("name")]
 
@@ -378,7 +385,7 @@ def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, 
     number = int(issue["number"])
     entry: dict[str, Any] = {
         "number": number, "title": issue.get("title"), "type": kind, "prio": _label(_labels(issue), "prio:"),
-        "executor": _label(_labels(issue), "executor:"), "epic": parent, "feature": None, "criterion_prefix": None, "record": None, "refinement": None,
+        "executor": _executor(_labels(issue)), "epic": parent, "feature": None, "criterion_prefix": None, "record": None, "refinement": None,
         "decision_blocker": None, "dependency_blocker": None, "other_blocker": None, "dependencies": None, "files_affected": None, "refined": False, "ready": False,
         "stale": False, "reasons": [],
     }  # fmt: skip

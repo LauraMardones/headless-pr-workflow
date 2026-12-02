@@ -45,19 +45,19 @@ from typing import Any, Callable, Mapping
 
 from ..next_step import GITHUB_REPLY, render as render_next_step
 from ..review_policy import CODEX_BOT_LOGIN, CODEX_EXECUTOR_LABEL
-from .facts import closes_issue
+from .admission import classify_executable_type, executable_stories, executor_labels
+from .facts import closes_issue, linked_pr
 from .gateway import Gateway, GatewayError
-from .marker import Unreadable, dispatcher_marker, marker_text, resolve_logins, write_marker
+from .marker import Unreadable, dispatcher_marker, marker_text, resolve_login, resolve_logins, write_marker
 from .write import EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author, _by, log
 
 BLOCK = "codex-worker"
 
-# The #523 invocation boundary: the board status of a queued item names the HPW command its session runs.
-COMMAND_BY_STATUS = {"In implementation": "implement", "Ready to implement": "implement"}
-STATUS_ORDER = ("In implementation", "Ready to implement")
+# Work in flight the worker continues: a card that shows In implementation and has this account's claims or an open
+# linked PR (#712). The card may hold an item back; it never starts new work (ADR-010).
+CONTINUE_STATUS = "In implementation"
 COMMANDS = ("refine", "implement")
 COMMAND_FILES = {"refine": ".claude/commands/refine.md", "implement": ".claude/commands/implement.md"}
-TYPE_LABELS = ("type:story", "type:task", "type:bug")
 API_KEY_NAMES = ("OPENAI_API_KEY", "CODEX_API_KEY")
 
 DEFAULT_LEASE_MINUTES = 240
@@ -72,7 +72,6 @@ _EXIT_BY_RESULT = {
 }  # fmt: skip
 _MARK = re.compile(r"<!-- hpw:dispatcher action=codex-(claim|progress|renew|end|wait) ([^<>]*?) -->")
 _WORD = re.compile(r"^[A-Za-z0-9_.-]+$")
-_PRIO = re.compile(r"^prio:P(\d+)$")
 _SUMMARY_COMMAND = re.compile(r"^Command:\s*review\s*$", re.MULTILINE)
 _SUMMARY_BLOCKERS = re.compile(r"^Blockers:\s*(.*?)\s*$", re.MULTILINE)
 _SUMMARY_NEXT = re.compile(r"^Next:\s*implementation\s*$", re.MULTILINE)
@@ -85,7 +84,9 @@ class Reason(str):
 
 
 Eligibility = Callable[[str, int, str], "tuple[bool, str]"]
-RefineDue = Callable[[], "list[int]"]  # the executor:codex stories due for refinement (#535); raises GatewayError
+# The scheduler's new work for executor:codex stories, in its order (#712): ``scheduler.codex_queue`` actions;
+# raises GatewayError.
+NewWork = Callable[[], "list[dict[str, Any]]"]
 
 
 @dataclass
@@ -323,15 +324,11 @@ def derive_state(issue: int, marks: list[Mark], *, now: datetime, config: Config
 # ── reads ─────────────────────────────────────────────────────────────────────
 
 
-def _prio(labels: tuple[str, ...]) -> int:
-    ranks = [int(m.group(1)) for m in (_PRIO.match(label) for label in labels) if m]
-    return min(ranks) if ranks else 1_000_000
+def read_queue(gateway: Gateway, new_work: NewWork, login: str) -> list[dict[str, Any]]:
+    """The eligible ``executor:codex`` items, in claim order; raises ``GatewayError`` or ``Unreadable``."""
 
-
-def read_queue(gateway: Gateway, refine_due: RefineDue | None = None) -> list[dict[str, Any]]:
-    """The eligible ``executor:codex`` items, in claim order; raises ``GatewayError``."""
-
-    return _queue(gateway.list_board_items().cards, refine_due() if refine_due else None)
+    cards = gateway.list_board_items().cards
+    return _queue(cards, new_work(), _in_flight_issues(gateway, cards, login))
 
 
 def _codex_issues(cards: list[Any]) -> list[int]:
@@ -340,26 +337,68 @@ def _codex_issues(cards: list[Any]) -> list[int]:
     return sorted({card.number for card in cards if card.number is not None and CODEX_EXECUTOR_LABEL in card.labels})
 
 
-def _queue(cards: list[Any], refine_due: list[int] | None = None) -> list[dict[str, Any]]:
-    """Implementation items by board status, and ``refine`` items for the stories ``refine_due`` names (#535)."""
+def _codex_card(card: Any, executable: set[int] | None = None) -> bool:
+    """An open card of an executable Story, Task or Bug whose one ``executor:`` label is ``executor:codex``.
 
-    queue = []
-    due = set(refine_due or [])
-    for card in cards:
-        executors = [label for label in card.labels if label.startswith("executor:")]
-        if card.number is None or card.state != "open" or executors != [CODEX_EXECUTOR_LABEL]:
+    ``executable``: the open issues ``executable_stories`` classifies as a Story, Task or Bug, with the native
+    type (issue #712); without it the labels alone are classified."""
+
+    if not (card.number is not None and card.state == "open"
+            and executor_labels(card.labels) == [CODEX_EXECUTOR_LABEL.split(":", 1)[1]]):  # fmt: skip
+        return False
+    return card.number in executable if executable is not None else classify_executable_type(card.labels)[0]
+
+
+def _new_work_card(card: Any, action: Mapping[str, Any]) -> bool:
+    """The scheduler's new work for this worker: one ``executor:`` label, ``executor:codex``, and the facts' Story,
+    Task or Bug type, as in ``choose_next`` (issue #712). An answer with no type (a test's) is classified by
+    ``classify_executable_type``."""
+
+    from .facts import STORY_TYPES
+
+    kind = action.get("type")  # the facts' type, the one the scheduler decided with
+    return (executor_labels(card.labels) == [CODEX_EXECUTOR_LABEL.split(":", 1)[1]]
+            and (kind in STORY_TYPES if kind else classify_executable_type(card.labels)[0]))  # fmt: skip
+
+
+def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str) -> set[int]:
+    """The In implementation cards with work in flight on GitHub: this account's claims, or an open linked PR."""
+
+    if not any(card.status == CONTINUE_STATUS and _codex_card(card, {card.number}) for card in cards):
+        return set()
+    # The type is classified as for new work: the type: label, else the issue's native type (Codex finding 3, #712).
+    executable = {int(s["number"]) for s in executable_stories(gateway.list_open_issues())}
+    shown = [card.number for card in cards if card.status == CONTINUE_STATUS and _codex_card(card, executable)]
+    if not shown:
+        return set()
+    open_prs = gateway.list_open_prs()
+    return {n for n in shown if linked_pr(open_prs, n) is not None or _own_marks(gateway, n, login)}
+
+
+def _queue(cards: list[Any], new_work: list[dict[str, Any]], in_flight: set[int]) -> list[dict[str, Any]]:
+    """Work in flight first (the resume pass comes before new work), then the scheduler's new work in its order.
+
+    The worker has no order of its own (#712): ``new_work`` is ``scheduler.codex_queue``, and work in flight is
+    listed by number.
+    """
+
+    by_number = {card.number: card for card in cards if card.number is not None and card.state == "open"}
+    queue = [{"issue": card.number, "status": card.status, "command": "implement"}
+             for card in sorted(cards, key=lambda c: c.number or 0) if card.number in in_flight]  # fmt: skip
+    seen = {item["issue"] for item in queue}
+    for action in new_work:
+        issue = int(action["issue"])
+        card = by_number.get(issue)
+        if card is None or action.get("kind") not in COMMANDS or not _new_work_card(card, action):
             continue
-        if not any(label in TYPE_LABELS for label in card.labels):
+        if issue in seen:
+            if action["kind"] == "refine":
+                # A stale spec record is refined before the work in flight continues (Codex finding 1, #712).
+                next(item for item in queue if item["issue"] == issue)["command"] = "refine"
             continue
-        if card.number in due:  # a due refinement comes before implementation, whatever the board status shows
-            queue.append({"issue": card.number, "status": card.status, "command": "refine",
-                          "rank": (0.5, _prio(card.labels), card.number)})  # fmt: skip
-            continue
-        if card.status not in COMMAND_BY_STATUS:
-            continue
-        queue.append({"issue": card.number, "status": card.status, "command": COMMAND_BY_STATUS[card.status],
-                      "rank": (STATUS_ORDER.index(card.status), _prio(card.labels), card.number)})  # fmt: skip
-    return sorted(queue, key=lambda item: item["rank"])
+        seen.add(issue)
+        queue.append({"issue": issue, "status": card.status, "command": action["kind"]})
+    return queue
 
 
 def _own_marks(gateway: Gateway, issue: int, login: str) -> list[Mark]:
@@ -518,35 +557,61 @@ def fix_round_blocker(issue: int, pr: int, head: str, maximum: int) -> str:
 
 def work_in_flight(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str, str]) -> list[int]:
     """The open stories, tasks and bugs with work in flight: the numbers ``plan_in_flight`` puts in
-    ``in_implementation`` or ``in_flight`` (issue #711).
+    ``in_implementation`` or ``in_flight`` (issue #711)."""
+
+    plan = in_flight_lists(gateway, facts, env)
+    return sorted({*plan["in_implementation"], *plan["in_flight"]})
+
+
+def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str, str]) -> dict[str, list[int]]:
+    """``plan_in_flight``'s ``in_implementation`` and ``in_flight`` lists, the scheduler's inputs (issue #712).
 
     A shim: it reads the open PRs and the comments of a story with no PR, passes them to the one in-flight rule
-    (``in_flight.plan_in_flight``) and returns its answer. Open PRs that cannot be read raise ``GatewayError``;
-    comments that cannot be read add no blocker for that story, as before.
+    (``in_flight.plan_in_flight``) and returns its answer. Open PRs or the comments of an open linked PR that
+    cannot be read raise ``GatewayError``; story comments that cannot be read add no blocker for that story, as
+    before. ``CODEX_BOOKKEEPING_LOGIN`` names the bookkeeping account whose findings make a fix round due; unset, it is
+    the authenticated account (``marker.resolve_login``).
     """
 
     from .facts import DEFAULT_PO_LOGIN, STORY_TYPES, linked_pr
     from .in_flight import plan_in_flight
 
     open_prs = gateway.list_open_prs()
+    routing = {s["number"]: s for s in executable_stories(gateway.list_open_issues())}
+    try:
+        dispatcher = resolve_login(gateway, "dispatcher", env)
+        # The bookkeeping account defaults to the authenticated account, as everywhere (Codex finding on PR #728).
+        bookkeeping = resolve_login(gateway, "bookkeeping", env)
+    except Unreadable as exc:
+        raise GatewayError("resolve the dispatcher and bookkeeping logins", str(exc)) from exc
     rows: list[dict[str, Any]] = []
     for entry in facts.get("issues") or []:
         number = entry.get("number")
         if not isinstance(number, int) or entry.get("type") not in STORY_TYPES:
             continue
         pr = linked_pr(open_prs, number)
+        route = {k: v for k, v in routing.get(number, {}).items() if k in ("executors", "review_loop")}
         if pr is not None:
-            rows.append({"number": number, "pr": _plan_pr(pr)})
+            # A fix round due on the PR head holds a WIP place (issue #578): the story and PR comments are read,
+            # and a failed read stops new work (fail closed, issue #712) rather than free the place.
+            rows.append({"number": number, "pr": _plan_pr(pr), **route, "story_comments": gateway.list_comments(number),
+                         "pr_comments": gateway.list_comments(int(pr["number"]))})  # fmt: skip
             continue
         try:
             comments = gateway.list_comments(number)
         except GatewayError as exc:
             log(f"[CODEX-WORKER] Warning: could not read the comments of #{number}; its blockers are not checked: {exc}")
             continue
-        rows.append({"number": number, "pr": None, "story_comments": comments})
+        rows.append({"number": number, "pr": None, **route, "story_comments": comments})
     po = (env.get("DECISION_BLOCKER_PO_LOGIN") or "").strip() or DEFAULT_PO_LOGIN
-    plan = plan_in_flight(rows, dispatcher="", bookkeeping="", po=po)
-    return sorted({*plan["in_implementation"], *plan["in_flight"]})
+    plan = plan_in_flight(rows, dispatcher=dispatcher, bookkeeping=bookkeeping, po=po)
+    # Fail closed until #745 supplies the continuation check facts (green_completed_at): every draft PR of an
+    # executor:claude-code-* story holds a WIP and file-overlap place, so the worker never starts work the Actions
+    # scheduler refuses (AC 7 of #712, divergence wip_limit / claude-draft-continuation).
+    drafts = {row["number"] for row in rows if (row.get("pr") or {}).get("draft")
+              and any(str(e).startswith("claude-code-") for e in row.get("executors") or [])}  # fmt: skip
+    return {"in_implementation": sorted({*plan["in_implementation"], *drafts}),
+            "in_flight": sorted(set(plan["in_flight"]) - drafts)}
 
 
 def _plan_pr(pr: Mapping[str, Any]) -> dict[str, Any]:
@@ -555,35 +620,44 @@ def _plan_pr(pr: Mapping[str, Any]) -> dict[str, Any]:
     return {"number": pr.get("number"), "draft": bool(pr.get("draft")), "head": (pr.get("head") or {}).get("sha")}
 
 
-def scheduler_refine_due(gateway: Gateway, repo: str, env: Mapping[str, str]) -> RefineDue:
-    """The ``refine`` queue source: the scheduler's story refinement rules, for ``executor:codex`` stories only.
+def scheduler_new_work(gateway: Gateway, repo: str, env: Mapping[str, str]) -> NewWork:
+    """The new-work source: ``scheduler.codex_queue``, the scheduler's refinement and implementation start of
+    ``executor:codex`` stories in its order (issues #535, #712).
 
-    It reads the facts and the scheduler limits like the Actions scheduler. Stories on the board with status
-    ``In implementation`` count for the WIP limit; every other story with work in flight (``work_in_flight``) is
-    passed as ``in_flight``, as ``scripts/dispatcher-invoke.sh::ask_scheduler`` does, so a stale record of a story in
-    review is refined whatever the ready buffer holds. Limits that cannot be used queue no refinement (fail closed);
-    the implementation queue is not affected.
+    It reads the facts and the scheduler limits like the Actions scheduler, and the in-implementation and in-flight
+    lists from PR facts (``in_flight_lists``), as ``scripts/dispatcher-invoke.sh::ask_scheduler`` does; the board
+    status counts for neither (ADR-010). Limits that cannot be used queue no new work (fail closed); work in flight
+    is not affected.
     """
 
     from .facts import read_facts
-    from .scheduler import InvalidLimits, codex_refine_due, load_limits
+    from .scheduler import InvalidLimits, choose_next, codex_queue, load_limits
 
-    def due() -> list[int]:
+    def new_work() -> list[dict[str, Any]]:
         try:
             limits = load_limits(env)
         except InvalidLimits as exc:
-            log(f"[CODEX-WORKER] no refine entries: scheduler limits: {exc}")
+            log(f"[CODEX-WORKER] no new work: scheduler limits: {exc}")
             return []
         read = read_facts(gateway, repo, env=env)
         if read.result != "read":
-            raise GatewayError("read refinement facts", read.error or "unreadable")
+            raise GatewayError("read scheduler facts", read.error or "unreadable")
         facts = read.to_dict()
-        implementing = [c.number for c in gateway.list_board_items().cards
-                        if c.number is not None and c.state == "open" and c.status == "In implementation"]  # fmt: skip
-        flight = [n for n in work_in_flight(gateway, facts, env) if n not in implementing]
-        return codex_refine_due(facts, in_implementation=implementing, in_flight=flight, limits=limits)
+        plan = in_flight_lists(gateway, facts, env)
+        first = choose_next(facts, in_implementation=plan["in_implementation"], in_flight=plan["in_flight"],
+                            limits=limits, executor="codex")  # fmt: skip
+        codex = {i.get("number") for i in facts.get("issues") or [] if i.get("executor") == CODEX_EXECUTOR_LABEL}
+        failed = next((s for s in first.skipped if s.get("issue") in codex
+                       and str(s.get("reason") or "").startswith("unreadable")
+                       and "comments" not in str(s.get("reason"))), None)  # fmt: skip
+        # A story whose spec record or facts cannot be read: report the failed read and start nothing (fail
+        # closed). Comments that cannot be read only skip that story, as on the Actions path.
+        if failed:
+            raise GatewayError(f"read the facts of #{failed['issue']}", str(failed["reason"]))
+        return codex_queue(facts, in_implementation=plan["in_implementation"], in_flight=plan["in_flight"],
+                           limits=limits)  # fmt: skip
 
-    return due
+    return new_work
 
 
 # ── eligibility hook (#524) ───────────────────────────────────────────────────
@@ -679,11 +753,15 @@ def _end_fields(issue: int, attempt: int, run: str, result: str, reason: str, he
 def claim(
     gateway: Gateway, repo: str, *, owner: str, run: str | None = None, eligibility: Eligibility,
     now: Callable[[], datetime] | None = None, config: Config | None = None, settings: Settings | None = None,
-    env: Mapping[str, str] | None = None, dry_run: bool = False, refine_due: RefineDue | None = None,
+    env: Mapping[str, str] | None = None, dry_run: bool = False, new_work: NewWork | None = None,
 ) -> WorkerResult:
-    """Claim at most one queued item and return its invocation (exit 0), or start nothing."""
+    """Claim at most one queued item and return its invocation (exit 0), or start nothing.
+
+    ``new_work`` defaults to ``scheduler_new_work``: the scheduler decides the new work and its order (#712).
+    """
 
     env = os.environ if env is None else env
+    new_work = new_work or scheduler_new_work(gateway, repo, env)
     config = config or Config()
     settings = settings or Settings.from_env(env)
     clock = now or (lambda: datetime.now(timezone.utc))
@@ -699,7 +777,7 @@ def claim(
     try:
         login = resolve_logins(gateway, "dispatcher", env)
         cards = gateway.list_board_items().cards
-        queue = _queue(cards, refine_due() if refine_due else None)
+        queue = _queue(cards, new_work(), _in_flight_issues(gateway, cards, login))
         # A named run also reads every other executor:codex issue: its claimed item may have left the queue (for
         # example to In review, or closed), and a replay must find that claim rather than claim a second item.
         numbers = _codex_issues(cards) if named else [item["issue"] for item in queue]
@@ -951,7 +1029,7 @@ def _still_owned(gateway: Gateway, op: str, issue: int, attempt: int, run: str, 
 def record_progress(
     gateway: Gateway, repo: str, issue: int, attempt: int, run: str, *, branch: str, head: str, pr: int | None = None,
     now: Callable[[], datetime] | None = None, config: Config | None = None, settings: Settings | None = None,
-    env: Mapping[str, str] | None = None, dry_run: bool = False, refine_due: RefineDue | None = None,
+    env: Mapping[str, str] | None = None, dry_run: bool = False, new_work: NewWork | None = None,
 ) -> WorkerResult:
     """Record the owning session's pushed branch and head; a replay of the same record writes nothing."""
 
@@ -1023,7 +1101,7 @@ def finish(
 
 def status(
     gateway: Gateway, repo: str, *, now: Callable[[], datetime] | None = None, config: Config | None = None,
-    env: Mapping[str, str] | None = None,
+    env: Mapping[str, str] | None = None, new_work: NewWork | None = None,
 ) -> WorkerResult:
     """Read-only: the queue and each item's claim state, from GitHub alone."""
 
@@ -1031,10 +1109,9 @@ def status(
     clock = now or (lambda: datetime.now(timezone.utc))
     try:
         login = resolve_logins(gateway, "dispatcher", env)
-        items = [{**{k: v for k, v in item.items() if k != "rank"},
-                  **derive_state(item["issue"], _own_marks(gateway, item["issue"], login), now=clock(),
-                                 config=config or Config()).to_dict()}
-                 for item in read_queue(gateway)]  # fmt: skip
+        items = [{**item, **derive_state(item["issue"], _own_marks(gateway, item["issue"], login), now=clock(),
+                                         config=config or Config()).to_dict()}
+                 for item in read_queue(gateway, new_work or scheduler_new_work(gateway, repo, env), login)]  # fmt: skip
     except (GatewayError, Unreadable) as exc:
         return WorkerResult("status", "unreadable", error=str(exc), fields={"items": []})
     return WorkerResult("status", "read", fields={"items": items})
