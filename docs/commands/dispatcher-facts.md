@@ -46,7 +46,7 @@ Each Feature or story (Story, Task, Bug): `number`, `title`, `type`, `prio`, `ep
 
 **`refinement`** is the latest refine Session Summary (`## Session Summary` with `Command: refine` or `Command: refine-<type>`): `created_at`, `url` and `refine_check` (`pass`, `fail`, `unreadable`, or `none` when there is no summary).
 
-**`decision_blocker`** is the latest `## Blocked Declaration` with `Type: decision`: `state` `none`, `open` or `unblocked` (with `unblocked_at`). It is `unblocked` when a later comment by `DECISION_BLOCKER_PO_LOGIN` has a line that is exactly `/unblock`.
+**`decision_blocker`** is the latest `## Blocked Declaration` with `Type: decision`: `state` `none`, `open` or `unblocked` (with `unblocked_at`). It is `unblocked` when a later comment by `DECISION_BLOCKER_PO_LOGIN` has a line that is exactly `/unblock`. `unblocked_at` is the time of the `/unblock` that answers the decision blocker: the newest one before the first later trusted `## Blocked Declaration`, or the first one after the decision blocker when none lies before that declaration, so a later `/unblock` of another blocker type does not move it (#746).
 
 **`dependency_blocker`** (stories only; `null` otherwise) has the same shape for a `## Blocked Declaration` with `Type: dependency`. It is `unblocked` when a later `/unblock` line by `DECISION_BLOCKER_PO_LOGIN` exists, or a trusted `Unblocked` comment (the Blocked Status Protocol's resolution line) follows it, or a passing refine Session Summary is later than the declaration. While it is `open` the story is not ready (`open-dependency-blocker`); `refined` is unchanged, so the story counts as refined-but-waiting.
 

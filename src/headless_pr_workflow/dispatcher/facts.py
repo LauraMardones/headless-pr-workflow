@@ -281,7 +281,27 @@ class _Facts:
                 "url": latest.get("html_url")}  # fmt: skip
 
     def decision_blocker(self, comments: list[dict[str, Any]]) -> dict[str, Any]:
-        return self._blocker(comments, "decision")
+        """The decision blocker; ``unblocked_at`` is the ``/unblock`` that answers it (#746).
+
+        That is the newest PO ``/unblock`` before the first later trusted declaration of another type,
+        or the first one after the blocker when none lies in that window. ``state`` is unchanged.
+        """
+
+        found = self._blocker(comments, "decision")
+        if found["state"] != "unblocked":
+            return found
+        since = str(found["created_at"] or "")
+        later = [
+            str(c.get("created_at") or "") for c in comments
+            if self.trusted(c) and str(c.get("created_at") or "") > since
+            and "## Blocked Declaration" in str(c.get("body") or "")
+        ]  # fmt: skip
+        if not later:
+            return found
+        end = min(later)
+        times = self._unblock_times(comments, since)
+        window = [t for t in times if t < end]
+        return {**found, "unblocked_at": max(window) if window else min(times)}
 
     def dependency_blocker(self, comments: list[dict[str, Any]], refinement: dict[str, Any]) -> dict[str, Any]:
         """Like ``decision_blocker``; a passing refine summary or a trusted ``Unblocked`` comment after it lifts it too (#529).
@@ -323,6 +343,14 @@ class _Facts:
                 found = {**found, "state": "unblocked", "unblocked_at": max(lifted)}
         return found
 
+    def _unblock_times(self, comments: list[dict[str, Any]], since: str) -> list[str]:
+        return [
+            str(c.get("created_at") or "") for c in comments
+            if self.po_login and (c.get("user") or {}).get("login") == self.po_login
+            and str(c.get("created_at") or "") > since
+            and any(_UNBLOCK_LINE.match(line) for line in str(c.get("body") or "").split("\n"))
+        ]  # fmt: skip
+
     def _blocker(self, comments: list[dict[str, Any]], *kinds: str) -> dict[str, Any]:
         blocker = None
         for comment in comments:
@@ -333,12 +361,7 @@ class _Facts:
         if blocker is None:
             return {"state": "none", "created_at": None, "unblocked_at": None, "url": None}
         since = str(blocker.get("created_at") or "")
-        times = [
-            str(c.get("created_at") or "") for c in comments
-            if self.po_login and (c.get("user") or {}).get("login") == self.po_login
-            and str(c.get("created_at") or "") > since
-            and any(_UNBLOCK_LINE.match(line) for line in str(c.get("body") or "").split("\n"))
-        ]  # fmt: skip
+        times = self._unblock_times(comments, since)
         unblocked_at = max(times) if times else None
         return {"state": "unblocked" if unblocked_at else "open", "created_at": since or None,
                 "unblocked_at": unblocked_at, "url": blocker.get("html_url")}  # fmt: skip
