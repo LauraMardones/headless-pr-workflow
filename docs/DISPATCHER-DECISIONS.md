@@ -209,10 +209,10 @@ A pointer row runs nothing; a test fails when the parity case it names is gone.
 
 **Shell size.** `tests/test_dispatcher_shell_size.py` counts physical lines as `wc -l` does, comments and blank lines included (#680 → Decisions → Measurement method), for `scripts/dispatcher-invoke.sh` and for the counted set: every `scripts/dispatcher-*.sh` plus every `scripts/lib/*.sh` that one of them sources. The set is read from the `source` lines, so a new sourced library is counted without a test change.
 
-| Measure | Baseline at `41217dc` | Ceiling (count at #754) | Target |
+| Measure | Baseline at `41217dc` | Ceiling (count at #682) | Target |
 |---|---|---|---|
-| `scripts/dispatcher-invoke.sh` | 4,137 | 4,129 | at most 2,895 (#686) |
-| Counted set | 6,976 | 7,481 | below 6,976 |
+| `scripts/dispatcher-invoke.sh` | 4,137 | 3,970 | at most 2,895 (#686) |
+| Counted set | 6,976 | 7,322 | below 6,976 |
 | Any other counted file | — | 502 | 502 |
 
 The test fails when a count passes its ceiling, and its message names the target. A story may lower a ceiling to its new count and never raise it.
