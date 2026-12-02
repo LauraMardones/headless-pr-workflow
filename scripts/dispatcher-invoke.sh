@@ -1434,16 +1434,12 @@ evidence_retry() {
     return 1
 }
 
-# The cleanup closing summary is written on a story that is already Done, so no
-# board state leads back to it. When only its pending copy is on the story, the
-# story also carries this label; one listing of the label finds every such
-# story, however old. The label is only an index: what is posted is still read
-# from the dispatcher's own evidence-pending comment.
+# The cleanup closing summary is written on a Done story, so no board state leads back to it. While only
+# its pending copy is on the story, the story carries this label: one listing finds every such story. The
+# label is only an index; what is posted is still read from the dispatcher's own evidence-pending comment.
 EVIDENCE_PENDING_LABEL="evidence:pending"
-EVIDENCE_PENDING_LABEL_PATH="evidence%3Apending"
 
-# label_pending_cleanup <issue> — 0 when the story now carries the label. The
-# block creates the label first when the repository does not have it yet.
+# label_pending_cleanup <issue> — 0 when the story now carries the label (created first when missing).
 label_pending_cleanup() {
     if $DRY_RUN; then
         echo "[DRY RUN] Would add the $EVIDENCE_PENDING_LABEL label to #$1"
@@ -1462,23 +1458,29 @@ merge_step() {
     MERGE_STEP_OUTCOME=$(jq -r '.outcome // empty' <<< "$MERGE_STEP_JSON" 2>/dev/null) || MERGE_STEP_OUTCOME=""
 }
 
-# retry_pending_cleanup_summaries — posts the pending closing summary of every
-# story that carries the label, and removes the label once nothing is pending.
-# Never stops the run: other stories are not blocked by it.
+# cleanup_retry <operation> [args...] — the cleanup outcome and retry rule (cleanup_retry.py,
+# #754): CLEANUP_RETRY_JSON is the answer, CLEANUP_RETRY_OUTCOME its outcome or result, empty on failure.
+cleanup_retry() {
+    CLEANUP_RETRY_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}" \
+        "$HPW_BIN" dispatcher cleanup-retry "$@" 2>/dev/null) || true
+    CLEANUP_RETRY_OUTCOME=$(jq -r '.outcome // .result // empty' <<< "$CLEANUP_RETRY_JSON" 2>/dev/null) || CLEANUP_RETRY_OUTCOME=""
+}
+
+# retry_pending_cleanup_summaries — retries the pending closing summary of every labelled story;
+# the rule picks the stories and when the label comes off. Never stops the run.
 retry_pending_cleanup_summaries() {
-    local issues n title rc
+    local n title rc
     resolve_dispatcher_login || return 0
-    issues=$(gh api --paginate "repos/$REPO/issues?state=all&labels=$EVIDENCE_PENDING_LABEL_PATH&per_page=100" \
-        --jq '.[] | select(.pull_request == null) | .number' 2>/dev/null) || {
+    cleanup_retry list --repo "$REPO"
+    [[ "$CLEANUP_RETRY_OUTCOME" == read ]] || {
         echo "Warning: could not list the issues labelled $EVIDENCE_PENDING_LABEL; pending cleanup summaries are retried on a later run." >&2
         return 0
     }
-    for n in $issues; do
+    for n in $(jq -r '.issues[]?' <<< "$CLEANUP_RETRY_JSON"); do
         title=$(gh api "repos/$REPO/issues/$n" --jq '.title' 2>/dev/null) || title=""
-        rc=0
-        evidence_retry "$n" "cleanup-summary" "issue$n" "$n" "$title" || rc=$?
-        # 0: posted now or earlier, or nothing of the dispatcher's own is pending.
-        [[ $rc -eq 0 ]] || continue
+        evidence_retry "$n" "cleanup-summary" "issue$n" "$n" "$title" && rc=0 || rc=$?
+        cleanup_retry retry --repo "$REPO" --retry-rc "$rc"
+        [[ "$CLEANUP_RETRY_OUTCOME" == remove_label ]] || continue
         $DRY_RUN && echo "[DRY RUN] Would remove the $EVIDENCE_PENDING_LABEL label from #$n"
         if ! dispatcher_write label --number "$n" --remove "$EVIDENCE_PENDING_LABEL"; then
             echo "Warning: could not remove the $EVIDENCE_PENDING_LABEL label from #$n; removed on a later run." >&2
@@ -2716,17 +2718,15 @@ run_merge_or_block() {
     exit 1
 }
 
-# cleanup_evidence_recorded <issue> — 0 when the dispatcher's own account left
-# the cleanup closing summary on the story, or left its pending copy and the
-# story carries the label that leads a later run back to it.
+# cleanup_evidence_recorded <issue> — 0 when the closing summary is on the story, or its pending
+# copy is and the label is now written (the rule: cleanup_retry.py decide_cleanup).
 cleanup_evidence_recorded() {
-    local own
-    own=$(bot_comments_json "$1") || return 1
-    if jq -e 'any(.[]; (.body // "") | test("(^|\n)Command: cleanup\n"))' <<< "$own" >/dev/null; then
-        return 0
-    fi
-    jq -e 'any(.[]; (.body // "") | contains("action=evidence-pending item=cleanup-summary "))' <<< "$own" >/dev/null \
-        && label_pending_cleanup "$1"
+    local rc=0
+    cleanup_retry outcome --repo "$REPO" --issue "$1"
+    [[ "$CLEANUP_RETRY_OUTCOME" == label_pending ]] || { [[ "$CLEANUP_RETRY_OUTCOME" == recorded ]]; return; }
+    label_pending_cleanup "$1" || rc=$?
+    cleanup_retry outcome --repo "$REPO" --issue "$1" --label-rc "$rc"
+    [[ "$CLEANUP_RETRY_OUTCOME" == recorded ]]
 }
 
 finish_story() {
@@ -2738,10 +2738,8 @@ finish_story() {
     # Cleanup failure is non-fatal: the PR is merged; log and continue to loop.
     if ! run_phase_script "$CLEANUP_SCRIPT" "/cleanup" --issue "$ISSUE_NUMBER"; then
         echo "Warning: /cleanup failed for #$ISSUE_NUMBER; the PR is merged but cleanup did not complete." >&2
-        # Issue #348: when neither the closing summary nor its labelled pending
-        # text is on the story, nothing leads a later run back to it. While the
-        # story stays open with its merged PR, the finish step of the next run
-        # (scripts/lib/in-flight.sh) reruns cleanup, until the give-up limit.
+        # Issue #348: with neither the summary nor its labelled pending text on the story, the finish
+        # step of the next run (scripts/lib/in-flight.sh) reruns cleanup, until the give-up limit.
         if ! cleanup_evidence_recorded "$ISSUE_NUMBER"; then
             local rc=0 merged_pr merged_at=""
             merged_pr=$(find_merged_linked_pr "$ISSUE_NUMBER" 2>/dev/null || true)

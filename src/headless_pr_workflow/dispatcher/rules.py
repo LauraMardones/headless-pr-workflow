@@ -43,6 +43,7 @@ SESSION_BLOCKER = _PY + "session_blocker.py"
 CODEX_WORKER = _PY + "codex_worker.py"
 CODEX_RESERVE = _PY + "codex_reserve.py"
 MERGE_STEP = _PY + "merge_step.py"
+CLEANUP_RETRY = _PY + "cleanup_retry.py"
 
 
 @dataclass(frozen=True)
@@ -199,6 +200,14 @@ RULES: tuple[Rule, ...] = (
           [(MERGE_STEP, "decide_merge"), (MERGE_STEP, "decide_confirmation"), (MERGE_STEP, "po_merged_decision")],
           "resume",
           "test_dispatcher_merge_step.py test_dispatcher_invoke_merge_cleanup_scripts.py "
+          "test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py"),
+    _rule("cleanup_outcome", "What follows a failed cleanup (the closing summary is on the story, only its pending copy "
+          "is and the label leads a later run back, or nothing is and the failure is counted), and which labelled "
+          "stories' pending summaries are retried and when the label comes off.", CLEANUP_RETRY,
+          [(CLEANUP_RETRY, "decide_cleanup"), (CLEANUP_RETRY, "cleanup_retry_issues"),
+           (CLEANUP_RETRY, "decide_cleanup_retry")],
+          "resume",
+          "test_dispatcher_cleanup_retry.py test_dispatcher_invoke_merge_cleanup_scripts.py "
           "test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py"),
     _rule("attempt_once_per_head", "No second /merge or /review session on the same head.", MARKER,
           [(MARKER, "attempt_marker")],

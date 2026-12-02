@@ -405,3 +405,131 @@ def test_681_the_shims_hold_no_copy_of_the_rule():
     # An undecided confirmation keeps the retry's own exit code (2: retrying stopped), as before #681.
     settle = re.search(r"settle_merge_confirmation\(\) \{.*?\n\}\n", INVOKE, re.S).group(0)
     assert "could not be decided; cleanup waits for the next run\" >&2\n            return $(( rc == 0 ? 1 : rc ))" in settle
+
+
+# ── Issue #754: the cleanup outcome and the cleanup retry decided in Python ───
+
+def hpw_failing_cleanup(d, operation):
+    """``HPW_BIN`` that fails ``hpw dispatcher cleanup-retry <operation>`` and runs the fake ``hpw`` otherwise."""
+    wrapper = d.bin / f"hpw-failing-{operation}"
+    wrapper.write_text(f'#!/usr/bin/env bash\n[[ "$1 $2 $3" == "dispatcher cleanup-retry {operation}" ]] && exit 1\n'
+                       f'exec "{(d.bin / "hpw").as_posix()}" "$@"\n', encoding="utf-8", newline="\n")
+    wrapper.chmod(0o755)
+    return {"HPW_BIN": wrapper.as_posix()}
+
+
+def labels_of(d, number):
+    return [label["name"] for label in d._read(f"issue_{number}.json")["labels"]]
+
+
+def cleanup_failed_facts(d, case):
+    """A merged story whose ``/cleanup`` fails: with its pending copy left on the story, or with nothing left."""
+    from tests.test_dispatcher_review_loop import leave_pending_cleanup_summary
+
+    d.add_story(STORY, "Mergeable")
+    d.add_pr(PR, STORY, state="closed", merged=True)
+    if case == "pending-copy":
+        leave_pending_cleanup_summary(d)
+    d.fail("cleanup")
+
+
+def cleanup_decision(d, proc):
+    counted = [b for b in d.posted(STORY) if "action=evidence-retry-failed" in b]
+    return proc.returncode, d.phases, labels_of(d, STORY), len(counted), d.status(STORY)
+
+
+@pytest.mark.parametrize("case", ["pending-copy", "nothing-left"])
+def test_754_issue_and_scheduled_runs_reach_the_cleanup_outcome_through_the_resume_pass(tmp_path, case):
+    """AC 3: the same facts through --resume, --issue and a scheduled run give the same cleanup decision."""
+    decisions = {}
+    for entry, run in (("resume", Dispatcher.resume), ("issue", lambda d: d.run_issue(STORY)),
+                       ("scheduled", lambda d: d.run())):
+        (tmp_path / entry).mkdir()
+        d = Dispatcher(tmp_path / entry)
+        cleanup_failed_facts(d, case)
+        decisions[entry] = cleanup_decision(d, run(d))
+    # The exit code of a targeted run is its own (issue #168); the decision is the phases, the label and the count.
+    assert decisions["issue"][1:] == decisions["resume"][1:] == decisions["scheduled"][1:], decisions
+    rc, phases, labels, counted, _ = decisions["resume"]
+    assert (rc, phases) == (0, [f"cleanup {STORY}"])
+    assert ("evidence:pending" in labels, counted) == ((True, 0) if case == "pending-copy" else (False, 1))
+    assert len(re.findall(r"if ! cleanup_evidence_recorded ", INVOKE)) == 1  # one caller: finish_story
+    assert len(re.findall(r"^\s+retry_pending_cleanup_summaries$", INVOKE, re.M)) == 1  # one caller: the resume pass
+
+
+def test_754_an_unreadable_cleanup_outcome_counts_the_failure(tmp_path):
+    """AC 4: the rule cannot be asked after a failed cleanup: the summary counts as unrecorded, as today."""
+    d = Dispatcher(tmp_path)
+    cleanup_failed_facts(d, "pending-copy")
+    proc = d.resume(env=hpw_failing_cleanup(d, "outcome"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "evidence:pending" not in labels_of(d, STORY)
+    assert "the cleanup closing summary is not on GitHub; the next run reruns cleanup" in proc.stderr
+    assert any("action=evidence-retry-failed" in b for b in d.posted(STORY))
+
+
+def test_754_an_unreadable_label_listing_retries_nothing_this_run(tmp_path):
+    from tests.test_dispatcher_review_loop import CLOSING, LABELLED, pending
+
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "Done", labels=LABELLED)
+    d.add_comment(STORY, pending("cleanup-summary", CLOSING))
+    proc = d.resume(env=hpw_failing_cleanup(d, "list"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "could not list the issues labelled evidence:pending" in proc.stderr
+    assert d.posted(STORY) == [] and "evidence:pending" in labels_of(d, STORY)
+    assert d.resume().returncode == 0 and d.posted(STORY) == [CLOSING]  # the next run retries it
+
+
+def test_754_an_unreadable_retry_decision_keeps_the_label(tmp_path):
+    from tests.test_dispatcher_review_loop import CLOSING, LABELLED, pending
+
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "Done", labels=LABELLED)
+    d.add_comment(STORY, pending("cleanup-summary", CLOSING))
+    proc = d.resume(env=hpw_failing_cleanup(d, "retry"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert d.posted(STORY) == [CLOSING] and "evidence:pending" in labels_of(d, STORY)
+    assert d.resume().returncode == 0 and "evidence:pending" not in labels_of(d, STORY)
+
+
+def test_754_a_failed_label_write_counts_the_failure_and_a_failed_removal_keeps_the_label(tmp_path):
+    from tests.test_dispatcher_review_loop import CLOSING, LABELLED, pending
+
+    (tmp_path / "write").mkdir()
+    d = Dispatcher(tmp_path / "write")
+    cleanup_failed_facts(d, "pending-copy")
+    (d.mock / "fail_labels").write_text("")
+    proc = d.resume()
+    assert proc.returncode == 0 and "evidence:pending" not in labels_of(d, STORY)
+    assert d.status(STORY) == "Mergeable" and any("action=evidence-retry-failed" in b for b in d.posted(STORY))
+    (tmp_path / "removal").mkdir()
+    d2 = Dispatcher(tmp_path / "removal")
+    d2.add_story(STORY, "Done", labels=LABELLED)
+    d2.add_comment(STORY, pending("cleanup-summary", CLOSING))
+    (d2.mock / "fail_labels").write_text("")
+    proc = d2.resume()
+    assert proc.returncode == 0 and d2.posted(STORY) == [CLOSING]
+    assert "could not remove the evidence:pending label" in proc.stderr and "evidence:pending" in labels_of(d2, STORY)
+
+
+def test_754_a_retry_that_gave_up_keeps_the_label_and_posts_nothing_more(tmp_path):
+    from tests.test_dispatcher_review_loop import CLOSING, LABELLED, pending
+
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "Done", labels=LABELLED)
+    d.add_comment(STORY, pending("cleanup-summary", CLOSING))
+    d.fail_comment_writes(STORY, 1000)
+    for _ in range(4):  # three counted runs, the third posts the give-up blocker; the fourth is exit 2 of the retry
+        assert d.resume().returncode == 0
+        assert "evidence:pending" in labels_of(d, STORY)
+    assert len([b for b in d.posted(STORY) if "## Blocked Declaration" in b]) <= 1
+    assert CLOSING not in d.posted(STORY)
+
+
+def test_754_the_shims_hold_no_copy_of_the_rule():
+    for name in ("cleanup_evidence_recorded", "retry_pending_cleanup_summaries"):
+        func = re.search(rf"^{name}\(\) \{{.*?\n\}}\n", INVOKE, re.S | re.M).group(0)
+        assert "cleanup_retry " in func
+        assert "Command: cleanup" not in func and "action=evidence-pending" not in func and "bot_comments_json" not in func
+    assert "labels=$EVIDENCE_PENDING_LABEL_PATH" not in INVOKE

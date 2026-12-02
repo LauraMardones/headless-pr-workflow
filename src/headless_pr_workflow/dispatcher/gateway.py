@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Protocol, Sequence
 
@@ -180,6 +181,8 @@ class Gateway(Protocol):
     def pr_files(self, number: int) -> list[str]: ...
 
     def list_closed_issues(self) -> list[dict[str, Any]]: ...
+
+    def issues_with_label(self, label: str) -> list[dict[str, Any]]: ...
 
     def list_issues_closed_since(self, since: str) -> list[dict[str, Any]]: ...
 
@@ -467,6 +470,14 @@ class GhGateway:
 
         step = "read closed issues"
         output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/issues?state=closed&per_page=100"])
+        return [item for item in self._pages(step, output) if "pull_request" not in item]
+
+    def issues_with_label(self, label: str) -> list[dict[str, Any]]:
+        """Every issue of the repository, open or closed, that carries ``label``; pull requests are left out."""
+
+        step = f"read the issues labelled {label}"
+        query = urllib.parse.quote(label, safe="")
+        output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/issues?state=all&labels={query}&per_page=100"])
         return [item for item in self._pages(step, output) if "pull_request" not in item]
 
     def list_issues_closed_since(self, since: str) -> list[dict[str, Any]]:
