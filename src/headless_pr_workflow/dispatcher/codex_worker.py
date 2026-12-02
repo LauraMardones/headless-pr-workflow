@@ -337,11 +337,16 @@ def _codex_issues(cards: list[Any]) -> list[int]:
     return sorted({card.number for card in cards if card.number is not None and CODEX_EXECUTOR_LABEL in card.labels})
 
 
-def _codex_card(card: Any) -> bool:
-    """An open card of an executable Story, Task or Bug whose one ``executor:`` label is ``executor:codex``."""
+def _codex_card(card: Any, executable: set[int] | None = None) -> bool:
+    """An open card of an executable Story, Task or Bug whose one ``executor:`` label is ``executor:codex``.
 
-    return (card.number is not None and card.state == "open" and executor_labels(card.labels) == [CODEX_EXECUTOR_LABEL.split(":", 1)[1]]
-            and classify_executable_type(card.labels)[0])  # fmt: skip
+    ``executable``: the open issues ``executable_stories`` classifies as a Story, Task or Bug, with the native
+    type (issue #712); without it the labels alone are classified."""
+
+    if not (card.number is not None and card.state == "open"
+            and executor_labels(card.labels) == [CODEX_EXECUTOR_LABEL.split(":", 1)[1]]):  # fmt: skip
+        return False
+    return card.number in executable if executable is not None else classify_executable_type(card.labels)[0]
 
 
 def _new_work_card(card: Any, action: Mapping[str, Any]) -> bool:
@@ -359,7 +364,11 @@ def _new_work_card(card: Any, action: Mapping[str, Any]) -> bool:
 def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str) -> set[int]:
     """The In implementation cards with work in flight on GitHub: this account's claims, or an open linked PR."""
 
-    shown = [card.number for card in cards if card.status == CONTINUE_STATUS and _codex_card(card)]
+    if not any(card.status == CONTINUE_STATUS and _codex_card(card, {card.number}) for card in cards):
+        return set()
+    # The type is classified as for new work: the type: label, else the issue's native type (Codex finding 3, #712).
+    executable = {int(s["number"]) for s in executable_stories(gateway.list_open_issues())}
+    shown = [card.number for card in cards if card.status == CONTINUE_STATUS and _codex_card(card, executable)]
     if not shown:
         return set()
     open_prs = gateway.list_open_prs()
@@ -380,7 +389,12 @@ def _queue(cards: list[Any], new_work: list[dict[str, Any]], in_flight: set[int]
     for action in new_work:
         issue = int(action["issue"])
         card = by_number.get(issue)
-        if card is None or issue in seen or action.get("kind") not in COMMANDS or not _new_work_card(card, action):
+        if card is None or action.get("kind") not in COMMANDS or not _new_work_card(card, action):
+            continue
+        if issue in seen:
+            if action["kind"] == "refine":
+                # A stale spec record is refined before the work in flight continues (Codex finding 1, #712).
+                next(item for item in queue if item["issue"] == issue)["command"] = "refine"
             continue
         seen.add(issue)
         queue.append({"issue": issue, "status": card.status, "command": action["kind"]})
@@ -589,7 +603,13 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
     po = (env.get("DECISION_BLOCKER_PO_LOGIN") or "").strip() or DEFAULT_PO_LOGIN
     bookkeeping = (env.get("CODEX_BOOKKEEPING_LOGIN") or "").strip()
     plan = plan_in_flight(rows, dispatcher=dispatcher, bookkeeping=bookkeeping, po=po)
-    return {"in_implementation": plan["in_implementation"], "in_flight": plan["in_flight"]}
+    # Fail closed until #745 supplies the continuation check facts (green_completed_at): every draft PR of an
+    # executor:claude-code-* story holds a WIP and file-overlap place, so the worker never starts work the Actions
+    # scheduler refuses (AC 7 of #712, divergence wip_limit / claude-draft-continuation).
+    drafts = {row["number"] for row in rows if (row.get("pr") or {}).get("draft")
+              and any(str(e).startswith("claude-code-") for e in row.get("executors") or [])}  # fmt: skip
+    return {"in_implementation": sorted({*plan["in_implementation"], *drafts}),
+            "in_flight": sorted(set(plan["in_flight"]) - drafts)}
 
 
 def _plan_pr(pr: Mapping[str, Any]) -> dict[str, Any]:
