@@ -201,6 +201,8 @@ class Gateway(Protocol):
 
     def pr_reviews(self, number: int) -> list[dict[str, Any]]: ...
 
+    def check_runs(self, sha: str) -> dict[str, Any]: ...
+
 
 def parse_json_stream(text: str) -> list[Any]:
     """The JSON values in ``text``, one after another (``gh api --paginate`` prints one per page)."""
@@ -604,6 +606,15 @@ class GhGateway:
         step = f"read reviews of PR #{number}"
         output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/pulls/{number}/reviews?per_page=100"])
         return self._pages(step, output, what="reviews")
+
+    def check_runs(self, sha: str) -> dict[str, Any]:
+        """The check-runs document of commit ``sha`` (``{"check_runs": [...]}``, the first 100 runs)."""
+
+        step = f"read check runs of {sha[:7]}"
+        payload = self._json(step, ["api", f"repos/{self.repo}/commits/{sha}/check-runs?per_page=100"])
+        if not isinstance(payload, dict) or not isinstance(payload.get("check_runs"), list):
+            raise GatewayError(step, "GitHub returned check runs that could not be parsed")
+        return payload
 
     def matching_branches(self, prefix: str) -> dict[str, str]:
         """``{branch: head sha}`` of every branch whose name starts with ``prefix``."""

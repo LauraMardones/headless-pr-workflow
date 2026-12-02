@@ -576,6 +576,8 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
     from .facts import DEFAULT_PO_LOGIN, STORY_TYPES, linked_pr
     from .in_flight import plan_in_flight
 
+    minutes = continue_after_minutes(env)
+    unread: set[int] = set()
     open_prs = gateway.list_open_prs()
     routing = {s["number"]: s for s in executable_stories(gateway.list_open_issues())}
     try:
@@ -594,8 +596,18 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
         if pr is not None:
             # A fix round due on the PR head holds a WIP place (issue #578): the story and PR comments are read,
             # and a failed read stops new work (fail closed, issue #712) rather than free the place.
-            rows.append({"number": number, "pr": _plan_pr(pr), **route, "story_comments": gateway.list_comments(number),
-                         "pr_comments": gateway.list_comments(int(pr["number"]))})  # fmt: skip
+            row = {"number": number, "pr": _plan_pr(pr), **route, "story_comments": gateway.list_comments(number),
+                   "pr_comments": gateway.list_comments(int(pr["number"]))}  # fmt: skip
+            # Only a Claude draft can be continued (continue_reason), so only its head's check runs are read (#745).
+            if row["pr"]["draft"] and row["pr"]["head"] and any(
+                    str(e).startswith("claude-code-") for e in route.get("executors") or []):
+                try:
+                    row["check_runs"] = gateway.check_runs(str(row["pr"]["head"]))
+                except GatewayError as exc:
+                    log(f"[CODEX-WORKER] Warning: could not read the check runs of PR #{pr['number']}; its draft "
+                        f"holds a WIP place: {exc}")  # fmt: skip
+                    unread.add(number)
+            rows.append(row)
             continue
         try:
             comments = gateway.list_comments(number)
@@ -604,14 +616,24 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
             continue
         rows.append({"number": number, "pr": None, **route, "story_comments": comments})
     po = (env.get("DECISION_BLOCKER_PO_LOGIN") or "").strip() or DEFAULT_PO_LOGIN
-    plan = plan_in_flight(rows, dispatcher=dispatcher, bookkeeping=bookkeeping, po=po)
-    # Fail closed until #745 supplies the continuation check facts (green_completed_at): every draft PR of an
-    # executor:claude-code-* story holds a WIP and file-overlap place, so the worker never starts work the Actions
-    # scheduler refuses (AC 7 of #712, divergence wip_limit / claude-draft-continuation).
-    drafts = {row["number"] for row in rows if (row.get("pr") or {}).get("draft")
-              and any(str(e).startswith("claude-code-") for e in row.get("executors") or [])}  # fmt: skip
-    return {"in_implementation": sorted({*plan["in_implementation"], *drafts}),
-            "in_flight": sorted(set(plan["in_flight"]) - drafts)}
+    plan = plan_in_flight(rows, dispatcher=dispatcher, bookkeeping=bookkeeping, po=po, continue_after_minutes=minutes)
+    # A Claude draft whose check runs could not be read holds a WIP and file-overlap place: the worker may start
+    # less than the Actions scheduler, never more (fail closed, issue #745).
+    return {"in_implementation": sorted({*plan["in_implementation"], *unread}),
+            "in_flight": sorted(set(plan["in_flight"]) - unread)}
+
+
+def continue_after_minutes(env: Mapping[str, str]) -> int:
+    """``CONTINUE_DRAFT_AFTER_MINUTES`` (a whole number of 1 or more, default 60); ``ValueError`` names it otherwise."""
+
+    from .in_flight import DEFAULT_CONTINUE_AFTER_MINUTES
+
+    raw = env.get("CONTINUE_DRAFT_AFTER_MINUTES")
+    if raw is None or raw == "":
+        return DEFAULT_CONTINUE_AFTER_MINUTES
+    if not re.fullmatch(r"[1-9][0-9]*", raw):
+        raise ValueError(f"CONTINUE_DRAFT_AFTER_MINUTES must be a whole number of one or more; got '{raw}'")
+    return int(raw)
 
 
 def _plan_pr(pr: Mapping[str, Any]) -> dict[str, Any]:
@@ -636,8 +658,12 @@ def scheduler_new_work(gateway: Gateway, repo: str, env: Mapping[str, str]) -> N
     def new_work() -> list[dict[str, Any]]:
         try:
             limits = load_limits(env)
+            continue_after_minutes(env)
         except InvalidLimits as exc:
             log(f"[CODEX-WORKER] no new work: scheduler limits: {exc}")
+            return []
+        except ValueError as exc:
+            log(f"[CODEX-WORKER] no new work: {exc}")
             return []
         read = read_facts(gateway, repo, env=env)
         if read.result != "read":

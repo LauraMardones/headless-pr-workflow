@@ -96,17 +96,13 @@ inflight_gates_pass() {
     jq -e 'select(.result == "read") | .merge_step == true' <<< "$out" >/dev/null 2>&1
 }
 
-# inflight_green_completed_at <head> — prints the JSON string of `completed_at` of the newest
-# `pytest` check run on <head> when it completed with success (the choice of pytest_green_on_head:
-# newest by started_at), else `null`. 1 when the check runs cannot be read. Issue #578.
-inflight_green_completed_at() {
-    local runs
+# inflight_check_runs <head> — prints the check-runs document of <head> for the plan (`{check_runs: [...]}`),
+# or `null` when there is no reader. The green time is selected in Python (`in_flight.green_completed_at`,
+# issue #745): the newest `pytest` run by started_at, when it succeeded. 1 when the check runs cannot be read.
+inflight_check_runs() {
     # A caller without the reader never continues a silent stop (the check is then unknown).
     [[ -n "$1" ]] && declare -F inflight_get_check_runs >/dev/null || { echo null; return 0; }
-    runs=$(inflight_get_check_runs "$1") || return 1
-    jq -c '[.check_runs[]? | select(.name == "pytest")] | sort_by(.started_at // "") | last
-           | if . != null and .status == "completed" and .conclusion == "success" then (.completed_at // null) else null end' \
-        <<< "$runs"
+    inflight_get_check_runs "$1"
 }
 
 # inflight_report_rate_limit <step> <path> — after a failed read, prints one `[RATE LIMIT]` line when the
@@ -131,7 +127,7 @@ inflight_report_rate_limit() {
 inflight_compute() {
     local prs issues closed stories row n comments_count executors review_loop
     local pr_json pr_number pr_head pr_draft merged gates story_comments pr_comments
-    local tmp rows out links rc=0 green_at unreadable
+    local tmp rows out links rc=0 check_runs unreadable
     INFLIGHT_JSON=""
     prs=$(inflight_get_all "repos/$REPO/pulls?state=open") || {
         inflight_report_rate_limit "read open pull requests" "repos/$REPO/pulls?state=open"
@@ -164,7 +160,7 @@ inflight_compute() {
         pr_number=$(jq -r '.number // empty' <<< "$pr_json" 2>/dev/null || true)
         pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json" 2>/dev/null || true)
         pr_draft=$(jq -r '.draft // false' <<< "$pr_json" 2>/dev/null || echo false)
-        merged=false gates=false story_comments=null pr_comments=null green_at=null unreadable=false
+        merged=false gates=false story_comments=null pr_comments=null check_runs=null unreadable=false
 
         if [[ -z "$pr_number" ]]; then
             merged=$(jq -r --arg n "$n" '.merged[$n] != null' <<< "$links") || merged=false
@@ -189,7 +185,7 @@ inflight_compute() {
                     story_comments=null unreadable=true; }
             fi
             if [[ "$pr_draft" == "true" && "$story_comments" != "null" ]]; then
-                green_at=$(inflight_green_completed_at "$pr_head") || green_at=null
+                check_runs=$(inflight_check_runs "$pr_head") || check_runs=null
             fi
             if [[ "$pr_draft" != "true" ]] && inflight_gates_pass "$pr_number" "$pr_head"; then
                 gates=true
@@ -198,11 +194,11 @@ inflight_compute() {
         # Comment lists go through stdin, not the argument list, so a long thread fits.
         printf '%s\n%s\n' "$story_comments" "$pr_comments" | jq -sc --argjson base "$row" \
             --argjson rl "$review_loop" --argjson merged "$merged" --argjson gates "$gates" \
-            --arg pr "$pr_number" --arg head "$pr_head" --argjson draft "${pr_draft:-false}" --argjson green "$green_at" \
+            --arg pr "$pr_number" --arg head "$pr_head" --argjson draft "${pr_draft:-false}" --argjson runs "$check_runs" \
             --argjson unreadable "$unreadable" '
             {number: $base.number, title: $base.title, executors: $base.executors, review_loop: $rl,
              pr: (if $pr == "" then null else {number: ($pr | tonumber), draft: $draft, head: $head} end),
-             merged: $merged, gates_pass: $gates, green_completed_at: $green, story_comments: .[0], pr_comments: .[1],
+             merged: $merged, gates_pass: $gates, check_runs: $runs, story_comments: .[0], pr_comments: .[1],
              comments_unreadable: $unreadable}' >> "$rows" \
             || { echo "[IN-FLIGHT] unreadable: the facts of #$n could not be put together" >&2; rm -rf "$tmp"; return 1; }
     done <<< "$stories"

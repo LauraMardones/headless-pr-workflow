@@ -296,6 +296,8 @@ def test_a_claude_draft_due_for_silent_continuation_holds_a_wip_place_for_the_wo
     gh.story(11, "In implementation", "type:story", "executor:claude-code-opus")
     gh.add_pr(31, "claude/issue-11-x", H1, body="Closes #11")
     gh.prs[31]["draft"] = True
+    gh.runs[H1] = {"check_runs": [{"name": "pytest", "status": "completed", "conclusion": "success",
+                                   "started_at": "2019-12-31T23:00:00Z", "completed_at": "2020-01-01T00:00:00Z"}]}
     env = {**LIMIT_ENV, "WIP_LIMIT_IMPLEMENTATION": "1", "DISPATCHER_LOGIN": "bot"}
     actions = plan_in_flight([{"number": 11, "executors": ["claude-code-opus"], "story_comments": [],
                                "pr": {"number": 31, "draft": True, "head": H1},
@@ -305,6 +307,47 @@ def test_a_claude_draft_due_for_silent_continuation_holds_a_wip_place_for_the_wo
     assert codex_worker.scheduler_new_work(gh, REPO, env)() == []
     assert [a["issue"] for a in codex_worker.scheduler_new_work(gh, REPO, {**env, "WIP_LIMIT_IMPLEMENTATION": "2"})()
             if a["kind"] == "implement"] == [10]  # fmt: skip
+
+
+def _claude_draft(gh, read_facts_returns, *, runs: bool = True) -> None:
+    read_facts_returns(facts({"number": 10, "executor": "executor:codex", "refined": True, "ready": True},
+                             {"number": 11, "executor": "executor:claude-code-opus", "refined": True}))  # fmt: skip
+    gh.story(10, "Ready to implement", "type:story", "executor:codex")
+    gh.story(11, "In implementation", "type:story", "executor:claude-code-opus")
+    gh.add_pr(31, "claude/issue-11-x", H1, body="Closes #11")
+    gh.prs[31]["draft"] = True
+    if runs:
+        gh.runs[H1] = {"check_runs": [{"name": "pytest", "status": "completed", "conclusion": "success",
+                                       "started_at": "2019-12-31T23:00:00Z", "completed_at": "2020-01-01T00:00:00Z"}]}
+
+
+def test_a_claude_draft_whose_check_runs_cannot_be_read_holds_a_wip_place_and_logs_the_pr(  # noqa: F811
+        gh, read_facts_returns, capsys):
+    """AC 4 of #745: fail closed — the worker may start less than the scheduler, never more."""
+
+    _claude_draft(gh, read_facts_returns)
+    gh.runs_fail = True
+    env = {**LIMIT_ENV, "WIP_LIMIT_IMPLEMENTATION": "1"}
+    assert codex_worker.in_flight_lists(gh, read_facts_returns.rows, env) == {"in_implementation": [11], "in_flight": []}
+    assert "PR #31" in capsys.readouterr().err
+    assert codex_worker.scheduler_new_work(gh, REPO, env)() == []
+
+
+def test_a_claude_draft_with_a_recent_green_check_holds_no_wip_place_for_the_worker(gh, read_facts_returns):  # noqa: F811
+    """AC 1 of #745: the fallback is gone; the check runs decide."""
+
+    _claude_draft(gh, read_facts_returns, runs=False)
+    env = {**LIMIT_ENV, "WIP_LIMIT_IMPLEMENTATION": "1"}
+    assert codex_worker.in_flight_lists(gh, read_facts_returns.rows, env) == {"in_implementation": [], "in_flight": [11]}
+
+
+@pytest.mark.parametrize("value", ["0", "abc", "-5", "1.5", " 60"])
+def test_an_invalid_continuation_threshold_queues_no_new_work_and_names_the_variable(  # noqa: F811
+        gh, read_facts_returns, capsys, value):
+    _claude_draft(gh, read_facts_returns)
+    env = {**LIMIT_ENV, "WIP_LIMIT_IMPLEMENTATION": "2", "CONTINUE_DRAFT_AFTER_MINUTES": value}
+    assert codex_worker.scheduler_new_work(gh, REPO, env)() == []
+    assert "CONTINUE_DRAFT_AFTER_MINUTES" in capsys.readouterr().err
 
 
 def test_a_due_fix_round_of_the_default_bookkeeping_account_holds_a_wip_place(gh, read_facts_returns):  # noqa: F811

@@ -23,6 +23,7 @@ import json
 import re
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
@@ -114,7 +115,13 @@ class FakeGateway:
         return []
 
     def list_open_issues(self) -> list[dict[str, Any]]:  # the executors and review loop of the stories (#712)
-        return []
+        return [{"number": STORY, "title": "Story", "labels": [{"name": "type:story"},
+                                                               {"name": "executor:claude-code-opus"}]}]
+
+    def check_runs(self, sha: str) -> dict[str, Any]:  # the check runs of the head (#745)
+        if "check_runs" in self.f["fail"]:
+            raise GatewayError(f"read check runs of {sha[:7]}", "HTTP 502")
+        return {"check_runs": list(self.f.get("check_runs") or [])}
 
     def viewer_login(self) -> str:  # the dispatcher login whose markers ``plan_in_flight`` reads (#712)
         return BOT
@@ -1261,3 +1268,82 @@ def test_711_the_review_queue_counts_ready_codex_prs_only(draft, ref, expected):
     """Named case ``ready-pr-on-claude-branch``: a ready PR on a Claude branch is ready for the plan but not a Codex PR."""
 
     assert codex_reserve_mod.waiting_codex_prs(FakeGateway(facts(open_prs=[pr(draft=draft, ref=ref)]))) == expected  # type: ignore[arg-type]
+
+
+# ── Issue #745: the continuation check facts, worker and shell ───────────────
+
+CONTINUE_ENV = {"DECISION_BLOCKER_PO_LOGIN": PO}
+
+
+def _ago(minutes: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _run(started: int, conclusion: str | None, *, completed: int | None = None, name: str = "pytest") -> dict[str, Any]:
+    """A check run that started ``started`` minutes ago; ``conclusion`` None is a pending run."""
+
+    return {"name": name, "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
+            "started_at": _ago(started), "completed_at": _ago(completed if completed is not None else started - 5)
+            if conclusion else None}  # fmt: skip
+
+
+def _continuation_categories(runs: list[dict[str, Any]], tmp: Path, env: dict[str, str] | None = None) -> tuple[str, str]:
+    """``(worker, shell)``: the story's list for the same draft PR on the Claude story and the same check runs."""
+
+    f = {**facts(open_prs=[pr(draft=True)]), "check_runs": runs}
+    from headless_pr_workflow.dispatcher.codex_worker import in_flight_lists
+
+    lists = in_flight_lists(FakeGateway(f), {"issues": [{"number": STORY, "type": "story"}]},  # type: ignore[arg-type]
+                            {**CONTINUE_ENV, **(env or {})})  # fmt: skip
+    in_worker = "implementing" if STORY in lists["in_implementation"] else "in flight" if STORY in lists["in_flight"] else "none"
+    doc = json.dumps({"check_runs": runs})
+    (tmp / "runs.json").parent.mkdir(parents=True, exist_ok=True)
+    (tmp / "runs.json").write_text(doc, encoding="utf-8")
+    rc, out = bash(tmp / "shell", f, f'inflight_get_check_runs() {{ cat "{(tmp / "runs.json").as_posix()}"; }}\n'
+                   + (f'CONTINUE_DRAFT_AFTER_MINUTES={(env or {})["CONTINUE_DRAFT_AFTER_MINUTES"]}\n'
+                      if env and "CONTINUE_DRAFT_AFTER_MINUTES" in env else "")
+                   + 'inflight_compute && printf "%s" "$INFLIGHT_JSON"')  # fmt: skip
+    assert rc == 0, out
+    return in_worker, story_category(json.loads(out))
+
+
+@pytest.mark.parametrize(("case", "runs", "expected"), [
+    ("green-past-the-threshold", [_run(200, "success", completed=120)], "implementing"),
+    ("green-within-the-threshold", [_run(30, "success", completed=10)], "in flight"),
+    ("red", [_run(200, "failure", completed=120)], "in flight"),
+    ("pending", [_run(200, None)], "in flight"),
+    ("absent", [], "in flight"),
+    ("rerun-green-newest", [_run(300, "failure", completed=290), _run(200, "success", completed=120)], "implementing"),
+    ("rerun-red-newest", [_run(300, "success", completed=290), _run(200, "failure", completed=120)], "in flight"),
+    ("another-check-green", [_run(200, "success", completed=120, name="lint")], "in flight"),
+])  # fmt: skip
+def test_745_worker_and_shell_give_the_same_list_for_the_same_check_runs(case, runs, expected, tmp_path):
+    """AC 2: (a) green past the threshold, (b) green within it, (c) red, pending or absent, (d) the newest run
+    by started_at decides."""
+
+    assert _continuation_categories(runs, tmp_path) == (expected, expected)
+
+
+def test_745_the_threshold_is_read_from_the_environment_by_both(tmp_path):
+    runs = [_run(200, "success", completed=120)]
+    assert _continuation_categories(runs, tmp_path, {"CONTINUE_DRAFT_AFTER_MINUTES": "180"}) == ("in flight", "in flight")
+
+
+def test_745_check_runs_that_cannot_be_read_hold_a_wip_place_and_log_the_pr(tmp_path, capsys):
+    from headless_pr_workflow.dispatcher.codex_worker import in_flight_lists
+
+    f = {**facts(open_prs=[pr(draft=True)]), "fail": {"check_runs"}}
+    lists = in_flight_lists(FakeGateway(f), {"issues": [{"number": STORY, "type": "story"}]}, CONTINUE_ENV)  # type: ignore[arg-type]
+    assert lists == {"in_implementation": [STORY], "in_flight": []}
+    assert f"PR #{PR}" in capsys.readouterr().err
+
+
+def test_745_the_gateway_reads_the_check_runs_of_a_head():
+    seen: list[list[str]] = []
+    gateway = GhGateway(REPO)
+    gateway._run = lambda step, args, **kw: (seen.append(args), '{"check_runs": [{"name": "pytest"}]}')[1]  # type: ignore[method-assign]
+    assert gateway.check_runs(HEAD) == {"check_runs": [{"name": "pytest"}]}
+    assert seen == [["api", f"repos/{REPO}/commits/{HEAD}/check-runs?per_page=100"]]
+    gateway._run = lambda step, args, **kw: "[]"  # type: ignore[method-assign]
+    with pytest.raises(GatewayError):
+        gateway.check_runs(HEAD)

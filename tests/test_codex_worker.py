@@ -47,6 +47,8 @@ class WorkerGitHub(FakeGateway):
         self.board_failures = 0
         self.on_post = None  # called after a comment is stored, e.g. to let a second run interleave
         self.before_post = None  # called before a comment is stored
+        self.runs: dict[str, dict] = {}  # head sha -> check-runs document; unset: no check runs
+        self.runs_fail = False
 
     def add(self, number: int, body: str, login: str = BOT) -> None:
         self.clock += 1
@@ -95,6 +97,12 @@ class WorkerGitHub(FakeGateway):
         if number not in self.prs:
             raise GatewayError(f"read PR #{number}", "HTTP 404: Not Found", not_found=True)
         return self.prs[number]
+
+    def check_runs(self, sha: str) -> dict:
+        self.calls.append(f"check-runs {sha[:7]}")
+        if self.runs_fail:
+            raise GatewayError(f"read check runs of {sha[:7]}", "HTTP 502")
+        return self.runs.get(sha, {"check_runs": []})
 
     def pr_reviews(self, number: int) -> list[dict]:
         self.calls.append(f"reviews {number}")
