@@ -212,6 +212,7 @@ def read_facts_returns(monkeypatch):
                 return rows
 
         monkeypatch.setattr("headless_pr_workflow.dispatcher.facts.read_facts", lambda *a, **k: Read())
+        use.rows = rows
 
     return use
 
@@ -244,6 +245,54 @@ def test_work_in_flight_lists_linked_prs_and_open_blockers_as_the_actions_path(g
     gh.at += timedelta(minutes=1)
     gh.add(13, "/unblock", login="po")  # a later PO /unblock lifts the blocker
     assert codex_worker.work_in_flight(gh, rows, LIMIT_ENV) == [10, 12]
+
+
+def test_a_stale_story_with_an_open_pr_is_refined_not_continued(gh, settings, read_facts_returns):  # noqa: F811
+    """Codex finding 1 on PR #728: the scheduler's refine action for a story in flight is kept, not replaced by the
+    continuation's implement."""
+
+    read_facts_returns(stale_story_and_full_buffer())
+    gh.story(10, "In implementation", "type:story", "executor:codex")
+    gh.add_pr(30, "codex/issue-10-x", H1, body="Closes #10")
+    assert [item["command"] for item in codex_worker.read_queue(gh, refine(10), "bot")] == ["refine"]
+    result = claim(gh, REPO, owner="po", run="r1", eligibility=Gate(), now=lambda: gh.at, config=CONFIG,
+                   settings=settings, env={}, new_work=refine(10))  # fmt: skip
+    assert result.result == "claimed" and result.fields["invocation"]["command"] == "refine"
+
+
+def test_work_in_flight_of_a_story_with_only_a_native_type_is_continued(gh, monkeypatch):  # noqa: F811
+    """Codex finding 3 on PR #728: continuation classifies the type with the issue's native type, as new work does."""
+
+    gh.story(10, "In implementation", "executor:codex")  # no type: label
+    gh.add_pr(30, "codex/issue-10-x", H1, body="Closes #10")
+    issues = gh.list_open_issues
+    monkeypatch.setattr(gh, "list_open_issues", lambda: [{**i, "type": {"name": "Story"}} for i in issues()])
+    assert codex_worker.read_queue(gh, lambda: [], "bot") == [
+        {"issue": 10, "status": "In implementation", "command": "implement"}]
+
+
+def test_a_claude_draft_due_for_silent_continuation_holds_a_wip_place_for_the_worker(gh, read_facts_returns):  # noqa: F811
+    """AC 7 of #712 (divergence wip_limit / claude-draft-continuation, exact facts in #745): with
+    WIP_LIMIT_IMPLEMENTATION=1, a draft PR of an executor:claude-code-* story whose pytest check went green long
+    ago is in implementation for the Actions scheduler; the worker counts it too, so it starts no Codex story."""
+
+    from headless_pr_workflow.dispatcher.in_flight import plan_in_flight
+
+    read_facts_returns(facts({"number": 10, "executor": "executor:codex", "refined": True, "ready": True},
+                             {"number": 11, "executor": "executor:claude-code-opus", "refined": True}))  # fmt: skip
+    gh.story(10, "Ready to implement", "type:story", "executor:codex")
+    gh.story(11, "In implementation", "type:story", "executor:claude-code-opus")
+    gh.add_pr(31, "claude/issue-11-x", H1, body="Closes #11")
+    gh.prs[31]["draft"] = True
+    env = {**LIMIT_ENV, "WIP_LIMIT_IMPLEMENTATION": "1", "DISPATCHER_LOGIN": "bot"}
+    actions = plan_in_flight([{"number": 11, "executors": ["claude-code-opus"], "story_comments": [],
+                               "pr": {"number": 31, "draft": True, "head": H1},
+                               "green_completed_at": "2020-01-01T00:00:00Z"}], dispatcher="bot", bookkeeping="", po="po")
+    assert actions["in_implementation"] == [11]  # the Actions scheduler's list
+    assert codex_worker.in_flight_lists(gh, read_facts_returns.rows, env) == {"in_implementation": [11], "in_flight": []}
+    assert codex_worker.scheduler_new_work(gh, REPO, env)() == []
+    assert [a["issue"] for a in codex_worker.scheduler_new_work(gh, REPO, {**env, "WIP_LIMIT_IMPLEMENTATION": "2"})()
+            if a["kind"] == "implement"] == [10]  # fmt: skip
 
 
 def test_work_in_flight_fails_closed_when_the_open_prs_cannot_be_read(gh, monkeypatch):  # noqa: F811
