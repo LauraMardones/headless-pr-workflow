@@ -2639,7 +2639,7 @@ settle_merge_confirmation() {
         missing) ;;
         *)
             echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: the merge confirmation on PR #$pr_number could not be decided; cleanup waits for the next run" >&2
-            return 1 ;;
+            return $(( rc == 0 ? 1 : rc )) ;;
     esac
     echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: PR #$pr_number is merged but carries no merge confirmation from the dispatcher; cleanup waits" >&2
     rc=0

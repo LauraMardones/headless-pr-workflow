@@ -402,3 +402,6 @@ def test_681_the_shims_hold_no_copy_of_the_rule():
     for name in ("run_merge_or_block", "settle_merge_confirmation"):
         func = re.search(rf"{name}\(\) \{{.*?\n\}}\n", INVOKE, re.S).group(0)
         assert "merge_step " in func and "Merge gate:" not in func and "action=evidence-pending" not in func
+    # An undecided confirmation keeps the retry's own exit code (2: retrying stopped), as before #681.
+    settle = re.search(r"settle_merge_confirmation\(\) \{.*?\n\}\n", INVOKE, re.S).group(0)
+    assert "could not be decided; cleanup waits for the next run\" >&2\n            return $(( rc == 0 ? 1 : rc ))" in settle
