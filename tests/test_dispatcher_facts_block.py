@@ -353,6 +353,56 @@ def test_unblocked_by_the_po_needs_a_later_summary(gw, capsys):
     assert facts_of(out, 30)["refined"] and facts_of(out, 30)["ready"]
 
 
+EXTERNAL_BLOCKER = "## Blocked Declaration\nType: external\nQuestion: x"
+
+
+def _stamped(gw, texts):
+    for text in texts:
+        gw.comment(30, text)
+    return gw.comments[30]
+
+
+def test_712_sequence_keeps_the_story_refined_after_a_later_external_unblock(gw, capsys):
+    from headless_pr_workflow.dispatcher.scheduler import _refine_gate
+
+    story(gw, summary_text=None)
+    comments = _stamped(gw, [BLOCKER, "/unblock", summary(), EXTERNAL_BLOCKER, "/unblock", EXTERNAL_BLOCKER, "/unblock"])
+    _, out, _ = run(capsys, gw)
+    entry = facts_of(out, 30)
+    assert entry["decision_blocker"]["state"] == "unblocked"
+    assert entry["decision_blocker"]["unblocked_at"] == comments[1]["created_at"]
+    assert entry["refined"] and "summary-before-unblock" not in entry["reasons"]
+    assert _refine_gate(entry, out["epics"][0]["spec"]) != "unblocked"
+
+
+def test_a_second_unblock_for_the_same_decision_blocker_still_counts(gw, capsys):
+    from headless_pr_workflow.dispatcher.scheduler import _refine_gate
+
+    story(gw, summary_text=None)
+    comments = _stamped(gw, [BLOCKER, "/unblock", summary("fail: x"), "/unblock"])
+    _, out, _ = run(capsys, gw)
+    entry = facts_of(out, 30)
+    assert entry["decision_blocker"]["unblocked_at"] == comments[3]["created_at"]
+    assert _refine_gate(entry, out["epics"][0]["spec"]) == "unblocked"
+
+
+@pytest.mark.parametrize("later", [EXTERNAL_BLOCKER, DEPENDENCY_BLOCKER])
+def test_only_unblocks_after_a_later_declaration_give_the_first_one(gw, capsys, later):
+    story(gw, summary_text=None)
+    comments = _stamped(gw, [BLOCKER, later, "/unblock", "/unblock"])
+    _, out, _ = run(capsys, gw)
+    blocker = facts_of(out, 30)["decision_blocker"]
+    assert blocker["state"] == "unblocked" and blocker["unblocked_at"] == comments[2]["created_at"]
+
+
+@pytest.mark.parametrize("later", [EXTERNAL_BLOCKER, DEPENDENCY_BLOCKER])
+def test_the_newest_unblock_inside_the_window_answers_the_decision_blocker(gw, capsys, later):
+    story(gw, summary_text=None)
+    comments = _stamped(gw, [BLOCKER, "/unblock", "/unblock", later, "/unblock"])
+    _, out, _ = run(capsys, gw)
+    assert facts_of(out, 30)["decision_blocker"]["unblocked_at"] == comments[2]["created_at"]
+
+
 @pytest.mark.parametrize("text, login", [("I will /unblock this later", PO), ("unblocked", PO), ("/unblock", "stranger")])
 def test_unblock_must_be_a_line_by_the_po(gw, capsys, text, login):
     story(gw)
