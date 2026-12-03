@@ -534,7 +534,9 @@ def test_review_stays_in_review_and_is_tried_again_on_the_same_head(tmp_path):
 
 
 def test_allowance_and_usage_limit_comments_say_the_dispatcher_tries_again():
+    # The comments are written by the usage gate rule (#682), which the invoke script calls.
     text = (REPO_ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    text += (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "usage_gate.py").read_text(encoding="utf-8")
     assert "Nothing restarts it automatically" not in text and "by hand after the reset" not in text
     assert text.count("tries /") >= 2 and "again on a later poll" in text
 

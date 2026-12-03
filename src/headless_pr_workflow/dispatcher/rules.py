@@ -44,6 +44,7 @@ CODEX_WORKER = _PY + "codex_worker.py"
 CODEX_RESERVE = _PY + "codex_reserve.py"
 MERGE_STEP = _PY + "merge_step.py"
 CLEANUP_RETRY = _PY + "cleanup_retry.py"
+USAGE_GATE = _PY + "usage_gate.py"
 
 
 @dataclass(frozen=True)
@@ -275,12 +276,14 @@ RULES: tuple[Rule, ...] = (
           [(CODEX_RESERVE, "waiting_codex_prs")],
           "codex-worker",
           "test_codex_reserve.py test_dispatcher_parity_in_flight.py"),
-    _rule("claude_allowance_usage_gate", "Whether a Claude session may start, given the usage limit and allowance.",
-          INVOKE,
-          [(INVOKE, "check_usage_limit"), (INVOKE, "check_subscription_allowance"),
-           (INVOKE, "pause_at_usage_limit"), (CLAUDE_SESSION_SH, "claude_limit_stop")],
+    _rule("claude_allowance_usage_gate", "Whether a Claude session may start, given the usage limit and allowance, "
+          "and what a refusal and a pause at a provider usage limit leave on the story.",
+          USAGE_GATE,
+          [(USAGE_GATE, "decide_allowance"), (USAGE_GATE, "decide_usage_limit"), (USAGE_GATE, "decide_pause"),
+           (CLAUDE_SESSION_SH, "claude_limit_stop")],
           "invoke resume",
-          "test_dispatcher_allowance_invoke.py test_dispatcher_usage_limit.py test_dispatcher_usage_limit_pause.py"),
+          "test_dispatcher_usage_gate.py test_dispatcher_allowance_invoke.py test_dispatcher_usage_limit.py "
+          "test_dispatcher_usage_limit_pause.py test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py"),
     _rule("evidence_retry_max", "How many times an unwritten evidence comment is retried before a blocker.", WRITE,
           [(WRITE, "DEFAULT_EVIDENCE_RETRY_MAX"), (INVOKE, "EVIDENCE_RETRY_MAX")],
           "resume",

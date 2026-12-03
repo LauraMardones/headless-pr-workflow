@@ -206,7 +206,8 @@ if [[ "\${1:-} \${2:-}" == "dispatcher state" ]]; then  # Block 3 (issue #434): 
 fi
 if [[ "\${1:-} \${2:-}" == "dispatcher in-flight" || "\${1:-} \${2:-}" == "dispatcher admission" \
       || "\${1:-} \${2:-} \${3:-}" == "dispatcher session-blocker outcome" \
-      || "\${1:-} \${2:-} \${3:-}" == "dispatcher marker po-login" ]]; then  # issues #475, #709, #710: the real rule, on the facts the script read
+      || "\${1:-} \${2:-} \${3:-}" == "dispatcher marker po-login" \
+      || "\${1:-} \${2:-}" == "dispatcher usage-gate" ]]; then  # issues #475, #709, #710, #682: the real rule, on the facts the script read
     shift; PYTHONPATH="$SCRIPT_DIR/src" exec "\$(command -v python3 || command -v python)" -m headless_pr_workflow.dispatcher "\$@"
 fi
 EOF

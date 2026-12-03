@@ -312,9 +312,11 @@ def test_dispatcher_does_not_read_the_manual_command_files_for_merge_or_cleanup(
 
 
 def test_allowance_code_has_no_merge_or_cleanup_wording():
-    func = re.search(r"allowance_comment\(\) \{.*?\n\}\n", INVOKE, re.S).group(0)
+    # The allowance comment is written by the usage gate rule (#682).
+    gate = (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "usage_gate.py").read_text(encoding="utf-8")
+    func = re.search(r"def allowance_comment\(.*?\n\n\n", gate, re.S).group(0)
     assert '"merge"' not in func and "/merge" not in func and "/cleanup" not in func
-    assert "/review, /merge or /cleanup" not in INVOKE
+    assert "/review, /merge or /cleanup" not in INVOKE + gate
 
 
 # ── Issue #681: the merge-step outcome decided in Python ─────────────────────

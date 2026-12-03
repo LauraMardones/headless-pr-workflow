@@ -1618,190 +1618,86 @@ _claude_code_session() {
     jq -r --arg tok "$token" '(.result // "") | tostring | split($tok) | join("[redacted]")' <<< "$result"
 }
 
-# ─── Utility: subscription allowance check before a session start (#317) ────
-# Runs scripts/dispatcher-allowance.sh (ADR-012) and acts on its decision:
-#   exit 0 (start)  — return 0; the session starts as before.
-#   exit 1 (refuse) — before /implement: log [RESERVE SKIP] and write nothing;
-#                     the scheduler may choose the story again on a later run.
-#                     Before the /implement of a fix round (issue #293): log
-#                     [RESERVE SKIP] and write nothing. The resume pass tries
-#                     the fix round again on a later run.
-#                     Before /review: one comment on the
-#                     story naming the step, the window, the share left, the
-#                     reserve and the reset time; exit 0. A later poll tries it again.
-#   exit 2 (error)  — log [ALLOWANCE ERROR] and fail the job without a
-#                     dispatcher_error Slack message; after /implement, the
-#                     story gets the same comment with the reason.
-# Every non-start path sets DISPATCH_HANDLED=true and exits the script.
+# ─── Utility: the session-start gate (#317, #320, #682) ─────────────────────
+# Whether a session may start under the daily usage limit and the subscription allowance, and what a refusal
+# leaves, is decided by usage_gate.py (`hpw dispatcher usage-gate`, ADR-014 §2). Bash runs the readings
+# (scripts/dispatcher-usage-limit.sh, scripts/dispatcher-allowance.sh), prints and posts what the rule answers
+# and keeps the exit: every non-start path sets DISPATCH_HANDLED=true and exits the script (0 for a refusal, 1 for
+# an error). Only invoke_executor_command starts a session, so every start passes the same gate.
 
-allowance_comment() {
-    local step="$1" decision_json="$2"
-    jq -r --arg step "$step" --arg issue "$ISSUE_NUMBER" '
-        def line($name; $w): "- \($name): \($w.remaining_percent)% left, reserve \($w.reserve_percent)%, resets \($w.resets_at // "unknown")";
-        . as $d
-        | [ ["five-hour window", .five_hour], ["weekly window", .weekly] ]
-            | map(select(.[1].remaining_percent != null)) as $read
-        | ($read | map(select(.[1].remaining_percent < .[1].reserve_percent))) as $below
-        | (if $d.decision == "refuse"
-           then "/\($step) was not started for #\($issue): the subscription allowance is below the reserve the PO set."
-           else "/\($step) was not started for #\($issue): the subscription allowance could not be read, so nothing starts."
-           end) as $head
-        | ( if $d.decision == "refuse" and ($below | length) > 0 then $below
-            elif $d.decision == "refuse" then []
-            else $read end
-            | map(line(.[0]; .[1])) ) as $lines
-        | ["## Subscription allowance check", "", $head, ""]
-          + (if ($lines | length) > 0 then $lines + [""] else [] end)
-          + ["Reason: \($d.reason)", "",
-             "The story stays at its current step. The dispatcher tries /\($step) again on a later poll."]
-        | join("\n")' <<< "$decision_json"
+# usage_gate <operation> <facts-json> — USAGE_GATE_JSON holds the answer; fails (the caller stops, fail closed)
+# when the rule gives none.
+usage_gate() {
+    USAGE_GATE_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}" \
+        "$HPW_BIN" dispatcher usage-gate "$1" --repo "$REPO" <<< "$2" 2>/dev/null) || true
+    jq -e '.action == "start" or .action == "stop"' <<< "$USAGE_GATE_JSON" >/dev/null 2>&1
 }
 
-# newest_own_comment_body <issue> — the body of the newest comment of the
-# dispatcher's own account (Block 2), empty when there is none or the comments
-# cannot be read (the caller then posts, as before).
-newest_own_comment_body() {
-    local own
-    own=$(bot_comments_json "$1" 2>/dev/null) || return 0
-    jq -r 'last | .body // ""' <<< "$own" 2>/dev/null || true
+# usage_gate_facts <step> <rc> <extra-json> — the facts every gate operation takes, plus the reading.
+usage_gate_facts() {
+    jq -nc --arg step "$1" --argjson rc "$2" --argjson extra "$3" --argjson issue "${ISSUE_NUMBER:-0}" \
+        --argjson fix "$($FIX_ROUND_SESSION && echo true || echo false)" \
+        --arg round "${RESUMED_ROUND:-}" --arg place "${RESUMED_ROUND_PLACE:-}" \
+        '{step: $step, rc: $rc, issue: $issue, fix_round: $fix, resumed_round: $round, resumed_place: $place} + $extra'
 }
 
-# Posts the allowance comment unless it is already the story's newest comment
-# for this step (issue #293): a resume entry is tried again on every run, and
-# a refusal that repeats must not add a comment each time.
-post_allowance_comment() {
-    local step="$1" decision_json="$2" newest
-    newest=$(newest_own_comment_body "$ISSUE_NUMBER")
-    if [[ "$newest" == "## Subscription allowance check"* \
-          && "$newest" == *"/$step was not started for #$ISSUE_NUMBER:"* ]]; then
-        echo "#$ISSUE_NUMBER: the allowance comment for /$step is already the newest comment; not posting it again"
-        return 0
+# usage_gate_apply [<issue>] — prints the lines the rule answered and posts its comment on the story.
+usage_gate_apply() {
+    local line
+    while IFS= read -r line; do echo "$line"; done < <(jq -r '.stdout[]?' <<< "$USAGE_GATE_JSON")
+    while IFS= read -r line; do echo "$line" >&2; done < <(jq -r '.stderr[]?' <<< "$USAGE_GATE_JSON")
+    if [[ "$(jq -r '.post' <<< "$USAGE_GATE_JSON")" == true ]]; then
+        post_comment "${1:-$ISSUE_NUMBER}" "$(jq -r '.comment' <<< "$USAGE_GATE_JSON")"
     fi
-    post_comment "$ISSUE_NUMBER" "$(allowance_comment "$step" "$decision_json")"
+}
+
+# usage_gate_stop <what> — a gate that gives no answer fails closed: the run stops with exit 1.
+usage_gate_stop() {
+    echo "[USAGE GATE ERROR] #$ISSUE_NUMBER: $1 gave no decision; starting nothing" >&2
+    DISPATCH_HANDLED=true
+    exit 1
 }
 
 check_subscription_allowance() {
-    local step="$1"
+    local step="$1" decision_json rc=0
     if $DRY_RUN; then
         echo "[DRY RUN] Would check subscription allowance before /$step"
         return 0
     fi
-
-    local decision_json rc=0
     decision_json=$(bash "$ALLOWANCE_SCRIPT") || rc=$?
-    [[ $rc -eq 0 ]] && return 0
-
-    if ! jq -e 'type == "object" and (.decision | type) == "string"' <<< "$decision_json" >/dev/null 2>&1; then
-        decision_json=$(jq -n --argjson rc "$rc" '{decision: "error", reason: "allowance check exited \($rc) without a decision", five_hour: {}, weekly: {}}')
-        rc=2
-    fi
-
     LAST_ACTION="allowance check before /$step for #$ISSUE_NUMBER"
-    if [[ $rc -eq 1 ]]; then
-        if [[ "$step" == "implement" ]] && $FIX_ROUND_SESSION; then
-            echo "[RESERVE SKIP] #$ISSUE_NUMBER: $RESUMED_ROUND not started; story stays in $RESUMED_ROUND_PLACE and the $RESUMED_ROUND is tried again on a later run"
-        elif [[ "$step" == "implement" ]]; then
-            echo "[RESERVE SKIP] #$ISSUE_NUMBER: /implement not started; the scheduler may choose the story again on a later poll"
-        else
-            echo "[RESERVE SKIP] #$ISSUE_NUMBER: /$step not started; commenting on the story"
-            post_allowance_comment "$step" "$decision_json"
-        fi
-        DISPATCH_HANDLED=true
-        exit 0
-    fi
-
-    echo "[ALLOWANCE ERROR] #$ISSUE_NUMBER: /$step not started: $(jq -r '.reason' <<< "$decision_json")" >&2
-    if [[ "$step" == "implement" ]] && $FIX_ROUND_SESSION; then
-        echo "#$ISSUE_NUMBER stays in $RESUMED_ROUND_PLACE; the $RESUMED_ROUND is tried again on a later run" >&2
-    elif [[ "$step" == "implement" ]]; then
-        echo "#$ISSUE_NUMBER: /implement not started; the scheduler may choose the story again on a later poll" >&2
-    else
-        post_allowance_comment "$step" "$decision_json"
-    fi
+    usage_gate allowance "$(usage_gate_facts "$step" "$rc" "$(jq -nc --arg t "$decision_json" '{decision_text: $t}')")" \
+        || usage_gate_stop "the allowance rule"
+    usage_gate_apply
+    [[ "$(jq -r '.action' <<< "$USAGE_GATE_JSON")" == start ]] && return 0
     DISPATCH_HANDLED=true
-    exit 1
+    exit "$(jq -r '.exit' <<< "$USAGE_GATE_JSON")"
 }
 
 # ─── Utility: usage limit before a session start (#320) ─────────────────────
-# The PO caps the sessions the dispatcher starts per UTC day with
-# USAGE_LIMIT_SESSIONS_PER_DAY (scripts/dispatcher-usage-limit.sh). Checked
-# before the allowance probe, so a stop by the limit spends no probe turn.
-#   exit 0 (start)  — return 0.
-#   exit 1 (refuse) — same placement as a refusal by the reserve: before
-#                     /implement the story goes back to "Ready for
-#                     implementation"; before a fix round it keeps its place
-#                     and nothing is written; before /review, /merge or
-#                     /cleanup one comment says so. The first stop of a UTC
-#                     day sets the step output usage_limit_reached=true, which
-#                     the workflow turns into one Slack notification. Exit 0:
-#                     no other session starts in this run.
-#   exit 2 (error)  — [USAGE LIMIT ERROR] from the script; fail the job without
-#                     a dispatcher_error Slack message.
-# The session is counted by record_session_start, just before it starts.
-
-usage_limit_comment() {
-    local step="$1" count="$2" limit="$3"
-    local head tail
-    if [[ -n "$limit" ]]; then
-        head="/$step was not started for #$ISSUE_NUMBER: the dispatcher has started $count of $limit sessions today, the daily limit the PO set. New sessions start again at 00:00 UTC."
-    else
-        head="/$step was not started for #$ISSUE_NUMBER: USAGE_LIMIT_SESSIONS_PER_DAY is not set or is not a whole number of zero or more, so nothing starts."
-    fi
-    tail="The story stays at its current step. The dispatcher tries /$step again on a later poll."
-    printf '## Usage limit\n\n%s\n\n%s\n' "$head" "$tail"
-}
-
-# Posts the comment unless it is already the story's newest comment for this
-# step: a resume entry is tried again on every run.
-post_usage_limit_comment() {
-    local step="$1" count="$2" limit="$3" newest
-    newest=$(newest_own_comment_body "$ISSUE_NUMBER")
-    if [[ "$newest" == "## Usage limit"* \
-          && "$newest" == *"/$step was not started for #$ISSUE_NUMBER:"* ]]; then
-        echo "#$ISSUE_NUMBER: the usage limit comment for /$step is already the newest comment; not posting it again"
-        return 0
-    fi
-    post_comment "$ISSUE_NUMBER" "$(usage_limit_comment "$step" "$count" "$limit")"
-}
+# The PO caps the sessions the dispatcher starts per UTC day with USAGE_LIMIT_SESSIONS_PER_DAY
+# (scripts/dispatcher-usage-limit.sh). Checked before the allowance probe, so a stop by the limit spends no probe
+# turn. The first stop of a UTC day sets the step output usage_limit_reached=true, which the workflow turns into one
+# Slack notification. The session is counted by record_session_start, just before it starts.
 
 check_usage_limit() {
-    local step="$1"
+    local step="$1" out rc=0
     if $DRY_RUN; then
         echo "[DRY RUN] Would check usage limit before /$step"
         return 0
     fi
-
-    local out rc=0 count="" limit=""
     out=$(bash "$USAGE_LIMIT_SCRIPT" check) || rc=$?
-    [[ $rc -eq 0 ]] && return 0
-    read -r count limit <<< "$out"
     LAST_ACTION="usage limit check before /$step for #$ISSUE_NUMBER"
-
-    if [[ $rc -eq 1 ]]; then
-        echo "[USAGE LIMIT SKIP] #$ISSUE_NUMBER: /$step not started; $count of $limit sessions today"
-        if [[ "$step" == "implement" ]] && $FIX_ROUND_SESSION; then
-            echo "#$ISSUE_NUMBER stays in $RESUMED_ROUND_PLACE; the $RESUMED_ROUND is tried again on a later run"
-        elif [[ "$step" == "implement" ]]; then
-            echo "#$ISSUE_NUMBER: /implement not started; the scheduler may choose the story again on a later poll"
-        else
-            post_usage_limit_comment "$step" "$count" "$limit"
-        fi
-        if bash "$USAGE_LIMIT_SCRIPT" notify-due && [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-            echo "usage_limit_reached=true" >> "$GITHUB_OUTPUT"
-        fi
-        DISPATCH_HANDLED=true
-        exit 0
-    fi
-
-    if [[ "$step" == "implement" ]] && $FIX_ROUND_SESSION; then
-        echo "#$ISSUE_NUMBER stays in $RESUMED_ROUND_PLACE; the $RESUMED_ROUND is tried again on a later run" >&2
-    elif [[ "$step" == "implement" ]]; then
-        echo "#$ISSUE_NUMBER: /implement not started; the scheduler may choose the story again on a later poll" >&2
-    else
-        post_usage_limit_comment "$step" "" ""
+    usage_gate usage-limit "$(usage_gate_facts "$step" "$rc" "$(jq -nc --arg o "$out" '{output: $o}')")" \
+        || usage_gate_stop "the usage limit rule"
+    usage_gate_apply
+    [[ "$(jq -r '.action' <<< "$USAGE_GATE_JSON")" == start ]] && return 0
+    if [[ "$(jq -r '.notify' <<< "$USAGE_GATE_JSON")" == true ]] \
+       && bash "$USAGE_LIMIT_SCRIPT" notify-due && [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+        echo "usage_limit_reached=true" >> "$GITHUB_OUTPUT"
     fi
     DISPATCH_HANDLED=true
-    exit 1
+    exit "$(jq -r '.exit' <<< "$USAGE_GATE_JSON")"
 }
 
 # Counts one session, just before it starts: after the usage limit and the
@@ -1906,99 +1802,44 @@ push_stopped_session_commits() {
 #   - the run exits 0 and starts no other session.
 # Only pushed commits survive a runner; the comment counts what was lost.
 
-paused_comment() {
-    local step="$1" target="$2" issue="$3" branch="$4" pr_number="$5" pr_head="$6" \
-          reset_ts="$7" unpushed="$8" dirty="$9" next="${10}" round="${11:-}" \
-          push_text="${12:-}" push_pushed="${13:-0}"
-    local reset_text="unknown — the dispatcher checks the allowance on every poll"
-    [[ -n "$reset_ts" ]] && reset_text=$(date -u -d "@$reset_ts" +%Y-%m-%dT%H:%MZ 2>/dev/null || echo "$reset_text")
-    local pr_text="no PR yet"
-    [[ -n "$pr_number" ]] && pr_text="#$pr_number, head \`${pr_head}\`"
-    local dirty_text="no uncommitted changes"
-    [[ "$dirty" == "true" ]] && dirty_text="uncommitted changes"
-    printf '## Paused at a provider usage limit\n\n'
-    printf -- '- Step: `/%s %s` for #%s%s\n' "$step" "$target" "$issue" "${round:+ ($round)}"
-    printf -- '- Branch: %s\n' "${branch:-unknown}"
-    printf -- '- PR: %s\n' "$pr_text"
-    printf -- '- Resets: %s\n' "$reset_text"
-    if [[ -n "$push_text" ]]; then
-        printf -- '- Pushed when the session stopped: %s, %s\n' "$push_text" "$dirty_text"
-        [[ "$push_pushed" -gt 0 ]] && printf -- '- pytest was not run on the pushed head; a draft PR with a red or missing pytest check is the normal state during implementation\n'
-        printf '\nOnly pushed commits survive; uncommitted changes are never committed or pushed and are redone by the next start.\n\n'
-    else
-        printf -- '- Not pushed when the session stopped: %s commit(s), %s\n\n' "$unpushed" "$dirty_text"
-        printf 'Only pushed commits survive; anything not pushed is redone by the next start.\n\n'
-    fi
-    printf 'Next: %s\n\nNo PO action is needed.\n' "$next"
+# pause_facts <step> <target> <issue> — the facts of the pause rule (usage_gate.py decide_pause) as one JSON object;
+# $PAUSE_PR_JSON and $PAUSE_HANDED_OFF are read from the caller.
+pause_facts() {
+    jq -nc --arg step "$1" --arg target "$2" --argjson issue "$3" --argjson pr "${PAUSE_PR_JSON:-null}" \
+        --arg branch "$PAUSE_BRANCH" --arg reset "${CLAUDE_LIMIT_RESET_TS:-}" --arg unpushed "$PAUSE_UNPUSHED" \
+        --argjson dirty "$PAUSE_DIRTY" --argjson conflict "$($CONFLICT_ROUND_SESSION && echo true || echo false)" \
+        --argjson fix "$($FIX_ROUND_SESSION && echo true || echo false)" --arg start_head "${FIX_ROUND_START_HEAD:-}" \
+        --arg push_text "$($SESSION_PUSH_RAN && echo "$SESSION_PUSH_TEXT")" --arg pushed "${SESSION_PUSH_PUSHED:-0}" \
+        --argjson handed_off "$PAUSE_HANDED_OFF" '{
+            step: $step, target: $target, issue: $issue, branch: $branch, reset_ts: $reset, unpushed: ($unpushed | tonumber? // 0),
+            dirty: $dirty, conflict_round: $conflict, fix_round: $fix, fix_round_start_head: $start_head,
+            pr_number: ($pr.number // ""), pr_head: ($pr.head.sha // ""), pr_draft: ($pr.draft // false),
+            push_text: $push_text, push_pushed: ($pushed | tonumber? // 0), handed_off: $handed_off}'
 }
 
 pause_at_usage_limit() {
     local step="$1" target="$2" issue="$3"
-    local pr_json pr_number pr_head branch unpushed dirty next reset_ts round=""
-    reset_ts="$CLAUDE_LIMIT_RESET_TS"
+    local PAUSE_PR_JSON PAUSE_BRANCH PAUSE_UNPUSHED PAUSE_DIRTY=false PAUSE_HANDED_OFF=false
     LAST_ACTION="pausing #$issue at a provider usage limit"
-    pr_json=$(find_linked_pr_json "$issue" 2>/dev/null || true)
-    pr_number=$(jq -r '.number // empty' <<< "${pr_json:-null}" 2>/dev/null || true)
-    pr_head=$(jq -r '.head.sha // empty' <<< "${pr_json:-null}" 2>/dev/null || true)
-    branch=$(jq -r '.head.ref // empty' <<< "${pr_json:-null}" 2>/dev/null || true)
-    [[ -n "$branch" ]] || branch=$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-    unpushed=$(unpushed_commit_count)
-    dirty=false
-    [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]] && dirty=true
+    PAUSE_PR_JSON=$(find_linked_pr_json "$issue" 2>/dev/null || true)
+    jq -e 'type == "object"' <<< "${PAUSE_PR_JSON:-null}" >/dev/null 2>&1 || PAUSE_PR_JSON=null
+    PAUSE_BRANCH=$(jq -r '.head.ref // empty' <<< "$PAUSE_PR_JSON" 2>/dev/null || true)
+    [[ -n "$PAUSE_BRANCH" ]] || PAUSE_BRANCH=$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+    PAUSE_UNPUSHED=$(unpushed_commit_count)
+    [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]] && PAUSE_DIRTY=true
 
-    if [[ "$step" == "implement" ]] && $CONFLICT_ROUND_SESSION; then
-        # Issue #449: a stopped conflict round is never resumed. This record is
-        # for the PO's information only: no status is written, and the
-        # dispatcher never reads it back.
-        round="conflict round"
-        next="the story stays where it is. The next run decides from the PR as it is then: a fresh conflict round while the PR still conflicts with main, or one blocker when the PR is clean but its head has no merge-owner evidence."
-    elif [[ "$step" == "implement" ]] && $FIX_ROUND_SESSION; then
-        next="the fix round is tried again on a later poll, once the usage limit and the allowance check allow it."
-        local handed_off=false
-        # Issue #446: a fix round that pushed a new head before the stop is
-        # finished here, from GitHub facts read now: merge owner for the new
-        # head, then the usual hand-off. Nothing is read back on a later run.
-        # A PR that is still a draft was re-drafted by the round and never made
-        # ready (its pytest check was not confirmed): the head is not ready for
-        # review, so nothing is recorded and no blocker is posted.
-        # Issue #447: the session may already have written "In review" before
-        # the stop; the hand-off leaves that status where it is.
-        if [[ -n "$FIX_ROUND_START_HEAD" && -n "$pr_head" && "${pr_head,,}" != "${FIX_ROUND_START_HEAD,,}" ]]; then
-          if [[ "$(jq -r '.draft // false' <<< "${pr_json:-null}" 2>/dev/null)" == "true" ]]; then
-            next="the fix round pushed head \`${pr_head}\` but the PR is still a draft, so the head is not ready for review: no merge owner is recorded and nothing is handed off. The unfinished handoff is not continued by this run."
-          else
-            FIX_ROUND_SESSION=false
-            record_merge_owner "$issue" "$FIX_ROUND_START_HEAD" || exit 1
-            hand_off_to_codex_review_loop "$FIX_ROUND_START_HEAD" "$FIX_ROUND_BLOCKER_BEFORE"
-            handed_off=true
-            FIX_ROUND_SESSION=true
-          fi
-        fi
-        # No board status is named: the board writer sets it after this run (issue #478).
-        if $handed_off; then
-            next="the fix round pushed head \`${pr_head}\` before the stop; it was recorded as the merge owner's head and handed off to the Codex review loop in this run. Codex reviews it, and any findings start a new fix round."
-        fi
-    elif [[ "$step" == "refine" ]]; then
-        next="a later \`--refine $issue\` starts a fresh session from the issue as it is on GitHub then, once the usage limit and the allowance check allow it. Nothing is written to the board."
-    elif [[ "$step" == "implement" ]]; then
-        next="/implement starts again for #$issue on a later poll, once the usage limit and the allowance check allow it, and continues on the existing branch and PR."
-    else
-        next="the story stays in \"In review\" and /$step is tried again on a later poll, once the usage limit and the allowance check allow it."
+    usage_gate pause "$(pause_facts "$step" "$target" "$issue")" || usage_gate_stop "the pause rule"
+    # Issue #446: a fix round that pushed a new head before the stop is finished here, from GitHub facts read now:
+    # merge owner for the new head, then the usual hand-off (issue #447: a status already written stays).
+    if [[ "$(jq -r '.handoff_due' <<< "$USAGE_GATE_JSON")" == true ]]; then
+        FIX_ROUND_SESSION=false
+        record_merge_owner "$issue" "$FIX_ROUND_START_HEAD" || exit 1
+        hand_off_to_codex_review_loop "$FIX_ROUND_START_HEAD" "$FIX_ROUND_BLOCKER_BEFORE"
+        FIX_ROUND_SESSION=true
+        PAUSE_HANDED_OFF=true
+        usage_gate pause "$(pause_facts "$step" "$target" "$issue")" || usage_gate_stop "the pause rule"
     fi
-
-    local body newest pr_text="no PR yet"
-    [[ -n "$pr_number" ]] && pr_text="#$pr_number, head \`$pr_head\`"
-    body=$(paused_comment "$step" "$target" "$issue" "$branch" "$pr_number" "$pr_head" "$reset_ts" "$unpushed" "$dirty" "$next" "$round" \
-        "$($SESSION_PUSH_RAN && echo "$SESSION_PUSH_TEXT")" "$SESSION_PUSH_PUSHED")
-    newest=$(newest_own_comment_body "$issue")
-    if [[ "$newest" == "## Paused at a provider usage limit"* \
-          && "$newest" == *"- Step: \`/$step $target\` for #$issue"* \
-          && "$newest" == *"- PR: $pr_text"* ]]; then
-        echo "#$issue: the pause record for /$step is already the newest comment; not posting it again"
-    else
-        post_comment "$issue" "$body" \
-            || echo "Warning: could not post the pause record on #$issue" >&2
-    fi
+    usage_gate_apply "$issue" || echo "Warning: could not post the pause record on #$issue" >&2
     DISPATCH_HANDLED=true
     echo "#$issue paused at a provider usage limit; no other session is started in this run"
     exit 0

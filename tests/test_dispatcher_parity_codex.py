@@ -190,11 +190,11 @@ def fix_round_entry(d: Dispatcher) -> tuple[Callable[..., Any], str]:
 
 
 ENTRIES = {
-    "dispatcher-invoke.sh:check_usage_limit + check_subscription_allowance (invoke /implement)": invoke_entry,
-    "dispatcher-invoke.sh:check_usage_limit + check_subscription_allowance (resume /review)": review_entry,
-    "dispatcher-invoke.sh:check_usage_limit + check_subscription_allowance (resume fix round)": fix_round_entry,
+    "usage_gate.py:decide_usage_limit + decide_allowance (invoke /implement)": invoke_entry,
+    "usage_gate.py:decide_usage_limit + decide_allowance (resume /review)": review_entry,
+    "usage_gate.py:decide_usage_limit + decide_allowance (resume fix round)": fix_round_entry,
 }
-PAUSE_COPY = "dispatcher-invoke.sh:pause_at_usage_limit + claude-session.sh:claude_limit_stop"
+PAUSE_COPY = "usage_gate.py:decide_pause + claude-session.sh:claude_limit_stop"
 
 
 def claude_allowance_usage_gate_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
