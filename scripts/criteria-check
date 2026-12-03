@@ -20,19 +20,34 @@ Inputs:
                     `## Epic and Feature Requirements Mapping`.
   Child issues      every issue with a `Parent epic: #<epic>` body line, except
                     issues closed as not planned.
+  Closed date       each closed child's `closedAt` from the issue list. A child
+                    Feature, Story, Task or Bug closed before 2026-10-01T00:00:00Z
+                    is skipped (ADR-018): it gives no finding, adds no prefix and
+                    no Feature criterion, and is listed as `skip: #<n> - closed
+                    before 2026-10-01 (<closedAt>)`. It still counts as a Feature
+                    of the Epic for a story's `Feature group:` line.
+  Coverage table    the first markdown table in the Epic body, outside code
+                    fences, whose header's first cell is `Epic criterion` and that
+                    has a `Delivered by` column. For an Epic criterion that no
+                    Feature criterion covers, the first row whose first cell starts
+                    with `E<n>` (and no further digit) is the trace when its
+                    `Delivered by` cell names at least one skipped issue. Every
+                    `#<n>` in that cell is a named issue, except `PR #<n>`.
 
 Findings (each exit 1): spec-no-epic-criteria, epic-criterion-uncovered,
 feature-prefix-missing, feature-prefix-duplicate, feature-criterion-unparsed,
 feature-criterion-wrong-prefix, feature-criterion-no-parent,
 feature-criterion-unknown-parent, criterion-duplicate, issue-feature-missing,
-story-criterion-no-parent, story-criterion-unknown-parent.
+story-criterion-no-parent, story-criterion-unknown-parent,
+coverage-table-issue-open (a traced row names an open child),
+coverage-table-issue-not-child (a traced row names an issue that is not a child).
 
 Exit codes:
-  0  no finding.
+  0  no finding (skipped issues and traced Epic criteria are not findings).
   1  one or more findings.
   2  a read failed, the issue list may be cut off, the spec is missing or
-     ambiguous, the Epic is not type:epic, or the arguments are invalid.
-     Never a pass.
+     ambiguous, the Epic is not type:epic, a closed child issue's closed date
+     cannot be read, or the arguments are invalid. Never a pass.
 """
 
 from __future__ import annotations
@@ -45,11 +60,15 @@ import subprocess
 import sys
 import urllib.parse
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 ISSUE_LIMIT = 2000
 IMPLEMENTATION_TYPES = ("story", "task", "bug")
+CUTOFF = datetime(2026, 10, 1, tzinfo=timezone.utc)  # ADR-018 Decision 1
+CUTOFF_LABEL = "2026-10-01"
+_UTC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)")
 
 
 class ReadError(Exception):
@@ -64,6 +83,7 @@ class Issue:
     labels: tuple[str, ...]
     state: str
     state_reason: str = ""
+    closed_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -87,6 +107,8 @@ class Result:
     coverage: list[tuple[str, list[tuple[str, int]]]] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     skipped: list[tuple[int, str]] = field(default_factory=list)
+    # Epic criterion -> [(issue, "closed" | "open" | "not a child")] for a criterion traced by the coverage table
+    traces: dict[str, list[tuple[int, str]]] = field(default_factory=dict)
 
 
 # --- GitHub reads (stubbed in tests) -------------------------------------------------
@@ -109,7 +131,7 @@ def _parse_issue(raw: dict) -> Issue:
     return Issue(
         number=int(raw["number"]), title=str(raw.get("title") or ""), body=str(raw.get("body") or ""),
         labels=tuple(str(label["name"]) for label in raw["labels"]), state=str(raw["state"]),
-        state_reason=str(raw.get("stateReason") or ""),
+        state_reason=str(raw.get("stateReason") or ""), closed_at=str(raw.get("closedAt") or ""),
     )
 
 
@@ -124,7 +146,7 @@ def read_issue(repo: str, number: int) -> Issue:
 
 def read_issue_list(repo: str, limit: int) -> list[Issue]:
     out = _gh(["issue", "list", "--repo", repo, "--state", "all", "--limit", str(limit), "--json",
-               "number,title,body,labels,state,stateReason"], "issue list")
+               "number,title,body,labels,state,stateReason,closedAt"], "issue list")
     try:
         return [_parse_issue(raw) for raw in json.loads(out)]
     except (ValueError, KeyError, TypeError) as error:
@@ -233,9 +255,67 @@ def story_mapping(body: str) -> dict[str, list[str]]:
     return mapping
 
 
+def closed_time(issue: Issue) -> datetime:
+    """The issue's `closedAt` as a UTC time; ReadError when it is missing or not ISO 8601 UTC."""
+    value = issue.closed_at.strip()
+    try:
+        if not _UTC_TIME.fullmatch(value):
+            raise ValueError(value)
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as error:
+        raise ReadError(f"issue #{issue.number}: closed date could not be read") from error
+
+
+def _table_cells(line: str) -> list[str] | None:
+    text = line.strip()
+    if not text.startswith("|"):
+        return None
+    text = text[1:-1] if text.endswith("|") and len(text) > 1 else text[1:]
+    return [cell.strip() for cell in re.split(r"(?<!\\)\|", text)]
+
+
+def coverage_table_issues(body: str, epic_id: str) -> list[int] | None:
+    """The issues the `Delivered by` cell names in the coverage-table row of `epic_id`.
+
+    None when the body has no coverage table or the table has no row for `epic_id`.
+    """
+    lines = body.replace("\r\n", "\n").split("\n")
+    fenced = False
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+            continue
+        header = None if fenced else _table_cells(line)
+        if not header or header[0].lower() != "epic criterion":
+            continue
+        delivered = next((i for i, cell in enumerate(header) if cell.lower() == "delivered by"), None)
+        if delivered is None:
+            continue
+        rows: list[list[str]] = []
+        for row_line in lines[index:]:
+            cells = _table_cells(row_line)
+            if cells is None:
+                break
+            rows.append(cells)
+        index += len(rows)
+        rows = [cells for cells in rows if not all(re.fullmatch(r":?-+:?", cell) for cell in cells if cell)]
+        for cells in rows:
+            if re.match(rf"{re.escape(epic_id)}(?!\d)", cells[0]):
+                cell = cells[delivered] if delivered < len(cells) else ""
+                numbers = [int(m.group(2)) for m in re.finditer(r"(\bPR\s*)?#(\d+)", cell, re.I) if not m.group(1)]
+                return list(dict.fromkeys(numbers))
+        return None
+    return None
+
+
 # --- the check -----------------------------------------------------------------------
 
-def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues: list[Issue]) -> Result:
+def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues: list[Issue],
+               epic_body: str = "") -> Result:
+    """Check one Epic. Raises ReadError when a closed child's closed date cannot be read."""
     result = Result(spec_path, spec_ref)
     add = lambda *args: result.findings.append(Finding(*args))  # noqa: E731
 
@@ -243,14 +323,24 @@ def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues:
     if not epic_ids:
         add("spec-no-epic-criteria", None, None, f"{spec_path} has no '**E<n>:**' item under '## Acceptance Criteria'")
 
-    children = [
+    children = sorted((
         issue for issue in issues
         if issue.number != epic and body_issue_ref(issue.body, "Parent epic") == epic
         and not (issue.state.upper() == "CLOSED" and issue.state_reason.upper() == "NOT_PLANNED")
-    ]
-    features = sorted((i for i in children if "feature" in issue_types(i)), key=lambda i: i.number)
-    implementations = sorted(
-        (i for i in children if any(t in IMPLEMENTATION_TYPES for t in issue_types(i))), key=lambda i: i.number)
+    ), key=lambda i: i.number)
+    # ADR-018: a child Feature, Story, Task or Bug closed before the cut-off gives no finding.
+    pre_cutoff: set[int] = set()
+    for issue in children:
+        if issue.state.upper() != "CLOSED":
+            continue
+        closed = closed_time(issue)
+        if closed < CUTOFF and any(t == "feature" or t in IMPLEMENTATION_TYPES for t in issue_types(issue)):
+            pre_cutoff.add(issue.number)
+            result.skipped.append((issue.number, f"closed before {CUTOFF_LABEL} ({issue.closed_at.strip()})"))
+    all_features = [i for i in children if "feature" in issue_types(i)]
+    features = [i for i in all_features if i.number not in pre_cutoff]
+    implementations = [
+        i for i in children if any(t in IMPLEMENTATION_TYPES for t in issue_types(i)) and i.number not in pre_cutoff]
 
     served: dict[str, list[tuple[str, int]]] = {epic_id: [] for epic_id in epic_ids}
     feature_criteria: dict[int, set[str]] = {}
@@ -290,13 +380,31 @@ def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues:
                 else:
                     add("feature-criterion-unknown-parent", feature.number, cid, f"{parent_id} is not an Epic criterion of the spec")
 
+    child_states = {issue.number: issue.state.upper() for issue in children}
     for epic_id in epic_ids:
-        names = ", ".join(f"{cid} (#{num})" for cid, num in served[epic_id])
         result.coverage.append((epic_id, served[epic_id]))
-        if not names:
+        if served[epic_id]:
+            continue  # covered by a Feature criterion; the coverage table is not read
+        named = coverage_table_issues(epic_body, epic_id) or []
+        if not any(number in pre_cutoff for number in named):
             add("epic-criterion-uncovered", None, epic_id, "no Feature criterion serves it")
+            continue
+        trace = []
+        for number in named:
+            state = child_states.get(number)
+            if state is None:
+                trace.append((number, "not a child"))
+                add("coverage-table-issue-not-child", number, epic_id,
+                    f"the coverage table of #{epic} names #{number}, which is not a child of Epic #{epic}")
+            elif state == "CLOSED":
+                trace.append((number, "closed"))
+            else:
+                trace.append((number, "open"))
+                add("coverage-table-issue-open", number, epic_id,
+                    f"the coverage table of #{epic} names #{number}, which is still open")
+        result.traces[epic_id] = trace
 
-    feature_numbers = {feature.number for feature in features}
+    feature_numbers = {feature.number for feature in all_features}
     for issue in implementations:
         criteria = story_criteria(issue.body)
         if not criteria:
@@ -328,17 +436,22 @@ def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues:
 
 # --- output --------------------------------------------------------------------------
 
-def coverage_line(epic_id: str, entries: list[tuple[str, int]]) -> str:
-    if not entries:
-        return f"{epic_id}: not covered"
-    return f"{epic_id}: covered by " + ", ".join(f"{cid} (#{num})" for cid, num in entries)
+def coverage_line(epic_id: str, entries: list[tuple[str, int]],
+                  trace: list[tuple[int, str]] | None = None, epic: int | None = None) -> str:
+    if entries:
+        return f"{epic_id}: covered by " + ", ".join(f"{cid} (#{num})" for cid, num in entries)
+    if trace is not None:
+        return (f"{epic_id}: traced by the coverage table of #{epic}: "
+                + ", ".join(f"#{number} ({state})" for number, state in trace))
+    return f"{epic_id}: not covered"
 
 
 def render_text(epic: int, result: Result) -> list[str]:
     count = len(result.findings)
     verdict = "pass - 0 findings" if not count else f"fail - {count} findings"
     lines = [f"#{epic}: {verdict}", f"spec: {result.spec_path} @ {result.spec_ref}"]
-    lines += [coverage_line(epic_id, entries) for epic_id, entries in result.coverage]
+    lines += [coverage_line(epic_id, entries, result.traces.get(epic_id), epic)
+              for epic_id, entries in result.coverage]
     for finding in result.findings:
         issue = f"#{finding.issue}" if finding.issue is not None else "-"
         lines.append(f"{finding.id}: {issue} {finding.criterion or '-'} - {finding.detail}")
@@ -354,7 +467,9 @@ def render_json(epic: int, repo: str, result: Result | None, error: str | None) 
         "verdict": "unreadable" if error else ("fail" if code else "pass"),
         "exit_code": code,
         "coverage": [
-            {"epic_criterion": epic_id, "features": [{"criterion": cid, "issue": num} for cid, num in entries]}
+            {"epic_criterion": epic_id, "features": [{"criterion": cid, "issue": num} for cid, num in entries],
+             "table_trace": (None if epic_id not in result.traces else
+                             [{"issue": number, "state": state} for number, state in result.traces[epic_id]])}
             for epic_id, entries in (result.coverage if result else [])
         ],
         "findings": [
@@ -413,7 +528,7 @@ def run(epic: int, repo: str, ref: str | None, *, issue_reader=None, list_reader
     issues = list_reader(repo, ISSUE_LIMIT)
     if len(issues) >= ISSUE_LIMIT:
         raise ReadError(f"issue list has {len(issues)} entries, as many as the limit; it may be cut off")
-    return check_epic(epic, path, resolved, text, issues)
+    return check_epic(epic, path, resolved, text, issues, epic_issue.body)
 
 
 def main(argv: list[str] | None = None, **readers) -> int:
