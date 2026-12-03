@@ -1319,4 +1319,5 @@ def test_command_file_describes_catch_all_list() -> None:
     ):
         assert needle in text, needle
     assert text.index("### Child and merged PR inventory") < text.index(CATCH_ALL_HEADING)
-    assert text.index(CATCH_ALL_HEADING) < text.index("### Criterion evidence matrix")
+    # The heading line itself; step 6 also names the heading in running text (#615).
+    assert text.index(CATCH_ALL_HEADING) < text.index("\n### Criterion evidence matrix\n")
