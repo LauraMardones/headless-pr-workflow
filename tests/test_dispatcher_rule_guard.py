@@ -170,3 +170,29 @@ def test_648_a_second_hand_off_pending_copy_fails_the_guard(tmp_path: Path) -> N
     problems = rule_guard.find_violations(tmp_path, [rule])
     assert problems == [f"hand_off_pending: new copy: scripts/dispatcher-invoke.sh defines 'hand_off_pending' "
                         f"(owner {rule.owner})"]
+
+
+def test_682_usage_gate_has_one_implementation_and_only_the_stream_reading_allowlisted() -> None:
+    rule = next(r for r in RULES if r.name == "claude_allowance_usage_gate")
+    assert rule.owner == "src/headless_pr_workflow/dispatcher/usage_gate.py"
+    assert [impl.marker for impl in rule.implementations if impl.path == rule.owner] == [
+        "decide_allowance", "decide_usage_limit", "decide_pause"]
+    assert [(impl.path, impl.marker) for impl in rule.duplicates] == [("scripts/lib/claude-session.sh",
+                                                                       "claude_limit_stop")]
+    assert rule_guard.find_violations(ROOT, [rule]) == []
+    invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    assert '"$HPW_BIN" dispatcher usage-gate' in invoke
+    for name in ("decide_allowance", "decide_usage_limit", "decide_pause"):
+        assert f"{name}()" not in invoke, name
+
+
+def test_682_a_second_usage_gate_copy_fails_the_guard(tmp_path: Path) -> None:
+    rule = next(r for r in RULES if r.name == "claude_allowance_usage_gate")
+    write(tmp_path, rule.owner, "def decide_allowance(facts):\n    return {}\n\n"
+                                "def decide_usage_limit(facts):\n    return {}\n\n"
+                                "def decide_pause(facts):\n    return {}\n")
+    write(tmp_path, "scripts/lib/claude-session.sh", "claude_limit_stop() {\n    return 1\n}\n")
+    write(tmp_path, "scripts/dispatcher-invoke.sh", "decide_usage_limit() {\n    return 0\n}\n")
+    problems = rule_guard.find_violations(tmp_path, [rule])
+    assert problems == [f"claude_allowance_usage_gate: new copy: scripts/dispatcher-invoke.sh defines "
+                        f"'decide_usage_limit' (owner {rule.owner})"]
