@@ -503,3 +503,18 @@ def test_ac4_first_matching_table_and_row(mod):
     assert mod.coverage_table_issues(body, "E3") is None
     assert mod.coverage_table_issues("| Epic criterion | Delivered by |\n|---|---|\n| E10 | #5 |\n| E1 | #6 |", "E1") == [6]
     assert mod.coverage_table_issues("| Epic criterion | Delivered by |\n|---|---|\n| E1 | #6, #6 (#7) |", "E1") == [6, 7]
+
+
+def test_ac7_working_rule_docs_describe_the_cutoff_and_the_table_trace(mod):
+    pipeline = (ROOT / "docs" / "REFINEMENT-PIPELINE.md").read_text(encoding="utf-8")
+    paragraph = next(line for line in pipeline.splitlines() if line.startswith("`scripts/criteria-check --epic <n>"))
+    for needle in ("Issues closed before 2026-10-01 are skipped (ADR-018)",
+                   "`skip: #<n> - closed before 2026-10-01 (<closedAt>)`",
+                   "`E<n>: traced by the coverage table of #<epic>: …`",
+                   "`coverage-table-issue-open`", "`coverage-table-issue-not-child`",
+                   "a closed child issue's closed date cannot be read"):
+        assert needle in paragraph, needle
+    readme = (ROOT / "specs" / "README.md").read_text(encoding="utf-8")
+    assert ("Issues closed before 2026-10-01 are skipped, and the Epic body's coverage table traces an Epic "
+            "criterion that only those issues delivered (ADR-018).") in readme
+    assert mod.CUTOFF.isoformat() == "2026-10-01T00:00:00+00:00"

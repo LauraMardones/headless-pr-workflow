@@ -185,6 +185,15 @@ Then run only these local checks from the verified checkout:
    `BLOCKED` (`criteria_check_result` in the model). A missing run is a blocker.
    Keep its text output for the `### Coverage check` section. A Feature, or an
    Epic with no merged spec, does not run it.
+   The check skips child issues closed before 2026-10-01 (ADR-018); its
+   `skip: #<n> - closed before 2026-10-01 (<closedAt>)` lines are not findings.
+   A coverage line `E<n>: traced by the coverage table of #<epic>: …` is the
+   trace for that Epic criterion (ADR-018): the Epic body's coverage table
+   names the issues that delivered it. The criterion's row in
+   `### Criterion evidence matrix` and the `### Coverage check` section report
+   each issue the table names as closed. A named issue that is open or not a
+   child of the Epic is a finding of the check (`coverage-table-issue-open`,
+   `coverage-table-issue-not-child`), so the run exits `1`.
 3. Only the criterion checks that CI cannot give, for example a criterion that
    names Windows, or a test that CI skips on Linux. Record each one in
    `### Checks` with the reason CI cannot give it.
@@ -277,13 +286,16 @@ With no listed issue the section holds the line `none` under the heading.
 | 2 | ... | PASS | `tests/test_example.py` passed in the CI `pytest` run on the verified SHA (Checks) |
 
 For an Epic with a merged spec, `#` is the spec's id (`E1`) and Result is
-`PASS` or `PO CHECK`.
+`PASS` or `PO CHECK`. For an Epic criterion traced by the coverage table, the
+Evidence cell names each issue the table names as closed.
 
 ### Coverage check
 (Epic with a merged spec only)
 ```
 <text output of scripts/criteria-check>
 ```
+(For each `traced by the coverage table of #<epic>` line: each issue the table
+names, reported as closed.)
 
 ### Checks
 | Check | Result |
