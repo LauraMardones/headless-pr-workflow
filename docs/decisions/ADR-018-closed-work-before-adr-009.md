@@ -1,6 +1,6 @@
 # ADR-018: Closed work from before ADR-009 is traced by the Epic's coverage table
 
-**Status:** Accepted
+**Status:** Accepted; amended by ADR-019 (Decisions 1 and 2: closed, created before 2026-11-07, no criterion ids)
 **Date:** 2026-12-03
 **Related:** Epic #530 (spec #530 → Decisions, 2026-11-28, "Closed work from before ADR-009 is skipped by the criteria check"; PR #690), issue #615, Feature #693, ADR-008, `docs/REFINEMENT-PIPELINE.md`
 **Amends:** ADR-009 (item 3)
