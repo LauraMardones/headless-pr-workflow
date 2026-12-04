@@ -838,3 +838,17 @@ def test_orphan_epic_child_gives_exit_1_in_main(mod, monkeypatch, capsys):
     assert mod.main(["--issue", "5", "--repo", REPO, "--json"]) == 1
     data = json.loads(capsys.readouterr().out)
     assert {c["id"]: c["status"] for c in data["checks"]}["epic_children_have_feature"] == "fail"
+
+
+def test_hard_dependencies_read_only_the_leading_run(mod):
+    def deps(text):
+        return mod.hard_dependencies(mod.parse_sections("## Dependencies\n\n" + text + "\n"), 1)
+
+    assert deps("Hard depends on:\n\n- #648 (closed), the last story; it belongs to Feature #525") == [648]
+    assert deps("Hard depends on:\n- #10, #11\n- #12 and #13\n- Story #14 / #15\n- #16 (see #17)") == [10, 11, 12, 13, 14, 15, 16]
+    assert deps("Hard depends on: #10 (context #12)") == [10]
+
+
+def test_reference_only_after_prose_fails_hard_dependencies(mod):
+    sections = mod.parse_sections("## Dependencies\n\nHard depends on:\n- a thing, continued with #12\n- none\n")
+    assert mod.unnumbered_dependencies(sections) == ["a thing, continued with #12"]

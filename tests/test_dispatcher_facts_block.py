@@ -890,7 +890,33 @@ BODIES = [
     story_body().replace("Hard depends on:\n\n- None.", "Hard depends on: the slask Epic"),
     story_body().replace("Hard depends on:", "**Hard depends on:** nothing numbered"),
     "## Dependencies\n\nHard depends on:\n- a thing\n  continued with #12\n- other\nSoft depends on:\n- x\n",
+    "## Dependencies\n\nHard depends on:\n\n- #648 (closed), the last story of the series; it belongs to Feature #525\n",
+    "## Dependencies\n\nHard depends on:\n- #10, #11\n- #12 and #13\n- Story #14 / #15\n- #16 (see #17)\n",
+    "## Dependencies\n\nHard depends on: #10 (context #12)\n",
+    "## Dependencies\n\nHard depends on:\n- a thing, continued with #12\n- none\n",
 ]
+
+
+@pytest.mark.parametrize(
+    ("deps", "expected"),
+    [
+        ("- #648 (closed), the last story of the series; it belongs to Feature #525", [648]),
+        ("- #10, #11", [10, 11]),
+        ("- #10 and #11", [10, 11]),
+        ("- Story #10 / #11", [10, 11]),
+        ("- #10 (see #12)", [10]),
+        ("Hard depends on: #10 (context #12)", [10]),
+    ],
+)
+def test_hard_dependencies_read_only_the_leading_run(deps, expected):
+    body = "## Dependencies\n\n" + (deps if deps.startswith("Hard") else "Hard depends on:\n\n" + deps) + "\n"
+    assert hard_dependencies(parse_sections(body), 1) == expected
+    assert unnumbered_dependencies(parse_sections(body)) == []
+
+
+def test_reference_only_after_prose_is_an_unnumbered_dependency():
+    body = "## Dependencies\n\nHard depends on:\n- a thing, continued with #12\n- none\n"
+    assert unnumbered_dependencies(parse_sections(body)) == ["a thing, continued with #12"]
 
 
 @pytest.mark.parametrize("body", BODIES)
