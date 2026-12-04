@@ -246,34 +246,36 @@ inflight_compute || { echo "Error: could not read the work in flight." >&2; exit
 # rounds due and the pending hand-offs (a story the dispatcher resumes).
 IN_MERGE=$(jq -c '[(.merge + .finish)[] | {number, title}] | sort_by(.number)' <<< "$INFLIGHT_JSON")
 IN_IMPLEMENTATION=$(jq -c '[(.fix_round + .hand_off + .continue)[] | {number, title}] | sort_by(.number)' <<< "$INFLIGHT_JSON")
-REVIEW_CANDIDATES=$(jq -c '.review' <<< "$INFLIGHT_JSON")
 
 # conflict_due lists the review-loop stories (one executor: label with a
-# CODEX_REVIEW_LOOP_ROUTING row) with a non-draft linked PR that is not in the
-# merge step, for which a conflict round is owed (issues #409, #449), by the
-# rule the invoke step applies too (conflict_round_rule,
-# scripts/lib/conflict-round.sh): the PR conflicts with main, no fix round is
-# due, the story has no open blocker and no conflict-round attempt marker holds
-# for the PR's current head. owner_missing_due lists, by the same rule, those
-# whose clean PR head has no merge-owner evidence and no missing-merge-owner
-# blocker yet: a session stopped after its push, and the invoke step posts that
-# blocker once. review_due lists the stories dispatcher-invoke.sh reviews with
-# a /review session (issue #315): one executor: label with a
-# REVIEW_EXECUTOR_ROUTING row. A PR with unknown mergeability is read again on
-# the next poll. A PR or a comment list that cannot be read lists nothing and
-# warns.
+# CODEX_REVIEW_LOOP_ROUTING row) with a non-draft linked PR in the review, merge
+# or fix-round step, for which a conflict round is owed (issues #409, #449), by
+# the one rule the invoke step applies too (`hpw dispatcher conflict-round
+# decide`, through conflict_round_rule in scripts/lib/conflict-round.sh, issue
+# #683): the PR conflicts with main, no fix round starts, the story has no open
+# blocker and no conflict-round attempt marker holds for the PR's current head.
+# owner_missing_due lists, by the same rule, review-step stories whose clean PR
+# head has no merge-owner evidence and no missing-merge-owner blocker yet: a
+# session stopped after its push, and the invoke step posts that blocker once.
+# review_due lists the stories dispatcher-invoke.sh reviews with a /review
+# session (issue #315): one executor: label with a REVIEW_EXECUTOR_ROUTING row.
+# A PR with unknown mergeability is read again on the next poll. A PR or a
+# comment list that cannot be read lists nothing and warns.
 REVIEW_DUE='[]'
 CONFLICT_DUE='[]'
 OWNER_MISSING_DUE='[]'
-if [[ "$(echo "$REVIEW_CANDIDATES" | jq 'length')" -gt 0 ]]; then
-    REVIEW_ROWS=$(echo "$REVIEW_CANDIDATES" | jq -c '.[]')
+CONFLICT_ROWS=$(jq -c '(.review | map(. + {step: "review"})) + ((.merge + .fix_round) | map(. + {step: "other"}))
+                       | .[]' <<< "$INFLIGHT_JSON")
+if [[ -n "$CONFLICT_ROWS" ]]; then
     while IFS= read -r row; do
         mapfile -t EXEC_SUFFIXES < <(echo "$row" | jq -r '.executors[]')
         STORY_NUMBER=$(echo "$row" | jq '.number')
         PR_NUMBER=$(echo "$row" | jq -r '.pr')
+        STEP=$(echo "$row" | jq -r '.step')
         REVIEW_PATH=$(review_path_of "${EXEC_SUFFIXES[@]}")  # the one review-routing rule (admission.py, #709)
         if [[ "$REVIEW_PATH" == session ]]; then
-            REVIEW_DUE=$(echo "$REVIEW_DUE" | jq -c --argjson r "$row" '. + [{number: $r.number, title: $r.title}]')
+            [[ "$STEP" == review ]] \
+                && REVIEW_DUE=$(echo "$REVIEW_DUE" | jq -c --argjson r "$row" '. + [{number: $r.number, title: $r.title}]')
         elif [[ "$REVIEW_PATH" == loop ]]; then
             PR_DETAIL=$(curl -sf \
                 -H "Authorization: Bearer $TOKEN" \
@@ -297,10 +299,12 @@ if [[ "$(echo "$REVIEW_CANDIDATES" | jq 'length')" -gt 0 ]]; then
                 owed)
                     CONFLICT_DUE=$(echo "$CONFLICT_DUE" | jq -c --argjson r "$row" '. + [{number: $r.number, title: $r.title}]') ;;
                 ownerless)
-                    OWNER_MISSING_DUE=$(echo "$OWNER_MISSING_DUE" | jq -c --argjson r "$row" '. + [{number: $r.number, title: $r.title}]') ;;
+                    # The merge step checks its own head (issue #406); a fix round pushes a new one.
+                    [[ "$STEP" == review ]] \
+                        && OWNER_MISSING_DUE=$(echo "$OWNER_MISSING_DUE" | jq -c --argjson r "$row" '. + [{number: $r.number, title: $r.title}]') ;;
             esac
         fi
-    done <<< "$REVIEW_ROWS"
+    done <<< "$CONFLICT_ROWS"
 fi
 
 # ─── Dry-run header ───────────────────────────────────────────────────────────

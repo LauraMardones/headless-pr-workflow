@@ -300,7 +300,7 @@ def _entry(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookkeeping: str, po: str,
                    continue_after_minutes: int = DEFAULT_CONTINUE_AFTER_MINUTES,
-                   now: datetime | None = None) -> dict[str, Any]:
+                   now: datetime | None = None, fix_round_max: int | None = None) -> dict[str, Any]:
     """The resume steps and the scheduler lists. Pure: the same rows give the same plan.
 
     A row: ``number``, ``title``, ``executors``, ``review_loop`` (one ``executor:`` label with a
@@ -321,7 +321,17 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
     A draft PR is in ``in_implementation`` only when a session is about to work on it: a fix round is due, or
     the ``continue`` step lists it (issue #578). Every other draft PR is in ``in_flight``: no WIP place, no
     file-overlap place, never started as new work.
+
+    The fix-round maximum (``CODEX_FIX_ROUND_MAX``, issue #683) is applied here with the one rule,
+    ``conflict_round.decide_fix_round_limit``: a due round above ``fix_round_max`` is listed in
+    ``fix_round`` with ``over_max`` true (``None``: the default) until the dispatcher's fix-round-max blocker holds for the PR
+    (the resume pass posts it there); then the story is in ``in_flight``: no session, no WIP place,
+    not resumable, until the PO's ``/unblock`` lifts the blocker.
     """
+
+    from .conflict_round import DEFAULT_FIX_ROUND_MAX, decide_fix_round_limit, fix_round_max_marker  # imports us
+
+    fix_round_max = DEFAULT_FIX_ROUND_MAX if fix_round_max is None else fix_round_max
 
     now = now or datetime.now(timezone.utc)
 
@@ -355,9 +365,15 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
         # Comments that cannot be read add no fix round: the review step then asks the conflict
         # rule, which reads them again and skips the story this run when they stay unreadable.
         if row.get("review_loop") and dispatcher and story_comments is not None and pr_comments is not None:
-            if decide_fix_round(story_comments, pr_comments, pr=int(pr["number"]), head=head, dispatcher=dispatcher,
-                                bookkeeping=bookkeeping, po=po)["due"]:  # fmt: skip
-                steps["fix_round"].append(_entry(row))
+            fields = decide_fix_round(story_comments, pr_comments, pr=int(pr["number"]), head=head,
+                                      dispatcher=dispatcher, bookkeeping=bookkeeping, po=po)  # fmt: skip
+            if fields["due"]:
+                over = decide_fix_round_limit(fields["heads"], fix_round_max)["over"]
+                if over and decide_holds(list(story_comments), dispatcher, fix_round_max_marker(int(pr["number"])),
+                                         po_login=po)[0] == "holds":  # fmt: skip
+                    flight.add(number)  # the fix-round-max blocker waits for the PO (issue #683)
+                    continue
+                steps["fix_round"].append({**_entry(row), "over_max": over})
                 implementing.add(number)
                 continue
             if not draft and hand_off_pending(list(story_comments), int(pr["number"]), dispatcher, po):
@@ -379,12 +395,13 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
 
 
 def plan(rows: Any, *, dispatcher: str, bookkeeping: str, po: str,
-         continue_after_minutes: int = DEFAULT_CONTINUE_AFTER_MINUTES, now: datetime | None = None) -> Result:
+         continue_after_minutes: int = DEFAULT_CONTINUE_AFTER_MINUTES, now: datetime | None = None,
+         fix_round_max: int | None = None) -> Result:
     if not isinstance(rows, list) or not all(isinstance(r, dict) and "number" in r for r in rows):
         return Result(OPERATION, "unreadable", error="input: not a list of rows with a number", block=BLOCK)
     try:
         fields = plan_in_flight(rows, dispatcher=dispatcher, bookkeeping=bookkeeping, po=po,
-                                continue_after_minutes=continue_after_minutes, now=now)
+                                continue_after_minutes=continue_after_minutes, now=now, fix_round_max=fix_round_max)
     except (TypeError, ValueError, KeyError) as exc:
         return Result(OPERATION, "unreadable", error=f"input: {exc}", block=BLOCK)
     return Result(OPERATION, "read", fields=fields, block=BLOCK)

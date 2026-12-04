@@ -206,7 +206,7 @@ inflight_compute() {
     jq -s '.' "$rows" > "$tmp/rows.json" || { rm -rf "$tmp"; return 1; }
     out=$(DECISION_BLOCKER_PO_LOGIN="$INFLIGHT_PO" "$HPW_BIN" dispatcher in-flight plan --repo "$REPO" \
         --input "$tmp/rows.json" --dispatcher "$INFLIGHT_BOT" --bookkeeping "$INFLIGHT_BK" \
-        --continue-after-minutes "${CONTINUE_DRAFT_AFTER_MINUTES:-60}") || rc=$?
+        --continue-after-minutes "${CONTINUE_DRAFT_AFTER_MINUTES:-60}" --fix-round-max "${CODEX_FIX_ROUND_MAX:-}") || rc=$?
     rm -rf "$tmp"
     if [[ $rc -ne 0 ]] || ! jq -e '.result == "read"' <<< "$out" >/dev/null 2>&1; then
         echo "[IN-FLIGHT] unreadable: hpw dispatcher in-flight plan exited $rc ($(jq -r '.error // "no result"' <<< "$out" 2>/dev/null || echo "no result"))" >&2
