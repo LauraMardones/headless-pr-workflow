@@ -849,6 +849,7 @@ def test_hard_dependencies_read_only_the_leading_run(mod):
     assert deps("Hard depends on: #10 (context #12)") == [10]
     assert deps("Hard depends on:\n- #40\n - #41") == [40, 41]
     assert deps("Hard depends on:\n- #40 (closed)\n+ #41") == [40, 41]
+    assert deps("Hard depends on: #40 (closed)\n\n1. #41\n2) #42") == [40, 41, 42]
 
 
 def test_reference_only_after_prose_fails_hard_dependencies(mod):

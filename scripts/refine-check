@@ -239,7 +239,7 @@ def _hard_entries(sections: dict[str, str]) -> list[str] | None:
             active = False
         if not active or not line.strip():
             continue
-        item = re.match(r"^ {0,3}[-*+]\s+(?:\[[ xX]\]\s*)?(.*)$", line)
+        item = re.match(r"^ {0,3}(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s*)?(.*)$", line)
         if item:
             entries.append([item.group(1)])
         elif entries:
