@@ -1084,14 +1084,15 @@ def test_command_file_describes_spec_coverage_and_po_checks() -> None:
 
 
 def test_command_file_accepts_the_coverage_table_trace() -> None:
-    """#615 / ADR-018: step 2 accepts a coverage line traced by the Epic's coverage table."""
+    """#615 / ADR-018, #759 / ADR-019: step 2 names the skip rule and accepts a table-traced coverage line."""
     text = (
         Path(__file__).resolve().parent.parent / ".claude/commands/verify-closure.md"
     ).read_text(encoding="utf-8")
     step = " ".join(text[text.index("2. For an Epic with a merged spec") : text.index("3. Only the criterion checks")].split())
+    assert "2026-10-01" not in step
     for needle in (
-        "closed before 2026-10-01 (ADR-018)",
-        "`skip: #<n> - closed before 2026-10-01 (<closedAt>)` lines are not findings",
+        "skips closed child issues created before 2026-11-07 that carry no criterion ids (ADR-019)",
+        "`skip: #<n> - created before 2026-11-07 (<createdAt>), no criterion ids` lines are not findings",
         "A coverage line `E<n>: traced by the coverage table of #<epic>: …` is the trace for that Epic criterion (ADR-018)",
         "The criterion's row in `### Criterion evidence matrix` and the `### Coverage check` section report each issue the table names as closed.",
         "`coverage-table-issue-open`",

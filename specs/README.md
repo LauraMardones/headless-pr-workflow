@@ -29,7 +29,7 @@ The section headings and an empty Open Questions section are checked by `scripts
 | Feature (`F1.1`) | Refinement | Capability | At least one Epic criterion |
 | Story, Task, Bug | Refinement, just-in-time | Testable behavior | At least one Feature criterion |
 
-Every Epic criterion is covered by at least one Feature criterion. A criterion with no parent adds scope and is not allowed (ADR-009). `scripts/criteria-check --epic <n>` checks that every Epic criterion is covered and every Feature, Story, Task and Bug criterion names its parent. Issues closed before 2026-10-01 are skipped, and the Epic body's coverage table traces an Epic criterion that only those issues delivered (ADR-018).
+Every Epic criterion is covered by at least one Feature criterion. A criterion with no parent adds scope and is not allowed (ADR-009). `scripts/criteria-check --epic <n>` checks that every Epic criterion is covered and every Feature, Story, Task and Bug criterion names its parent. Closed issues created before 2026-11-07 that carry no criterion ids are skipped (ADR-019), and the Epic body's coverage table traces an Epic criterion that only those issues delivered (ADR-018).
 
 ## Changing a Spec
 
