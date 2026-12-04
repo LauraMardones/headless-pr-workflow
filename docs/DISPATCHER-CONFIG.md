@@ -369,11 +369,12 @@ The merge gate reads `repos/<repo>/branches/main/protection`, which GitHub allow
 
 Decided 2026-11-21 (spec #530, ADR-016, amended by ADR-017), delivered by issue #666: the `dispatch` job of `dispatcher.yml` and every session it starts run under their own GitHub App for every call that is not a board call, so they stop spending the 5000 API calls per hour of `PROJECT_TOKEN` that the PO's own sessions share (issue #626). **The App takes every non-board call**: the poll, the invoke step, the git-auth, trigger-check and retry steps, a session's `gh` calls and `git push`, the script-only `/merge` and `/cleanup`, and the merge gate's reads. **`PROJECT_TOKEN` takes every board read and write** (`list_board_items`, `board_item`, `set_board_status`, the board fetch of `dispatcher-invoke.sh`, the two board writer jobs), **the PO's own sessions and the Codex review bookkeeping job**. No Claude Code session holds `PROJECT_TOKEN` or the App's private key.
 
-The App is `hpw-automation`, owned by and installed on the PO's account for this repository only, with no webhook. The PO stores its credential as two repository secrets (not variables):
+The App is `hpw-automation`, owned by and installed on the PO's account for this repository only, with no webhook. The PO stores its credential as three repository secrets (not variables):
 
 | Secret | Holds |
 |---|---|
-| `APP_ID` | The App ID. |
+| `APP_ID` | The App ID. The token broker mints its JWT from it. |
+| `APP_CLIENT_ID` | The App's client ID (for example `Iv23...`), from the App's settings page. The `client-id` input of `actions/create-github-app-token` reads it; the action's `app-id` input is deprecated (issue #706). |
 | `APP_PRIVATE_KEY` | The App's private key (the whole `.pem` text). An agent never reads or prints it. |
 
 Repository permissions of the installation, as granted on 2026-11-21:
