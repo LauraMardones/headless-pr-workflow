@@ -8,7 +8,7 @@
 
 ## Context
 
-ADR-018 skips closed work from before 2026-10-01, the date ADR-009 introduced criterion ids. Criterion ids were not written on that date. The refinement commands began writing `Criterion prefix:` lines and `AC <n> serves F<k>.<m>` phrases on 2026-11-07. Issues refined in between have no ids. After #615 (PR #758), `scripts/criteria-check --epic 160` on `main` at `7de67e0` still reports 378 findings, all on such closed issues. Spec #530 records the evidence and the PO's decision of 2026-12-04 (PR #760). The code change is in #759.
+ADR-018 skips closed work from before 2026-10-01, the date ADR-009 introduced criterion ids. Criterion ids were not written on that date. The refinement commands began writing `Criterion prefix:` lines and `AC <n> serves F<k>.<m>` phrases on 2026-11-07 (commits `ba35b56`, `04fd9da`). Issues refined in between have no ids. After #615 (PR #758), `scripts/criteria-check --epic 160` on `main` at `7de67e0` still reports 378 findings, all on such closed issues. Spec #530 records the evidence and the PO's decision of 2026-12-04 (PR #760). The code change is in #759.
 
 ## Decision
 
