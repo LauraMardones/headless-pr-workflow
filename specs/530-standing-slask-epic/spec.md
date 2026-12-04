@@ -18,7 +18,7 @@ In:
 - The standing exception: the dispatcher's closure notifications and `/verify-closure` never act on this Epic or its catch-all Feature, read from the constants in `src/headless_pr_workflow/catch_all.py`. A second Feature under this Epic delivers it and closes as usual.
 - This Epic's priority (P1) and that it has no milestone.
 - The account of the automation (scope change, 2026-11-21, narrowed 2026-11-27): the dispatcher, board-status and the sessions the dispatcher starts run under their own GitHub App for everything except the Projects v2 board, so they spend fewer of the 5000 API calls per hour that `PROJECT_TOKEN` shares with the PO's sessions (issue #626). Every read and write of the board stays on `PROJECT_TOKEN`.
-- The closure rule for work delivered before ADR-009 (scope change, 2026-11-28, issue #615): `scripts/criteria-check` skips issues closed before 2026-10-01, and `/verify-closure` takes the Epic body's coverage table as the trace of the Epic criteria those issues delivered. A Feature under this Epic delivers it and closes as usual. Open issues and issues closed from 2026-10-01 on are checked in full.
+- The closure rule for work refined before criterion ids (scope change, 2026-11-28, issue #615; skip rule changed 2026-12-04, issue #759): `scripts/criteria-check` skips a closed issue that was created before 2026-11-07 and carries no criterion ids in the form the check reads (no `Criterion prefix:` line on a Feature, no `AC <n> serves F<k>.<m>` phrase on a Story, Task or Bug). `/verify-closure` takes the Epic body's coverage table as the trace of the Epic criteria those issues delivered. A Feature under this Epic delivers it and closes as usual. Open issues, issues created on or after 2026-11-07, and issues that carry criterion ids are checked in full.
 - The Codex allowance reader (scope change, 2026-11-29, issue #639): a repository script that reads the Codex allowance outside the Codex sandbox and writes it to a file with a timestamp, and the hook command `CODEX_ALLOWANCE_COMMAND` that prints that file in the JSON the hook contract names; a file older than a maximum age is unreadable (fail-closed, ADR-012). A Feature under this Epic delivers it and closes as usual.
 
 Out:
@@ -26,7 +26,7 @@ Out:
 - The Claude allowance reading (`scripts/dispatcher-allowance.sh`) getting the same file-and-schedule treatment (scope change, 2026-11-29): it becomes its own finding if it is needed.
 - Calling `account/rateLimitResetCredit/consume` or any call that spends a reset credit (scope change, 2026-11-29).
 - Retro-fitting closed issues with `Criterion prefix:` lines, `F<k>.<m>` ids or `AC <n> serves` lines (scope change, 2026-11-28).
-- A skip rule for work delivered from 2026-10-01 on, or a `criteria-check` cut-off other than that date (scope change, 2026-11-28).
+- Skipping open issues, issues created on or after 2026-11-07, or issues that carry criterion ids in the form the check reads (scope change, 2026-12-04; it replaces the 2026-11-28 line that kept the closed-date cut-off of 2026-10-01).
 - The App reading or writing the Projects v2 board (scope change, 2026-11-27): the proof of 2026-11-26 and its re-run of 2026-11-27 show the App cannot see a user-owned board.
 - The 5-minute dispatcher schedule.
 - Reading less per run in the dispatcher and board-status: the Tech Lead does it in #626 without a spec.
@@ -49,12 +49,34 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
 - **E4:** Everything except the board runs under the App's token, and dispatcher and board-status runs fail less often on the shared API rate limit than before the switch.
   - **Verified by:** the closure evidence of the Feature that delivers the account: the dispatcher and board-status runs over seven days after the switch, with the share failed on `could not read the work in flight` or `API rate limit exceeded` lower than the baseline of 11 failed runs in 40 (#626, 2026-11-21); a session the dispatcher started that pushed with the App's token; and a `scripts/merge-gate-summary` run under the App that reports its checks, not `required-unavailable`.
 
-- **E5:** `/verify-closure` gives an Epic whose work was delivered partly before ADR-009 an actionable `criteria-check` result: closed issues from before 2026-10-01 produce no finding, and every Epic criterion is still shown as delivered.
-  - **Verified by:** the closure evidence of the Feature that delivers the closure rule: `scripts/criteria-check --epic 160` run on `main` with no finding on issues closed before 2026-10-01 and with every finding on an open or later-closed issue still reported, and `/verify-closure 160` taking the Epic body's coverage table as the trace for the skipped issues and reporting each listed Feature as closed.
+- **E5:** `/verify-closure` gives an Epic whose work was refined partly before criterion ids an actionable `criteria-check` result: closed issues refined before criterion ids produce no finding, and every Epic criterion is still shown as delivered. (Changed 2026-12-04.)
+  - **Verified by:** the closure evidence of the Feature that delivers the closure rule: `scripts/criteria-check --epic 160` run on `main` exits `0` with no finding, and `/verify-closure 160` reports its coverage check as passed, with the Epic body's coverage table as the trace for the skipped issues and every issue it names closed.
 - **E6:** A Codex worker can start when the Codex allowance allows it: `CODEX_ALLOWANCE_COMMAND` answers from a file that a script outside the Codex sandbox keeps current, and answers `allowance-unreadable` when the file is missing, malformed or too old.
   - **Verified by:** the closure evidence of the Feature that delivers the reader: a test that runs the reader against a fake `codex app-server` and passes, a run of the hook command that prints the file in the contract's JSON (`five_hour` and `weekly`), and a run with a file older than the maximum age that answers `allowance-unreadable` and exits non-zero.
 
 ## Decisions
+
+### Closed work refined before criterion ids is skipped, not only work closed before 2026-10-01 — 2026-12-04
+
+Scope change. It records the PO's decision of 2026-12-04 on #759 and the PO's choices in this session. It replaces the cut-off part of "Closed work from before ADR-009 is skipped by the criteria check — 2026-11-28" (the closed date 2026-10-01 and "issues closed on or after that date are checked in full"). The rest of that entry stands: the Epic body's coverage table is the trace, and a Feature under this Epic delivers the rule.
+
+Problem (#759): after #615 (PR #758), `scripts/criteria-check --epic 160` on `main` at `7de67e0` still reports 378 findings (was 603). The 2026-10-01 date is not when criterion ids started: ADR-009 is dated 2026-09-28, but the refinement commands began writing `Criterion prefix:` lines and `AC <n> serves F<k>.<m>` phrases on 2026-11-07 (commits `ba35b56`, `04fd9da`). Issues refined in between have no ids, for example #417 (created 2026-11-01). Measured in this session: all 376 findings on issues fall on closed issues created before 2026-11-07 that carry no ids in the form the check reads (#314 and #322 use the older "Each criterion serves F308.1" wording, which the check does not read). The other 2 findings are E6 and E7 reported as not covered. Their coverage-table rows in #160 name such issues (E6: #289, #314, #315, #316, #318, #308; E7: #268, #264, #417, #408), and every issue they name is closed, so under the new rule the table traces them.
+
+**Chosen:**
+- `scripts/criteria-check` skips a closed issue that was created before 2026-11-07 and carries no criterion ids in the form the check reads: no `Criterion prefix:` line on a Feature, no `AC <n> serves F<k>.<m>` phrase on a Story, Task or Bug.
+- Open issues are checked in full, as before. An open old issue gets its ids at its next refinement (ADR-009 item 7).
+- Issues created on or after 2026-11-07, and old issues that carry criterion ids, are checked in full.
+- E5 is verified by `scripts/criteria-check --epic 160` exiting `0` on `main` and `/verify-closure 160` reporting its coverage check as passed.
+- ADR-018 changes to match, in a separate decision-document PR the PO merges (see Dependencies).
+
+**Rejected:**
+- Keep the closed date 2026-10-01 — #160 keeps 378 findings and cannot pass `/verify-closure`, and the same holds for other Epics refined in October and early November.
+- Skip every closed issue with no criterion ids, whatever its date — a newer issue that lost its ids by mistake would be skipped without a finding (the reason the table with no cut-off was rejected on 2026-11-28).
+- Skip every closed issue created before 2026-11-07, with or without ids — old issues that do carry ids would no longer be checked.
+- Skip open issues too — an Epic could pass the check while old work without a trace is still open.
+- E5 verified by no finding on skipped issues only, with the remaining findings listed — it would not show that an old Epic can pass.
+- E5 verified by #160, #306 and #418 all exiting `0` — the strongest proof, but E5 would wait on three Epics' clean-up.
+- Retro-fit the old issues with criterion ids — rejected on 2026-11-28, not reopened.
 
 ### The Codex allowance is read outside the sandbox and passed on as a file — 2026-11-29
 
@@ -212,6 +234,12 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - #639 (`## Blocked Declaration`, 2026-11-27, and the finding comment of 2026-11-21) — consistent. Option a with the PO's decision of 2026-11-21.
 - ADR-009 item 7 — consequence: #639 is re-refined after this spec merges.
 - `docs/ROADMAP.md` milestones and `scripts/refine-check` — no conflict. `scripts/refine-check` does not check a milestone.
+- Scope change of 2026-12-04: ADR-018 Decisions 1 and 2 (skip issues closed before 2026-10-01; check issues closed on or after it in full) — conflict. Resolved: a separate decision-document PR the PO merges changes them to the new rule (ADR-011 items 1 and 5); until it merges, ADR-018 reads as before. ADR-018 Decisions 3 and 4 (the coverage-table trace; ADR-009 item 3 for all other work) — no conflict.
+- `scripts/criteria-check`, `.claude/commands/verify-closure.md`, `docs/REFINEMENT-PIPELINE.md` and `specs/README.md` — conflict: they name the closed date 2026-10-01. Resolved: the Feature that delivers the closure rule changes them.
+- Feature #693 (F4, open; its F4.1 names the 2026-10-01 cut-off, and its Out of Scope excludes making `/verify-closure 160` pass) — conflict. Resolved: the Tech Lead re-refines #693 after this spec merges (ADR-009 item 7).
+- M1–M10 and M9 (this spec) — no conflict. #759 is not allowed maintenance, because it changes how closure is verified; it reached the PO, and M9 keeps the ADR change in a decision-document PR.
+- #759 (`Found under: #160`, the PO decision of 2026-12-04) — consistent, with the creation date 2026-11-07 as the PO's choice of what "refined before criterion ids" means.
+- ADR-009 item 7 — consequence: #759 and #693 are re-refined after this spec merges.
 
 ## Delegated to the Tech Lead
 
@@ -223,6 +251,7 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - The account change: slicing it into a Feature (it closes, so E4 can be verified) and its stories, the App's exact permission names (including whether its Projects permission stays), how a job holds both tokens (the App's for everything but the board, `PROJECT_TOKEN` for the board), re-scoping or closing #665, and re-refining #626 and #633.
 - The closure rule: slicing it into a Feature (it closes, so E5 can be verified) and its stories, with #615 as one of them, how `criteria-check` reads the closed date, how `/verify-closure` reads and checks the coverage table, and the wording of the findings.
 - The Codex allowance reader: slicing it into a Feature (it closes, so E6 can be verified) and its stories, with #639 as one of them, the maximum age of the file and the interval of the scheduled job, the name and format of the file and its place, the exact JSON field names from the hook contract, and the wording of the docs and of the Windows job setup. Whether the Claude allowance reading needs the same, as a separate finding.
+- The changed skip rule (2026-12-04): which Feature delivers it (#693 is still open and serves E5) and its stories, with #759 as one of them; how `criteria-check` reads the creation date and decides that an issue carries no criterion ids; the wording of the skip line; and the form of the ADR-018 change (a new ADR that amends it, as ADR-018 amends ADR-009).
 
 ## Dependencies
 
@@ -231,6 +260,8 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - The documents that follow from the account decision (2026-11-21): a separate PR changes `docs/DISPATCHER-CONFIG.md` and ADR-012 (and ADR-014's wording if needed). It is a decision-document PR that the PO merges (ADR-011 item 5). #626 stays blocked until this spec and that PR merge.
 - The ADR-009 amendment for the closure rule (2026-11-28): a separate decision-document PR the PO merges (ADR-011 item 5). #615 stays blocked until this spec and that PR merge.
 - #615 — the story that holds the closure-rule fix; re-refined after this spec merges.
+- The ADR-018 change for the changed skip rule (2026-12-04): a separate decision-document PR the PO merges (ADR-011 item 5). #759 stays blocked until this spec and that PR merge.
+- #759 — the bug that holds the changed skip rule; re-refined after this spec merges (2026-12-04).
 - #639 — the story that holds the Codex allowance reader; re-refined after this spec merges (2026-11-29).
 - #638 (the full Git Bash path) and #640 (the sandbox and token side) — soft: the docs of the reader use the path from #638 and link #640.
 - The PO sets up the scheduled job on the PO's own computer; an agent never holds the Codex login.
