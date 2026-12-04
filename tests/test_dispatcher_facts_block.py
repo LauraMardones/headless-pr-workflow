@@ -460,6 +460,33 @@ def test_open_dependency_blocks(gw, capsys):
     assert "refined=yes ready=no stale=no blocked-by #41" in err
 
 
+def test_indented_list_item_is_its_own_dependency(gw, capsys):
+    gw.states = {40: "closed", 41: "open"}
+    story(gw, body=story_body(hard="- #40\n - #41"))
+    _, out, _ = run(capsys, gw)
+    entry = facts_of(out, 30)
+    assert [i["number"] for i in entry["dependencies"]["items"]] == [40, 41]
+    assert not entry["ready"] and entry["reasons"] == ["blocked-by #41"]
+
+
+def test_plus_list_item_is_its_own_dependency(gw, capsys):
+    gw.states = {40: "closed", 41: "open"}
+    story(gw, body=story_body(hard="- #40 (closed)\n+ #41"))
+    _, out, _ = run(capsys, gw)
+    entry = facts_of(out, 30)
+    assert [i["number"] for i in entry["dependencies"]["items"]] == [40, 41]
+    assert not entry["ready"] and entry["reasons"] == ["blocked-by #41"]
+
+
+def test_ordered_list_item_is_its_own_dependency(gw, capsys):
+    gw.states = {40: "closed", 41: "open", 42: "open"}
+    story(gw, body=story_body(hard="#40 (closed)\n\n1. #41\n2) #42"))
+    _, out, _ = run(capsys, gw)
+    entry = facts_of(out, 30)
+    assert [i["number"] for i in entry["dependencies"]["items"]] == [40, 41, 42]
+    assert not entry["ready"] and entry["reasons"] == ["blocked-by #41", "blocked-by #42"]
+
+
 def test_unresolvable_dependency_never_counts_as_closed(gw, capsys):
     gw.states = {40: "closed"}
     gw.fail.add("state 42")
@@ -890,7 +917,34 @@ BODIES = [
     story_body().replace("Hard depends on:\n\n- None.", "Hard depends on: the slask Epic"),
     story_body().replace("Hard depends on:", "**Hard depends on:** nothing numbered"),
     "## Dependencies\n\nHard depends on:\n- a thing\n  continued with #12\n- other\nSoft depends on:\n- x\n",
+    "## Dependencies\n\nHard depends on:\n\n- #648 (closed), the last story of the series; it belongs to Feature #525\n",
+    "## Dependencies\n\nHard depends on:\n- #10, #11\n- #12 and #13\n- Story #14 / #15\n- #16 (see #17)\n",
+    "## Dependencies\n\nHard depends on: #10 (context #12)\n",
+    "## Dependencies\n\nHard depends on:\n- a thing, continued with #12\n- none\n",
+    "## Dependencies\n\nHard depends on:\n- #40\n - #41\n   - #42\n",
 ]
+
+
+@pytest.mark.parametrize(
+    ("deps", "expected"),
+    [
+        ("- #648 (closed), the last story of the series; it belongs to Feature #525", [648]),
+        ("- #10, #11", [10, 11]),
+        ("- #10 and #11", [10, 11]),
+        ("- Story #10 / #11", [10, 11]),
+        ("- #10 (see #12)", [10]),
+        ("Hard depends on: #10 (context #12)", [10]),
+    ],
+)
+def test_hard_dependencies_read_only_the_leading_run(deps, expected):
+    body = "## Dependencies\n\n" + (deps if deps.startswith("Hard") else "Hard depends on:\n\n" + deps) + "\n"
+    assert hard_dependencies(parse_sections(body), 1) == expected
+    assert unnumbered_dependencies(parse_sections(body)) == []
+
+
+def test_reference_only_after_prose_is_an_unnumbered_dependency():
+    body = "## Dependencies\n\nHard depends on:\n- a thing, continued with #12\n- none\n"
+    assert unnumbered_dependencies(parse_sections(body)) == ["a thing, continued with #12"]
 
 
 @pytest.mark.parametrize("body", BODIES)

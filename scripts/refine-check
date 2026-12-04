@@ -190,21 +190,70 @@ def parse_sections(body: str) -> dict[str, str]:
     return {name: "\n".join(lines).strip() for name, lines in sections.items()}
 
 
-def hard_dependencies(sections: dict[str, str], own: int) -> list[int]:
-    text = sections.get("Dependencies", "")
-    collected: list[str] = []
+_KIND_WORD = r"(?:(?:issue|story|task|bug|feature|epic|pr)\s+)?"
+_LEADING_REF = re.compile(r"^[\s*_`(]*" + _KIND_WORD + r"#(\d+)", re.I)
+_REF_SEPARATOR = re.compile(r"^[\s*_`)]*(?:,|/|&|\+|\band\b)[\s*_`]*" + _KIND_WORD + r"#(\d+)", re.I)
+
+
+def _leading_references(entry: str) -> list[int]:
+    """The ``#<n>`` references that lead a ``Hard depends on:`` entry; later ones are context (#704).
+
+    The leading run is one reference, optionally after a kind word (Issue, Story, Task, Bug, Feature, Epic, PR),
+    followed by more joined by ``,``, ``/``, ``&``, ``+`` or ``and``. Own copy of the rule in src/headless_pr_workflow/dispatcher/facts.py; tests check that they agree.
+    """
+
+    match = _LEADING_REF.match(entry)
+    if not match:
+        return []
+    numbers = [int(match.group(1))]
+    rest = entry[match.end():]
+    while True:
+        match = _REF_SEPARATOR.match(rest)
+        if not match:
+            return numbers
+        numbers.append(int(match.group(1)))
+        rest = rest[match.end():]
+
+
+def _hard_entries(sections: dict[str, str]) -> list[str] | None:
+    """The ``Hard depends on:`` entries: the label-line text and each list item with its continuation lines.
+
+    ``None`` when there is no ``## Dependencies`` section or no label line.
+    """
+
+    text = sections.get("Dependencies")
+    if text is None:
+        return None
+    entries: list[list[str]] = []
     active = False
+    found = False
     for line in text.split("\n"):
         bare = line.strip().strip("*_ ").lower()
         if bare.startswith("hard depends on"):
             active = True
+            found = True
+            rest = re.sub(r"^[\s*_]*hard depends on[\s*_]*:?[\s*_]*", "", line.strip(), flags=re.I).strip()
+            entries = entries + ([[rest]] if rest else [])
             continue
         if bare.startswith(("soft depends on", "revalidate after")):
             active = False
-        if active:
-            collected.append(line)
-    numbers = [int(n) for n in re.findall(r"#(\d+)", "\n".join(collected))]
-    return sorted({n for n in numbers if n != own})
+        if not active or not line.strip():
+            continue
+        item = re.match(r"^ {0,3}(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s*)?(.*)$", line)
+        if item:
+            entries.append([item.group(1)])
+        elif entries:
+            entries[-1].append(line.strip())
+        else:
+            entries.append([line.strip()])
+    if not found:
+        return None
+    return [t for t in (" ".join(part for part in entry if part).strip() for entry in entries) if t]
+
+
+def hard_dependencies(sections: dict[str, str], own: int) -> list[int]:
+    entries = _hard_entries(sections) or []
+    return sorted({n for entry in entries for n in _leading_references(entry) if n != own})
 
 
 def has_hard_dependency_entry(sections: dict[str, str]) -> bool:
@@ -214,32 +263,11 @@ def has_hard_dependency_entry(sections: dict[str, str]) -> bool:
 
 
 def unnumbered_dependencies(sections: dict[str, str]) -> list[str]:
-    """Hard-dependency entries with no issue number that are not a `none` entry (#529).
+    """Hard-dependency entries with no leading issue number that are not a `none` entry (#529, #704).
 
     Own copy lives in src/headless_pr_workflow/dispatcher/facts.py; tests check that they agree.
     """
-    entries: list[list[str]] = []
-    active = False
-    for line in sections.get("Dependencies", "").split("\n"):
-        bare = line.strip().strip("*_ ").lower()
-        if bare.startswith("hard depends on"):
-            active = True
-            rest = re.sub(r"^[\s*_]*hard depends on[\s*_]*:?[\s*_]*", "", line.strip(), flags=re.I).strip()
-            entries = [[rest]] if rest else []
-            continue
-        if bare.startswith(("soft depends on", "revalidate after")):
-            active = False
-        if not active or not line.strip():
-            continue
-        item = re.match(r"^[-*]\s+(?:\[[ xX]\]\s*)?(.*)$", line)
-        if item:
-            entries.append([item.group(1)])
-        elif entries:
-            entries[-1].append(line.strip())
-        else:
-            entries.append([line.strip()])
-    texts = [" ".join(part for part in entry if part).strip() for entry in entries]
-    return [t for t in texts if t and not re.search(r"#\d+", t) and not re.match(r"^[\s*_]*none\b", t, re.I)]
+    return [t for t in _hard_entries(sections) or [] if not _leading_references(t) and not re.match(r"^[\s*_]*none\b", t, re.I)]
 
 
 SPEC_LINE = re.compile(r"^[ \t]*Spec:\s*\[`([^`]+)`\]\((\S+)\)\s+at\s+`([0-9a-fA-F]{7,40})`(?:\s.*)?$", re.M)
@@ -431,7 +459,7 @@ def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None
     unnumbered = unnumbered_dependencies(sections)
     if unnumbered:
         listed = "; ".join(f"'{entry}'" for entry in unnumbered)
-        checks.append(Check("hard_dependencies", "fail", f"hard dependency without an issue number: {listed}; create or name an issue"))
+        checks.append(Check("hard_dependencies", "fail", f"hard dependency without an issue number: {listed}; create or name an issue (the dependency must lead the entry; a later #<n> is context)"))
     elif effective in EXECUTABLE_TYPES and not has_hard_dependency_entry(sections):
         checks.append(Check("hard_dependencies", "fail", "no 'Hard depends on' entry in Dependencies (write 'None.' when there is none)"))
     else:

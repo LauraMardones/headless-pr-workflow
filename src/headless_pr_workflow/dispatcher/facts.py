@@ -107,13 +107,41 @@ def files_affected(body: str) -> list[str] | None:
     return paths
 
 
-def hard_dependencies(sections: dict[str, str], own: int) -> list[int] | None:
-    """The issues under ``Hard depends on:``; ``None`` when the section or the line is missing."""
+_KIND_WORD = r"(?:(?:issue|story|task|bug|feature|epic|pr)\s+)?"
+_LEADING_REF = re.compile(r"^[\s*_`(]*" + _KIND_WORD + r"#(\d+)", re.I)
+_REF_SEPARATOR = re.compile(r"^[\s*_`)]*(?:,|/|&|\+|\band\b)[\s*_`]*" + _KIND_WORD + r"#(\d+)", re.I)
+
+
+def _leading_references(entry: str) -> list[int]:
+    """The ``#<n>`` references that lead a ``Hard depends on:`` entry; later ones are context (#704).
+
+    The leading run is one reference, optionally after a kind word (Issue, Story, Task, Bug, Feature, Epic, PR),
+    followed by more joined by ``,``, ``/``, ``&``, ``+`` or ``and``. Own copy of the rule in scripts/refine-check; tests check that they agree.
+    """
+
+    match = _LEADING_REF.match(entry)
+    if not match:
+        return []
+    numbers = [int(match.group(1))]
+    rest = entry[match.end():]
+    while True:
+        match = _REF_SEPARATOR.match(rest)
+        if not match:
+            return numbers
+        numbers.append(int(match.group(1)))
+        rest = rest[match.end():]
+
+
+def _hard_entries(sections: dict[str, str]) -> list[str] | None:
+    """The ``Hard depends on:`` entries: the label-line text and each list item with its continuation lines.
+
+    ``None`` when there is no ``## Dependencies`` section or no label line.
+    """
 
     text = sections.get("Dependencies")
     if text is None:
         return None
-    collected: list[str] = []
+    entries: list[list[str]] = []
     active = False
     found = False
     for line in text.split("\n"):
@@ -121,50 +149,46 @@ def hard_dependencies(sections: dict[str, str], own: int) -> list[int] | None:
         if bare.startswith("hard depends on"):
             active = True
             found = True
-            continue
-        if bare.startswith(("soft depends on", "revalidate after")):
-            active = False
-        if active:
-            collected.append(line)
-    if not found:
-        return None
-    numbers = [int(n) for n in re.findall(r"#(\d+)", "\n".join(collected))]
-    return sorted({n for n in numbers if n != own})
-
-
-_NONE_ENTRY = re.compile(r"^[\s*_]*none\b", re.I)
-
-
-def unnumbered_dependencies(sections: dict[str, str]) -> list[str]:
-    """The ``Hard depends on:`` entries that name no issue number and are not a ``none`` entry (#529).
-
-    Entries are the text on the label line and each list item (or loose paragraph) after it, up to the next
-    ``Soft depends on`` / ``Revalidate after`` line. Own copy of the rule in scripts/refine-check;
-   
-    """
-
-    entries: list[list[str]] = []
-    active = False
-    for line in sections.get("Dependencies", "").split("\n"):
-        bare = line.strip().strip("*_ ").lower()
-        if bare.startswith("hard depends on"):
-            active = True
             rest = re.sub(r"^[\s*_]*hard depends on[\s*_]*:?[\s*_]*", "", line.strip(), flags=re.I).strip()
-            entries = [[rest]] if rest else []
+            entries = entries + ([[rest]] if rest else [])
             continue
         if bare.startswith(("soft depends on", "revalidate after")):
             active = False
         if not active or not line.strip():
             continue
-        item = re.match(r"^[-*]\s+(?:\[[ xX]\]\s*)?(.*)$", line)
+        item = re.match(r"^ {0,3}(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s*)?(.*)$", line)
         if item:
             entries.append([item.group(1)])
         elif entries:
             entries[-1].append(line.strip())
         else:
             entries.append([line.strip()])
-    texts = [" ".join(part for part in entry if part).strip() for entry in entries]
-    return [t for t in texts if t and not re.search(r"#\d+", t) and not _NONE_ENTRY.match(t)]
+    if not found:
+        return None
+    return [t for t in (" ".join(part for part in entry if part).strip() for entry in entries) if t]
+
+
+def hard_dependencies(sections: dict[str, str], own: int) -> list[int] | None:
+    """The issues that lead an entry under ``Hard depends on:``; ``None`` when the section or the line is missing."""
+
+    entries = _hard_entries(sections)
+    if entries is None:
+        return None
+    return sorted({n for entry in entries for n in _leading_references(entry) if n != own})
+
+
+_NONE_ENTRY = re.compile(r"^[\s*_]*none\b", re.I)
+
+
+def unnumbered_dependencies(sections: dict[str, str]) -> list[str]:
+    """The ``Hard depends on:`` entries with no leading issue number that are not a ``none`` entry (#529, #704).
+
+    Entries are the text on the label line and each list item (or loose paragraph) after it, up to the next
+    ``Soft depends on`` / ``Revalidate after`` line. Own copy of the rule in scripts/refine-check;
+    tests check that they agree.
+    """
+
+    return [t for t in _hard_entries(sections) or [] if not _leading_references(t) and not _NONE_ENTRY.match(t)]
 
 
 class _Unreadable(Exception):
