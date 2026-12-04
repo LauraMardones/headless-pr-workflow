@@ -38,8 +38,13 @@ def mod():
     return loaded
 
 
-def issue(mod, number, body, *labels, state="OPEN", reason=""):
-    return mod.Issue(number, f"t{number}", body, tuple(labels), state, reason)
+LATER = "2026-11-02T10:00:00Z"  # after the ADR-018 cut-off
+
+
+def issue(mod, number, body, *labels, state="OPEN", reason="", closed_at=None):
+    if closed_at is None:
+        closed_at = LATER if state == "CLOSED" else ""
+    return mod.Issue(number, f"t{number}", body, tuple(labels), state, reason, closed_at)
 
 
 def feature(mod, number=11, prefix="F1", criteria=None, **kw):
@@ -203,8 +208,9 @@ def test_main_json_for_failing_epic(mod, capsys):
     assert set(data) == {"epic", "repo", "spec", "verdict", "exit_code", "coverage", "findings", "skipped", "error"}
     assert (data["epic"], data["repo"], data["verdict"], data["exit_code"], data["error"]) == (EPIC, REPO, "fail", 1, None)
     assert data["spec"] == {"path": SPEC_PATH, "ref": "abc"}
-    assert data["coverage"][0] == {"epic_criterion": "E1", "features": [{"criterion": "F1.1", "issue": 11}]}
-    assert data["coverage"][1] == {"epic_criterion": "E2", "features": []}
+    assert data["coverage"][0] == {"epic_criterion": "E1", "features": [{"criterion": "F1.1", "issue": 11}],
+                                   "table_trace": None}
+    assert data["coverage"][1] == {"epic_criterion": "E2", "features": [], "table_trace": None}
     assert {"id": "epic-criterion-uncovered", "issue": None, "criterion": "E2",
             "detail": "no Feature criterion serves it"} in data["findings"]
     assert data["skipped"] == []
@@ -275,3 +281,240 @@ def test_read_spec_requires_exactly_one_folder(mod, monkeypatch):
             mod.read_spec(REPO, 10, "main")
     monkeypatch.setattr(mod, "_gh", fake([{"name": "10-a", "type": "dir"}, {"name": "11-b", "type": "dir"}]))
     assert mod.read_spec(REPO, 10, "main") == ("specs/10-a/spec.md", "spec text", "main")
+
+
+def test_issue_list_reads_closed_date(mod, monkeypatch):
+    calls = []
+
+    def gh(args, what):
+        calls.append(args)
+        return json.dumps([{"number": 5, "title": "t", "body": "", "labels": [], "state": "CLOSED",
+                            "stateReason": "COMPLETED", "closedAt": "2026-09-15T10:00:00Z"}])
+
+    monkeypatch.setattr(mod, "_gh", gh)
+    assert mod.read_issue_list(REPO, 50)[0].closed_at == "2026-09-15T10:00:00Z"
+    assert "closedAt" in calls[0][calls[0].index("--json") + 1].split(",")
+
+
+# --- ADR-018: closed work before 2026-10-01 (#615) ------------------------------------
+
+EARLY_FEATURE = "2026-09-15T10:00:00Z"
+EARLY_STORY = "2026-09-20T10:00:00Z"
+
+
+def pre_adr009_feature(mod, number=12, **kw):
+    """A Feature closed before the cut-off, shaped like #160's: no prefix line, no criterion ids."""
+    body = f"Parent epic: #{EPIC}\n\n## Success Criteria\n\n- [x] the work is done\n"
+    kw.setdefault("state", "CLOSED")
+    kw.setdefault("reason", "COMPLETED")
+    kw.setdefault("closed_at", EARLY_FEATURE)
+    return issue(mod, number, body, "type:feature", **kw)
+
+
+def pre_adr009_story(mod, number=21, **kw):
+    kw.setdefault("state", "CLOSED")
+    kw.setdefault("reason", "COMPLETED")
+    kw.setdefault("closed_at", EARLY_STORY)
+    return story(mod, number, group="Feature group: #12\n", mapping="no mapping lines", **kw)
+
+
+def test_ac1_closed_before_cutoff_gives_no_finding(mod, capsys):
+    items = [feature(mod), story(mod), pre_adr009_feature(mod), pre_adr009_story(mod)]
+    result = check(mod, *items)
+    assert result.findings == []
+    assert result.skipped == [(12, "closed before 2026-10-01 (2026-09-15T10:00:00Z)"),
+                              (21, "closed before 2026-10-01 (2026-09-20T10:00:00Z)")]
+    lines = mod.render_text(EPIC, result)
+    assert "skip: #12 - closed before 2026-10-01 (2026-09-15T10:00:00Z)" in lines
+    assert "skip: #21 - closed before 2026-10-01 (2026-09-20T10:00:00Z)" in lines
+
+    assert run_main(mod, Fakes(mod, items=items), "--json") == 0
+    data = json.loads(capsys.readouterr().out)
+    assert {"issue": 12, "reason": "closed before 2026-10-01 (2026-09-15T10:00:00Z)"} in data["skipped"]
+    assert {"issue": 21, "reason": "closed before 2026-10-01 (2026-09-20T10:00:00Z)"} in data["skipped"]
+
+
+def test_ac1_skipped_feature_adds_no_prefix_and_no_criterion(mod):
+    early = feature(mod, 12, prefix="F1", criteria=["- **F1.7** (serves E2) — old"],
+                    state="CLOSED", reason="COMPLETED", closed_at=EARLY_FEATURE)
+    result = check(mod, feature(mod, criteria=["- **F1.1** (serves E1) — a"]), early)
+    assert ids(result) == [("epic-criterion-uncovered", None, "E2")]
+    assert result.coverage == [("E1", [("F1.1", 11)]), ("E2", [])]
+
+
+@pytest.mark.parametrize("closed_at,skipped", [
+    ("2026-09-30T23:59:59Z", True),
+    ("2026-10-01T00:00:00Z", False),
+    ("2026-09-30T23:59:59.5+00:00", True),
+])
+def test_ac2_cutoff_boundary(mod, closed_at, skipped):
+    early = story(mod, 21, mapping="none", state="CLOSED", reason="COMPLETED", closed_at=closed_at)
+    result = check(mod, feature(mod), early)
+    assert ((21, f"closed before 2026-10-01 ({closed_at})") in result.skipped) is skipped
+    assert (("story-criterion-no-parent", 21, "AC 1") in ids(result)) is not skipped
+
+
+def test_ac2_open_issue_is_never_skipped(mod):
+    reopened = story(mod, 21, mapping="none", state="OPEN", closed_at="2026-09-01T00:00:00Z")
+    stale = feature(mod, 13, prefix=None, criteria=["- **F9.1** (serves E1) — x"], closed_at="2026-09-01T00:00:00Z")
+    result = check(mod, feature(mod), reopened, stale)
+    assert result.skipped == []
+    assert ("story-criterion-no-parent", 21, "AC 1") in ids(result)
+    assert ("feature-prefix-missing", 13, None) in ids(result)
+
+
+def test_ac2_not_planned_is_left_out_without_closed_date(mod):
+    dropped = pre_adr009_story(mod, 21, reason="NOT_PLANNED", closed_at="")
+    result = check(mod, feature(mod), story(mod), dropped)
+    assert result.findings == [] and result.skipped == []
+
+
+@pytest.mark.parametrize("mapping,expected", [
+    ("nothing here", ("story-criterion-no-parent", 22, "AC 1")),
+    ("AC 1 serves F1.1. AC 2 serves F1.2.", ("story-criterion-unknown-parent", 22, "AC 1")),
+])
+def test_ac2_story_under_skipped_feature(mod, mapping, expected):
+    later = story(mod, 22, group="Feature group: #12\n", mapping=mapping, state="CLOSED", reason="COMPLETED")
+    result = check(mod, feature(mod), pre_adr009_feature(mod), later)
+    assert expected in ids(result)
+    assert all(f.id != "issue-feature-missing" for f in result.findings)
+
+
+@pytest.mark.parametrize("closed_at", ["", "   ", "2026-09-15", "yesterday", "2026-09-15T10:00:00+02:00",
+                                       "2026-13-01T00:00:00Z", "2026-09-15 10:00:00Z"])
+@pytest.mark.parametrize("as_json", [False, True])
+def test_ac3_unreadable_closed_date_exits_two(mod, capsys, closed_at, as_json):
+    items = [feature(mod), story(mod), pre_adr009_story(mod, 21, closed_at=closed_at)]
+    with pytest.raises(mod.ReadError):
+        check(mod, *items)
+    assert run_main(mod, Fakes(mod, items=items), *(["--json"] if as_json else [])) == 2
+    out = capsys.readouterr().out
+    if as_json:
+        data = json.loads(out)
+        assert (data["verdict"], data["exit_code"]) == ("unreadable", 2)
+        assert data["error"] == "issue #21: closed date could not be read"
+        assert data["skipped"] == []
+    else:
+        assert out.splitlines() == ["#10: unreadable - issue #21: closed date could not be read"]
+
+
+TABLE = """## Success Criteria
+
+| Epic criterion | Delivered by | Remaining in |
+|---|---|---|
+| E1 — first | #30 | — |
+| E2 — second | {cell} | — |
+"""
+
+
+def traced_check(mod, cell, *extra, body=None):
+    """E1 covered by #11's F1.1; E2 left for the table. #12 is a Feature skipped by the cut-off."""
+    items = [feature(mod, criteria=["- **F1.1** (serves E1) — a"]), pre_adr009_feature(mod), *extra]
+    return mod.check_epic(EPIC, SPEC_PATH, "main", SPEC, items, TABLE.format(cell=cell) if body is None else body)
+
+
+def test_ac4_row_with_only_skipped_children_is_traced(mod, capsys):
+    result = traced_check(mod, "#12")
+    assert result.findings == []
+    assert result.traces == {"E2": [(12, "closed")]}
+    assert "E2: traced by the coverage table of #10: #12 (closed)" in mod.render_text(EPIC, result)
+
+
+def test_ac4_row_mixing_skipped_and_later_closed(mod):
+    later = feature(mod, 13, prefix="F2", criteria=["- **F2.1** (serves E1) — x"], state="CLOSED", reason="COMPLETED")
+    result = traced_check(mod, "#13, #12 (#13), PR #50 (quick fix for #12), pr #51", later)
+    assert result.findings == []
+    assert result.traces == {"E2": [(13, "closed"), (12, "closed")]}
+    assert "E2: traced by the coverage table of #10: #13 (closed), #12 (closed)" in mod.render_text(EPIC, result)
+
+
+def test_ac4_json_table_trace(mod, capsys):
+    items = [feature(mod, criteria=["- **F1.1** (serves E1) — a"]), pre_adr009_feature(mod)]
+    fakes = Fakes(mod, items=items, epic=issue(mod, EPIC, TABLE.format(cell="#12"), "type:epic"))
+    assert run_main(mod, fakes, "--json") == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["coverage"] == [
+        {"epic_criterion": "E1", "features": [{"criterion": "F1.1", "issue": 11}], "table_trace": None},
+        {"epic_criterion": "E2", "features": [], "table_trace": [{"issue": 12, "state": "closed"}]},
+    ]
+    assert run_main(mod, fakes) == 0
+    assert "E2: traced by the coverage table of #10: #12 (closed)" in capsys.readouterr().out.splitlines()
+
+
+def test_ac5_open_child_and_non_child_in_traced_row(mod, capsys):
+    open_child = story(mod, 31)
+    foreign = issue(mod, 32, "Parent epic: #99\n", "type:feature", state="CLOSED", reason="COMPLETED")
+    dropped = feature(mod, 33, prefix="F3", criteria=[], state="CLOSED", reason="NOT_PLANNED")
+    result = traced_check(mod, "#12, #31, #32, #33, #77, #10", open_child, foreign, dropped)
+    assert [f for f in ids(result) if f[0].startswith("coverage-table")] == [
+        ("coverage-table-issue-open", 31, "E2"),
+        ("coverage-table-issue-not-child", 32, "E2"),
+        ("coverage-table-issue-not-child", 33, "E2"),
+        ("coverage-table-issue-not-child", 77, "E2"),
+        ("coverage-table-issue-not-child", 10, "E2"),
+    ]
+    assert result.traces["E2"] == [(12, "closed"), (31, "open"), (32, "not a child"), (33, "not a child"),
+                                   (77, "not a child"), (10, "not a child")]
+    lines = mod.render_text(EPIC, result)
+    assert ("E2: traced by the coverage table of #10: #12 (closed), #31 (open), #32 (not a child), "
+            "#33 (not a child), #77 (not a child), #10 (not a child)") in lines
+    assert any(line.startswith("coverage-table-issue-open: #31 E2 - ") for line in lines)
+    assert any(line.startswith("coverage-table-issue-not-child: #77 E2 - ") for line in lines)
+
+    items = [feature(mod, criteria=["- **F1.1** (serves E1) — a"]), pre_adr009_feature(mod), open_child]
+    fakes = Fakes(mod, items=items, epic=issue(mod, EPIC, TABLE.format(cell="#12, #31"), "type:epic"))
+    assert run_main(mod, fakes) == 1
+
+
+@pytest.mark.parametrize("body", [
+    TABLE.format(cell="#13, PR #12"),                                   # row names no skipped issue
+    TABLE.replace("| E2 — second | {cell} | — |\n", ""),                # no row for E2
+    "## Success Criteria\n\nno table\n",                                # no table
+    "",                                                                 # empty body
+    "```\n" + TABLE.format(cell="#12") + "```\n",                       # table in a code fence
+    TABLE.format(cell="#12").replace("Delivered by", "Shipped in"),     # no Delivered by column
+    TABLE.format(cell="#12").replace("Epic criterion", "Criterion"),    # header's first cell differs
+    TABLE.format(cell="#12").replace("| E2 — second", "| E20 — other"),  # E2 must not match E20
+], ids=["no-skipped-issue", "no-row", "no-table", "empty-body", "fenced", "no-delivered-by", "other-header", "e20"])
+def test_ac5_untraced_epic_criterion_stays_uncovered(mod, body):
+    later = feature(mod, 13, prefix="F2", criteria=["- **F2.1** (serves E1) — x"], state="CLOSED", reason="COMPLETED")
+    result = traced_check(mod, None, later, body=body)
+    assert ids(result) == [("epic-criterion-uncovered", None, "E2")]
+    assert result.traces == {}
+    assert "E2: not covered" in mod.render_text(EPIC, result)
+
+
+def test_ac5_feature_covered_criterion_row_is_not_read(mod):
+    open_child = story(mod, 31, mapping="AC 1 serves F1.1. AC 2 serves F1.1.")
+    # E1's row names an open child and a non-child; E1 is covered by F1.1, so neither gives a finding.
+    body = TABLE.format(cell="#12").replace("| E1 — first | #30 |", "| E1 — first | #12, #31, #77 |")
+    result = traced_check(mod, None, open_child, body=body)
+    assert result.findings == []
+    assert "E1" not in result.traces
+    assert "E1: covered by F1.1 (#11)" in mod.render_text(EPIC, result)
+
+
+def test_ac4_first_matching_table_and_row(mod):
+    other = "| Epic criterion | Notes |\n|---|---|\n| E2 — x | #31 |\n\n"
+    body = other + TABLE.format(cell="#12") + "\n| Epic criterion | Delivered by |\n|---|---|\n| E2 | #77 |\n"
+    body = body.replace("| E2 — second | #12 | — |", "| E2 — second | #12 | — |\n| E2 — again | #77 | — |")
+    assert mod.coverage_table_issues(body, "E2") == [12]
+    assert mod.coverage_table_issues(body, "E1") == [30]
+    assert mod.coverage_table_issues(body, "E3") is None
+    assert mod.coverage_table_issues("| Epic criterion | Delivered by |\n|---|---|\n| E10 | #5 |\n| E1 | #6 |", "E1") == [6]
+    assert mod.coverage_table_issues("| Epic criterion | Delivered by |\n|---|---|\n| E1 | #6, #6 (#7) |", "E1") == [6, 7]
+
+
+def test_ac7_working_rule_docs_describe_the_cutoff_and_the_table_trace(mod):
+    pipeline = (ROOT / "docs" / "REFINEMENT-PIPELINE.md").read_text(encoding="utf-8")
+    paragraph = next(line for line in pipeline.splitlines() if line.startswith("`scripts/criteria-check --epic <n>"))
+    for needle in ("Issues closed before 2026-10-01 are skipped (ADR-018)",
+                   "`skip: #<n> - closed before 2026-10-01 (<closedAt>)`",
+                   "`E<n>: traced by the coverage table of #<epic>: …`",
+                   "`coverage-table-issue-open`", "`coverage-table-issue-not-child`",
+                   "a closed child issue's closed date cannot be read"):
+        assert needle in paragraph, needle
+    readme = (ROOT / "specs" / "README.md").read_text(encoding="utf-8")
+    assert ("Issues closed before 2026-10-01 are skipped, and the Epic body's coverage table traces an Epic "
+            "criterion that only those issues delivered (ADR-018).") in readme
+    assert mod.CUTOFF.isoformat() == "2026-10-01T00:00:00+00:00"

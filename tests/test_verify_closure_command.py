@@ -1083,6 +1083,26 @@ def test_command_file_describes_spec_coverage_and_po_checks() -> None:
         assert needle in text, needle
 
 
+def test_command_file_accepts_the_coverage_table_trace() -> None:
+    """#615 / ADR-018: step 2 accepts a coverage line traced by the Epic's coverage table."""
+    text = (
+        Path(__file__).resolve().parent.parent / ".claude/commands/verify-closure.md"
+    ).read_text(encoding="utf-8")
+    step = " ".join(text[text.index("2. For an Epic with a merged spec") : text.index("3. Only the criterion checks")].split())
+    for needle in (
+        "closed before 2026-10-01 (ADR-018)",
+        "`skip: #<n> - closed before 2026-10-01 (<closedAt>)` lines are not findings",
+        "A coverage line `E<n>: traced by the coverage table of #<epic>: …` is the trace for that Epic criterion (ADR-018)",
+        "The criterion's row in `### Criterion evidence matrix` and the `### Coverage check` section report each issue the table names as closed.",
+        "`coverage-table-issue-open`",
+        "`coverage-table-issue-not-child`",
+    ):
+        assert needle in step, needle
+    summary = " ".join(text[text.index("### Criterion evidence matrix\n| #") : text.index("### Checks\n| Check")].split())
+    assert "traced by the coverage table" in summary
+    assert "names each issue the table names as closed" in summary
+
+
 def test_command_file_reads_ci_before_local_criterion_checks() -> None:
     text = (
         Path(__file__).resolve().parent.parent / ".claude/commands/verify-closure.md"
@@ -1299,4 +1319,5 @@ def test_command_file_describes_catch_all_list() -> None:
     ):
         assert needle in text, needle
     assert text.index("### Child and merged PR inventory") < text.index(CATCH_ALL_HEADING)
-    assert text.index(CATCH_ALL_HEADING) < text.index("### Criterion evidence matrix")
+    # The heading line itself; step 6 also names the heading in running text (#615).
+    assert text.index(CATCH_ALL_HEADING) < text.index("\n### Criterion evidence matrix\n")
