@@ -423,6 +423,23 @@ def test_ac2_feature_ids_follow_the_prefix_line(mod):
     assert ("F2.1", 13) in dict(result.coverage)["E1"]
 
 
+def test_decision_a_skipped_feature_ids_stay_known_parents(mod):
+    """#759 Decision A, #337's shape: an old story with ids names an id its skipped Feature lists."""
+    old_feature = raw_issue(mod, 12, f"Parent epic: #{EPIC}\n\n## Success Criteria\n\n"
+                                     "- [ ] **F308.8** (E6, E1) — proof run\n- [x] the work is done\n",
+                            "type:feature", "2026-10-01T21:19:18Z")
+    old_story = raw_issue(mod, 21, story(mod, 21, group="Feature group: #12\n",
+                                         mapping="AC 1 serves F308.8. AC 2 serves F308.9.").body,
+                          "type:story", "2026-10-14T08:38:56Z")
+    assert mod.success_criteria_ids(old_feature.body) == {"F308.8"}
+    result = check(mod, feature(mod), old_feature, old_story)
+    assert result.skipped == [(12, "created before 2026-11-07 (2026-10-01T21:19:18Z), no criterion ids")]
+    # F308.8 is known; F308.9 is not a criterion of #12, so AC 2 is still a finding.
+    assert ids(result) == [("story-criterion-unknown-parent", 21, "AC 2")]
+    # A skipped Feature's ids serve no Epic criterion.
+    assert result.coverage == [("E1", [("F1.1", 11), ("F1.2", 11)]), ("E2", [("F1.2", 11)])]
+
+
 def test_ac2_not_planned_is_left_out_without_creation_date(mod):
     dropped = pre_adr009_story(mod, 21, reason="NOT_PLANNED", created_at="")
     result = check(mod, feature(mod), story(mod), dropped)
@@ -602,6 +619,7 @@ def test_ac5_working_rule_docs_describe_the_skip_rule_and_the_table_trace(mod):
     for needle in ("Closed issues created before 2026-11-07 with no criterion ids are skipped (ADR-019)",
                    "`skip: #<n> - created before 2026-11-07 (<createdAt>), no criterion ids`",
                    "Open issues, newer issues and issues that carry criterion ids are checked in full.",
+                   "The `**F<k>.<m>**` ids of a skipped Feature's Success Criteria stay known parents for its stories",
                    "`E<n>: traced by the coverage table of #<epic>: …`",
                    "`coverage-table-issue-open`", "`coverage-table-issue-not-child`",
                    "a closed child issue's creation date cannot be read"):

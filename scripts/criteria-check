@@ -29,8 +29,11 @@ Inputs:
                     prefix and no Feature criterion, and is listed as `skip: #<n>
                     - created before 2026-11-07 (<createdAt>), no criterion ids`.
                     It still counts as a Feature of the Epic for a story's
-                    `Feature group:` line. Open issues, newer issues and issues
-                    that carry criterion ids are checked in full.
+                    `Feature group:` line, and the `**F<k>.<m>**` ids of a
+                    skipped Feature's Success Criteria stay known parents for
+                    its stories (they serve no Epic criterion). Open issues,
+                    newer issues and issues that carry criterion ids are
+                    checked in full.
   Coverage table    the first markdown table in the Epic body, outside code
                     fences, whose header's first cell is `Epic criterion` and that
                     has a `Delivered by` column. For an Epic criterion that no
@@ -273,6 +276,13 @@ def created_time(issue: Issue) -> datetime:
             f"issue #{issue.number}: creation date could not be read ({issue.created_at!r})") from error
 
 
+def success_criteria_ids(body: str) -> set[str]:
+    """The `**F<k>.<m>**` ids that head the items under a Feature's `## Success Criteria`."""
+    heads = (re.match(r"\*\*(F\d+\.\d+)\*\*", item)
+             for item in list_items(parse_sections(body).get("Success Criteria", "")))
+    return {head.group(1) for head in heads if head}
+
+
 def carries_criterion_ids(issue: Issue) -> bool:
     """True when the issue carries criterion ids in the form this check reads (ADR-019).
 
@@ -405,6 +415,12 @@ def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues:
                     served[parent_id].append((cid, feature.number))
                 else:
                     add("feature-criterion-unknown-parent", feature.number, cid, f"{parent_id} is not an Epic criterion of the spec")
+
+    # #759 Decision A (2026-12-04): a skipped Feature gives no finding and serves no Epic
+    # criterion, but the `**F<k>.<m>**` ids of its Success Criteria stay known parents for its stories.
+    for feature in all_features:
+        if feature.number in pre_cutoff:
+            feature_criteria[feature.number] = success_criteria_ids(feature.body)
 
     child_states = {issue.number: issue.state.upper() for issue in children}
     for epic_id in epic_ids:
