@@ -20,15 +20,19 @@
 #       no metered key, no other auth token and no redirected base URL. Also
 #       removes the App's private key (APP_PRIVATE_KEY) and the board-only
 #       PROJECT_TOKEN variable (HPW_BOARD_TOKEN), which no session may hold
-#       (issue #666, ADR-017); the session's GitHub token is the App's.
+#       (issue #666, ADR-017); the session's GitHub token is the App's. Also removes
+#       DISPATCH_HPW_PIN_DIR, the run's pinned hpw directory, so no test a
+#       session runs can delete it (issue #723).
 #       Returns the command's exit code.
 #
 # The scrub works on the name prefix, so no key name is written in scripts/
 # (the F308.2 test in tests/test_dispatcher_metered_path_removed.py checks that).
 
 # Never in a session's environment (issue #666): the App's private key and the
-# board-only PROJECT_TOKEN variable.
-CLAUDE_SESSION_DENIED_VARS=(APP_PRIVATE_KEY HPW_BOARD_TOKEN)
+# board-only PROJECT_TOKEN variable. DISPATCH_HPW_PIN_DIR names run-owned state
+# (the pinned hpw copy, issue #723): a dispatcher test run inside a session
+# would otherwise remove it in its exit hook.
+CLAUDE_SESSION_DENIED_VARS=(APP_PRIVATE_KEY HPW_BOARD_TOKEN DISPATCH_HPW_PIN_DIR)
 
 claude_clean_token() {
     printf '%s' "${1:-}" | tr -d '[:space:]'
