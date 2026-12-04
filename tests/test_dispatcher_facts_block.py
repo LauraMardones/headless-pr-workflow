@@ -469,6 +469,15 @@ def test_indented_list_item_is_its_own_dependency(gw, capsys):
     assert not entry["ready"] and entry["reasons"] == ["blocked-by #41"]
 
 
+def test_plus_list_item_is_its_own_dependency(gw, capsys):
+    gw.states = {40: "closed", 41: "open"}
+    story(gw, body=story_body(hard="- #40 (closed)\n+ #41"))
+    _, out, _ = run(capsys, gw)
+    entry = facts_of(out, 30)
+    assert [i["number"] for i in entry["dependencies"]["items"]] == [40, 41]
+    assert not entry["ready"] and entry["reasons"] == ["blocked-by #41"]
+
+
 def test_unresolvable_dependency_never_counts_as_closed(gw, capsys):
     gw.states = {40: "closed"}
     gw.fail.add("state 42")
