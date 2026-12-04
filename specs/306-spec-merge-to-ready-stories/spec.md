@@ -195,6 +195,11 @@ The proof Epic is the first Epic whose spec merges after this Epic's work is in 
 **Chosen:** The proof Epic gives the evidence when the case happens there. When it does not, the scheduler's tests for the case are the evidence, as E3 uses the spec check's tests.
 **Rejected:** The proof Epic only — the case may not occur, and the PO or the Tech Lead would have to set up a stall by hand. The tests only — no live run would show the rule at work when one is available.
 
+### The mechanics of the dependency exception are delegated — 2026-12-04
+
+**Chosen:** The Tech Lead decides how the exception works with the scheduler's other rules, including a dependency whose Feature is not refined yet. Two bounds hold: the buffer alone never holds such a dependency back, and nothing is refined under an Epic with no merged spec.
+**Rejected:** The exception also refines the dependency's Feature when the buffer is full, as a product rule — it fixes one mechanism in the spec where the outcome is enough. The exception covers the dependency story only — under an unrefined Feature the stall could remain.
+
 ## Checked Against
 
 - ADR-001 (runner integration) — no conflict; superseded by ADR-002.
@@ -236,6 +241,14 @@ The proof Epic is the first Epic whose spec merges after this Epic's work is in 
 - Feature #461 → F3.3 ("every dispatcher run writes") and its decision "Where the writer runs" (#478, one write per dispatcher run) — conflict with the decision "The board is written on PR and issue events". Resolved by that decision; #461 is re-refined against this spec (E7). Its decision "Status writes follow the pause switch" is kept.
 - `docs/PROJECT-STATUS.md` → One writer and `docs/DISPATCHER-CONFIG.md` → Board status — the only writer (checked 2026-11-15) — both say the dispatcher runs the writer once per run. Updated when the event-driven writes are implemented.
 - #573 (Story under catch-all Feature #538) — its outcome and the PO's choice of option b (2026-11-15) are carried into Scope, E6 and Decisions after the PO confirmed them in this session. Its draft criteria are input only. Which Feature holds it is delegated.
+- ADR-009 item 6 (Feature-to-Story breakdown just in time against the buffer of 3–5 in `docs/REFINEMENT-PIPELINE.md`), checked 2026-12-04 for the dependency exception — no conflict. The numbers live in `docs/REFINEMENT-PIPELINE.md`, and a dependency is refined above the limit only because a refined story waits for it, which is still just in time.
+- ADR-010 item 4 (scheduling is deterministic, from hard dependencies and queue limits), checked 2026-12-04 — no conflict. The exception follows hard dependencies, a GitHub fact, and the scheduler stays a script with no model.
+- ADR-015 item 2 and Scope → Out "Changing the values of the ready buffer (3–5)", checked 2026-12-04 — no conflict. `READY_BUFFER_MIN` and `READY_BUFFER_MAX` keep their values; only the rule changes.
+- The entry above on `docs/commands/dispatcher-scheduler.md` (#473), which keeps the ready-buffer rule that counts refined stories waiting for a dependency, and that document's Steps (step 6) and Ready buffer, checked 2026-12-04 — conflict: every step-6 candidate is skipped with `buffer-full`, including an unrefined hard dependency of a waiting story. Resolved by the decision "A waiting story's unrefined dependency is refined even when the buffer is full"; waiting stories still count, and the scheduler rule and its document change with the exception.
+- Feature #460 → F2.4 (story refinement only while ready plus refined-but-waiting stories stay below `READY_BUFFER_MAX`) and its decision on the ready buffer, checked 2026-12-04 — conflict with the same decision. Resolved by it; #460 is re-refined against this spec (E7).
+- `docs/DISPATCHER-CONFIG.md` → WIP and queue limits (`READY_BUFFER_MAX`, "the most ready and waiting stories") and → Ready buffer, and `docs/REFINEMENT-PIPELINE.md` → Buffer Target ("Why not more than 5"), checked 2026-12-04 — they state the limit with no exception. Updated when the exception is implemented. The escalation row for a buffer at zero with no issue refinable without an unresolved dependency is kept.
+- #703 (Bug under catch-all Feature #538, found under #306), checked 2026-12-04 — its outcome and the PO's choice of option b are carried into Scope, E4 and Decisions after the PO confirmed them in this session. Which Feature holds it is delegated.
+- #704 and #508 (the scheduler reads every issue number on the `Hard depends on` line as a dependency, also context mentions), checked 2026-12-04 — no conflict, a risk: with the exception, a wrongly read dependency can start a refinement above `READY_BUFFER_MAX`. Their order against the exception is part of the delegated ordering.
 
 ## Delegated to the Tech Lead
 
@@ -246,6 +259,7 @@ The proof Epic is the first Epic whose spec merges after this Epic's work is in 
 - The scheduler's working rules other than the Epic priority label, the ready buffer of 3–5, the WIP limit of two and the just-in-time Feature breakdown: how priority is applied within an Epic, and tie-breaks.
 - How the queue of stories waiting for refinement is shown on the board, within ADR-010.
 - For the event-driven board writes: which PR and issue events start a write, how two writes are kept from leaving an older status, and whether #573 is kept, moved under a Feature of this Epic or rewritten.
+- For the dependency exception: how the scheduler finds an unrefined hard dependency of a waiting story, in which step it refines it, how it works with the Epic-first and Feature-first rules (including a dependency whose Feature is not refined yet), and whether #703 is kept, moved under a Feature of this Epic or rewritten. Bound by the decision "The mechanics of the dependency exception are delegated".
 - How a spec merge and a scope change are detected, and how "affected" Features and stories are determined for re-refinement.
 - The form of the refinement record, where the spec commit is recorded, and how a criterion names its parent.
 - The form of the Epic issue as index.
