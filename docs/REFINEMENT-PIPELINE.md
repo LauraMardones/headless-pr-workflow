@@ -50,6 +50,7 @@ The range is set by the repository variables `READY_BUFFER_MIN` (currently 3) an
 
 - A buffer larger than 5 increases the risk of refining against stale product understanding. Usage feedback from recent implementations may invalidate over-refined issues before they are pulled.
 - Large buffers create a hidden backlog of in-flight refinement work that is difficult to prune without waste.
+- Refined stories that wait for a hard dependency count toward the buffer. The one exception: an unrefined hard dependency of a waiting story is refined even when the buffer is full, so a waiting story never waits for good. Only those dependencies can take the buffer above `READY_BUFFER_MAX`; the scheduler gives them the reason `dependency-of-waiting #<n>` (see [dispatcher-scheduler](commands/dispatcher-scheduler.md#ready-buffer)).
 
 The buffer is changed through the repository variables, not through a project decision.
 

@@ -753,3 +753,112 @@ def test_712_two_executor_labels_are_skipped_by_both_runners_and_reported(labels
         assert skips(d)[30] == f"conflicting-executor-labels {labels}"
         assert (d.action or {}).get("issue") != 30
     assert chosen(choose_next(f, in_implementation=[], limits=LIMITS))[1] == 31
+
+
+# ── Issue #703: a waiting story's unrefined dependency is refined even when the buffer is full ──
+
+FULL = Limits(wip=2, buffer_min=3, buffer_max=5)  # the repository values of 2026-11-30
+
+
+def deps(*numbers, state="open"):
+    return {"state": "read", "items": [{"number": n, "state": state} for n in numbers]}
+
+
+def waiting(number, *on, **kw):
+    """A refined story that is not ready because it waits for the open hard dependencies ``on``."""
+
+    return {**issue(number, ready=False, reasons=[f"blocked-by #{n}" for n in on], **kw), "dependencies": deps(*on)}
+
+
+def deadlock(x=None, *, first=100):
+    """The 2026-11-30 case: ready 0, five waiting stories (at READY_BUFFER_MAX), story W #100 waits for the
+    unrefined story X #30 under the refined Feature #20; the other four wait for W. #31 is named by nobody."""
+
+    x = issue(30, refined=False) if x is None else x
+    return [feature(20), waiting(first, 30), *[waiting(n, first) for n in range(first + 1, first + 5)], x,
+            issue(31, refined=False)]  # fmt: skip
+
+
+def test_703_regression_waiting_story_dependency_is_refined_with_a_full_buffer():
+    # AC 1, AC 2: on main at 7de67e0 #30 was skipped with buffer-full and the scheduler stayed idle.
+    d = decide([epic()], deadlock(), limits=FULL)
+    assert chosen(d) == ("refine", 30, 6, "dependency-of-waiting #100")
+    assert d.counts == {"ready": 0, "waiting": 5, "in_implementation": 0}
+    assert skips(d)[31] == "buffer-full"  # AC 3: an unrefined story that no waiting story names
+
+
+def test_703_lowest_waiting_story_names_the_dependency_and_stale_keeps_its_group():
+    items = deadlock() + [waiting(99, 30)]
+    d = decide([epic()], items, limits=FULL)
+    assert chosen(d) == ("refine", 30, 6, "dependency-of-waiting #99")
+    d = decide([epic()], deadlock(issue(30, refined=False, stale=True)), limits=FULL)
+    assert chosen(d) == ("refine", 30, 6, "dependency-of-waiting #100")
+
+
+def test_703_open_buffer_keeps_the_usual_reason():
+    d = decide([epic()], [feature(20), waiting(100, 30), issue(30, refined=False)], limits=FULL)
+    assert d.counts["waiting"] == 1 and chosen(d) == ("refine", 30, 6, "not-refined")
+
+
+def test_703_feature_without_such_a_dependency_and_feature_dependency_stay_held_back():
+    # AC 3: an unrefined Feature that holds no dependency of a waiting story is still buffer-full; a waiting
+    # story's hard dependency on a Feature is not refined by the exception.
+    items = deadlock() + [feature(21, refined=False), waiting(105, 21)]
+    d = decide([epic()], items, limits=FULL)
+    assert skips(d)[21] == "buffer-full" and chosen(d) == ("refine", 30, 6, "dependency-of-waiting #100")
+
+
+def test_703_closed_dependency_is_not_an_exception():
+    items = [feature(20), *[waiting(n, 99) for n in range(100, 105)], issue(30, refined=False)]
+    items[1] = {**items[1], "dependencies": {"state": "read", "items": [{"number": 30, "state": "closed"}]}}
+    d = decide([epic()], items, limits=FULL)
+    assert d.action is None and skips(d)[30] == "buffer-full"
+
+
+def test_703_unrefined_feature_of_the_dependency_is_refined_at_step_4():
+    # AC 4: buffer full and story #31 left to refine under the refined Feature #20.
+    items = deadlock(issue(30, refined=False, feature=22)) + [feature(22, refined=False)]
+    d = decide([epic()], items, limits=FULL)
+    assert chosen(d) == ("refine", 22, 4, "dependency-of-waiting #100")
+    assert skips(d)[30] == "feature-not-refined #22" and skips(d)[31] == "buffer-full"
+    # Open buffer but a story left to refine: the Feature is still not held back.
+    d = decide([epic()], [feature(20), waiting(100, 30), issue(30, refined=False, feature=22),
+                          feature(22, refined=False), issue(31, refined=False)], limits=FULL)  # fmt: skip
+    assert chosen(d) == ("refine", 22, 4, "dependency-of-waiting #100")
+
+
+def test_703_rule_repeats_through_a_refined_dependency_that_waits():
+    # AC 5: #100 waits for the refined #101, which waits for the unrefined #30.
+    items = [feature(20), waiting(100, 101), waiting(101, 30), *[waiting(n, 100) for n in (102, 103, 104)],
+             issue(30, refined=False), issue(31, refined=False)]  # fmt: skip
+    d = decide([epic()], items, limits=FULL)
+    assert chosen(d) == ("refine", 30, 6, "dependency-of-waiting #101") and skips(d)[31] == "buffer-full"
+
+
+def test_703_dependency_under_an_epic_with_no_merged_spec_is_not_refined():
+    # AC 6
+    items = deadlock(issue(30, refined=False, parent=11, feature=24)) + [feature(24, parent=11)]
+    d = decide([epic(), epic(11, spec="missing")], items, limits=FULL)
+    assert d.action is None and skips(d)[11].startswith("no-merged-spec: ") and 30 not in skips(d)
+
+
+@pytest.mark.parametrize("x, reason", [
+    (issue(30, refined=False, blocker=OPEN), "open-decision-blocker"),
+    (issue(30, refined=False, refinement=failed()), "last-refinement-failed"),
+])
+def test_703_other_refine_gates_still_hold_the_dependency_back(x, reason):
+    # AC 6
+    d = decide([epic()], deadlock(x), limits=FULL)
+    assert d.action is None and skips(d)[30] == reason
+
+
+def test_703_codex_dependency_is_left_to_the_codex_worker():
+    # AC 6
+    from headless_pr_workflow.dispatcher.scheduler import codex_queue
+
+    f = facts([epic()], deadlock({**issue(30, refined=False), "executor": "executor:codex"}))
+    d = choose_next(f, in_implementation=[], limits=FULL)
+    assert d.action is None and skips(d)[30] == "codex-assigned"
+    queue = codex_queue(f, in_implementation=[], limits=FULL)
+    assert [(a["kind"], a["issue"], a["step"], a["reason"]) for a in queue] == [
+        ("refine", 30, 6, "dependency-of-waiting #100")]

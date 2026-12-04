@@ -231,10 +231,27 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
 
     # ── Features and stories: refinement at steps 2, 4 and 6 ─────────────────
     ready = sum(1 for s in stories if s.get("ready") and s["number"] not in active)
-    waiting = sum(1 for s in stories if s.get("refined") and not s.get("ready") and s["number"] not in active)
+    waiting_stories = sorted(s["number"] for s in stories
+                             if s.get("refined") and not s.get("ready") and s["number"] not in active)  # fmt: skip
+    waiting = len(waiting_stories)
     buffer_open = ready < limits.buffer_min and ready + waiting < limits.buffer_max
 
     left_to_refine = _stories_left_to_refine(issues, epics, stories, active)
+
+    # Issue #703 (spec #306, E4): an open hard dependency of a waiting story is refined even when the buffer is
+    # full, so a waiting story never waits for good. Each maps to the lowest waiting story that names it; a refined
+    # dependency that waits is itself a waiting story, so the rule repeats through it.
+    dependency_of: dict[int, int] = {}
+    for waiting_number in waiting_stories:
+        for item in (issues[waiting_number].get("dependencies") or {}).get("items") or []:
+            dep = item.get("number")
+            if item.get("state") == "open" and isinstance(dep, int) and (issues.get(dep) or {}).get("type") in STORY_TYPES:
+                dependency_of.setdefault(dep, waiting_number)
+    feature_dependency_of: dict[int, int] = {}  # an unrefined Feature that holds such a dependency
+    for dep, waiting_number in dependency_of.items():
+        holder = issues[dep].get("feature")
+        if isinstance(holder, int) and not issues[dep].get("refined") and dep not in active:
+            feature_dependency_of[holder] = min(feature_dependency_of.get(holder, waiting_number), waiting_number)
 
     for number, entry in sorted(issues.items()):
         kind = entry.get("type")
@@ -276,18 +293,23 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
         elif kind == "feature":
             if entry.get("stale"):
                 add(entry, "refine", epic_number, 2, 1, "stale-record", sort_key)
+            elif (not buffer_open or left_to_refine) and number in feature_dependency_of:
+                add(entry, "refine", epic_number, 4, 0, f"dependency-of-waiting #{feature_dependency_of[number]}",
+                    sort_key)  # fmt: skip
             elif not buffer_open:
                 skip(number, "buffer-full")
             elif left_to_refine:
                 skip(number, f"stories-left-to-refine #{left_to_refine[0]}")
             else:
                 add(entry, "refine", epic_number, 4, 0, "not-refined", sort_key)
-        elif not buffer_open:
+        elif not buffer_open and number not in dependency_of:
             skip(number, "buffer-full")
-        elif entry.get("stale"):
-            add(entry, "refine", epic_number, 6, 0, "stale-record", sort_key)
         else:
-            add(entry, "refine", epic_number, 6, 1, "not-refined", sort_key)
+            exception = None if buffer_open else f"dependency-of-waiting #{dependency_of[number]}"
+            if entry.get("stale"):
+                add(entry, "refine", epic_number, 6, 0, exception or "stale-record", sort_key)
+            else:
+                add(entry, "refine", epic_number, 6, 1, exception or "not-refined", sort_key)
 
     # ── Implementation start: step 5 ─────────────────────────────────────────
     starts = [s for s in stories if s.get("ready") and not s.get("stale") and s["number"] not in active]
