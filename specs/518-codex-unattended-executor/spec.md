@@ -5,38 +5,39 @@
 
 ## Goal
 
-HPW ska kunna låta Codex på mitt nuvarande abonnemang förfina, implementera och göra fixrundor obemannat när min dator är igång. Claude granskar Codex-PR:er oberoende. Arbetet ska kunna återupptas efter avbrott och respektera abonnemangens gränser utan separat API-debitering.
+HPW uses the PO's existing ChatGPT Plus subscription for unattended Codex refinement, implementation and fix rounds from the PO's Windows laptop. Claude independently reviews Codex PRs. Work resumes after interruptions, respects both subscriptions' reserves and incurs no separate API billing.
 
-Claude-ransonen tog slut innan Codex hade kunnat ta en motsvarande del av implementeringen; HPW behöver använda båda abonnemangen utan att PO startar varje story själv.
+Claude's allowance ran out before Codex could take a comparable share of implementation. HPW needs to use both subscriptions without having the PO start each story's model sessions.
 
 ## Scope
 
 In:
 
-- En schemalagd Codex-uppgift på PO:s dator hämtar tilldelat arbete och utför förfining, implementering och fixrundor utan att PO startar varje session.
-- HPW registrerar ägarskap, framsteg, avbrott och överlämning som beständiga GitHub-fakta så att arbetet kan återupptas utan dubbelstart eller förlorade ändringar.
-- Codex följer samma krav på tester, PR, sessionssammanfattning och granskning av aktuell head-SHA som Claude. Codex-PR:er går till oberoende Claude-granskning och vidare genom befintliga mergegrindar.
-- Innan en session startar kontrolleras tillgänglig Codex-ranson och reserverad Claude-kapacitet för granskning. Vid en gräns eller otillgänglig dator väntar Codex-tilldelade stories och återupptas senare.
-- Ett end-to-end-försök på riktiga stories visar att förfining, implementering, fixrundor, överlämning och återupptagning fungerar obemannat.
+- Windows Task Scheduler launches the local worker in WSL 2. A launcher checks allowances and claims one assigned item before handing its invocation to a sandboxed Codex CLI session for refinement, implementation or a fix round.
+- Durable GitHub evidence records ownership, progress, interruption and handoff, allowing work to resume without duplicate starts or lost pushed commits.
+- Codex uses the same tests, PR evidence, Session Summary and review of the current head SHA as Claude. Codex PRs go to independent Claude review and pass the existing merge gates.
+- Codex reserve checks apply before every start, including a resume or fix round. New refinement and implementation attempts also require confirmed Claude review capacity, including the review queue limit. Refused or unreadable checks and timeouts leave work in a named, resumable wait.
+- A live proof on real stories demonstrates unattended refinement, implementation, review and handoff, with evidence of a fix round and a wait followed by a resume.
 
 Out:
 
-- API-debitering, Business- eller Enterprise-abonnemang och att kopiera en interaktiv inloggning till GitHub Actions.
-- Automatisk överflyttning av Codex-tilldelade stories till Claude när Codex inte kan köra.
-- Generell förenkling av dispatchern; Epic #519 äger den.
-- Ändrade regler för oberoende granskning, merge, PO-beslut eller personligt godkännande.
-- Driftsättning och underhåll av appar som HPW utvecklar.
+- Running the worker in the Windows Codex app.
+- Metered API use, Business or Enterprise subscriptions, and copying an interactive login to GitHub Actions.
+- Automatic transfer of Codex-assigned stories to Claude when Codex cannot run.
+- General dispatcher simplification, which belongs to Epic #519.
+- Changes to independent review, merge, PO decision or personal approval rules.
+- Deployment and maintenance of apps developed through HPW.
 
 ## Acceptance Criteria
 
-- **E1:** Minst två riktiga, berättigade stories förfinas och implementeras av Codex utan att PO startar modellsessionerna.
-  - **Verified by:** Ärendenas och PR:ernas tidslinjer visar Codex-uppgifternas starter, förfiningsbevis, commits, testresultat och PR-överlämning, utan PO-kommandon mellan tilldelning och PR.
-- **E2:** Codex-PR:er granskas oberoende av Claude på aktuell head-SHA, och blockerande fynd leder till en avgränsad Codex-fixrunda innan PR:en kan mergas.
-  - **Verified by:** Minst en av bevis-PR:erna har Claude-granskning på sin aktuella head; ett kontrollerat fynd i ett test eller en verklig PR visar återgång till Codex, ny testkörning och förnyad granskning före merge.
-- **E3:** Ett avbrott, en avstängd Codex-dator eller en uppnådd ransongräns lämnar arbetet i ett väntande, återupptagbart tillstånd utan dubbelstart, förlorade commits eller automatisk flytt till Claude.
-  - **Verified by:** Ett avbrutet bevisarbete återupptas efter att datorn eller appen är tillbaka; deterministiska tester täcker ransongräns, upprepad körning och förlorat svar efter en GitHub-skrivning.
-- **E4:** Codex-arbetet följer samma tester, PR-bevis, överlämningskrav och mergegrindar som Claude-arbetet och ger ingen separat API-debitering.
-  - **Verified by:** Fokus- och CI-testerna är gröna på bevis-PR:ernas aktuella head-SHA, överlämningsbevisen finns på GitHub, mergegrindarna passerar oförändrade och PO kontrollerar att ingen OpenAI API-förbrukning uppstått under bevisperioden.
+- **E1:** Codex refines and implements at least two real eligible stories through the WSL 2 worker without the PO starting model sessions.
+  - **Verified by:** Issue and PR timelines show claims from scheduled WSL runs, refinement evidence, commits, test results, PR handoffs and Session Summaries. No PO commands appear between assignment and PR handoff. This is the live proof in F3.4.
+- **E2:** Claude independently reviews Codex PRs on the current head SHA. Blocking findings return to Codex for a bounded fix round before merge.
+  - **Verified by:** At least one proof PR has a Claude review on its current head. A real blocker or the deterministic full-cycle test from #575, cited by name and CI run, shows a return to Codex, new tests and renewed review before merge. The WSL worker handles any live Codex fix round. This covers F3.5.
+- **E3:** An interruption, an unavailable laptop or WSL worker, or a reserve or usage limit leaves work waiting and resumable without a duplicate start, lost pushed commits or automatic transfer to Claude.
+  - **Verified by:** A later scheduled WSL run resumes a proof attempt on the same branch and PR after an interruption or limit clears. The proof may use a naturally occurring interruption, an interruption induced by stopping the WSL worker or turning off the laptop, or a reserve or usage-limit wait. The record shows the wait reason and resumed attempt. Deterministic tests cover reserve and usage limits, repeated runs and a lost response after a GitHub write. This covers F3.1–F3.3 and F3.6.
+- **E4:** Codex work meets the same test, PR evidence, handoff and merge requirements as Claude work and incurs no separate API billing.
+  - **Verified by:** Focused and CI tests are green on the proof PRs' current head SHAs, including the required `pytest` check. GitHub carries the handoff evidence and the proof PRs pass the existing merge gates. The F3.7 record maps the proof to E1–E4 and F3.4–F3.7 and names the proof period. The PO confirms during closure that the period incurred no OpenAI API usage.
 
 ## Decisions
 
@@ -64,32 +65,54 @@ Out:
 
 **Rejected:** Ett gemensamt Epic eller ett hårt beroende till #519 — det skulle hålla tillbaka Codex-piloten tills en bredare beteendeneutral ombyggnad är klar.
 
+### A. Scheduled local execution in WSL 2 — 2026-12-05
+
+**Chosen:** The local worker runs in WSL 2 (Ubuntu) using Codex CLI signed in with the PO's existing ChatGPT Plus subscription. Windows Task Scheduler starts the WSL launcher every 30 minutes while the PO is logged on. It skips a new run while one is already active and limits each run to four hours. The existing waiting and recovery contracts apply when the laptop, WSL or the worker is unavailable. This supersedes the desktop scheduling portion of the 2026-11-10 Plus decision and the app-availability condition of the wait-and-resume decision.
+
+**Rejected:** Scheduled tasks in the Windows Codex app. On the PO's laptop, both Git Bash entry points (`C:/Program Files/Git/usr/bin/sh.exe` and `C:/Program Files/Git/bin/bash.exe`) exited with `-1073741502` (`0xC0000142`) in both the elevated and unelevated app sandboxes. The worker, hooks, and refinement and implementation contracts require Bash.
+
+### B. Claim outside the sandbox and execute inside it — 2026-12-05
+
+**Chosen:** The WSL launcher runs `scripts/codex-allowance.sh read` and `scripts/codex-worker.sh claim` outside the Codex sandbox. The existing eligibility hook checks both Codex Plus windows before each start (defaults of 10% and 20%, configurable, with equality eligible). For new work it also checks the existing Claude allowance reserve and review queue cap. Refusal, an invalid or unreadable result, or a timeout starts no Codex session. Only a successful claim with an item starts `codex exec`, passing the invocation JSON in the prompt. The sandboxed session follows that invocation and the existing runbook for progress, finish and recovery on the recorded issue, branch, PR and head. Model execution uses subscription authentication without an OpenAI or Codex API key. The launcher unsets `CLAUDE_CODE_OAUTH_TOKEN` before `codex exec` and `shell_environment_policy` explicitly excludes it. The sandbox can reach only `api.github.com` and `github.com`. It receives `GH_TOKEN` with `ignore_default_excludes = true`.
+
+**Rejected:** Running claim or the Claude quota probe in the sandbox. Claim belongs to the launcher, and the Claude probe needs a token that must stay outside the sandbox.
+
+### C. Token delivery — 2026-12-05
+
+**Chosen:** `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` are Windows user environment variables delivered to WSL through `WSLENV` entries `GH_TOKEN/u` and `CLAUDE_CODE_OAUTH_TOKEN/u`. Token values are never written to a file, repository, log or comment.
+
+**Rejected:** Storing or copying either token into launcher files, configuration, logs or GitHub artifacts.
+
+### D. Replace the Windows desktop sandbox setup — 2026-12-05
+
+**Chosen:** Replace the Windows desktop instructions under “Sandbox, network and GitHub token” in `docs/DISPATCHER-CONFIG.md` with the WSL setup. On the PO's laptop, WSL 2 with Ubuntu 24.04 and Codex CLI 0.174.0 ran Bash, Python 3 and jq in the sandbox. The `ghnet` permissions profile extends `:workspace`, uses the network proxy, and allows only the two GitHub hosts. The test returned HTTP 200 from `api.github.com` and blocked `example.com`. A WSL `claim --dry-run` took about five minutes and returned `idle` because no `executor:codex` stories were available. The dry run is setup evidence. The two-story live proof is still required.
+
+**Rejected:** Using the Windows desktop app with the push workaround. The PO observed that `git push` worked with `GIT_ASKPASS` pointing to a .cmd script that returned `GH_TOKEN` from the environment. Git invokes credential helpers through `sh.exe` and invokes askpass directly. This restored push only. The Bash failures still prevent running the worker.
 
 ## Checked Against
 
-- ADR-006 och ADR-007 samt `docs/MERGE-POLICY.md` — oberoende Claude-granskning av Codex-PR:er på aktuell head-SHA och alla mergegrindar består; ingen konflikt.
-- ADR-008 och ADR-011 — specen är PO:s beslut och mergas personligen av PO; ingen konflikt.
-- ADR-009 och Epic #306 — Codex följer samma Tech Lead-regler och verifieringskrav för förfining; den tekniska körvägen ändras, inte produktbesluten.
-- ADR-010 — boardstatus härleds från GitHub-fakta; Codex tillför beständiga fakta men inför inte en konkurrerande statuskälla.
-- ADR-012 och `docs/DISPATCHER-CONFIG.md` — konflikt: ADR-012 startar modellsessioner på GitHub Actions-runnern med Claude-abonnemanget och beskriver inte en lokal Codex-arbetare. En separat ADR-ändring måste besluta och dokumentera den nya vägen före implementation; Claude-vägen fortsätter enligt ADR-012.
-- ADR-014 och Epic #418 — ny GitHub-skrivning, markörer och sparat tillstånd använder de redan beslutade byggblocken; ingen ny handskriven variant.
-- Epic #160 — dess avgränsning bort från en persistent värd och leverantörsfailover gäller det Epicet. Detta nya Epic tillåter uttryckligen PO:s dator som Codex-värd men behåller beslutet att inte flytta ett stoppat Codex-arbete automatiskt till Claude.
-- Epic #519 — den beteendeneutrala förenklingen är ett separat Epic och inget hårt beroende.
-- OpenAI:s dokumentation om schemalagda uppgifter och åtkomsttoken — schemalagda lokala uppgifter är den avsedda Plus-vägen; automatiseringstoken för CI är inte tillgängliga på Plus. Se https://learn.chatgpt.com/docs/automations och https://learn.chatgpt.com/docs/enterprise/access-tokens.
+- ADR-006, ADR-007 and `docs/MERGE-POLICY.md` require independent Claude review of Codex PRs at the current head SHA and the existing merge gates.
+- ADR-008 and ADR-011 govern the spec and its approval by the PO's personal merge.
+- ADR-009 and Epic #306 retain the existing Tech Lead rules and refinement evidence. ADR-010 continues to derive board status from durable GitHub facts.
+- ADR-012's 2026-11-11 Codex Plus amendment and the local worker section of `docs/DISPATCHER-CONFIG.md` specify the desktop path that decisions A–D supersede. The dated ADR amendment has its own PO-merged PR tracked in #787. The launcher and runbook changes are tracked in #788. The Claude session route in GitHub Actions continues under ADR-012.
+- ADR-014 and Epic #418 retain the approved GitHub building blocks for writes, markers and persisted state.
+- Epic #160's limit on persistent hosts applies to that Epic. Epic #518 permits the PO's laptop as the local Codex host and retains the prohibition on automatic provider failover. Epic #519 remains separate.
+- Features #522 and #523 and `scripts/codex-worker.sh` define the worker and invocation contracts. Feature #524's F3.1–F3.3 use the outside-sandbox eligibility path. F3.4–F3.7 use the scheduled WSL worker for the live proof in #543, including WSL worker or laptop unavailability for F3.6. #788 tracks aligning the proof instructions with this route.
 
 ## Delegated to the Tech Lead
 
-- Välj köformat, pollingintervall, arbetsmarkörer, worktree-hantering och teknisk överlämning mellan GitHub Actions och Codex-appen.
-- Välj modulgränser, testfall, ordning mellan Features och stories samt hur de beslutade reserverna läses och verkställs utan kodändring.
-- Bestäm hur befintliga `/refine`-, `/implement`- och fixrundekontrakt återanvänds och hur deras slutkontroller får autentiserad GitHub-åtkomst.
-- Om den dokumenterade Plus-vägen inte kan uppfylla målet: stoppa och begär ett nytt PO-beslut. Tech Lead får inte byta till API-debitering, Business/Enterprise, självgranskning, en annan reserv eller försvagade PO- och mergegrindar.
+- Choose queue format, work markers, worktree handling and the technical handoff between the WSL worker and GitHub Actions, within the decided schedule.
+- Choose module boundaries, tests, and ordering within the implementation dependencies. Implement the existing reserve checks with their configurable values.
+- Reuse the refinement, implementation and fix-round contracts and give their final checks authenticated GitHub access within the decided sandbox boundary.
+- If the subscription-backed route cannot meet the objective, stop for a new PO decision. The billing model, provider tiers, review independence, reserve policy and PO and merge gates require PO decisions.
 
 ## Dependencies
 
-- Före implementation: en separat accepterad ADR-ändring som lägger till Codex-vägen till ADR-012.
-- Externt: PO:s ChatGPT Plus- och Claude-abonnemang, en dator med Codex-appen igång när lokala uppgifter ska köras, och GitHub-åtkomst för de nödvändiga bevisen och kontrollerna.
-- Samordning: de befintliga session-, förfinings- och granskningskontrakten i Epic #160 och #306. Deras fullständiga stängning är inte ett hårt beroende.
-- Inget hårt beroende till Epic #519.
+- The accepted ADR-012 Codex Plus amendment (#527) established the local subscription-backed route. The separate WSL amendment tracked in #787 must be accepted before implementing the revised route.
+- The live proof (#543) waits for the WSL spec and the launcher, tests and documentation tracked in #788 to merge.
+- External operating conditions are the PO's ChatGPT Plus and Claude subscriptions, the PO logged on to an awake Windows laptop with Task Scheduler and WSL 2 Ubuntu available, and GitHub access for the required checks and evidence.
+- Coordinate with the session, refinement and review contracts of Epics #160 and #306. Their closure is not a hard dependency.
+- There is no hard dependency on Epic #519.
 
 ## Open Questions
 
