@@ -459,3 +459,49 @@ def test_cli_dry_run_reads_and_records_nothing(capsys, monkeypatch, operation):
 
     assert rc == 0 and out["result"] == "dry-run" and gw.reads == []
     assert out.get("marker", "") == ""
+
+
+# ── #770: the decision the dispatcher script applies ────────────────────────
+
+
+def test_check_decides_continue_stop_or_fail_with_its_log_line():
+    clear = failure_stop._decide_check(failure_stop.StopResult(
+        "check", "clear", fields={"count": 1, "threshold": 3, "window_hours": 24}))
+    assert clear.fields["action"] == "continue"
+    assert clear.fields["message"] == "[FAILURE STOP] clear: 1 of 3 failed sessions in the last 24 hours"
+
+    holds = failure_stop._decide_check(failure_stop.StopResult("check", "holds", fields={
+        "count": 3, "threshold": 3, "window_hours": 24, "stop_issue": 7, "stop_url": None}))
+    assert holds.fields["action"] == "stop"
+    assert holds.fields["message"].endswith("on #7 (the failure-stop comment)")
+
+    bad = failure_stop._decide_check(failure_stop.StopResult("check", "invalid", error="x is not set", fields={}))
+    assert bad.fields["action"] == "fail"
+    assert bad.fields["message"] == "[FAILURE STOP ERROR] x is not set — starting nothing"
+
+    unread = failure_stop._decide_check(failure_stop.StopResult("check", "unreadable", error="down", fields={}))
+    assert unread.fields["action"] == "fail" and "could not be read (down)" in unread.fields["message"]
+
+
+def test_record_that_reaches_the_stop_carries_the_notice_and_the_slack_event():
+    result = failure_stop._decide_record(5, "implement", "o/r", failure_stop.StopResult("record", "recorded", fields={
+        "count": 2, "threshold": 2, "window_hours": 24, "reached": True,
+        "sessions": [{"issue": 4, "step": "implement"}, {"issue": 5, "step": "implement"}]}))
+    f = result.fields
+    assert f["message"] == "[FAILURE STOP] recorded the failed /implement for #5: 2 of 2 in the last 24 hours"
+    assert "stop recorded on #5" in f["notice"]
+    event = f["event"]
+    assert event["settings_url"] == "https://github.com/o/r/settings/variables/actions"
+    assert [s["issue_url"] for s in event["sessions"]] == ["https://github.com/o/r/issues/4",
+                                                           "https://github.com/o/r/issues/5"]
+    assert event["restart"].startswith("Fix the cause first. Next step: reply `/unblock` on #5")
+    assert event["restart"].endswith("https://github.com/o/r/issues/5")
+
+
+def test_record_below_the_threshold_or_unreadable_carries_no_event():
+    below = failure_stop._decide_record(5, "review", "o/r", failure_stop.StopResult("record", "recorded", fields={
+        "count": 1, "threshold": 2, "window_hours": 24, "reached": False, "sessions": []}))
+    assert "event" not in below.fields and "notice" not in below.fields
+    unread = failure_stop._decide_record(5, "review", "o/r", failure_stop.StopResult(
+        "record", "unreadable", error="down", fields={"reached": False}))
+    assert unread.fields["message"].startswith("[FAILURE STOP ERROR] could not count the failed /review for #5 (down)")
