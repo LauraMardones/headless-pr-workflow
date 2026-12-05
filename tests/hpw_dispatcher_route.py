@@ -49,8 +49,8 @@ def fake_state_route() -> str:
 def fake_in_flight_route() -> str:
     """Bash lines for a fake ``hpw``: ``hpw dispatcher in-flight ...``, ``hpw dispatcher admission ...`` and
     ``hpw dispatcher marker decide ...``, ``hpw dispatcher marker merge-owner-decide ...``,
-    ``hpw dispatcher session-blocker decide ...`` and ``hpw dispatcher merge-gates decide ...`` run the real rule
-    (issues #475, #557, #628, #649, #650, #651); ``marker attempt`` and ``marker po-login`` (#710) read no GitHub.
+    ``hpw dispatcher session-blocker decide ...``, ``hpw dispatcher merge-gates decide ...`` and
+    ``hpw dispatcher conflict-round ...`` run the real rule (issues #475, #557, #628, #649, #650, #651, #683);``marker attempt`` and ``marker po-login`` (#710) read no GitHub.
 
     The rules decide from the facts in their input only, so they need no ``gh`` fake.
     """
@@ -58,6 +58,7 @@ def fake_in_flight_route() -> str:
     python = Path(sys.executable).as_posix()
     return (
         'if [[ "${1:-} ${2:-}" == "dispatcher in-flight" || "${1:-} ${2:-}" == "dispatcher admission"\n'
+        '      || "${1:-} ${2:-}" == "dispatcher conflict-round"\n'
         '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker decide"\n'
         '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker merge-owner-decide"\n'
         '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker attempt"\n'

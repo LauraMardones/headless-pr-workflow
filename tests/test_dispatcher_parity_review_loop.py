@@ -147,7 +147,7 @@ INVOKE_FUNCTIONS = (
     "marker_list_json", "bookkeeping_fix_marker_init", "bookkeeping_login", "fix_round_facts",
     "fix_round_attempt_marker", "hand_off_pending_marker",
     "hand_off_pending_facts", "hand_off_done_marker", "complete_pending_hand_off", "merge_owner_marker",
-    "head_merge_owner_evidence", "build_attempt_marker", "merge_attempt_marker", "pytest_green_on_head", "conflict_round_state",
+    "head_merge_owner_evidence", "build_attempt_marker", "merge_attempt_marker", "conflict_round_outcome", "conflict_round_state",
     "conflict_round_attempt_marker", "is_review_loop_story", "admission_executor", "hand_off_to_codex_review_loop",
     "find_linked_pr_json", "pr_conflicts_with_main", "no_push_round_facts", "latest_decision_blocker_json",
 )  # fmt: skip
@@ -236,10 +236,13 @@ def resume_rule(tmp: Path, f: dict[str, Any]) -> str:
     return out.split()[0] if rc == 0 and out else "unreadable"
 
 
-def poll_rule(tmp: Path, f: dict[str, Any]) -> str:
-    """The poll's review-loop branch: a review-step row, a mergeability filter, then ``conflict_round_rule``."""
+def poll_rule(tmp: Path, f: dict[str, Any], steps: tuple[str, ...] = ("review", "merge", "fix_round")) -> str:
+    """The poll's review-loop branch: a row in ``steps``, a mergeability filter, then ``conflict_round_rule``.
 
-    if step(f) != "review":
+    Since #683 the poll applies the rule to review-step, merge-step and fix-round rows (``CONFLICT_DUE``);
+    ``OWNER_MISSING_DUE`` still lists review-step rows only (``steps=("review",)``)."""
+
+    if step(f) not in steps:
         return "not checked"
     if "pr" in f["fail"] or "story" in f["fail"] or "prc" in f["fail"]:
         return "unreadable"
@@ -265,14 +268,15 @@ def resume_fix_round_facts(tmp: Path, f: dict[str, Any]) -> dict[str, Any] | Non
     return json.loads(out) if rc == 0 else None
 
 
-def conflict_rule_fix_round(tmp: Path, f: dict[str, Any]) -> dict[str, Any] | None:
-    """The fix-round fields ``conflict_round_rule`` reads (``conflict_fix_round``) from the poll's three values."""
+def conflict_rule_start(tmp: Path, f: dict[str, Any]) -> bool | None:
+    """Whether ``conflict_round_rule`` (the shim of ``conflict_round.decide_conflict_round``, #683) starts a fix
+    round from the poll's three values: its word is ``fix-round-due``; ``None`` when it decides nothing."""
 
     if "pr" in f["fail"] or "story" in f["fail"] or "prc" in f["fail"]:
         return None  # the poll and conflict_round_state read nothing more and decide nothing
-    rc, out = bash(tmp, f, 'jq -s . "$FACTS/pr.json" "$FACTS/story.json" "$FACTS/prc.json" '
-                           f'| conflict_fix_round "{BOT}" "{BK}" "{PO}" {HEAD}')  # fmt: skip
-    return json.loads(out) if rc == 0 else None
+    rc, out = bash(tmp, f, 'cat "$FACTS/pr.json" "$FACTS/story.json" "$FACTS/prc.json" '
+                           f'| conflict_round_rule "{BOT}" "{BK}" "{PO}"')  # fmt: skip
+    return out == "fix-round-due" if rc == 0 and out else None
 
 
 def python_fix_round(f: dict[str, Any]) -> dict[str, Any] | None:
@@ -290,7 +294,8 @@ def fix_round_due_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
     Since #652 every entry calls the one rule, ``in_flight.decide_fix_round``: the poll and the resume pass
     through ``plan_in_flight`` (a row it does not put in ``fix_round`` goes to the review step, where the
     conflict rule decides it), the resume pass's fix round and hand-off check through the ``fix_round_facts``
-    shim, and ``conflict_round_rule`` through ``conflict_fix_round``.
+    shim. Since #683 ``conflict_round_rule`` is a shim of ``conflict_round.decide_conflict_round``, which calls
+    ``decide_fix_round`` itself and reads only ``start`` (``fix_round_attempt_once_per_head``).
     """
 
     def word(fields: dict[str, Any] | None) -> str:
@@ -301,7 +306,6 @@ def fix_round_due_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
     return {
         "in_flight.py:decide_fix_round (plan_in_flight + review step, poll and resume)": poll,
         "dispatcher-invoke.sh:fix_round_facts (resume_fix_round, hand-off check)": word(resume_fix_round_facts(tmp / "invoke", f)),
-        "conflict-round.sh:conflict_fix_round (conflict_round_rule)": word(conflict_rule_fix_round(tmp / "rule", f)),
     }  # fmt: skip
 
 
@@ -319,14 +323,18 @@ def fix_round_attempt_once_per_head_decisions(f: dict[str, Any], tmp: Path) -> d
 
 
 def fix_round_max_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
-    """``fix round`` or ``blocked`` (above ``CODEX_FIX_ROUND_MAX``, the invoke default) for a head with findings."""
+    """``fix round`` or ``blocked`` (above ``CODEX_FIX_ROUND_MAX``, unset: the rule's default) for a head with
+    findings, or ``none``. Since #683 both entries ask the one rule, ``conflict_round.decide_fix_round_limit``:
+    the resume pass's fix round through ``hpw dispatcher conflict-round fix-round-max`` on its fix-round facts,
+    the plan (poll and resume) through ``over_max`` on its ``fix_round`` entry."""
 
-    maximum = int(re.search(r'^CODEX_FIX_ROUND_MAX="\$\{CODEX_FIX_ROUND_MAX:-(\d+)\}"$', INVOKE_TEXT, re.MULTILINE)[1])
-    fields = resume_fix_round_facts(tmp, f)
-    invoke = "none" if not fields or not fields["due"] else ("blocked" if len(fields["heads"]) > maximum else "fix round")
+    rc, out = bash(tmp, f, f'fix_round_facts {STORY} {PR} {HEAD} && jq -e .due <<< "$FIX_ROUND_JSON" >/dev/null && '
+                           '"$HPW_BIN" dispatcher conflict-round fix-round-max --max "" <<< "$FIX_ROUND_JSON"')
+    invoke = "none" if rc != 0 else ("blocked" if json.loads(out)["over"] else "fix round")
+    entry = next(iter(plan(f)["fix_round"]), None)
     return {
-        "dispatcher-invoke.sh:CODEX_FIX_ROUND_MAX (resume_fix_round)": invoke,
-        "in_flight.py:plan_in_flight": "fix round" if step(f) == "fix_round" else "none",
+        "conflict_round.py:decide_fix_round_limit (resume_fix_round)": invoke,
+        "in_flight.py:plan_in_flight": "none" if entry is None else ("blocked" if entry["over_max"] else "fix round"),
     }
 
 
@@ -402,7 +410,7 @@ def merge_owner_evidence_decisions(f: dict[str, Any], tmp: Path) -> dict[str, st
         "dispatcher-merge.sh:evidence_rc (marker merge-owner)": by_rc.get(rc_merge, "unreadable"),
         "conflict-round.sh:conflict_merge_owner (resume)": word(resume_rule(tmp / "rule", f)),
         "dispatcher-invoke.sh:head_merge_owner_evidence (resume, merge step)": by_rc.get(rc_head, "unreadable"),
-        "dispatcher-poll.sh:OWNER_MISSING_DUE": word(poll_rule(tmp / "poll", f)),
+        "dispatcher-poll.sh:OWNER_MISSING_DUE": word(poll_rule(tmp / "poll", f, ("review",))),
     }  # fmt: skip
 
 
@@ -439,14 +447,17 @@ def conflict_round_owed_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str
     def word(w: str) -> str:
         return w if w in ("owed", "unreadable", "not checked") else "nothing"
 
-    return {"conflict-round.sh:conflict_round_rule (dispatcher-invoke.sh:check_review_loop_pr)": word(resume_rule(tmp / "rule", f)),
+    return {CONFLICT[0]: word(resume_rule(tmp / "rule", f)),
             "dispatcher-poll.sh:CONFLICT_DUE": word(poll_rule(tmp / "poll", f))}  # fmt: skip
 
 
 def pytest_check_green_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
-    """Whether the head's checks let the PR go on: ``green`` or ``not green``."""
+    """Whether the head's checks let the PR go on: ``green`` or ``not green``.
 
-    rc, _ = bash(tmp, f, f"pytest_green_on_head {HEAD}")
+    Since #683 the conflict round asks the one rule (``conflict_round.pytest_green``, on ``checks_value``, the
+    gate's own evaluation) through ``conflict_round_outcome``: ``hand-off`` is green, ``not-green`` is not."""
+
+    _, outcome = bash(tmp, f, f"conflict_round_outcome 0 {PR} {HEAD}")
     if "checks" in f["fail"]:
         gate = "unreadable"  # merge-gate-summary's own error path: checks=fail
     else:
@@ -457,7 +468,8 @@ def pytest_check_green_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]
         required = SimpleNamespace(names=("pytest",), status="available")
         gate = MERGE_GATE._checks_value(context, required, MERGE_GATE.REQUIRED_POLICY_VALUE)
     return {"merge-gate-summary:_checks_value": "green" if gate == "pass" else "not green",
-            "dispatcher-invoke.sh:pytest_green_on_head": "green" if rc == 0 else "not green"}  # fmt: skip
+            "conflict_round.py:pytest_green (dispatcher-invoke.sh:conflict_round_outcome)":
+                "green" if outcome == "hand-off" else "not green"}  # fmt: skip
 
 
 def review_path_routing_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
@@ -523,11 +535,10 @@ def same(copies: tuple[str, ...] | list[str], decision: str) -> dict[str, str]:
 
 FOUND = [comment(BK, findings(), T_FIND)]
 DUE = ("in_flight.py:decide_fix_round (plan_in_flight + review step, poll and resume)",
-       "dispatcher-invoke.sh:fix_round_facts (resume_fix_round, hand-off check)",
-       "conflict-round.sh:conflict_fix_round (conflict_round_rule)")
+       "dispatcher-invoke.sh:fix_round_facts (resume_fix_round, hand-off check)")
 TRIED = ("in_flight.py:decide_fix_round", "dispatcher-invoke.sh:fix_round_facts (resume_fix_round)",
          "conflict-round.sh:conflict_round_rule (resume)")
-MAX = ("dispatcher-invoke.sh:CODEX_FIX_ROUND_MAX (resume_fix_round)", "in_flight.py:plan_in_flight")
+MAX = ("conflict_round.py:decide_fix_round_limit (resume_fix_round)", "in_flight.py:plan_in_flight")
 REQUEST = ("session_blocker.py:no_push_round_expected", "dispatcher-invoke.sh:no_push_round_facts (hand-off)")
 HAND_OFF = ("in_flight.py:hand_off_pending (plan_in_flight, poll and resume)",
             "dispatcher-invoke.sh:hand_off_pending_facts (in-flight hand-off)",
@@ -540,8 +551,10 @@ ATTEMPT_COPIES = ("marker.py:marker_holds", "dispatcher-invoke.sh:merge_attempt_
 HOLDS = ("marker.py:decide_holds", "dispatcher-poll.sh:conflict_round_rule (marker decide)",
          "dispatcher-invoke.sh:conflict_round_state (resume, marker decide)",
          "dispatcher-invoke.sh:marker_holds (resume shim, marker holds)")  # fmt: skip
-CONFLICT = ("conflict-round.sh:conflict_round_rule (dispatcher-invoke.sh:check_review_loop_pr)", "dispatcher-poll.sh:CONFLICT_DUE")
-GREEN = ("merge-gate-summary:_checks_value", "dispatcher-invoke.sh:pytest_green_on_head")
+CONFLICT = ("conflict_round.py:decide_conflict_round (conflict-round.sh:conflict_round_rule, "
+            "dispatcher-invoke.sh:check_review_loop_pr)",
+            "dispatcher-poll.sh:CONFLICT_DUE")
+GREEN = ("merge-gate-summary:_checks_value", "conflict_round.py:pytest_green (dispatcher-invoke.sh:conflict_round_outcome)")
 ROUTING = ("admission.py:review_path", "review-routing.sh:review_path_of (poll)",
            "dispatcher-invoke.sh:admission_executor + is_review_loop_story (new work, resume)")
 PHRASE = CODEX_REVIEW_TRIGGER_PHRASE
@@ -593,7 +606,7 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
     },
     "fix_round_max": {
         "third-round": (facts(prc=heads(3)), same(MAX, "fix round")),
-        "fourth-round": (facts(prc=heads(4)), {MAX[0]: "blocked", MAX[1]: "fix round"}),
+        "fourth-round": (facts(prc=heads(4)), same(MAX, "blocked")),
         "pr-comments-unreadable": (facts(prc=heads(4), fail=("prc",)), same(MAX, "none")),
     },
     "no_push_round_expected": {
@@ -668,8 +681,8 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "conflicting-blocked": (facts(mergeable=False, story=[comment(PO, "## Blocked Declaration\nType: dependency\n", T0)]),
                                 same(CONFLICT, "nothing")),
         "mergeability-unknown": (facts(mergeable=None), same(CONFLICT, "nothing")),
-        "conflicting-in-merge-step": (facts(mergeable=False, gates_pass=True), {CONFLICT[0]: "owed", CONFLICT[1]: "not checked"}),
-        "conflicting-with-findings": (facts(mergeable=False, prc=FOUND), {CONFLICT[0]: "nothing", CONFLICT[1]: "not checked"}),
+        "conflicting-in-merge-step": (facts(mergeable=False, gates_pass=True), same(CONFLICT, "owed")),
+        "conflicting-with-findings": (facts(mergeable=False, prc=FOUND), same(CONFLICT, "nothing")),
         "pr-unreadable": (facts(mergeable=False, fail=("pr",)), same(CONFLICT, "unreadable")),
         "story-comments-unreadable": (facts(mergeable=False, fail=("story",)), same(CONFLICT, "unreadable")),
     },
@@ -723,18 +736,10 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
 
 # Every case whose copies decide differently, with its resolution class under the #525 divergence decision.
 DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
-    ("fix_round_max", "fourth-round"): (
-        "contract", "CODEX_FIX_ROUND_MAX stops the rounds with a resource blocker (dispatcher-invoke.sh header); "
-                    "plan_in_flight still lists the story in fix_round: apply the maximum in the plan."),
     ("merge_owner_evidence", "mergeability-unknown"): (
         "contract", "The conflict rule decides nothing while mergeability is unknown (issue #449), and the poll skips "
                     "the PR; ownership itself is evidence on the head: the consolidated rule reads it apart from "
                     "mergeability."),
-    ("conflict_round_owed", "conflicting-in-merge-step"): (
-        "contract", "conflict-round.sh exists so that the poll and the resume pass cannot disagree (issue #449); the "
-                    "poll applies the rule only to review-step rows: apply it to merge-step and fix-round rows too."),
-    ("conflict_round_owed", "conflicting-with-findings"): (
-        "contract", "As conflicting-in-merge-step, for a fix-round row; the rule gives fix-round-due for both."),
 }
 
 # Divergences that a consolidation story resolved: the copies now agree on the case, so it is no longer a
@@ -767,6 +772,16 @@ RESOLVED: dict[tuple[str, str], tuple[str, str]] = {
     ("merge_owner_evidence", "pr-comments-unreadable"): (
         "read defect", "Resolved by #651: the resume pass's merge step no longer counts a failed read as owned; it "
                        "runs no /merge this run, as the other entries fail closed."),
+    ("fix_round_max", "fourth-round"): (
+        "contract", "Resolved by #683: conflict_round.py decide_fix_round_limit is the one rule; the resume pass's fix "
+                    "round asks it through hpw dispatcher conflict-round fix-round-max, and plan_in_flight applies it "
+                    "as over_max on the fix_round entry, so both entries decide blocked."),
+    ("conflict_round_owed", "conflicting-in-merge-step"): (
+        "contract", "Resolved by #683: the poll applies the one rule (conflict_round.py decide_conflict_round) to "
+                    "merge-step and fix-round rows too, as the resume pass does, so both entries owe the round."),
+    ("conflict_round_owed", "conflicting-with-findings"): (
+        "contract", "Resolved by #683, as conflicting-in-merge-step, for a fix-round row: the rule gives fix-round-due "
+                    "at both entries, so neither owes a conflict round."),
 }
 
 REQUIRED_KINDS = {
@@ -875,9 +890,13 @@ EQUIVALENCE: dict[str, tuple[dict[str, Any], tuple[bool, bool, bool]]] = {
 
 
 def poll_path(f: dict[str, Any], tmp: Path) -> tuple[bool, bool, bool]:
-    fields = conflict_rule_fix_round(tmp, f)
-    assert fields is not None
-    return step(f) == "fix_round", fields["attempted"], fields["start"]
+    """Due from ``plan_in_flight``; start from ``conflict_round_rule``, whose rule (#683) calls ``decide_fix_round``
+    in Python and reads only ``start``, so ``attempted`` comes from that call of the one rule."""
+
+    start = conflict_rule_start(tmp, f)
+    fields = python_fix_round(f)
+    assert start is not None and fields is not None
+    return step(f) == "fix_round", fields["attempted"], start
 
 
 def resume_path(f: dict[str, Any], tmp: Path) -> tuple[bool, bool, bool]:
@@ -922,9 +941,13 @@ def test_652_findings_then_attempt_keeps_the_wip_place():
 
 
 def test_652_each_entry_calls_the_one_rule():
+    # Since #683 conflict-round.sh is a shim of conflict_round.py, whose rule calls decide_fix_round itself.
     conflict_round = (LIB / "conflict-round.sh").read_text(encoding="utf-8")
-    assert "dispatcher in-flight fix-round" in conflict_round
+    assert "dispatcher conflict-round decide" in conflict_round
     assert "move-in-implementation" not in conflict_round and "fix-round-attempt" not in conflict_round
+    rule = (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "conflict_round.py").read_text(encoding="utf-8")
+    decide = rule.split("def decide_conflict_round(", 1)[1].split("\ndef ", 1)[0]
+    assert "decide_fix_round(" in decide and "move-in-implementation" not in rule
     shim = _function("fix_round_facts")
     assert '"$HPW_BIN" dispatcher in-flight fix-round' in shim
     for gone in ("fix_round_due", "fix_round_heads", "head_in_list", "fix_round_attempt_superseded"):
@@ -936,6 +959,45 @@ def test_652_each_entry_calls_the_one_rule():
     in_flight = (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "in_flight.py").read_text(encoding="utf-8")
     plan_source = in_flight.split("def plan_in_flight(", 1)[1].split("\ndef ", 1)[0]
     assert "decide_fix_round(" in plan_source and "findings_on_head" not in in_flight
+
+
+# ── Entry equivalence of the conflict-round rule and the fix-round maximum (issue #683, AC 3) ──
+# The same PR facts go through the poll path (plan_in_flight, then conflict_round_rule for review, merge and
+# fix-round rows) and the resume pass (conflict_round_state; resume_fix_round's fix-round-max call). Both ask
+# conflict_round.py. An entry changed to decide differently (the pre-#683 poll, another maximum) fails here.
+
+
+def _nothing(word: str) -> str:
+    return word if word in ("owed", "unreadable") else "nothing"
+
+
+@pytest.mark.parametrize("case", sorted(CASES["conflict_round_owed"]))
+def test_683_poll_and_resume_decide_the_conflict_round_alike(case, tmp_path):
+    f, _ = CASES["conflict_round_owed"][case]
+
+    poll, resume = poll_rule(tmp_path / "poll", f), resume_rule(tmp_path / "rule", f)
+
+    assert _nothing(poll) == _nothing(resume), (case, poll, resume)
+
+
+@pytest.mark.parametrize(("count", "expected"), [(1, "fix round"), (3, "fix round"), (4, "blocked")])
+def test_683_poll_and_resume_decide_the_fix_round_limit_alike(count, expected, tmp_path):
+    decisions = fix_round_max_decisions(facts(prc=heads(count)), tmp_path)
+
+    assert set(decisions.values()) == {expected}, decisions
+
+
+def test_683_an_entry_that_decides_differently_fails_the_equivalence(tmp_path):
+    f, _ = CASES["conflict_round_owed"]["conflicting-in-merge-step"]
+    # The pre-#683 poll checked review-step rows only: it would not owe the round the resume pass owes.
+    assert _nothing(poll_rule(tmp_path / "old-poll", f, ("review",))) != _nothing(resume_rule(tmp_path / "rule", f))
+    # A plan with another maximum than the resume pass's fix round decides the fourth round differently.
+    row_plan = plan_in_flight([{"number": STORY, "title": "Story", "executors": ["claude-code-opus"], "review_loop": True,
+                                "pr": {"number": PR, "draft": False, "head": HEAD}, "merged": False, "gates_pass": False,
+                                "story_comments": [], "pr_comments": heads(4)}],
+                              dispatcher=BOT, bookkeeping=BK, po=PO, fix_round_max=4)  # fmt: skip
+    assert row_plan["fix_round"][0]["over_max"] is False
+    assert fix_round_max_decisions(facts(prc=heads(4)), tmp_path / "max")[MAX[0]] == "blocked"
 
 
 # ── Entry equivalence of the one pending hand-off rule (issue #648, AC 2) ─────

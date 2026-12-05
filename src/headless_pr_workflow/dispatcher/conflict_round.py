@@ -58,10 +58,6 @@ def merge_owner_missing_marker(pr: int, head: str) -> str:
     return dispatcher_marker(f"action=merge-owner-missing pr={pr} head={head}")
 
 
-def fix_round_max_marker(pr: int) -> str:
-    return dispatcher_marker(f"action=fix-round-max pr={pr}")
-
-
 def _conflicting(pr: Mapping[str, Any]) -> bool:
     return pr.get("mergeable") is False or pr.get("mergeable_state") == "dirty"
 
