@@ -230,3 +230,10 @@ def test_682_a_second_usage_gate_copy_fails_the_guard(tmp_path: Path) -> None:
     problems = rule_guard.find_violations(tmp_path, [rule])
     assert problems == [f"claude_allowance_usage_gate: new copy: scripts/dispatcher-invoke.sh defines "
                         f"'decide_usage_limit' (owner {rule.owner})"]
+
+
+def test_684_failed_step_blocker_has_one_implementation_and_an_empty_allowlist() -> None:
+    rule = next(r for r in RULES if r.name == "failed_step_blocker")
+    assert rule.owner == "src/headless_pr_workflow/dispatcher/session_blocker.py" and rule.duplicates == ()
+    invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    assert "blocker_declaration() {" not in invoke and "session-blocker declare" in invoke

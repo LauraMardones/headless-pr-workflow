@@ -188,7 +188,9 @@ def test_scan_finds_the_known_producers_and_skips_readers() -> None:
     found = scan_producers(ROOT)
 
     for path in (
-        "scripts/dispatcher-invoke.sh",
+        # Issue #684: the dispatcher's blocker after a failed step is written by
+        # session_blocker.py; dispatcher-invoke.sh only posts it.
+        "src/headless_pr_workflow/dispatcher/session_blocker.py",
         "src/headless_pr_workflow/codex_review_bookkeeping.py",
         "src/headless_pr_workflow/dispatcher/codex_worker.py",
         ".claude/commands/implement.md",
@@ -200,7 +202,6 @@ def test_scan_finds_the_known_producers_and_skips_readers() -> None:
         "scripts/lib/decision-blocker.sh",
         "src/headless_pr_workflow/dispatcher/facts.py",
         "src/headless_pr_workflow/dispatcher/status.py",
-        "src/headless_pr_workflow/dispatcher/session_blocker.py",
     ):
         assert ("blocker", reader) not in found
 
@@ -307,6 +308,9 @@ def test_check_fails_when_the_pending_list_names_a_converted_kind() -> None:
     assert failures == [f"the pending list names slack-dispatcher-error, which is not a pending kind of {INVENTORY}"]
 
 
+_SESSION_BLOCKER_PRODUCER = "# ── The blocker after a failed step (issue #684)"
+
+
 @pytest.mark.parametrize(
     "path",
     [
@@ -325,6 +329,12 @@ def test_declaration_readers_do_not_read_the_changed_field(path: str) -> None:
     assert files
     for file in files:
         text = file.read_text(encoding="utf-8")
+        if file.name == "session_blocker.py":
+            # Issue #684: the module reads declarations above its producer
+            # section and writes the failed-step blocker inside it; only the
+            # reader part is held to this rule.
+            assert _SESSION_BLOCKER_PRODUCER in text
+            text = text.split(_SESSION_BLOCKER_PRODUCER)[0]
         # scripts/dispatcher-notify-retry.sh reads the Next step line of a job
         # declaration into the po_blocker context (issue #606).
         labels = ("Resume instruction",) if file.name == "dispatcher-notify-retry.sh" else ("Resume instruction", "Next step")

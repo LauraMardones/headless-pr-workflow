@@ -34,7 +34,7 @@ from . import cleanup_retry, conflict_round, merge_step, usage_gate
 from .marker import (ATTEMPT_KINDS, AUTHORS, DEFAULT_AUTHOR, InvalidMarker, attempt_marker, decide_marker, decide_merge_owner_result, list_markers,
                      marker_holds, marker_text, merge_owner_evidence, whoami, write_marker)
 from .scheduler import InvalidLimits, load_limits, next_action
-from .session_blocker import (BLOCKED_TYPES, decide_open_blocker_result, post_implement_outcome_result, read_open_blocker,
+from .session_blocker import (BLOCKED_TYPES, blocker_declaration_result, decide_open_blocker_result, post_implement_outcome_result, read_open_blocker,
                               read_session_blocker)
 from .state import FILE_NAMES, read_pending, read_state, write_state
 from .status import read_status
@@ -153,6 +153,15 @@ def build_parser() -> argparse.ArgumentParser:
     sb_open.add_argument("--issue", type=_positive, required=True)
     # The outcome after /implement (#709): reads the facts hand_off_to_codex_review_loop collected (one JSON object) from stdin.
     session_blocker_ops.add_parser("outcome", add_help=False)
+    # The blocker after a failed step (#684): the Blocked Declaration to post, from the facts the caller passes (no repository).
+    sb_declare = session_blocker_ops.add_parser("declare", add_help=False)
+    sb_declare.add_argument("--kind", required=True)
+    sb_declare.add_argument("--issue", type=_positive, required=True)
+    sb_declare.add_argument("--title", required=True)
+    sb_declare.add_argument("--declared-by", required=True)
+    for part in ("type", "step", "marker", "reason", "unblocked-when", "state", "ns-command", "ns-number", "ns-where",
+                 "ns-then"):
+        sb_declare.add_argument(f"--{part}", default="")
     for sb_rule in (sb_decide, sb_open):
         sb_rule.add_argument("--type", action="append", dest="types", default=None)  # repeatable; none: all five
         sb_rule.add_argument("--any-type", action="store_true")  # every declaration, with or without a Type: line
@@ -494,7 +503,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher scheduler next ... "
             "| hpw dispatcher status read|sync ... "
             "| hpw dispatcher in-flight plan|linked|fix-round|hand-off ... "
-            "| hpw dispatcher session-blocker read|decide|open|outcome ... "
+            "| hpw dispatcher session-blocker read|decide|open|outcome|declare ... "
             "| hpw dispatcher merge-gates decide|read ... "
             "| hpw dispatcher merge-step merge|confirmation ... "
             "| hpw dispatcher cleanup-retry outcome|list|retry ... "
@@ -505,7 +514,8 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher failure-stop check|record ... "
             "| hpw dispatcher admission limits|type|executor|stories|start ... "
             "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
-    if args.block in ("catch-all", "admission", "conflict-round") or (args.block, args.operation) == ("session-blocker", "outcome"):
+    if args.block in ("catch-all", "admission", "conflict-round") or (args.block, args.operation) in (
+            ("session-blocker", "outcome"), ("session-blocker", "declare")):
         return  # reads a constant or its input: no repository
     if args.block == "session-blocker" and args.operation in ("decide", "open"):
         unknown = sorted({t.lower() for t in args.types or []} - set(BLOCKED_TYPES))
@@ -885,6 +895,11 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _run_merge_owner_decide(args)
     if args.block == "session-blocker" and args.operation == "decide":
         return _run_open_blocker_decide(args, settings or Settings.from_env())
+    if args.block == "session-blocker" and args.operation == "declare":
+        return _emit(blocker_declaration_result(
+            args.kind, args.issue, args.title, args.declared_by, type_=args.type, step=args.step, marker=args.marker,
+            reason=args.reason, unblocked_when=args.unblocked_when, state=args.state,
+            next_step=(args.ns_command, args.ns_number, args.ns_where, args.ns_then)))
     if args.block == "session-blocker" and args.operation == "outcome":
         try:
             facts = json.loads(sys.stdin.read())

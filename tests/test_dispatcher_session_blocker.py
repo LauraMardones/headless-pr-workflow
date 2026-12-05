@@ -13,7 +13,8 @@ import pytest
 
 from headless_pr_workflow.dispatcher.cli import main as dispatcher_main
 from headless_pr_workflow.dispatcher.gateway import GatewayError
-from headless_pr_workflow.dispatcher.session_blocker import open_session_blocker, read_session_blocker
+from headless_pr_workflow.dispatcher.session_blocker import (blocker_declaration, blocker_declaration_result, open_session_blocker,
+                                                              read_session_blocker)
 from tests.dispatcher_fakes import HAVE_TOOLS, Dispatcher
 
 needs_tools = pytest.mark.skipif(not HAVE_TOOLS, reason="requires bash, jq and timeout")
@@ -542,3 +543,57 @@ def test_ac4_a_lifted_finding_keeps_the_dispatchers_blocker(tmp_path):
 
     assert proc.returncode != 0 and "Error: No linked open PR found" in proc.stderr + proc.stdout
     assert len(po_events(d)) == 1
+
+
+# ── The blocker after a failed step (issue #684) ─────────────────────────────
+
+def test_684_mid_cycle_declaration_takes_its_defaults_from_the_failed_step():
+    out = blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="review", marker="<!-- m -->", reason="why")
+
+    assert out["type"] == "external" and out["register"] is True
+    assert out["unblocked_when"] == "/review completes successfully for #7 with exit code 0"
+    assert out["state"] == "execution loop halted after /review failed; board reflects last successful state"
+    assert out["next_step"].startswith("Next step: ") and "`/review 7`" in out["next_step"]
+    assert out["body"].endswith("Cause: why\n\n<!-- m -->")
+    assert out["body"].startswith("## Blocked Declaration\nType: external\nDeclared by: dispatcher\nBlocks: #7 — T\n")
+
+
+def test_684_conflict_declaration_has_type_conflict_and_queues_no_po_event():
+    out = blocker_declaration("conflict", 7, "T", "dispatcher", unblocked_when="a slot is free")
+
+    assert out["type"] == "conflict" and out["register"] is False
+    assert "Type: conflict" in out["body"] and "Unblocked when: a slot is free" in out["body"]
+    assert out["body"].endswith("State of in-progress work: none\n" + out["next_step"])
+    assert "`/implement 7`" in out["next_step"]
+
+
+def test_684_once_declaration_keeps_the_callers_type_state_and_marker():
+    out = blocker_declaration("once", 7, "T", "dispatcher", type_="resource", marker="<!-- m -->",
+                              unblocked_when="the PO acts", state="stuck",
+                              next_step=("/unblock", "7", "a reply on GitHub", "the story resumes"))
+
+    assert out["type"] == "resource" and out["register"] is True and out["reason"] == ""
+    assert "Type: resource" in out["body"] and out["body"].endswith(out["next_step"] + "\n\n<!-- m -->")
+
+
+def test_684_a_rejected_next_step_part_posts_the_blocker_without_the_field():
+    out = blocker_declaration("once", 7, "T", "dispatcher", type_="resource", unblocked_when="x", state="y",
+                              next_step=("", "", "", ""))
+
+    assert out["next_step"] == "" and "Next step" not in out["body"]
+
+
+@pytest.mark.parametrize("kind,parts", [("nope", {}), ("mid-cycle", {}), ("conflict", {}), ("once", {"type_": "resource"})])
+def test_684_a_missing_part_or_unknown_kind_is_unreadable(kind, parts):
+    result = blocker_declaration_result(kind, 7, "T", "dispatcher", **parts)
+
+    assert result.result == "unreadable" and result.exit_code == 3
+
+
+def test_684_declare_runs_through_the_cli(capsys):
+    code = dispatcher_main(["session-blocker", "declare", "--kind=mid-cycle", "--issue=7", "--title=-T", "--declared-by=dispatcher",
+                            "--step=implement", "--marker=", "--ns-then="])
+
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["ok"] is True and out["block"] == "session-blocker" and out["operation"] == "declare"
+    assert "Blocks: #7 — -T" in out["body"]

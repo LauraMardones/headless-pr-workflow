@@ -181,6 +181,13 @@ RULES: tuple[Rule, ...] = (
           [(SESSION_BLOCKER, "post_implement_outcome")],
           "invoke resume",
           "test_dispatcher_session_blocker.py test_dispatcher_review_loop.py test_dispatcher_parity_review_loop.py"),
+    _rule("failed_step_blocker", "Which blocker the dispatcher posts after a failed step (conflict, mid-cycle, failed "
+          "session): its type, text, condition, state and next step.", SESSION_BLOCKER,
+          [(SESSION_BLOCKER, "blocker_declaration")],
+          "invoke resume",
+          "test_dispatcher_session_blocker.py test_dispatcher_next_step_blockers.py "
+          "test_dispatcher_po_blocker_notify.py test_dispatcher_orchestration_matrix.py "
+          "test_dispatcher_rule_guard.py"),
     _rule("conflict_round_owed", "A conflict round, or tried, blocked, unknown or ownerless, for a review-loop PR.",
           CONFLICT_ROUND,
           [(CONFLICT_ROUND, "decide_conflict_round"), (CONFLICT_ROUND, "decide_outcome")],
