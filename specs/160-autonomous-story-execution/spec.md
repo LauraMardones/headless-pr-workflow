@@ -5,9 +5,11 @@
 
 ## Goal
 
-A story that is refined and has no open hard dependency is implemented, reviewed, merged and cleaned up without the PO, apart from decision blockers, closure confirmations, Red flow-health alerts and the PO's own merge of a PR that changes decision documents (ADR-011), and within the usage limits.
+A story that is refined, has no open hard dependency and fits a bounded implementation session is implemented, reviewed, merged and cleaned up without the PO while the required GitHub and subscription capacity is available. Decision blockers, closure confirmations, Red flow-health alerts and the PO's own merge of a PR that changes decision documents (ADR-011) remain PO touchpoints. Capacity stops and stories that exceed the session budget follow the explicit stop and restart rules in E5–E12; they are checked separately from the normal delivery flow.
 
 Today every step has a command, but the PO still starts each one by hand and relays work between them. The PO can make product judgments but cannot do code review, so that relay is the main bottleneck. The dispatcher foundation is delivered; what still needs the PO in the story cycle is review, approval, merge and cleanup.
+
+This Epic owns the delivery flow after a story is ready, including a safe stop and the prescribed restart when normal delivery cannot continue. Refinement and slicing, lower GitHub request consumption, smaller files and cheaper code reading have their own owners. Their progress affects which stories can demonstrate the normal flow, but this Epic does not promise that every refined story finishes within one session or that external capacity is always available.
 
 ## Scope
 
@@ -31,14 +33,26 @@ In, remaining:
 - A usage limit the PO sets, including a reserve of the PO's subscription allowance for the PO's own use. The PO can change it without a code change.
 - Notifications that need PO action are not lost when a delivery fails.
 - A decision blocker can be decided from the notification: it states the question, the options and a recommendation.
-- An end-to-end proof in this repository: three consecutive stories, each from ready to cleanup.
+- An end-to-end proof in this repository: three consecutive stories eligible for the normal-flow trial, each from ready to cleanup without PO action. The eligibility rules are recorded before the trial, as specified below.
+- Separate proof that a GitHub-capacity stop and a story that exceeds the session budget preserve progress, expose the cause and follow the prescribed restart rules (E12).
 - A stop on repeated failed sessions: the dispatcher starts no new session, tells the PO once, and starts again only after a PO action (#503).
 - After the PO merges a PR that changes decision documents, the story reaches `Done` and cleanup with no further PO action (#505).
 - A story whose `/implement` session left a draft PR behind continues on its existing branch and draft PR, and does not hold a WIP place with no session at work (#578). Two cases: a session that failed, continued after the PO's `/unblock`; and a session that stopped silently after its push, continued after a set time with a green required test check and no hand-off.
 - A head pushed by a dispatcher `/implement` session that then failed counts as dispatcher-owned, so the dispatcher merges it after a continued session hands it off, whether or not that continued session pushes a new commit (#578, third case: #628 with PR #654).
 - A dispatcher `/implement` session that stops before it pushes its work does not lose its commits: the dispatcher pushes the commits on the story branch that are not on the remote, and says in its blocker or pause record how many it pushed (#511). This covers every stop, an error and a provider usage limit alike. Uncommitted changes are reported, not committed.
 
+### Normal-flow trial
+
+- The trial starts after refinement: a candidate is ready to implement, has no open hard dependency, meets the existing refinement size rules and has a recorded reason why its scope and reading fit the configured session budget. The required GitHub and subscription capacity is available at its start, the dispatcher is enabled, and no existing blocker or planned PO decision-document merge requires PO action.
+- Before the first trial story starts, record the eligibility rules, the configured bounds and the evidence used to apply them on the Epic. Record each candidate and its eligibility evidence before its implementation starts. Use eligible stories in implementation-start order, including eligible work from other Epics; do not choose three successes afterwards. Record intervening ineligible stories and their reasons too.
+- All three trial stories must complete without PO commands, review requests, approvals, manual continuation, merge or cleanup between becoming ready and branch deletion. A comment written by automation through the PO's account is not a PO action when its durable job or session evidence proves the automatic origin; the account name alone proves neither manual nor automatic action.
+- A capacity stop, an oversized-story handoff or another interruption is not a passing E1 story. Keep its evidence and check the applicable stop criteria separately. Start a new three-story trial under the same published rules after the condition is addressed; record a changed rule before a new trial starts. Never remove an unsuccessful attempt from the record or invent an exclusion after seeing its outcome.
+- A defect in the delivery flow, including a missing review request, broken handoff or manual merge takeover, still blocks closure until it is addressed and a new trial passes. Calling it a resource or external blocker does not make it an allowed exclusion. A capacity or size explanation needs concrete evidence, not the blocker label alone.
+
 Out:
+
+- Improving the slicing and size rules, reducing GitHub API consumption and changing the automation's account, splitting large files, and the code atlas. Those improvements remain with their existing owners (#306, #418, #530, #733 and #735). This Epic checks the normal delivery flow and stop handling without requiring those entire Epics to be complete.
+- Raising the session turn limit or automatically continuing a planned turn-budget handoff without the PO's `/unblock`. The existing size-feedback decision recorded on #730 stays in force.
 
 - A dispatcher push of unpushed commits after a `/review` fix round or a conflict round. Only `/implement` sessions are covered (#511).
 - A WIP commit made by the dispatcher for uncommitted changes (#511).
@@ -56,10 +70,10 @@ Out:
 
 ## Acceptance Criteria
 
-- **E1:** A story that is ready to implement is implemented, reviewed, merged and cleaned up with no PO action, when no blocker arises.
-  - **Verified by:** three consecutive stories in this repository whose issue and PR timelines show no PO comment, command or approval between the story becoming ready and its branch being deleted.
+- **E1:** A story eligible under the published normal-flow trial rules is implemented, independently reviewed, merged and cleaned up without PO action while no stop condition arises. Problems in the delivery flow remain failures of this outcome.
+  - **Verified by:** three consecutive eligible stories in this repository, in implementation-start order, selected and recorded under the Normal-flow trial rules before they start. Their readiness and eligibility records, issue and PR timelines, dispatcher run logs and branch-deletion evidence show the complete delivery without a PO action from ready to branch deletion. All interrupted attempts and intervening exclusions remain visible, with their evidence and stop-check outcome; a flow defect must be addressed before a new trial can pass.
 - **E2:** No PR merges without an independent review on its current head and green required checks, and the PO never supplies a review or approval.
-  - **Verified by:** each proof PR from E1 shows an independent review on the merged head SHA, and the merge-gate tests for the fail-closed cases pass in CI.
+  - **Verified by:** each of the same three eligible proof PRs from E1 shows an independent review on the merged head SHA and green required checks; the fail-closed merge-gate tests pass in CI. The normal-flow eligibility rules waive no review, check, thread or merge gate.
 - **E3:** The PO is notified in Slack within five minutes when a decision blocker, a closure confirmation request, a Red flow-health event, a reached usage limit or an item ready for refinement occurs. Each event is notified once, and a notification that needs PO action still arrives when a delivery attempt fails.
   - **Verified by:** a provoked decision blocker with a timestamp comparison, and a simulated failed delivery followed by a delivered notification.
 - **E4:** The PO can decide a decision blocker from the notification alone, answer with a GitHub comment, and the work resumes without any further PO action.
@@ -67,9 +81,9 @@ Out:
 - **E5:** Autonomous work stays within limits: at most two stories in implementation with no file overlap; a usage limit the PO sets, which pauses work and notifies the PO; a reserve of the PO's five-hour and weekly subscription allowance below which no new session starts; and a switch that stops new work. The PO can change the usage limit and the reserve without a code change.
   - **Verified by:** setting `DISPATCHER_ENABLED=false` and seeing no session start on the next poll; setting the usage limit below current usage and receiving the pause notification; and changing the reserve without a code change and seeing a session start refused below the new value.
 - **E6:** Autonomous sessions start without the PO and run on the PO's existing subscriptions. No autonomous work uses a metered API, and a session that hits a provider limit pauses cleanly.
-  - **Verified by:** the ADR from #289 is on `main` with `Status: Accepted`; the three proof stories from E1 were started by its mechanism; and the API-key secrets are removed from the repository, with no API usage on the provider billing pages for the proof period.
+  - **Verified by:** the ADR from #289 is on `main` with `Status: Accepted`; the same three eligible proof stories from E1 were started by its mechanism; and the API-key secrets are removed from the repository, with no API usage on the provider billing pages for that trial period. Provider-limit pauses are checked separately from the normal-flow trial and still have to satisfy this criterion and E5.
 - **E7:** Merge and cleanup use no model.
-  - **Verified by:** the run logs of the three proof stories show no model invocation for merge and cleanup.
+  - **Verified by:** the run logs of the same three eligible proof stories from E1 show no model invocation for merge and cleanup.
 - **E8:** After repeated failed sessions, the dispatcher starts no new session and sends the PO one Slack message that names the failed sessions, their stories and links to their runs. It starts again only after a PO action, and never on its own, also not when its saved state is lost. The PO can change how many failures stop it without a code change. A session stopped by a provider usage limit does not count as a failure.
   - **Verified by:** provoked failed sessions up to the threshold, after which the next poll starts no session and the PO receives exactly one message with the sessions, stories and run links; a further poll with the dispatcher's saved state removed still starts no session; the PO's action, after which the next poll starts a session; and changing the threshold without a code change and seeing the new value take effect.
 - **E9:** When the PO has merged a PR that changes decision documents, its story reaches `Done` and is cleaned up with no further blocker and no further PO action.
@@ -78,6 +92,9 @@ Out:
   - **Verified by:** three cases in this repository or a provoked copy of them. First, a story whose `/implement` session failed and left a draft PR: after the PO's `/unblock`, the next poll starts `/implement` on the same branch and PR, not as new work. Second, a draft PR with a green required test check and no hand-off after the set time: the next poll starts `/implement` on it with no PO action. Third, a story whose `/implement` session pushed commits and then failed, and whose continued session marks the PR Ready and hands it off without pushing a new commit: the dispatcher merges the PR, with no merge-owner-missing blocker and no PO merge by hand. In all three, the timelines show no new branch or PR and no PO command other than the `/unblock` of the first case and of the third; a failed continued session is counted by the E8 stop.
 - **E11:** When a dispatcher `/implement` session stops before it has pushed all its commits, the commits on the story branch that are not on the remote reach the remote, and the PO can see how many. This holds for an error stop and for a provider usage-limit stop. The dispatcher commits nothing itself: uncommitted changes are only reported. A usage-limit stop still does not count as a failed session for E8.
   - **Verified by:** two provoked stops of an `/implement` session that has local commits not on the remote: one with an error exit and one with a provider usage limit. In both, the commits are on the remote branch after the run, and the story's blocker or pause record states the number pushed (or that none was pending). A third provoked stop with uncommitted changes shows them reported and not committed, and the E8 count unchanged by the usage-limit stop.
+
+- **E12:** A GitHub-capacity stop or a story that exceeds its bounded implementation session is handled explicitly: pushed work is preserved, remaining work is handled within E11's scope and limits, the cause and next action are visible, and continuation follows the applicable stop and restart rules, reusing the existing branch and PR when present. Such a stop is not a successful normal-flow delivery and does not waive a delivery-flow defect.
+  - **Verified by:** a provoked GitHub-quota stop and a provoked turn-budget handoff in this repository or a copy, with run logs and before/after work records. They show the cause, any available reset time, the prescribed next action, preservation of pushed commits and E11's handling of remaining commits and uncommitted changes. A GitHub read that cannot be made starts no new work and causes no speculative write; the cause remains visible in the run log when GitHub cannot accept an issue record. The turn-budget handoff keeps the draft PR and waits for the PO's `/unblock` before continuation on the same branch and PR. Other restarts and failure counting follow E5, E6, E8 and E10; no automatic restart of an E8 failure stop is introduced.
 
 ## Decisions
 
@@ -251,6 +268,21 @@ Out:
 **Chosen:** The push applies to every `/implement` stop, an error and a provider usage limit alike. The usage-limit stop still does not count as a failed session for E8 (see "What the failure-based stop must do", 2026-11-08), and it is not a new PO touchpoint.
 **Rejected:** Errors only — a usage-limit stop loses the same commits, since the next runner is fresh, and `docs/DISPATCHER-CONFIG.md` today only counts them in the pause record.
 
+### Normal delivery starts with a suitable ready story — 2026-12-05
+
+**Chosen:** The PO confirmed the separation between normal delivery and its prerequisites in this session. E1 starts after refinement, with no open hard dependency, a story that fits the existing bounded-session rules and available GitHub and subscription capacity. Refinement and slicing, GitHub request consumption, smaller files and cheaper reading stay with their existing owners. This qualifies the 2026-10-01 decision "Goal of #160 after the split"; the boundary after readiness stays. No claim is made that every historical stop was caused by capacity or size, or that those problems have disappeared.
+**Rejected:** Read the Goal as a guarantee that every refined story finishes regardless of size or available capacity — it would make #160 own the outcomes of several other Epics. Treat a broken review or merge handoff as an external prerequisite — the delivery flow is what #160 must prove.
+
+### Three consecutive eligible stories, with rules recorded first — 2026-12-05
+
+**Chosen:** Three suitable stories prove the normal delivery flow. Record the eligibility rules before the trial and each candidate before it starts; take eligible stories in implementation-start order and retain all attempts and exclusion evidence. An interrupted attempt is not a passing story; the next proof is a new three-story trial. E2, E6 and E7 use the same three stories and trial period. This amends "The end-to-end proof is three consecutive stories" (2026-10-01): the count and repeated end-to-end proof stay, and eligibility and separate stop checks are made explicit. No existing story or past manual action is declared a pass by this decision.
+**Rejected:** Choose three successful stories after inspecting the outcomes, or silently discard interruptions — that would hide the failures the proof must expose. Count a manual review request, continuation or merge as automatic delivery — it would no longer show the PO's relief from relaying the work.
+
+### Stop handling is checked separately, without changing restart authority — 2026-12-05
+
+**Chosen:** The PO confirmed a separate requirement that capacity and oversized-story stops preserve progress, expose their cause and follow the prescribed restart rules. E12 makes that outcome explicit and uses E5–E11 for the existing protections. The 2026-12-01 decision recorded on #730, retained by spec #733, still requires the PO's `/unblock` after a planned turn-budget handoff. E8 still requires PO action after repeated failures, E10 still governs failed and silent draft continuation, and E11 still distinguishes commits from uncommitted changes. No larger turn budget or new automatic continuation is approved here.
+**Rejected:** Require every such stop to count as a failed normal-flow proof without separately checking correct stop handling — it mixes the delivery flow with its prerequisites. Accept any blocker as proof of correct handling — the cause, saved work and restart path must be evidenced. Resume every interruption automatically — it would reverse the PO's size-feedback and failure-stop decisions.
+
 ## Checked Against
 
 - ADR-001 (runner integration) — no conflict; superseded by ADR-002.
@@ -288,7 +320,16 @@ Out:
 - `docs/DISPATCHER-CONFIG.md` → "What is lost" (line 907) and the pause record (line 903), checked 2026-11-29 — conflict with E11: "The dispatcher does not commit or push leftover work." Resolved by E11, which lets the dispatcher push the session's own commits, and keeps "does not commit" for uncommitted changes; the document is updated when #511 is implemented.
 - E5, E6 and E8 — no conflict. A usage-limit stop still pauses cleanly, and still does not count for the E8 stop. The push is no model call and no new PO touchpoint, so E1 and E7 hold.
 
+- ADR-008, ADR-009, ADR-010 and ADR-011, checked 2026-12-05 — no conflict. The normal-flow boundary remains after refinement. This scope change is a spec-only PR that the PO merges; it neither changes issue/board status nor writes a Feature or Story breakdown. Only the Tech Lead refines the new E12 outcome after approval.
+- `docs/REFINEMENT-PIPELINE.md` (readiness and story size), `specs/418-fewer-reviews-reliable-tests/spec.md`, `specs/733-code-size-limits/spec.md` and `specs/735-code-atlas/spec.md`, checked 2026-12-05 — no conflict. The trial applies existing size rules and records the reason a candidate fits the current budget; it creates no new numerical size limit. Slicing, size feedback, file splitting and cheaper reading stay in their existing scope. Completing those entire Epics is not a new hard dependency of #160.
+- `docs/DISPATCHER-CONFIG.md` (GitHub rate-limit failures, session bounds, failure stop, draft continuation and the stopped-session push), `docs/PROJECT-STATUS.md` (blocker and readiness rules), `.claude/commands/implement.md` step 14, and #730, checked 2026-12-05 — no conflict in behaviour. E12 requires evidence of the existing stop and restart paths, including a run-log record when GitHub cannot accept a write. It does not invent an automatic restart, raise the turn limit or promise that uncommitted changes survive an ephemeral runner. The Goal's earlier broad wording is qualified by the 2026-12-05 decisions above.
+- `docs/MERGE-POLICY.md` and `docs/required-check-policy.json`, checked 2026-12-05 — no conflict. The eligible-story trial still needs the independent review on the merged head, green required checks and every existing merge gate. An orchestration defect cannot be waived as a capacity or size exclusion.
+- #401's finding (https://github.com/LauraMardones/headless-pr-workflow/issues/401#issuecomment-6726207192), #633 and #666, checked 2026-12-05 — evidence that size/reading and shared GitHub capacity affected runs, not proof that they explain every stop or that capacity is unlimited after the App change. The normal-flow trial and E12 use observed causes instead of assuming those explanations.
+
 ## Delegated to the Tech Lead
+
+- For the normal-flow trial: apply the existing readiness and size rules to the current session bounds, choose and record the fit and capacity evidence before each candidate starts, and collect the complete ordered attempt inventory. Publish the eligibility rules before the first start. The Tech Lead may choose suitable input stories and the evidence format, but may not choose successes afterwards, omit a failed attempt, waive a flow defect or change a restart authority.
+- For E12: choose safe provoked cases in this repository or a copy, reuse existing stop tests and runtime evidence where they prove the required outcome, and specify the observable cause, saved-work and restart evidence. Implementation details and any needed refinement remain Tech Lead work; the PO's `/unblock`, notification and merge-gate rules are not delegated for removal.
 
 - Slicing into Features and stories, including whether the existing Features (#267, #268, #269, #270, #288) and their issues are kept, regrouped or closed.
 - Ordering, including shared-file ordering.
@@ -309,6 +350,8 @@ Not delegated: if #289 finds that a script cannot read the remaining subscriptio
 - Epic #64 (status model, command contracts) — complete.
 - External: the PO's Claude and ChatGPT subscriptions, Codex Cloud review, GitHub Actions and the Slack incoming webhook.
 - Epic #306 depends on #289 from this Epic. #160 does not depend on #306.
+
+- The normal-flow proof needs suitable ready stories under the existing session bounds and available GitHub and subscription capacity at their starts. The related improvements in #418, #530, #733 and #735 remain with those Epics; #160 does not acquire a hard dependency on their full completion. Capacity and size stops still need the separate E12 evidence.
 
 ## Open Questions
 
