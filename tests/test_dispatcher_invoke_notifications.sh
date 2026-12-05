@@ -17,7 +17,7 @@
 #  10. EXIT trap suppressed when DISPATCH_HANDLED=true
 #  11. EXIT trap suppressed on clean exit (rc=0)
 #  12. decision_blocker context carries Question/Options/Recommendation, legacy fallback (#296)
-#  13. check_and_notify_decision_blocker passes the extracted fields to notify_slack (#296)
+#  13. notify_decision_blocker passes the extracted fields to notify_slack (#296)
 #
 # Usage: bash tests/test_dispatcher_invoke_notifications.sh
 # Requires: bash 4+, jq (skips gracefully if jq not available)
@@ -190,9 +190,9 @@ test_notify_slack_failure_does_not_abort() {
     assert_contains "script continues after adapter failure" "$output" "reached_after_notify"
 }
 
-# ─── Tests 4–5: check_and_notify_decision_blocker, real function ──────────────
-# Both tests extract the production check_and_notify_decision_blocker and
-# register_decision_blocker_event from dispatcher-invoke.sh, so a change to the
+# ─── Tests 4–5: notify_decision_blocker scan, real function ──────────────
+# Both tests extract the production notify_decision_blocker (issue #771) from
+# dispatcher-invoke.sh, so a change to the
 # Type: decision filter or the registration is caught here. Requires jq.
 
 # Runs the real functions against one mocked comment body and prints the
@@ -201,15 +201,16 @@ run_real_decision_blocker_check() {
     local comment_body="$1" tmpdir call_log fn
     tmpdir=$(mktemp -d "$GLOBAL_TMP/XXXXXX")
     call_log="$tmpdir/calls.log"
-    fn=$(sed -n '/^check_and_notify_decision_blocker() {/,/^}/p;/^register_decision_blocker_event() {/,/^}/p' "$INVOKE_SCRIPT")
+    fn=$(sed -n '/^notify_decision_blocker() {/,/^}/p' "$INVOKE_SCRIPT")
     COMMENT_BODY="$comment_body" bash -c "
         set -euo pipefail
         REPO='owner/repo'
+        HPW_BIN='$REPO_ROOT/scripts/hpw'
         source '$REPO_ROOT/scripts/lib/decision-blocker.sh'
         gh() { jq -n --arg b \"\$COMMENT_BODY\" '[{body: \$b}]'; }
         register_actionable_event() { echo \"SLACK_CALLED: \$1 \$4\" >> '$call_log'; }
         $fn
-        check_and_notify_decision_blocker 42 'Test Story'
+        notify_decision_blocker scan 42 'Test Story'
     " 2>&1 || true
     cat "$call_log" 2>/dev/null || true
 }
@@ -561,21 +562,22 @@ test_decision_blocker_context_fields() {
 
 test_decision_blocker_wired_passes_fields() {
     if ! $JQ_AVAILABLE; then
-        skip_test "check_and_notify_decision_blocker passes the decision fields"
+        skip_test "notify_decision_blocker passes the decision fields"
         return
     fi
     local tmpdir call_log fn
     tmpdir=$(mktemp -d "$GLOBAL_TMP/XXXXXX")
     call_log="$tmpdir/calls.log"
-    fn=$(sed -n '/^check_and_notify_decision_blocker() {/,/^}/p;/^register_decision_blocker_event() {/,/^}/p' "$INVOKE_SCRIPT")
+    fn=$(sed -n '/^notify_decision_blocker() {/,/^}/p' "$INVOKE_SCRIPT")
     bash -c "
         set -euo pipefail
         REPO='owner/repo'
+        HPW_BIN='$REPO_ROOT/scripts/hpw'
         source '$REPO_ROOT/scripts/lib/decision-blocker.sh'
         gh() { jq -n '[{body: \"## Blocked Declaration\nType: decision\nQuestion: Q?\nOptions:\nA) a — x\nB) b — y\nRecommendation: A: ok\nUnblocked when: soon\"}]'; }
         register_actionable_event() { echo \"SLACK_CALLED: \$1 \$4\" >> '$call_log'; }
         $fn
-        check_and_notify_decision_blocker 42 'Story'
+        notify_decision_blocker scan 42 'Story'
     " 2>&1 || true
     local logged
     logged=$(cat "$call_log" 2>/dev/null || true)

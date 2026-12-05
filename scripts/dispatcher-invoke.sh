@@ -616,109 +616,56 @@ blocker_next_step() {
 }
 
 # register_po_blocker <issue> <title> <type> <unblocked-when> <state> [<cause>] [<next-step>]
-# Queues the po_blocker event (issue #359) for the blocker post_comment just posted, keyed by its created_at;
-# resolved by the PO's `/unblock` or by closing the issue (scripts/dispatcher-notify-retry.sh). The event carries
-# <next-step> without its label as next_step (issue #606).
+# Queues the po_blocker event for the blocker post_comment just posted (keyed by its created_at); the context
+# comes from `hpw dispatcher notify po-blocker` (notify.py, issues #359, #606, #771).
 register_po_blocker() {
-    local issue_num="$1" title="$2" blocker_type="$3" unblocked_when="$4" state="$5" cause="${6:-}"
-    local next_step="${7:-}"
-    next_step="${next_step#Next step: }"
-    register_actionable_event "po_blocker" "$issue_num" "$LAST_POSTED_AT" \
-        "$(jq -nc --arg st "$title" --arg iu "https://github.com/$REPO/issues/$issue_num" \
-                  --arg bt "$blocker_type" --arg uw "$unblocked_when" --arg state "$state" \
-                  --arg cause "$cause" --arg ns "$next_step" \
-                  '{story_title: $st, issue_url: $iu, blocker_type: $bt,
-                    unblocked_when: $uw, state: $state, cause: $cause, next_step: $ns}')"
+    local issue_num="$1" out
+    if ! out=$("$HPW_BIN" dispatcher notify po-blocker --repo "$REPO" --issue "$issue_num" --title "$2" --type "$3" \
+            --unblocked-when "$4" --state "$5" --cause "${6:-}" --next-step "${7:-}"); then
+        echo "po_blocker #$issue_num" >> "$DISPATCH_REGISTER_FAILURES_FILE" 2>/dev/null || true
+        echo "Error: could not decide the po_blocker event for #$issue_num; it will not be delivered" >&2
+        return 0
+    fi
+    register_actionable_event "po_blocker" "$issue_num" "$LAST_POSTED_AT" "$(jq -c '.context' <<< "$out")"
 }
 
-# Delivers queued actionable events before the script replaces itself with the
-# run for the next story, whose sessions can take hours (issue #295). Never
-# counts a failure toward the bound and never aborts; the workflow's retry step
-# still runs once per cycle.
+# Delivers queued actionable events before the next story's run (issue #295); `hpw dispatcher notify drain-due`
+# says whether it is due (notify.py, #771). A failure never aborts and never counts toward the bound.
 drain_actionable_events() {
-    $DRY_RUN && return 0
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    bash "$script_dir/dispatcher-notify-retry.sh" run --repo "$REPO" --drain \
+    local args=()
+    $DRY_RUN && args+=(--dry-run)
+    [[ "$("$HPW_BIN" dispatcher notify drain-due ${args[@]+"${args[@]}"} | jq -r '.due')" == "true" ]] || return 0
+    bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dispatcher-notify-retry.sh" run --repo "$REPO" --drain \
         || echo "Warning: could not deliver queued notifications before the next story" >&2
 }
 
-# ─── Utility: detect decision-type blocker and notify Slack (issue #179) ─────
-# Called after an executor fails mid-cycle. Scans recent issue comments for a
-# ## Blocked Declaration with Type: decision (posted by the executor). Fires
-# decision_blocker Slack event only for decision-type blockers — conflict and
-# dependency blockers (WIP, file overlap) do NOT trigger this notification.
-
-check_and_notify_decision_blocker() {
-    local issue_num="$1"
-    local issue_title="$2"
-    local blocker_json
-    blocker_json=$(gh api "repos/$REPO/issues/$issue_num/comments?per_page=100" \
-        | jq -c '[.[] | select(.body | (test("## Blocked Declaration") and test("Type: decision")))]
-                  | last // empty' 2>/dev/null || true)
-    [[ -z "$blocker_json" ]] && return 0
-    register_decision_blocker_event "$issue_num" "$issue_title" "$blocker_json"
+# The decision_blocker event (issues #179, #357, #771): `hpw dispatcher notify decision-blocker` decides whether one is due
+# for the story's comments (mode scan: after a failed session, any Type: decision declaration; open: after a session that
+# exited 0, only an open blocker); this registers it with the Slack payload of lib/decision-blocker.sh.
+notify_decision_blocker() {
+    local mode="$1" issue_num="$2" title="$3" comments out
+    comments=$(gh api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" | jq -s 'add // []') || {
+        echo "Warning: could not read the comments of #$issue_num to check for a decision blocker" >&2; return 0; }
+    out=$("$HPW_BIN" dispatcher notify decision-blocker --mode "$mode" --po-login "${DECISION_BLOCKER_PO_LOGIN:-}" <<< "$comments") || {
+        echo "Warning: could not decide the decision blocker notification for #$issue_num" >&2; return 0; }
+    [[ "$(jq -r '.event // empty' <<< "$out")" == "decision_blocker" ]] || return 0
+    register_actionable_event "decision_blocker" "$issue_num" "$(jq -r '.since' <<< "$out")" \
+        "$(decision_blocker_context "$(jq -r '.body' <<< "$out")" "$title" "https://github.com/$REPO/issues/$issue_num")"
 }
 
-register_decision_blocker_event() {
-    local issue_num="$1" issue_title="$2" blocker_json="$3"
-    local blocker_body blocker_since
-    blocker_body=$(jq -r '.body // ""' <<< "$blocker_json")
-    blocker_since=$(jq -r '.created_at // ""' <<< "$blocker_json")
-    local issue_url="https://github.com/$REPO/issues/$issue_num"
-    register_actionable_event "decision_blocker" "$issue_num" "$blocker_since" \
-        "$(decision_blocker_context "$blocker_body" "$issue_title" "$issue_url")"
-}
-
-# The story's latest decision blocker as one JSON object (the comment plus
-# `unblocked` and `unblocked_at`). Whether it is open is decided by the one
-# open-blocker rule, `hpw dispatcher session-blocker decide --type decision`
-# (session_blocker.py, issue #649): a standalone `/unblock` line by the PO
-# after it lifts it (docs/PROJECT-STATUS.md → Decision blockers). When the rule
-# finds an open one, that is the comment printed; otherwise the newest trusted
-# decision declaration is printed as unblocked, with the time of the PO's
-# latest `/unblock` line after it. Prints nothing when the story has no
-# decision blocker; returns 1 when the comments cannot be read or the rule
-# cannot decide.
+# The story's latest decision blocker as one JSON object (`hpw dispatcher notify latest-blocker`, notify.py): the comment
+# plus `unblocked` and `unblocked_at`. Prints nothing when the story has none; returns 1 when the comments cannot be read
+# or the rule cannot decide.
 latest_decision_blocker_json() {
-    local issue_num="$1" comments open
-    comments=$(gh api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" | jq -s 'add // []') || return 1
-    open=$("$HPW_BIN" dispatcher session-blocker decide --type decision \
-        --po-login "$DECISION_BLOCKER_PO_LOGIN" <<< "$comments") || return 1
-    jq -c --arg login "$DECISION_BLOCKER_PO_LOGIN" --argjson open "$open" '
-        (if $open.outcome == "open" then
-            [.[] | select(.html_url == $open.url and .created_at == $open.created_at)] | last
-         else
-            [.[] | select((.body | (test("## Blocked Declaration") and test("Type: decision")))
-                          and ((.user.login // "") == $login
-                               or ((.author_association // "") | IN("OWNER","MEMBER","COLLABORATOR"))
-                               or (.user.type // "") == "Bot"))] | last
-         end) as $b
-        | if $b == null then empty else
-            ([.[] | select((.user.login // "") == $login
-                           and .created_at > $b.created_at
-                           and ((.body // "") | split("\n") | any(test("^\\s*/unblock\\s*$"))))]
-              | map(.created_at) | max) as $u
-            | $b + {unblocked: ($open.outcome != "open"), unblocked_at: ($u // "")}
-          end' <<< "$comments"
+    local comments out
+    comments=$(gh api --paginate "repos/$REPO/issues/$1/comments?per_page=100" | jq -s 'add // []') || return 1
+    out=$("$HPW_BIN" dispatcher notify latest-blocker --po-login "$DECISION_BLOCKER_PO_LOGIN" <<< "$comments") || return 1
+    jq -c '.blocker // empty' <<< "$out"
 }
 
 # created_at of the story's latest decision blocker, empty when it has none.
 decision_blocker_created_at() {
     latest_decision_blocker_json "$1" 2>/dev/null | jq -r '.created_at // empty' 2>/dev/null || true
-}
-
-# After a session that exited 0 (issue #357): the PO is told when the session
-# left a decision blocker open (an Out of scope finding waits for the waiver).
-# A lifted blocker (the PO's /unblock follows it) is not announced again; the
-# event state de-duplicates a blocker already registered.
-notify_open_decision_blocker() {
-    local issue_num="$1" issue_title="$2" blocker_json
-    blocker_json=$(latest_decision_blocker_json "$issue_num") || {
-        echo "Warning: could not read the comments of #$issue_num to check for a decision blocker" >&2; return 0; }
-    [[ -n "$blocker_json" ]] || return 0
-    [[ "$(jq -r '.unblocked' <<< "$blocker_json")" == "true" ]] && return 0
-    register_decision_blocker_event "$issue_num" "$issue_title" "$blocker_json"
 }
 
 # ─── Decision-blocker resume (issue #262, issue #478) ─────────────────────────
@@ -1960,13 +1907,13 @@ run_refine() {
     invoke_executor_command "refine" "$n" "$label" || rc=$?
     [[ $rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "refine" "$n" "$n"
     if [[ $rc -ne 0 ]]; then
-        check_and_notify_decision_blocker "$n" "$title"
+        notify_decision_blocker scan "$n" "$title"
         post_failed_session_blocker "$n" "$title" "refine"
         DISPATCH_HANDLED=true
         exit 1
     fi
     $DRY_RUN || echo "[REFINE] #$n: /refine finished"
-    notify_open_decision_blocker "$n" "$title"
+    notify_decision_blocker open "$n" "$title"
     drain_actionable_events
     DISPATCH_HANDLED=true
     exit 0
@@ -2899,7 +2846,7 @@ resume_fix_round() {
     invoke_executor_command "implement" "$issue_num" || session_rc=$?
     [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "implement" "$issue_num" "$issue_num"
     if [[ $session_rc -ne 0 ]]; then
-        check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
+        notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
         post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker_text"
         record_failed_session_owner "$issue_num" "$pr_head"
         DISPATCH_HANDLED=true
@@ -2907,7 +2854,7 @@ resume_fix_round() {
     fi
     FIX_ROUND_SESSION=false
     echo "✓ /implement completed for #$issue_num"
-    notify_open_decision_blocker "$issue_num" "$TARGET_TITLE"
+    notify_decision_blocker open "$issue_num" "$TARGET_TITLE"
     record_merge_owner "$issue_num" "$pr_head" || exit 1
     hand_off_to_codex_review_loop "$pr_head" "$blocker_before"
 }
@@ -2967,7 +2914,7 @@ resume_continue_draft() {
         pause_at_usage_limit "implement" "$issue_num" "$issue_num"
     fi
     if [[ $session_rc -ne 0 ]]; then
-        check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
+        notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
         post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker_text" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
         record_failed_session_owner "$issue_num" "$pr_head"
         DISPATCH_HANDLED=true
@@ -2981,7 +2928,7 @@ resume_continue_draft() {
     if ! $DRY_RUN; then
         post_comment "$issue_num" "$attempt_marker_text" 1 || echo "Warning: the continue attempt marker for PR #$pr_number could not be written." >&2
     fi
-    notify_open_decision_blocker "$issue_num" "$TARGET_TITLE"
+    notify_decision_blocker open "$issue_num" "$TARGET_TITLE"
     record_merge_owner "$issue_num" "$pr_head" || exit 1
     if [[ -n "$STORY_HAND_OFF_REVIEWER" ]]; then
         hand_off_to_codex_review_loop "$pr_head" "$blocker_before"
@@ -3253,12 +3200,12 @@ run_conflict_round() {
     fi
     outcome=$(conflict_round_outcome "$session_rc" "$pr_number" "$pr_head")  # judged from the PR as it is now
     if [[ "$outcome" == session-failed ]]; then
-        check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
+        notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
         conflict_round_blocker "$pr_number" "$pr_head" "the conflict round (/implement) failed" session-failed "$round_start_head"
     fi
     reset_conflict_round_session
     echo "✓ /implement completed for #$issue_num (conflict round)"
-    notify_open_decision_blocker "$issue_num" "$TARGET_TITLE"
+    notify_decision_blocker open "$issue_num" "$TARGET_TITLE"
     [[ "$outcome" == conflicting ]] && conflict_round_blocker "$pr_number" "$pr_head" \
         "the PR still conflicts with main at head ${pr_head:0:7} after the conflict round"
     # The round keeps a red PR Ready for review (implement.md step 10): nothing would request its review.
@@ -3363,7 +3310,7 @@ resume_review_story() {
     invoke_executor_command "review" "$pr_number" "$review_label" || session_rc=$?
     [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "review" "$pr_number" "$issue_num"
     if [[ $session_rc -ne 0 ]]; then
-        check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
+        notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
         post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "review" "$marker" "" "" "" \
             "/review" "$pr_number"
         DISPATCH_HANDLED=true
@@ -3371,7 +3318,7 @@ resume_review_story() {
     fi
     $DRY_RUN && return 0
     echo "✓ /review completed for PR #$pr_number"
-    notify_open_decision_blocker "$issue_num" "$TARGET_TITLE"
+    notify_decision_blocker open "$issue_num" "$TARGET_TITLE"
 
     # Record the head as reviewed before anything else: when /review leaves the
     # story "In review" (a failed board write, a finding awaiting PO waiver), the
@@ -3724,14 +3671,14 @@ if [[ $SESSION_RC -eq $CLAUDE_LIMIT_STOP_RC ]]; then
     pause_at_usage_limit "implement" "$ISSUE_NUMBER" "$ISSUE_NUMBER"
 fi
 if [[ $SESSION_RC -ne 0 ]]; then
-    check_and_notify_decision_blocker "$ISSUE_NUMBER" "$TARGET_TITLE"
+    notify_decision_blocker scan "$ISSUE_NUMBER" "$TARGET_TITLE"
     post_failed_session_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" "" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
     record_failed_session_owner "$ISSUE_NUMBER" "$HEAD_BEFORE_IMPLEMENT"
     DISPATCH_HANDLED=true
     exit 1
 fi
 echo "✓ /implement completed for #$ISSUE_NUMBER"
-notify_open_decision_blocker "$ISSUE_NUMBER" "$TARGET_TITLE"
+notify_decision_blocker open "$ISSUE_NUMBER" "$TARGET_TITLE"
 record_merge_owner "$ISSUE_NUMBER" "$HEAD_BEFORE_IMPLEMENT" || exit 1
 
 # ─── Review path (issue #293) ─────────────────────────────────────────────────

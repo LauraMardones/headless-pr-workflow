@@ -2,7 +2,7 @@
 
 Prints exactly one JSON object on one line to stdout, on success and on
 failure. Exit codes: ``0`` yes, ``1`` no, ``2`` invalid arguments, ``3``
-(``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``usage-gate``, ``conflict-round``, ``codex-worker`` and ``failure-stop``) unreadable, ``4`` (``write retry-pending`` and ``record-failure`` only) retrying
+(``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``usage-gate``, ``conflict-round``, ``codex-worker``, ``failure-stop`` and ``notify``) unreadable, ``4`` (``write retry-pending`` and ``record-failure`` only) retrying
 stopped until the PO's ``/unblock``.
 """
 
@@ -29,7 +29,7 @@ from .in_flight import fix_round as decide_fix_round_result
 from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
-from . import no_feature_note
+from . import no_feature_note, notify
 from . import cleanup_retry, conflict_round, merge_step, usage_gate
 from .marker import (ATTEMPT_KINDS, AUTHORS, DEFAULT_AUTHOR, InvalidMarker, attempt_marker, decide_marker, decide_merge_owner_result, list_markers,
                      marker_holds, marker_text, merge_owner_evidence, whoami, write_marker)
@@ -61,7 +61,7 @@ _SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 # The worker compares heads with GitHub's own: only a full SHA is accepted, and it is kept in lower case (#528).
 _FULL_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9_./-]+$")
-_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "conflict-round", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note")
+_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "conflict-round", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note", "notify")
 
 
 class InvalidArguments(Exception):
@@ -408,6 +408,23 @@ def build_parser() -> argparse.ArgumentParser:
     note.add_argument("--scheduler-file", default="-")  # the scheduler's JSON; "-" is stdin
     note.add_argument("--dry-run", action="store_true")
     note.add_argument("--json", action="store_true")
+    # The decision-blocker and PO-blocker notifications (#771): which event is due, from comments the caller read.
+    notify_block = blocks.add_parser("notify", add_help=False)
+    notify_ops = notify_block.add_subparsers(dest="operation", parser_class=_Parser)
+    n_decision = notify_ops.add_parser("decision-blocker", add_help=False)
+    n_decision.add_argument("--mode", required=True, choices=notify.MODES)
+    n_decision.add_argument("--po-login", default="")
+    n_latest = notify_ops.add_parser("latest-blocker", add_help=False)
+    n_latest.add_argument("--po-login", default="")
+    n_po = notify_ops.add_parser("po-blocker", add_help=False)
+    n_po.add_argument("--repo", required=True)
+    n_po.add_argument("--issue", type=_positive, required=True)
+    for part in ("title", "type", "unblocked-when", "state"):
+        n_po.add_argument(f"--{part}", required=True)
+    n_po.add_argument("--cause", default="")
+    n_po.add_argument("--next-step", default="")
+    n_drain = notify_ops.add_parser("drain-due", add_help=False)
+    n_drain.add_argument("--dry-run", action="store_true")
     admission = blocks.add_parser("admission", add_help=False)
     admission_ops = admission.add_subparsers(dest="operation", parser_class=_Parser)
     admission_ops.add_parser("limits", add_help=False)
@@ -533,9 +550,10 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher codex-worker claim|progress|finish|status ... "
             "| hpw dispatcher catch-all numbers "
             "| hpw dispatcher failure-stop check|record ... "
+            "| hpw dispatcher notify decision-blocker|latest-blocker|po-blocker|drain-due ... "
             "| hpw dispatcher admission limits|type|executor|stories|start ... "
             "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
-    if args.block in ("catch-all", "admission", "conflict-round") or (args.block, args.operation) in (
+    if args.block in ("catch-all", "admission", "conflict-round", "notify") or (args.block, args.operation) in (
             ("session-blocker", "outcome"), ("session-blocker", "declare")):
         return  # reads a constant or its input: no repository
     if args.block == "session-blocker" and args.operation in ("decide", "open"):
@@ -718,6 +736,23 @@ def _run_open_blocker_decide(args: argparse.Namespace, settings: Settings) -> in
         return _emit(Result("decide", "unreadable", error=f"read input: {exc}", fields={"outcome": "unreadable"},
                             block="session-blocker"))  # fmt: skip
     return _emit(decide_open_blocker_result(facts, comments, **_open_blocker_inputs(args)))
+
+
+def _run_notify(args: argparse.Namespace) -> int:
+    """The notification rule (#771) over comments on stdin; ``po-blocker`` and ``drain-due`` read no input."""
+
+    if args.operation == "po-blocker":
+        return _emit(notify.po_blocker_event(args.repo, args.issue, args.title, args.type, args.unblocked_when, args.state,
+                                             args.cause, args.next_step))
+    if args.operation == "drain-due":
+        return _emit(notify.drain_due(args.dry_run))
+    try:
+        comments = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return _emit(Result(args.operation, "unreadable", error=f"read input: {exc}", block="notify"))
+    if args.operation == "latest-blocker":
+        return _emit(notify.latest_blocker_result(comments, args.po_login))
+    return _emit(notify.decision_blocker_result(comments, args.mode, args.po_login))
 
 
 def _merge_gates_result(operation: str, decision: dict[str, Any], error: str | None) -> Result:
@@ -911,6 +946,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _run_catch_all_numbers()
     if args.block == "admission":
         return _run_admission(args)
+    if args.block == "notify":
+        return _run_notify(args)
     if args.block == "marker" and args.operation == "attempt":
         return _emit(Result("attempt", "read", fields={"marker": attempt_marker(args.kind, args.pr, args.head)},
                             block="marker"))  # fmt: skip
