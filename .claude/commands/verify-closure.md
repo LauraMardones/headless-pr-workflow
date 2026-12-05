@@ -185,8 +185,10 @@ Then run only these local checks from the verified checkout:
    `BLOCKED` (`criteria_check_result` in the model). A missing run is a blocker.
    Keep its text output for the `### Coverage check` section. A Feature, or an
    Epic with no merged spec, does not run it.
-   The check skips child issues closed before 2026-10-01 (ADR-018); its
-   `skip: #<n> - closed before 2026-10-01 (<closedAt>)` lines are not findings.
+   The check skips closed child issues created before 2026-11-07 that carry no
+   criterion ids (ADR-019); its
+   `skip: #<n> - created before 2026-11-07 (<createdAt>), no criterion ids`
+   lines are not findings.
    A coverage line `E<n>: traced by the coverage table of #<epic>: …` is the
    trace for that Epic criterion (ADR-018): the Epic body's coverage table
    names the issues that delivered it. The criterion's row in
