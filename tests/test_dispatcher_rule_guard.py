@@ -8,6 +8,7 @@ from headless_pr_workflow.dispatcher import rule_guard
 from headless_pr_workflow.dispatcher.rules import RULES, Implementation, Rule
 
 ROOT = Path(__file__).resolve().parents[1]
+CONFLICT_ROUND_PY = (ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "conflict_round.py").read_text(encoding="utf-8")
 OWNER = "scripts/lib/owner.sh"
 COPY = "scripts/old-copy.sh"
 
@@ -77,7 +78,9 @@ def test_628_marker_holds_has_one_implementation_and_an_empty_allowlist() -> Non
     rule = next(r for r in RULES if r.name == "marker_holds")
     assert rule.owner == "src/headless_pr_workflow/dispatcher/marker.py" and rule.duplicates == ()
     conflict_round = (ROOT / "scripts" / "lib" / "conflict-round.sh").read_text(encoding="utf-8")
-    assert "def holds(" not in conflict_round and "dispatcher marker decide" in conflict_round
+    assert "def holds(" not in conflict_round and "dispatcher conflict-round decide" in conflict_round
+    # Since #683 the conflict-round rule asks the one marker-holds rule in Python.
+    assert "decide_holds(" in CONFLICT_ROUND_PY and "def decide_holds" not in CONFLICT_ROUND_PY
 
 
 def test_628_a_second_marker_holds_copy_fails_the_guard(tmp_path: Path) -> None:
@@ -93,7 +96,8 @@ def test_649_open_blocker_has_one_implementation_and_an_empty_allowlist() -> Non
     assert rule.owner == "src/headless_pr_workflow/dispatcher/session_blocker.py" and rule.duplicates == ()
     assert [impl.marker for impl in rule.implementations] == ["decide_open_blocker"]
     conflict_round = (ROOT / "scripts" / "lib" / "conflict-round.sh").read_text(encoding="utf-8")
-    assert "def open_blocker" not in conflict_round and "dispatcher session-blocker decide" in conflict_round
+    assert "def open_blocker" not in conflict_round and "dispatcher conflict-round decide" in conflict_round
+    assert "decide_open_blocker(" in CONFLICT_ROUND_PY  # the conflict-round rule asks the one rule (#683)
     invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
     assert '"$HPW_BIN" dispatcher session-blocker decide --type decision' in invoke
     assert rule_guard.find_violations(ROOT, [rule]) == []
@@ -136,7 +140,8 @@ def test_652_fix_round_rules_have_one_implementation_and_an_empty_allowlist() ->
         assert [impl.marker for impl in rule.implementations] == ["decide_fix_round"], name
         assert rule_guard.find_violations(ROOT, [rule]) == [], name
     conflict_round = (ROOT / "scripts" / "lib" / "conflict-round.sh").read_text(encoding="utf-8")
-    assert "dispatcher in-flight fix-round" in conflict_round and "$moves" not in conflict_round
+    assert "dispatcher conflict-round decide" in conflict_round and "$moves" not in conflict_round
+    assert "decide_fix_round(" in CONFLICT_ROUND_PY  # the conflict-round rule asks the one rule (#683)
     invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
     assert '"$HPW_BIN" dispatcher in-flight fix-round' in invoke
     for gone in ("fix_round_due() {", "fix_round_heads() {", "head_in_list() {", "fix_round_attempt_superseded() {"):
@@ -150,6 +155,35 @@ def test_652_a_second_fix_round_copy_fails_the_guard(tmp_path: Path) -> None:
     problems = rule_guard.find_violations(tmp_path, [rule])
     assert problems == [f"fix_round_due: new copy: scripts/dispatcher-invoke.sh defines 'decide_fix_round' "
                         f"(owner {rule.owner})"]
+
+
+MOVED_683 = {"conflict_round_owed": ["decide_conflict_round", "decide_outcome"],
+             "fix_round_max": ["decide_fix_round_limit"], "pytest_check_green": ["checks_value", "pytest_green"]}
+
+
+def test_683_moved_rules_have_one_python_implementation_and_an_empty_allowlist() -> None:
+    for name, markers in MOVED_683.items():
+        rule = next(r for r in RULES if r.name == name)
+        assert rule.owner == "src/headless_pr_workflow/dispatcher/conflict_round.py" and rule.duplicates == (), name
+        assert [impl.marker for impl in rule.implementations] == markers and rule.divergence == "", name
+        assert rule_guard.find_violations(ROOT, [rule]) == [], name
+    invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    for gone in ("pytest_green_on_head", 'CODEX_FIX_ROUND_MAX="${CODEX_FIX_ROUND_MAX:-3}"', ".heads | length"):
+        assert gone not in invoke, gone
+    assert '"$HPW_BIN" dispatcher conflict-round fix-round-max' in invoke
+    assert '"$HPW_BIN" dispatcher conflict-round outcome' in invoke
+    gate = (ROOT / "scripts" / "merge-gate-summary").read_text(encoding="utf-8")
+    assert "import checks_value" in gate and 'if "failure" in buckets' not in gate
+
+
+def test_683_a_bash_copy_of_a_moved_rule_fails_the_guard(tmp_path: Path) -> None:
+    for name, markers in MOVED_683.items():
+        rule = next(r for r in RULES if r.name == name)
+        write(tmp_path, rule.owner, "".join(f"def {m}(x):\n    return x\n" for m in markers))
+        write(tmp_path, "scripts/lib/conflict-round.sh", f"{markers[0]}() {{\n    return 0\n}}\n")
+        problems = rule_guard.find_violations(tmp_path, [rule])
+        assert problems == [f"{name}: new copy: scripts/lib/conflict-round.sh defines '{markers[0]}' "
+                            f"(owner {rule.owner})"], name
 
 
 def test_648_hand_off_pending_has_one_implementation_and_an_empty_allowlist() -> None:

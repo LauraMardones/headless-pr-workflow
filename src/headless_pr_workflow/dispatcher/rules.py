@@ -21,7 +21,6 @@ ENTRY_POINTS = ("poll", "invoke", "resume", "codex-worker")
 
 _PY = "src/headless_pr_workflow/dispatcher/"
 INVOKE = "scripts/dispatcher-invoke.sh"
-POLL = "scripts/dispatcher-poll.sh"
 MERGE = "scripts/dispatcher-merge.sh"
 IN_FLIGHT_SH = "scripts/lib/in-flight.sh"
 CONFLICT_ROUND_SH = "scripts/lib/conflict-round.sh"
@@ -45,6 +44,7 @@ CODEX_RESERVE = _PY + "codex_reserve.py"
 MERGE_STEP = _PY + "merge_step.py"
 CLEANUP_RETRY = _PY + "cleanup_retry.py"
 USAGE_GATE = _PY + "usage_gate.py"
+CONFLICT_ROUND = _PY + "conflict_round.py"
 
 
 @dataclass(frozen=True)
@@ -161,12 +161,11 @@ RULES: tuple[Rule, ...] = (
           "poll resume",
           "test_dispatcher_review_loop.py test_dispatcher_parity_review_loop.py test_dispatcher_rule_guard.py "
           "test_dispatcher_conflict_round.py test_dispatcher_marker_block.py"),
-    _rule("fix_round_max", "Stop after `CODEX_FIX_ROUND_MAX` fix rounds with a resource blocker.", INVOKE,
-          [(INVOKE, "CODEX_FIX_ROUND_MAX")],
-          "resume",
-          "test_dispatcher_review_loop.py test_dispatcher_po_blocker_notify.py",
-          "`plan_in_flight` does not apply the maximum, so a story over it stays in implementation and "
-          "resumable."),
+    _rule("fix_round_max", "Stop after `CODEX_FIX_ROUND_MAX` fix rounds with a resource blocker.", CONFLICT_ROUND,
+          [(CONFLICT_ROUND, "decide_fix_round_limit")],
+          "poll resume",
+          "test_dispatcher_conflict_round.py test_dispatcher_review_loop.py test_dispatcher_po_blocker_notify.py "
+          "test_dispatcher_parity_review_loop.py test_dispatcher_rule_guard.py"),
     _rule("no_push_round_expected", "Whether a fix round that pushed nothing is allowed.", SESSION_BLOCKER,
           [(SESSION_BLOCKER, "no_push_round_expected")],
           "invoke resume",
@@ -190,13 +189,11 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_po_blocker_notify.py test_dispatcher_orchestration_matrix.py "
           "test_dispatcher_rule_guard.py"),
     _rule("conflict_round_owed", "A conflict round, or tried, blocked, unknown or ownerless, for a review-loop PR.",
-          CONFLICT_ROUND_SH,
-          [(CONFLICT_ROUND_SH, "conflict_round_rule"), (INVOKE, "conflict_round_state"),
-           (INVOKE, "check_review_loop_pr"), (INVOKE, "pr_conflicts_with_main"), (POLL, "CONFLICT_DUE")],
+          CONFLICT_ROUND,
+          [(CONFLICT_ROUND, "decide_conflict_round"), (CONFLICT_ROUND, "decide_outcome")],
           "poll resume",
-          "test_dispatcher_conflict_round.py test_dispatcher_review_loop.py",
-          "the poll applies the rule only to review-step rows, the resume pass also to merge-step and "
-          "fix-round rows."),
+          "test_dispatcher_conflict_round.py test_dispatcher_review_loop.py test_dispatcher_parity_review_loop.py "
+          "test_dispatcher_rule_guard.py"),
     _rule("merge_owner_evidence", "Whether the head carries the dispatcher's merge-owner marker.", MARKER,
           [(MARKER, "decide_merge_owner")],
           "poll resume",
@@ -228,12 +225,11 @@ RULES: tuple[Rule, ...] = (
           "poll invoke resume",
           "test_dispatcher_marker_block.py test_dispatcher_marker_shims.sh test_dispatcher_parity_review_loop.py "
           "test_dispatcher_conflict_round.py test_dispatcher_rule_guard.py"),
-    _rule("pytest_check_green", "Hand off only when the `pytest` check passed on the head.", MERGE_GATE,
-          [(MERGE_GATE, "_checks_value"), (INVOKE, "pytest_green_on_head")],
+    _rule("pytest_check_green", "Hand off only when the `pytest` check passed on the head.", CONFLICT_ROUND,
+          [(CONFLICT_ROUND, "checks_value"), (CONFLICT_ROUND, "pytest_green")],
           "resume",
-          "test_dispatcher_conflict_round.py test_merge_gate_summary.py",
-          "only the conflict round checks `pytest` before a hand-off; `pytest_green_on_head` takes the newest "
-          "run by `started_at`, the gate its required-checks evaluation."),
+          "test_dispatcher_conflict_round.py test_merge_gate_summary.py test_dispatcher_parity_review_loop.py "
+          "test_dispatcher_rule_guard.py"),
     _rule("draft_ready_signal", "A draft PR means implementing; a ready PR means review, merge or the review queue. A draft PR is continued after a failed session or a silent stop and holds no WIP place while no session works on it (#578).",
           IN_FLIGHT,
           [(IN_FLIGHT, "plan_in_flight"), (CONFLICT_ROUND_SH, "not-open")],

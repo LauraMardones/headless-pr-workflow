@@ -213,6 +213,7 @@ jobs:
           HPW_BOARD_TOKEN: ${{ secrets.PROJECT_TOKEN }}
           WIP_LIMIT_IMPLEMENTATION: ${{ vars.WIP_LIMIT_IMPLEMENTATION }}
           CONTINUE_DRAFT_AFTER_MINUTES: ${{ vars.CONTINUE_DRAFT_AFTER_MINUTES }}
+          CODEX_FIX_ROUND_MAX: ${{ vars.CODEX_FIX_ROUND_MAX }}  # the fix-round maximum in the plan (issue #683)
           READY_BUFFER_MIN: ${{ vars.READY_BUFFER_MIN }}
           READY_BUFFER_MAX: ${{ vars.READY_BUFFER_MAX }}
           STATE_WRITER: ${{ steps.scope.outputs.state_writer }}
