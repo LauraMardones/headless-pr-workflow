@@ -214,9 +214,9 @@ EOF
 cat >> "$FAKE_BIN/hpw" << 'EOF'
 if [[ "${1:-} ${2:-}" == "dispatcher failure-stop" ]]; then  # issue #503: no failure recorded, no stop
     if [[ "${3:-}" == record ]]; then
-        echo '{"ok":true,"block":"failure-stop","operation":"record","result":"recorded","threshold":1000,"count":1,"window_hours":24,"sessions":[],"marker":"","reached":false}'
+        echo '{"ok":true,"block":"failure-stop","operation":"record","result":"recorded","threshold":1000,"count":1,"window_hours":24,"sessions":[],"marker":"","reached":false,"message":"[FAILURE STOP] recorded"}'
     else
-        echo '{"ok":true,"block":"failure-stop","operation":"check","result":"clear","threshold":1000,"count":0,"window_hours":24,"sessions":[]}'
+        echo '{"ok":true,"block":"failure-stop","operation":"check","result":"clear","threshold":1000,"count":0,"window_hours":24,"sessions":[],"action":"continue","message":"[FAILURE STOP] clear"}'
     fi
     exit 0
 fi
