@@ -177,3 +177,45 @@ def test_no_blocker_writes_the_codex_review_trigger_phrase(d):
     d.run_issue(STORY)
 
     assert all(CODEX_REVIEW_TRIGGER_PHRASE.lower() not in b.lower() for b in d.posted(STORY))
+
+
+# ── Entry equivalence: one rule for the blocker after a failed session (issue #684) ──
+
+
+def _failed_new_work(d: Dispatcher) -> None:
+    d.add_story(STORY, "Ready to implement")
+    d.fail("implement")
+    assert d.run_issue(STORY).returncode == 1
+
+
+def _failed_resume(d: Dispatcher) -> None:
+    d.add_story(STORY, "In implementation")
+    d.add_pr(PR, STORY)
+    d.add_comment(PR, f"<!-- hpw:dispatcher action=merge-owner pr={PR} head={HEAD} -->")
+    d.add_findings(PR, HEAD)
+    d.fail("implement")
+    assert d.resume().returncode == 1
+
+
+def _failed_refine(d: Dispatcher) -> None:
+    d.add_story(STORY, "In refinement", executor=None, labels=["type:story"])
+    d.fail("refine")
+    assert d.run_refine(STORY).returncode == 1
+
+
+@pytest.mark.parametrize("entry,step", [(_failed_new_work, "implement"), (_failed_resume, "implement"),
+                                        (_failed_refine, "refine")])
+def test_684_every_path_posts_the_same_failed_session_blocker(tmp_path, entry, step):
+    """New work, the resume pass and ``--refine`` send one failure through ``blocker_declaration``."""
+    d = Dispatcher(tmp_path)
+    entry(d)
+
+    [body] = blockers(d)
+    declaration = body.split("<!--")[0].rstrip()  # the hidden markers differ by path, the declaration does not
+    next_step = step_of(body)
+    assert "Type: external" in declaration and "Owner: PO (@LauraMardones)" in declaration
+    assert f"Unblocked when: /{step} completes successfully for #{STORY} with exit code 0" in declaration
+    assert f"State of in-progress work: execution loop halted after /{step} failed; board reflects last successful state" in declaration
+    assert (next_step.command, next_step.number, next_step.where) == (f"/{step}", STORY, SESSION)
+    assert next_step.then == f"the PO replies /unblock on #{STORY} and the dispatcher resumes the story"
+    assert po_context(d)["next_step"] == next_step.text.removeprefix("Next step: ")
