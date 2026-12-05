@@ -9,6 +9,8 @@ Work found outside an Epic's scope needs a home that outlives every Epic. Epic #
 
 Spec #504 calls the catch-all "slask"; the two words name the same thing.
 
+The scope change of 2026-12-05 answers four catch-all findings that waited for this spec. Lines in the dispatcher's and board-status's run log become allowed maintenance (M11; #641, #717). A refinement names a PO merge before the PR exists (#484). An open PR keeps its board status after a scope change makes its refinement stale (#698).
+
 ## Scope
 
 In:
@@ -20,6 +22,9 @@ In:
 - The account of the automation (scope change, 2026-11-21, narrowed 2026-11-27): the dispatcher, board-status and the sessions the dispatcher starts run under their own GitHub App for everything except the Projects v2 board, so they spend fewer of the 5000 API calls per hour that `PROJECT_TOKEN` shares with the PO's sessions (issue #626). Every read and write of the board stays on `PROJECT_TOKEN`.
 - The closure rule for work refined before criterion ids (scope change, 2026-11-28, issue #615; skip rule changed 2026-12-04, issue #759): `scripts/criteria-check` skips a closed issue that was created before 2026-11-07 and carries no criterion ids in the form the check reads (no `Criterion prefix:` line on a Feature, no `AC <n> serves F<k>.<m>` phrase on a Story, Task or Bug). `/verify-closure` takes the Epic body's coverage table as the trace of the Epic criteria those issues delivered. A Feature under this Epic delivers it and closes as usual. Open issues, issues created on or after 2026-11-07, and issues that carry criterion ids are checked in full.
 - The Codex allowance reader (scope change, 2026-11-29, issue #639): a repository script that reads the Codex allowance outside the Codex sandbox and writes it to a file with a timestamp, and the hook command `CODEX_ALLOWANCE_COMMAND` that prints that file in the JSON the hook contract names; a file older than a maximum age is unreadable (fail-closed, ADR-012). A Feature under this Epic delivers it and closes as usual.
+- Run-log lines as allowed maintenance (scope change, 2026-12-05, issues #641 and #717): a new or changed line in the dispatcher's or board-status's run log is allowed maintenance M11 under the conditions under Decisions. Catch-all issues for it are refined under the catch-all Feature.
+- The PO merge named at refinement (scope change, 2026-12-05, issue #484): when a story, task or bug changes an ADR (`docs/decisions/ADR-*.md`) or an Epic spec (`specs/<number>-*/`), its refinement records that the PR is a PO merge (ADR-011 item 5) or that the decision-document change goes in its own PR, and `scripts/refine-check` fails such a refinement without that record. A Feature under this Epic delivers it and closes as usual.
+- The board status of an open PR under a stale refinement (scope change, 2026-12-05, issue #698): a story, task or bug with an open linked PR shows the PR's status (In implementation, In review, Mergeable) when a scope change has made its refinement stale, not Not refined. The session gate stays: no fix round, conflict round, `/review` or `/merge` starts for it until it is re-refined. A Feature under this Epic delivers it and closes as usual.
 
 Out:
 
@@ -35,14 +40,18 @@ Out:
 - Changing how the scheduler orders work, or reserving ready-buffer slots for catch-all issues.
 - Follow-ups that existed before #504's mechanism (spec #504, 2026-11-08).
 - A general mechanism for more than one standing Epic.
+- Under M11: a log line that a script or command reads, and any change to the board status text or values, exit codes, flags, JSON output or GitHub comments (scope change, 2026-12-05).
+- The dispatcher treating a story whose PR changes an ADR or an Epic spec as a PO merge from the start, with no `/merge` attempt (#484 option b, scope change, 2026-12-05): it becomes its own finding if the blocker after a refused `/merge` still recurs.
+- Starting a fix round, conflict round, `/review` or `/merge` for a story whose refinement is stale (scope change, 2026-12-05): the session gate of Feature #460 criterion F2.7 stays as it is.
+- Making a scope change stale only for the issues it touches (#698 option c, scope change, 2026-12-05).
 
 ## Acceptance Criteria
 
-This Epic never closes, so its criteria are standing outcomes. Each is verified at a closure the PO confirms: #504's, or that of a Feature under this Epic that closes (the second Feature for E3, the Feature that delivers the account for E4, the Feature that delivers the closure rule for E5, the Feature that delivers the Codex allowance reader for E6).
+This Epic never closes, so its criteria are standing outcomes. Each is verified at a closure the PO confirms: #504's, or that of a Feature under this Epic that closes (the second Feature for E3, the Feature that delivers the account for E4, the Feature that delivers the closure rule for E5, the Feature that delivers the Codex allowance reader for E6, the Feature that delivers the PO-merge record for E7, the Feature that delivers the board status under a stale refinement for E8).
 
 - **E1:** A catch-all issue filed with the lines spec #504 decides is scheduled like any other issue. It is never skipped as `no-feature` or `no-parent`.
   - **Verified by:** #504's closure evidence: a catch-all issue under this Epic's catch-all Feature refined and implemented by the scheduler, and the scheduler log for it with no `no-feature` or `no-parent` skip.
-- **E2:** A catch-all finding is refined without the PO only when it is allowed maintenance (M1–M10 under Decisions). Every other finding reaches the PO.
+- **E2:** A catch-all finding is refined without the PO only when it is allowed maintenance (M1–M11 under Decisions; M11 added 2026-12-05). Every other finding reaches the PO.
   - **Verified by:** #504's closure evidence (its E2 proof): one allowed finding refined with no PO action, and one finding that is not allowed, such as a refactoring on its own, raised as a decision blocker.
 - **E3:** The PO never gets a closure request or a closure verification for this Epic or its catch-all Feature, even when the catch-all is empty.
   - **Verified by:** the second Feature's closure evidence: the catch-all Feature with every issue closed, no `feature_closure_confirmation` or `epic_closure_approval` notification for it or for this Epic, and `/verify-closure 530` refusing with a stated reason.
@@ -53,8 +62,63 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** the closure evidence of the Feature that delivers the closure rule: `scripts/criteria-check --epic 160` run on `main` exits `0` with no finding, and `/verify-closure 160` reports its coverage check as passed, with the Epic body's coverage table as the trace for the skipped issues and every issue it names closed.
 - **E6:** A Codex worker can start when the Codex allowance allows it: `CODEX_ALLOWANCE_COMMAND` answers from a file that a script outside the Codex sandbox keeps current, and answers `allowance-unreadable` when the file is missing, malformed or too old.
   - **Verified by:** the closure evidence of the Feature that delivers the reader: a test that runs the reader against a fake `codex app-server` and passes, a run of the hook command that prints the file in the contract's JSON (`five_hour` and `weekly`), and a run with a file older than the maximum age that answers `allowance-unreadable` and exits non-zero.
+- **E7:** A story, task or bug whose PR changes an ADR or an Epic spec says so before the PR exists: its refinement records that the PR is a PO merge or that the decision-document change goes in its own PR, so the PO merge is no surprise at `/merge`. (Added 2026-12-05.)
+  - **Verified by:** the closure evidence of the Feature that delivers the record: an issue refined after the change whose scope changes an ADR or an Epic spec and that carries the record, and a `scripts/refine-check` run on such an issue without the record that fails and names the missing record.
+- **E8:** After a scope change, a story, task or bug with an open linked PR keeps showing the PR's status on the board (In implementation, In review or Mergeable), not Not refined, while no session starts for it until it is re-refined. (Added 2026-12-05.)
+  - **Verified by:** the closure evidence of the Feature that delivers the status: a board-status run after a spec PR merged in which an issue with an open linked PR and a stale refinement shows its PR's status, and the dispatcher log for the same issue with the `[RESUME SKIP] #<n>: stale spec record` line until its re-refinement.
 
 ## Decisions
+
+### Run-log lines are allowed maintenance (M11) — 2026-12-05
+
+Scope change. It answers the decision blockers on #641 (the PO's reply `Decision a`, 2026-11-28) and #717 (the PO's reply `Decision a`, 2026-12-04), with the PO's choice in this session to cover both with one class. It adds M11 to the list of "Allowed maintenance and where the line goes — 2026-11-13". The rest of that entry stands, the general line included: M11 is the one place where a described log line may change without the PO.
+
+Problem: #641 wants a log line that names the merge gate that stopped a PR; #717 wants a log line for each tool call, with the turn count, while a Claude Code session runs (`docs/DISPATCHER-CONFIG.md` describes those lines as printed after the session). Neither fits M1–M10, so each reached the PO as a decision blocker. No script or command in the repository reads the run log (checked 2026-12-05: no code reads Actions job logs); people and agents read it to explain what happened.
+
+**Chosen:**
+- **M11** A new or changed line in the dispatcher's or board-status's run log that only explains what happened — allowed, when all of these hold: no script or command reads the line; the board status text and values, exit codes, flags, JSON output and comments on GitHub stay the same; and the `docs/*.md` text that describes the line changes in the same PR. M9 still applies.
+- One class covers both #641 (a new line) and #717 (lines that are described today and now come during the session). Both are refined under the catch-all Feature as M11, with no new Epic criterion; E2 covers them.
+
+**Rejected:**
+- M11 only for new lines, with #717 as its own criterion and Feature — not chosen by the PO; a change to a described log line carries the same low risk as a new one when no script reads it.
+- A criterion for each log line — each would cost a spec PR for a change no one can break.
+- Keep log lines with the PO — every diagnostic line would wait for a decision blocker.
+- M11 also for command output, exit codes or JSON — those are contracts that scripts and the PO depend on (the general line).
+
+### The refinement names the PO merge of a decision-document PR (E7) — 2026-12-05
+
+Scope change. It answers the decision blocker on #484 with option a (the PO's reply `Decision A`, 2026-12-04) and records the PO's choice in this session that `scripts/refine-check` checks the record. No earlier decision is reversed.
+
+Problem (#484): the refinement of #319 put an ADR-012 change in the story's scope without saying who merges the PR. ADR-011 item 5 says the PO merges every PR that changes an ADR or an Epic spec, also a mixed PR, and `/merge` refuses it. PR #480 stopped with a `Type: external` blocker until the PO merged it by hand.
+
+**Chosen:**
+- `/refine-story`, `/refine-task` and `/refine-bug` record, for an issue whose scope changes `docs/decisions/ADR-*.md` or `specs/<number>-*/`, either that the PR is a PO merge (ADR-011 item 5) or that the decision-document change goes in its own PR.
+- `scripts/refine-check` fails a refinement of such an issue that has no record.
+- The dispatcher and `/merge` do not change: a refused `/merge` still ends in the blocker it posts today.
+- A Feature under this Epic delivers it and closes as usual, so E7 can be verified. #484 is a story or task of that Feature.
+
+**Rejected:**
+- The dispatcher also treats such a story as a PO merge from the start (#484 option b) — a larger change to the merge step and `docs/DISPATCHER-CONFIG.md`; it can follow as its own finding.
+- No change (#484 option c) — the PO chose to remove the surprise at refinement.
+- The record without a check in `scripts/refine-check` — cheaper, but the record can be forgotten, which is the problem #484 found.
+- Keep it a catch-all task with no spec change — it adds a rule to the refine commands, which is new behaviour no M class covers.
+
+### An open PR keeps its board status under a stale refinement; the session gate stays (E8) — 2026-12-05
+
+Scope change. It answers the decision blocker on #698 with option b (the PO's reply `Decision B`, 2026-12-04) and records the PO's choice in this session that the session gate stays. No earlier decision is reversed.
+
+Problem (#698): `docs/PROJECT-STATUS.md` (Not refined, Precedence step 6 and its notes, #460) makes an issue with a stale refinement show Not refined even with an open PR. Every scope change to this standing Epic makes all its open children stale, so their PRs vanish from In implementation, In review and Mergeable on the board, as #661 did with PR #696 on 2026-11-29.
+
+**Chosen:**
+- A story, task or bug with an open linked PR shows the PR's status (In implementation, In review, Mergeable) when its refinement is stale. `src/headless_pr_workflow/dispatcher/status.py` and `docs/PROJECT-STATUS.md` change to match.
+- The session gate stays as Feature #460 criterion F2.7 and `docs/DISPATCHER-CONFIG.md` → Stale spec record describe it: no fix round, conflict round, `/review` or `/merge` starts until the issue is re-refined. The scheduler already chooses the re-refinement of such an issue first.
+- A Feature under this Epic delivers it and closes as usual, so E8 can be verified. #698 is a story or bug of that Feature.
+
+**Rejected:**
+- Keep the documented rule (#698 option a) — the board hides the real step of a PR that is in flight.
+- A scope change makes only the issues it touches stale (#698 option c) — needs a new way to decide what a spec change touches.
+- Only fix rounds wait, and `/review` and `/merge` run on a stale refinement — it fits ADR-009 item 7's wording, but it changes F2.7 of the closed Feature #460 (Epic #306), a larger change.
+- No session gate at all — conflicts with ADR-009 item 7 (re-refine before any further implementation).
 
 ### Closed work refined before criterion ids is skipped, not only work closed before 2026-10-01 — 2026-12-04
 
@@ -240,6 +304,19 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - M1–M10 and M9 (this spec) — no conflict. #759 is not allowed maintenance, because it changes how closure is verified; it reached the PO, and M9 keeps the ADR change in a decision-document PR.
 - #759 (`Found under: #160`, the PO decision of 2026-12-04) — consistent, with the creation date 2026-11-07 as the PO's choice of what "refined before criterion ids" means.
 - ADR-009 item 7 — consequence: #759 and #693 are re-refined after this spec merges.
+- Scope change of 2026-12-05: "Allowed maintenance and where the line goes — 2026-11-13" (the general line: "A change to a command's output … counts as behaviour") — conflict for #717, whose tool lines `docs/DISPATCHER-CONFIG.md` describes as printed after the session. Resolved: M11 is the PO's exception for run-log lines only, with the doc changed in the same PR; command output, exit codes, flags and JSON stay behaviour.
+- `docs/DISPATCHER-CONFIG.md` (Session log lines; the `[STATUS]` line of a PR whose gates do not all pass) — conflict. Resolved: the M11 fixes for #641 and #717 change the text that describes their lines. It is not an M9 document.
+- M9 — no conflict. M11 changes no ADR, spec, merge policy, required-check policy or approval gate.
+- Scripts and commands that read the run log — none found (no code reads Actions job logs, 2026-12-05). M11 holds only while that is true for the line changed.
+- ADR-011 items 1 and 5 and `.claude/commands/merge.md` — no conflict. E7 names the PO merge earlier; who merges and `/merge`'s refusal do not change.
+- `.claude/commands/refine-story.md`, `refine-task.md`, `refine-bug.md` and `scripts/refine-check` — conflict: none asks for or checks a PO-merge record. Resolved: the Feature that delivers E7 changes them.
+- ADR-009 item 4 (refinement makes no product decision) — no conflict. The record states a rule ADR-011 already makes; it decides nothing new.
+- `docs/PROJECT-STATUS.md` (Not refined: "A stale issue shows Not refined even with an open linked PR"; Precedence step 6; the note on #460) and `src/headless_pr_workflow/dispatcher/status.py` (`own_pr = not parented and bool(prs)`) — conflict. Resolved: the Feature that delivers E8 changes both.
+- ADR-010 (status from facts) — no conflict. The status still comes from facts (the open linked PR and its gates); only the precedence changes.
+- ADR-009 item 7 — no conflict. Re-refinement still comes before any further session on the issue.
+- Feature #460 criterion F2.7 (Epic #306, closed), `docs/DISPATCHER-CONFIG.md` → Stale spec record and `scheduler.py` (a stale in-flight story is chosen for re-refinement) — no conflict. The session gate and the scheduler do not change.
+- #484, #641, #698 and #717 (`## Decisions` on each, 2026-11-28 to 2026-12-04) — consistent with this entry.
+- ADR-009 item 7 — consequence: this spec change makes every refined open issue under this Epic stale (#698's problem, until E8 is delivered). #641 and #717 are refined as M11 under the catch-all Feature; #484 and #698 move to the Features that deliver E7 and E8 at their re-refinement.
 
 ## Delegated to the Tech Lead
 
@@ -252,6 +329,9 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - The closure rule: slicing it into a Feature (it closes, so E5 can be verified) and its stories, with #615 as one of them, how `criteria-check` reads the closed date, how `/verify-closure` reads and checks the coverage table, and the wording of the findings.
 - The Codex allowance reader: slicing it into a Feature (it closes, so E6 can be verified) and its stories, with #639 as one of them, the maximum age of the file and the interval of the scheduled job, the name and format of the file and its place, the exact JSON field names from the hook contract, and the wording of the docs and of the Windows job setup. Whether the Claude allowance reading needs the same, as a separate finding.
 - The changed skip rule (2026-12-04): which Feature delivers it (#693 is still open and serves E5) and its stories, with #759 as one of them; how `criteria-check` reads the creation date and decides that an issue carries no criterion ids; the wording of the skip line; and the form of the ADR-018 change (a new ADR that amends it, as ADR-018 amends ADR-009).
+- Classifying #641, #717 and later run-log findings as M11, and checking for each that no script or command reads the line.
+- The PO-merge record (2026-12-05): slicing it into a Feature (it closes, so E7 can be verified) and its stories, with #484 as one of them; the wording and place of the record in the issue; how `scripts/refine-check` decides that an issue's scope changes an ADR or an Epic spec; and the name of the failed check.
+- The board status under a stale refinement (2026-12-05): slicing it into a Feature (it closes, so E8 can be verified) and its stories, with #698 as one of them; whether E7 and E8 get one Feature each or share one; and the wording of `docs/PROJECT-STATUS.md`.
 
 ## Dependencies
 
@@ -263,6 +343,10 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - The ADR-018 change for the changed skip rule (2026-12-04): a separate decision-document PR the PO merges (ADR-011 item 5). #759 stays blocked until this spec and that PR merge.
 - #759 — the bug that holds the changed skip rule; re-refined after this spec merges (2026-12-04).
 - #639 — the story that holds the Codex allowance reader; re-refined after this spec merges (2026-11-29).
+- #641 and #717 — refined as M11 under the catch-all Feature after this spec merges (2026-12-05).
+- #484 — the task that holds the PO-merge record; re-refined after this spec merges and moved to the Feature that delivers E7 (2026-12-05).
+- #698 — the bug that holds the board status under a stale refinement; re-refined after this spec merges and moved to the Feature that delivers E8 (2026-12-05).
+- No decision-document PR is needed for the scope change of 2026-12-05: it changes no ADR (Checked Against).
 - #638 (the full Git Bash path) and #640 (the sandbox and token side) — soft: the docs of the reader use the path from #638 and link #640.
 - The PO sets up the scheduled job on the PO's own computer; an agent never holds the Codex login.
 - The PO creates the GitHub App and stores its credential as a repository secret. An agent never holds or prints it.
