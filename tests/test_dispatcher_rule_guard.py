@@ -237,3 +237,15 @@ def test_684_failed_step_blocker_has_one_implementation_and_an_empty_allowlist()
     assert rule.owner == "src/headless_pr_workflow/dispatcher/session_blocker.py" and rule.duplicates == ()
     invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
     assert "blocker_declaration() {" not in invoke and "session-blocker declare" in invoke
+
+
+def test_685_evidence_retry_max_has_one_implementation_and_a_bash_copy_fails_the_guard(tmp_path: Path) -> None:
+    rule = next(r for r in RULES if r.name == "evidence_retry_max")
+    assert rule.owner == "src/headless_pr_workflow/dispatcher/write.py" and rule.duplicates == ()
+    invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    assert "EVIDENCE_RETRY_MAX" not in invoke and "evidence_failure_count" not in invoke
+    write(tmp_path, rule.owner, "EVIDENCE_RETRY_MAX = 'x'\ndef retry_pending(): ...\ndef record_failure(): ...\n"
+          "def unwritable_alert(): ...\nDEFAULT_EVIDENCE_RETRY_MAX = 3\n")
+    write(tmp_path, "scripts/dispatcher-invoke.sh", 'EVIDENCE_RETRY_MAX="${EVIDENCE_RETRY_MAX:-3}"\n')
+    assert rule_guard.find_violations(tmp_path, [rule]) == [
+        f"evidence_retry_max: new copy: scripts/dispatcher-invoke.sh defines 'EVIDENCE_RETRY_MAX' (owner {rule.owner})"]

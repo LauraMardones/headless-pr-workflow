@@ -25,7 +25,9 @@ from headless_pr_workflow.dispatcher.write import (
     evidence_failed_marker,
     evidence_gave_up_marker,
     evidence_pending_comment,
+    record_failure,
     retry_pending,
+    unwritable_alert,
     write_board_status,
     write_comment,
     write_label,
@@ -684,3 +686,69 @@ def test_540_ac2_an_unexpected_exception_prints_one_failed_json_line(tmp_path, c
     data = json.loads(out[0])
     assert data["ok"] is False and data["result"] == "failed" and data["operation"] == "comment"
     assert data["error"].startswith(expected) and TOKEN not in out[0]
+
+
+# ── Issue #685: record_failure and unwritable_alert (the evidence retry rule) ──────────────────
+
+
+def test_685_record_failure_counts_a_run_and_keeps_retrying_while_runs_remain(gw, settings):
+    gw.add(STORY, evidence_failed_marker("merge-confirmation-missing", "pr90"))
+    result = record_failure(gw, STORY, "merge-confirmation-missing", "pr90", "the confirmation", settings=settings)
+    assert (result.exit_code, result.result) == (1, "missing")
+    assert result.fields["run"] == 2 and result.fields["blocker_due"] is False and result.fields["max"] == 3
+    assert "(failed run 2 of 3)" in gw.comments[STORY][-1]["body"]
+
+
+def test_685_record_failure_gives_up_on_the_last_run_and_asks_for_one_blocker(gw, settings):
+    for _ in range(2):
+        gw.add(STORY, evidence_failed_marker("cleanup-summary-unrecorded", "issue9"))
+    result = record_failure(gw, STORY, "cleanup-summary-unrecorded", "issue9", "the summary", settings=settings)
+    assert (result.exit_code, result.result) == (4, "gave-up")
+    assert result.fields["run"] == 3 and result.fields["blocker_due"] is True
+
+
+def test_685_record_failure_posts_no_second_blocker_while_the_give_up_marker_holds(gw, settings):
+    gw.add(STORY, evidence_gave_up_marker("merge-confirmation-missing", "pr90"))
+    for _ in range(2):
+        gw.add(STORY, evidence_failed_marker("merge-confirmation-missing", "pr90"))
+    result = record_failure(gw, STORY, "merge-confirmation-missing", "pr90", "x", settings=Settings(
+        retry_delay=0, evidence_retry_max=1, po_login=PO, sleep=lambda _s: None))
+    assert result.result == "gave-up" and result.fields["run"] == 3 and result.fields["blocker_due"] is False
+
+
+def test_685_record_failure_on_an_unreadable_story_counts_run_one_and_records_nothing(gw, settings):
+    gw.list_failures = 10
+    result = record_failure(gw, STORY, "merge-confirmation-missing", "pr90", "x", settings=settings)
+    assert result.result == "missing" and result.fields["run"] == 1 and result.fields["failure_recorded"] is False
+    assert result.fields["blocker_due"] is False
+
+
+def test_685_record_failure_under_dry_run_writes_nothing(gw, settings):
+    result = record_failure(gw, STORY, "merge-confirmation-missing", "pr90", "x", dry_run=True, settings=settings)
+    assert result.result == "missing" and gw.posts() == []
+
+
+def alert(since: str, now: str = "2026-12-05T12:00:00+00:00", **env: str):
+    from datetime import datetime
+
+    return unwritable_alert(STORY, "T", "merge-confirmation", "pr90", PR, since, "payload", "text", "o/r",
+                            now=datetime.fromisoformat(now).timestamp(), env=env)
+
+
+@pytest.mark.parametrize("since, result, reason", [
+    ("2026-12-05T11:44:59Z", "queued", None),
+    ("2026-12-05T11:45:01Z", "none", "too-recent"),
+    ("", "none", "unknown-start"),
+    ("not a time", "none", "unreadable-start"),
+])
+def test_685_unwritable_alert_is_due_after_fifteen_minutes(since, result, reason):
+    out = alert(since)
+    assert out.result == result and out.fields.get("reason") == reason and out.exit_code == 0
+
+
+def test_685_unwritable_alert_reads_the_minutes_from_the_environment_and_names_the_event():
+    out = alert("2026-12-05T11:55:00Z", EVIDENCE_UNWRITABLE_MINUTES="5")
+    assert out.result == "queued" and out.fields["minutes"] == 5
+    assert out.fields["event_key"] == "2026-12-05T11:55:00Z:merge-confirmation:pr90"
+    assert out.fields["context"]["gave_up_marker"] == evidence_gave_up_marker("merge-confirmation", "pr90")
+    assert out.fields["context"]["issue_url"] == f"https://github.com/o/r/issues/{STORY}"

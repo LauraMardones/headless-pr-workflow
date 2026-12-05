@@ -164,3 +164,55 @@ def test_ac1_the_last_retry_run_keeps_the_pending_time_when_the_give_up_blocker_
     [event] = events(d)
     assert "merge-confirmation" in event["key"]
     assert "PO alert queued" in proc.stdout
+
+
+# ── Issue #685: the evidence retry is decided in Python, whatever path reaches it ─────────────────
+
+
+def retry_decision(d: Dispatcher) -> tuple[int, int, bool]:
+    posted = d.posted(STORY)
+    return (sum("action=evidence-retry-failed" in b for b in posted), sum("action=evidence-gave-up" in b for b in posted),
+            any("retrying stopped" in b for b in posted))
+
+
+def test_685_every_path_that_retries_evidence_gives_up_at_the_same_run(tmp_path):
+    """AC 3: the same facts through --resume, --issue and a scheduled run give the same retry decision, run by run."""
+    runs = {"resume": Dispatcher.resume, "issue": lambda d, **kw: d.run_issue(STORY, **kw),
+            "scheduled": lambda d, **kw: d.run(**kw)}
+    decisions: dict[str, list[tuple[int, int, bool]]] = {}
+    for entry, run in runs.items():
+        (tmp_path / entry).mkdir()
+        d = Dispatcher(tmp_path / entry)
+        d.add_story(STORY, "Mergeable")
+        d.add_pr(PR, STORY, state="closed", merged=True)
+        d.add_comment(PR, pending("merge-confirmation", CONFIRMATION, HEAD), at=ago(1))
+        d.fail_comment_writes(PR, MANY)  # the story stays writable: the failed runs are counted on it
+        decisions[entry] = []
+        for _ in range(3):
+            run(d, env={"EVIDENCE_RETRY_MAX": "2"})
+            decisions[entry].append(retry_decision(d))
+    assert decisions["issue"] == decisions["resume"] == decisions["scheduled"], decisions
+    assert [(failed, gave_up) for failed, gave_up, _ in decisions["resume"]] == [(1, 0), (2, 1), (2, 1)]
+
+
+def test_685_a_refine_run_retries_no_evidence(tmp_path):
+    """--refine ends after its one session and never reaches the resume pass, so it retries nothing."""
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "Mergeable")
+    d.add_pr(PR, STORY, state="closed", merged=True)
+    d.add_comment(PR, pending("merge-confirmation", CONFIRMATION, HEAD), at=ago(1))
+    d.fail_comment_writes(PR, MANY)
+    d.run_refine(STORY)
+    assert retry_decision(d) == (0, 0, False)
+
+
+@pytest.mark.parametrize("value, runs_before_blocker", [
+    pytest.param("abc", 3, id="non-numeric"), pytest.param("2.5", 3, id="decimal"),
+    pytest.param("08", 8, id="leading-zero-eight"), pytest.param("0", 1, id="zero"),
+    pytest.param("-1", 1, id="negative"), pytest.param(None, 3, id="default")])
+def test_685_the_retry_maximum_has_one_reading_in_python(value, runs_before_blocker):
+    """AC 4, the inventory's three cases and the clamp: ``abc`` and ``2.5`` fall back to 3, ``08`` is eight."""
+    from headless_pr_workflow.dispatcher.write import Settings
+
+    env = {} if value is None else {"EVIDENCE_RETRY_MAX": value}
+    assert Settings.from_env(env).evidence_retry_max == runs_before_blocker

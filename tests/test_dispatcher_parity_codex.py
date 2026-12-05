@@ -18,9 +18,8 @@ proved (the case is in ``DIVERGENCES``) or disproved (the copies agree).
   Facts: ``USAGE_LIMIT_SESSIONS_PER_DAY``, the allowance script's answer and the session's stream-json. The rule
   reads no PR list, no comment marker and no mergeability (``pause_at_usage_limit`` reads the linked PR for the
   text of its comment only).
-- ``evidence_retry_max``: ``write.py``'s ``retry_pending`` (``Settings.from_env``) against the shell's
-  ``evidence_record_failure`` (``EVIDENCE_RETRY_MAX``). Facts: the value of ``EVIDENCE_RETRY_MAX`` and the failed-run
-  markers on the story, whose read can fail. No PR list and no mergeability.
+- ``evidence_retry_max`` has one copy since #685 (``write.py``); its cases are in ``tests/test_dispatcher_write_block.py``
+  and ``tests/test_dispatcher_evidence_unwritable.py``.
 
 Shell copies run for real in bash; Python copies get a fake gateway whose failing reads raise ``GatewayError``.
 The harness follows ``tests/test_dispatcher_parity_in_flight.py`` (#571), whose fake ``gh`` serves the in-flight copy.
@@ -30,9 +29,7 @@ here changes a decision.
 
 from __future__ import annotations
 
-import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -42,9 +39,7 @@ import pytest
 from headless_pr_workflow.dispatcher.codex_reserve import Allowance, Config, InvalidConfig, Window, below_reserve, evaluate
 from headless_pr_workflow.dispatcher.codex_worker import Waiting, resolve_resume
 from headless_pr_workflow.dispatcher.gateway import GatewayError
-from headless_pr_workflow.dispatcher.write import Settings, evidence_failed_marker, evidence_pending_comment, retry_pending
-from tests.dispatcher_fakes import BASH, REPO_ROOT, Dispatcher, needs_tools
-from tests.script_tools import windows_env
+from tests.dispatcher_fakes import REPO_ROOT, Dispatcher, needs_tools
 from tests.test_dispatcher_parity_in_flight import (
     RESOLUTION_CLASSES, bash as inflight_bash, fillers, inflight, pr, story_category,
 )  # fmt: skip
@@ -218,95 +213,11 @@ def claude_allowance_usage_gate_decisions(f: dict[str, Any], tmp: Path) -> dict[
     return decisions
 
 
-# ── Rule: evidence_retry_max ─────────────────────────────────────────────────
-
-ITEM, REF = "merge-owner", f"pr{PR}"
-
-
-class EvidenceGateway:
-    """A pending merge-owner evidence on the PR, ``prior`` failed-run markers on the story; every write fails."""
-
-    def __init__(self, prior: int, unreadable: bool) -> None:
-        self.prior, self.unreadable = prior, unreadable
-
-    def viewer_login(self) -> str:
-        return BOT
-
-    def list_comments(self, number: int) -> list[dict[str, Any]]:
-        def c(body: str, i: int) -> dict[str, Any]:
-            return {"user": {"login": BOT}, "body": body, "created_at": f"2026-11-10T10:00:{i:02d}Z", "id": i}
-
-        if number == PR:
-            return [c(evidence_pending_comment(ITEM, HEAD, "## Merge owner\n"), 0)]
-        if self.unreadable:
-            raise GatewayError(f"read comments of #{number}", "HTTP 502")
-        return [c(f"failed\n\n{evidence_failed_marker(ITEM, REF)}", i + 1) for i in range(self.prior)]
-
-    def post_comment(self, number: int, body: str) -> dict[str, Any]:
-        raise GatewayError(f"write comment on #{number}", "HTTP 500")
-
-
-def python_run(value: str | None, prior: int, unreadable: bool) -> str:
-    env = {"COMMENT_RETRY_DELAY": "0", **({} if value is None else {"EVIDENCE_RETRY_MAX": value})}
-    settings = Settings.from_env(env)
-    settings = Settings(retry_delay=0, evidence_retry_max=settings.evidence_retry_max, sleep=lambda s: None)
-    result = retry_pending(EvidenceGateway(prior, unreadable), PR, ITEM, REF, STORY, settings=settings)
-    return {"gave-up": "blocker", "missing": "retry"}.get(result.result, result.result)
-
-
-def _function(name: str) -> str:
-    match = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", INVOKE_TEXT, re.MULTILINE | re.DOTALL)
-    assert match, f"{name} not found in scripts/dispatcher-invoke.sh"
-    return match.group(0)
-
-
-def _default_line() -> str:
-    match = re.search(r'^EVIDENCE_RETRY_MAX="\$\{EVIDENCE_RETRY_MAX:-3\}"$', INVOKE_TEXT, re.MULTILINE)
-    assert match, "the EVIDENCE_RETRY_MAX default was not found in scripts/dispatcher-invoke.sh"
-    return match.group(0)
-
-
-READ_OWN = 'jq -c --argjson k "$prior" ".[:\\$k]" <<< "$OWN"'
-
-
-def shell_runs(tmp: Path, value: str | None, unreadable: bool) -> list[str]:
-    """``evidence_record_failure`` for 0..3 prior failed runs, each in a subshell of the script's options."""
-
-    own = "[" + ",".join(json.dumps({"body": evidence_failed_marker(ITEM, REF), "created_at": f"2026-11-10T10:00:{i:02d}Z"})
-                         for i in range(8)) + "]"  # fmt: skip
-    script = "\n".join([
-        "set -uo pipefail", *([] if value is None else [f"export EVIDENCE_RETRY_MAX='{value}'"]), _default_line(),
-        _function("dispatcher_marker"), _function("evidence_failed_marker"), _function("evidence_gave_up_marker"),
-        _function("evidence_failure_count"), _function("evidence_record_failure"),
-        "post_comment() { :; }", "marker_holds() { return 1; }", 'post_blocker_once() { echo blocker; }',
-        f"OWN='{own}'",
-        "for prior in 0 1 2 3; do",
-        f"  bot_comments_json() {{ {'return 1' if unreadable else READ_OWN}; }}",
-        f'  out=$( (evidence_record_failure {STORY} Story {ITEM} {REF} what; echo "rc=$?") 2>/dev/null)',
-        '  case "$out" in *blocker*) echo blocker ;; *rc=1*) echo retry ;; *rc=2*) echo "stop, no blocker" ;;'
-        '       *) echo abort ;; esac',
-        "done"])  # fmt: skip
-    proc = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=windows_env(), timeout=60, check=False)
-    return proc.stdout.split("\n")[:4] if proc.stdout else ["abort"] * 4
-
-
-def evidence_retry_max_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
-    """What runs 1 to 4 of a failing evidence write do: ``retry``, ``blocker``, ``stop, no blocker`` (retrying stops
-    and no blocker is posted) or ``abort`` (the script exits)."""
-
-    value, unreadable = f["value"], f.get("unreadable", False)
-    return {
-        "write.py:DEFAULT_EVIDENCE_RETRY_MAX (retry_pending)": ",".join(python_run(value, k, unreadable) for k in range(4)),
-        "dispatcher-invoke.sh:EVIDENCE_RETRY_MAX (evidence_record_failure)": ",".join(shell_runs(tmp, value, unreadable)),
-    }
-
-
 DECIDE: dict[str, Callable[[dict[str, Any], Path], dict[str, str]]] = {
     "codex_new_work": codex_eligibility_reserve_decisions,
     "codex_eligibility_reserve": codex_eligibility_reserve_decisions,
     "codex_resume_branch": codex_resume_branch_decisions,
     "claude_allowance_usage_gate": claude_allowance_usage_gate_decisions,
-    "evidence_retry_max": evidence_retry_max_decisions,
 }
 
 
@@ -322,15 +233,10 @@ RESERVE = ("codex_reserve.py:below_reserve (decide)", "codex_reserve.py:below_re
 FOREIGN = ("codex_worker.py:resolve_resume (closes_issue)", "in-flight.sh:inflight_linked")
 GATE = tuple(ENTRIES)
 PAUSE = tuple(f"{PAUSE_COPY} ({name.rsplit('(', 1)[1]}" for name in ENTRIES)
-RETRY = ("write.py:DEFAULT_EVIDENCE_RETRY_MAX (retry_pending)", "dispatcher-invoke.sh:EVIDENCE_RETRY_MAX (evidence_record_failure)")
 
 
 def reserve(five: float, week: float, **env: str) -> dict[str, Any]:
     return {**facts(branches=(CODEX_REF,)), "allowance": (five, week), "env": env}
-
-
-def retry(value: str | None, **kw: Any) -> dict[str, Any]:
-    return {"value": value, **kw}
 
 
 CODEX_PR = pr(901, ref=CODEX_REF)
@@ -374,20 +280,6 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "limit-stop-event-only": ({"stream": (INIT, REJECTED), "exit": 1}, same(PAUSE, "paused")),
         "rejected-event-then-success": ({"stream": (INIT, REJECTED, SUCCESS)}, same(PAUSE, "start")),
     },
-    "evidence_retry_max": {
-        "default": (retry(None), same(RETRY, "retry,retry,blocker,blocker")),
-        "empty": (retry(""), same(RETRY, "retry,retry,blocker,blocker")),
-        "one": (retry("1"), same(RETRY, "blocker,blocker,blocker,blocker")),
-        "five": (retry("5"), same(RETRY, "retry,retry,retry,retry")),
-        "zero": (retry("0"), same(RETRY, "blocker,blocker,blocker,blocker")),
-        "negative": (retry("-1"), same(RETRY, "blocker,blocker,blocker,blocker")),
-        "non-numeric": (retry("abc"), {RETRY[0]: "retry,retry,blocker,blocker", RETRY[1]: "abort,abort,abort,abort"}),
-        "decimal": (retry("2.5"), {RETRY[0]: "retry,retry,blocker,blocker",
-                                   RETRY[1]: "stop, no blocker,stop, no blocker,stop, no blocker,stop, no blocker"}),
-        "leading-zero-eight": (retry("08"), {RETRY[0]: "retry,retry,retry,retry",
-                                             RETRY[1]: "stop, no blocker,stop, no blocker,stop, no blocker,stop, no blocker"}),
-        "story-comments-unreadable": (retry("2", unreadable=True), same(RETRY, "retry,retry,retry,retry")),
-    },
 }  # fmt: skip
 
 # Every case whose copies decide differently, with its resolution class under the #525 divergence decision.
@@ -406,16 +298,6 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
         "contract", "Resolved by #711: DISPATCHER-CONFIG.md (Codex worker, Recovery): no open PR from another branch may "
                     "close the issue, so resolve_resume asks about every linked PR (codex_resume_branch); the in-flight "
                     "rule asks which PR is the story's linked PR, the first (linked_pr_lookup). Two questions, two rules."),
-    ("evidence_retry_max", "non-numeric"): (
-        "PO decision", "EVIDENCE_RETRY_MAX is not in the DISPATCHER-CONFIG.md variable table: write.py falls back to 3, "
-                       "the shell aborts the run (set -u on an unbound name). Other limits reject an invalid value and "
-                       "start nothing; the PO decides whether this one does too."),
-    ("evidence_retry_max", "decimal"): (
-        "PO decision", "As non-numeric: write.py falls back to 3, the shell's [[ -ge ]] fails on 2.5, so retrying stops "
-                       "on the first failed run without a blocker."),
-    ("evidence_retry_max", "leading-zero-eight"): (
-        "PO decision", "As non-numeric: write.py reads 08 as eight, bash as an invalid octal number (retrying stops "
-                       "without a blocker). DISPATCHER-CONFIG.md reads 08 as eight for USAGE_LIMIT_SESSIONS_PER_DAY."),
 }
 
 REQUIRED_KINDS = {
@@ -424,7 +306,6 @@ REQUIRED_KINDS = {
                          ("codex_resume_branch", "open-prs-unreadable"),
                          ("claude_allowance_usage_gate", "usage-limit-invalid"),
                          ("claude_allowance_usage_gate", "allowance-unreadable")],
-    "failed marker read": [("evidence_retry_max", "story-comments-unreadable")],
     "more than 100 open PRs": [("codex_new_work", "more-than-100-open-prs"),
                                ("codex_resume_branch", "more-than-100-open-prs")],
 }  # fmt: skip
@@ -463,7 +344,7 @@ def test_ac1_the_cases_cover_read_errors_and_paging():
 
 
 def test_ac1_each_rule_of_the_group_is_recorded_or_deferred():
-    group = {"codex_new_work", "codex_eligibility_reserve", "codex_resume_branch", "claude_allowance_usage_gate", "evidence_retry_max"}
+    group = {"codex_new_work", "codex_eligibility_reserve", "codex_resume_branch", "claude_allowance_usage_gate"}
     assert set(CASES) | DEFERRED == group and not set(CASES) & DEFERRED
 
 
