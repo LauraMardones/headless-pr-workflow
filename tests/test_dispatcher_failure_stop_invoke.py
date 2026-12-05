@@ -256,3 +256,27 @@ def test_failure_stop_event_payload(tmp_path):
     failing = subprocess.run([BASH, NOTIFY.as_posix(), "failure_stop", ctx], env={**base, "MOCK_RC": "22"},
                              capture_output=True, text=True)
     assert failing.returncode != 0  # a failed delivery fails the script, so the #295 queue tries again
+
+
+# ── #770: one decision on every path ────────────────────────────────────────
+
+
+def test_every_entry_path_reaches_the_same_stop_decision(d):
+    """New work, a single issue, the resume pass and --refine read the same stop and decide the same."""
+    fail_twice(d)
+    sessions = list(d.sessions)
+    runs = {"issue": d.run_issue(13, env=env()), "refine": d.run_refine(13, env=env()),
+            "resume": d.resume(env=env()), "scheduled": d.run(env=env())}  # fmt: skip
+
+    outcomes = {name: (p.returncode, "[FAILURE STOP] holds" in p.stdout) for name, p in runs.items()}
+    assert set(outcomes.values()) == {(0, True)}, outcomes
+    assert d.sessions == sessions
+
+
+def test_every_entry_path_fails_closed_on_an_invalid_threshold(d):
+    runs = [d.run_issue(13, env=env("0")), d.run_refine(13, env=env("0")), d.resume(env=env("0")),
+            d.run(env=env("0"))]  # fmt: skip
+
+    assert {p.returncode for p in runs} == {1}
+    assert all("[FAILURE STOP ERROR]" in p.stderr for p in runs)
+    assert d.sessions == []

@@ -45,6 +45,7 @@ MERGE_STEP = _PY + "merge_step.py"
 CLEANUP_RETRY = _PY + "cleanup_retry.py"
 USAGE_GATE = _PY + "usage_gate.py"
 CONFLICT_ROUND = _PY + "conflict_round.py"
+FAILURE_STOP = _PY + "failure_stop.py"
 
 
 @dataclass(frozen=True)
@@ -188,6 +189,12 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_session_blocker.py test_dispatcher_next_step_blockers.py "
           "test_dispatcher_po_blocker_notify.py test_dispatcher_orchestration_matrix.py "
           "test_dispatcher_rule_guard.py"),
+    _rule("failure_stop", "When repeated failed sessions stop the dispatcher, and what the failed session records and "
+          "reports.", FAILURE_STOP,
+          [(FAILURE_STOP, "_decide_check"), (FAILURE_STOP, "_decide_record")],
+          "invoke resume",
+          "test_dispatcher_failure_stop.py test_dispatcher_failure_stop_invoke.py "
+          "test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py"),
     _rule("conflict_round_owed", "A conflict round, or tried, blocked, unknown or ownerless, for a review-loop PR.",
           CONFLICT_ROUND,
           [(CONFLICT_ROUND, "decide_conflict_round"), (CONFLICT_ROUND, "decide_outcome")],

@@ -922,25 +922,10 @@ post_mid_cycle_blocker() {
         --state="${7:-}" --ns-command="${8:-}" --ns-number="${9:-}" --ns-where="${10:-}" --ns-then="${11:-}"
 }
 
-# ─── Utility: the failure stop (issue #503) ──────────────────────────────────
-# After FAILED_SESSIONS_STOP_THRESHOLD failed model sessions within 24 hours
-# the dispatcher starts no new session until the PO posts a standalone
-# `/unblock` line on the issue whose comment carries the failure-stop marker.
-# The record and the stop are hidden markers in the failure blocker comments of
-# the dispatcher's own account (`hpw dispatcher failure-stop`, never the runner
-# cache), so a lost cache neither lifts the stop nor resets the count.
-# check_failure_stop <step> runs first in invoke_executor_command() and once
-# before the resume pass and the scheduler:
-#   clear      — return 0; this process does not read again until a failure
-#                is recorded.
-#   holds      — [FAILURE STOP]; no session starts; exit 0.
-#   invalid    — [FAILURE STOP ERROR] (unset, empty or invalid threshold);
-#                fail the job without a dispatcher_error Slack message.
-#   unreadable — [FAILURE STOP ERROR] naming the cause; nothing starts (fail
-#                closed); fail the job without a dispatcher_error message.
-
-FAILURE_STOP_CLEAR=false
-FAILURE_STOP_JSON=""
+# ─── Utility: the failure stop (issue #503, #770) ────────────────────────────
+# Owner: src/headless_pr_workflow/dispatcher/failure_stop.py (`hpw dispatcher failure-stop`).
+# The shims print its message and apply its action; check_failure_stop runs first in invoke_executor_command().
+FAILURE_STOP_CLEAR=false FAILURE_STOP_JSON="" FAILED_SESSION_MARKER="" FAILURE_STOP_REACHED=false FAILURE_STOP_RECORD_JSON=""
 
 failure_stop_block() {
     local rc=0
@@ -952,7 +937,7 @@ failure_stop_block() {
 }
 
 check_failure_stop() {
-    local step="$1" before="before /$1" rc=0 error
+    local step="$1" before="before /$1" rc=0 action
     [[ -n "$step" ]] || before="before this run"
     if $DRY_RUN; then
         echo "[DRY RUN] Would check failure stop $before"
@@ -960,77 +945,37 @@ check_failure_stop() {
     fi
     $FAILURE_STOP_CLEAR && return 0
     failure_stop_block check || rc=$?
-    error=$(jq -r '.error // empty' <<< "$FAILURE_STOP_JSON" 2>/dev/null || true)
-    case "$rc" in
-        0)
-            FAILURE_STOP_CLEAR=true
-            echo "[FAILURE STOP] clear: $(jq -r '"\(.count) of \(.threshold) failed sessions in the last \(.window_hours) hours"' <<< "$FAILURE_STOP_JSON")"
-            return 0 ;;
-        1)
-            LAST_ACTION="failure stop check $before"
-            echo "[FAILURE STOP] holds: $(jq -r '"\(.count) failed sessions reached the threshold \(.threshold) within \(.window_hours) hours; no session starts. The PO restarts the dispatcher with a standalone /unblock line on #\(.stop_issue) (\(.stop_url // "the failure-stop comment"))"' <<< "$FAILURE_STOP_JSON")"
-            DISPATCH_HANDLED=true
-            exit 0 ;;
-        2)
-            echo "[FAILURE STOP ERROR] ${error:-FAILED_SESSIONS_STOP_THRESHOLD is not a whole number of one or more} — starting nothing" >&2 ;;
-        *)
-            echo "[FAILURE STOP ERROR] the failure markers could not be read (${error:-hpw dispatcher failure-stop exited $rc}) — starting nothing" >&2 ;;
+    action=$(jq -r '.action // empty' <<< "$FAILURE_STOP_JSON" 2>/dev/null || true)
+    case "$action" in
+        continue) FAILURE_STOP_CLEAR=true; jq -r '.message' <<< "$FAILURE_STOP_JSON"; return 0 ;;
+        stop) jq -r '.message' <<< "$FAILURE_STOP_JSON"; LAST_ACTION="failure stop check $before"; DISPATCH_HANDLED=true; exit 0 ;;
+        fail) jq -r '.message' <<< "$FAILURE_STOP_JSON" >&2 ;;
+        *) echo "[FAILURE STOP ERROR] the failure markers could not be read (hpw dispatcher failure-stop exited $rc) — starting nothing" >&2 ;;
     esac
     LAST_ACTION="failure stop check $before"
     DISPATCH_HANDLED=true
     exit 1
 }
 
-# record_failed_session <issue> <step> — called for a failed model session
-# (invoke_executor_command() returned non-zero and not CLAUDE_LIMIT_STOP_RC, or
-# an /implement that ended with no PR and no open Blocked Declaration). Leaves
-# the markers for the failure blocker comment in FAILED_SESSION_MARKER and sets
-# FAILURE_STOP_REACHED when this failure records the stop. A record that cannot
-# be read still carries the session-failed marker, so the next failure counts it.
-FAILED_SESSION_MARKER=""
-FAILURE_STOP_REACHED=false
-FAILURE_STOP_RECORD_JSON=""
-
-failure_run_url() {
-    echo "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-$REPO}/actions/runs/${GITHUB_RUN_ID:-local}"
-}
-
+# record_failed_session <issue> <step> — leaves the failure blocker's markers in FAILED_SESSION_MARKER.
 record_failed_session() {
     local issue="$1" step="$2" rc=0
     FAILED_SESSION_MARKER="" FAILURE_STOP_REACHED=false FAILURE_STOP_RECORD_JSON=""
     $DRY_RUN && return 0
     FAILURE_STOP_CLEAR=false
-    failure_stop_block record --issue "$issue" --step "$step" --run-url "$(failure_run_url)" || rc=$?
-    FAILURE_STOP_RECORD_JSON="$FAILURE_STOP_JSON"
-    FAILED_SESSION_MARKER=$(jq -r '.marker // empty' <<< "$FAILURE_STOP_JSON" 2>/dev/null || true)
-    if [[ $rc -ne 0 ]]; then
-        echo "[FAILURE STOP ERROR] could not count the failed /$step for #$issue ($(jq -r '.error // empty' <<< "$FAILURE_STOP_JSON" 2>/dev/null || echo "exit $rc")); the next failure counts it" >&2
-        return 0
-    fi
-    [[ "$(jq -r '.reached' <<< "$FAILURE_STOP_JSON" 2>/dev/null)" == true ]] && FAILURE_STOP_REACHED=true
-    echo "[FAILURE STOP] recorded the failed /$step for #$issue: $(jq -r '"\(.count) of \(.threshold) in the last \(.window_hours) hours"' <<< "$FAILURE_STOP_JSON")"
+    failure_stop_block record --issue "$issue" --step "$step" --run-url "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-$REPO}/actions/runs/${GITHUB_RUN_ID:-local}" || rc=$?
+    FAILURE_STOP_RECORD_JSON="$FAILURE_STOP_JSON" FAILED_SESSION_MARKER=$(jq -r '.marker // empty' <<< "$FAILURE_STOP_JSON" 2>/dev/null || true)
+    [[ $rc -eq 0 && "$(jq -r '.reached' <<< "$FAILURE_STOP_JSON" 2>/dev/null)" == true ]] && FAILURE_STOP_REACHED=true
+    jq -er '.message' <<< "$FAILURE_STOP_JSON" 2>/dev/null >&"$((rc == 0 ? 1 : 2))" \
+        || echo "[FAILURE STOP ERROR] could not count the failed /$step for #$issue (exit $rc); the next failure counts it" >&2
+    return 0
 }
 
-# notify_failure_stop <issue> — after the comment with the failure-stop marker
-# is posted: one failure_stop event through the #295 queue, keyed by that
-# comment's created_at, resolved by the PO's /unblock on the issue.
+# notify_failure_stop <issue> — one failure_stop event through the #295 queue, after the marker comment is posted.
 notify_failure_stop() {
-    local issue="$1" next_step
     $FAILURE_STOP_REACHED || return 0
-    echo "[FAILURE STOP] stop recorded on #$issue: no new session starts until the PO posts a standalone /unblock line there"
-    # The PO's next step comes from the one shared source (issue #606); with no
-    # rendered line the message keeps a plain restart sentence.
-    next_step=$(blocker_next_step "/unblock" "$issue" "a reply on GitHub" \
-        "the dispatcher starts sessions again on its next run") || next_step=""
-    register_actionable_event "failure_stop" "$issue" "$LAST_POSTED_AT" \
-        "$(jq -c --arg iu "https://github.com/$REPO/issues/$issue" --arg n "$issue" --arg ns "$next_step" \
-                  --arg su "https://github.com/$REPO/settings/variables/actions" --arg repo "$REPO" \
-                  '{threshold, window_hours, settings_url: $su, issue_url: $iu,
-                    sessions: [(.sessions // [])[] | . + {issue_url: ("https://github.com/" + $repo + "/issues/" + (.issue | tostring))}],
-                    restart: ("Fix the cause first. "
-                              + (if $ns != "" then $ns else "Post a standalone /unblock line on #" + $n + "." end)
-                              + " " + $iu)}' \
-              <<< "$FAILURE_STOP_RECORD_JSON")"
+    jq -r '.notice' <<< "$FAILURE_STOP_RECORD_JSON"
+    register_actionable_event "failure_stop" "$1" "$LAST_POSTED_AT" "$(jq -c '.event' <<< "$FAILURE_STOP_RECORD_JSON")"
 }
 
 # post_failed_session_blocker <issue> <title> <step> [<marker> [<reason> [<unblocked-when>]]]

@@ -16,6 +16,11 @@ the stop nor resets the count.
 - Failures recorded before the ``/unblock`` that lifted a stop do not count
   toward the next stop.
 
+What the caller does with each result is decided here too (issue #770): ``check`` returns
+``action`` (``continue``, ``stop`` with exit 0, or ``fail`` with exit 1) and the log ``message``;
+``record`` returns the log ``message`` and, when this failure records the stop, the ``notice``
+and the Slack ``event`` context. The dispatcher script only prints and exits.
+
 Result words and exit codes: ``clear``, ``recorded``, ``dry-run`` (0), ``holds``
 (1), ``invalid`` (2), ``unreadable`` (3).
 """
@@ -28,6 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
+from ..next_step import NextStepError, render
 from .gateway import Gateway, GatewayError
 from .marker import Unreadable, dispatcher_marker, marker_text, resolve_logins
 from .write import _UNBLOCK_LINE, EXIT_INVALID, EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author, _by
@@ -55,6 +61,31 @@ class StopResult(Result):
     @property
     def exit_code(self) -> int:
         return _EXIT.get(self.result, EXIT_NO)
+
+
+def _summary(fields: Mapping[str, Any]) -> str:
+    return f"{fields.get('count')} of {fields.get('threshold')} failed sessions in the last {fields.get('window_hours')} hours"
+
+
+def _decide_check(result: StopResult) -> StopResult:
+    """The dispatcher's reaction to a check: keep going, stop with exit 0, or fail the job."""
+
+    f = result.fields
+    if result.result in ("clear", "dry-run"):
+        f.update(action="continue", message=f"[FAILURE STOP] clear: {_summary(f)}")
+    elif result.result == "holds":
+        where = f.get("stop_url") or "the failure-stop comment"
+        f.update(action="stop", message=(
+            f"[FAILURE STOP] holds: {f['count']} failed sessions reached the threshold {f['threshold']} within "
+            f"{f['window_hours']} hours; no session starts. The PO restarts the dispatcher with a standalone "
+            f"/unblock line on #{f['stop_issue']} ({where})"))  # fmt: skip
+    else:
+        text = result.error or "FAILED_SESSIONS_STOP_THRESHOLD is not a whole number of one or more"
+        if result.result == "invalid":
+            f.update(action="fail", message=f"[FAILURE STOP ERROR] {text} — starting nothing")
+        else:
+            f.update(action="fail", message=f"[FAILURE STOP ERROR] the failure markers could not be read ({text}) — starting nothing")
+    return result
 
 
 class InvalidThreshold(ValueError):
@@ -214,24 +245,26 @@ def check(
     try:
         threshold = parse_threshold(env)
     except InvalidThreshold as exc:
-        return StopResult("check", "invalid", error=str(exc), fields=_base(None, [], {}))
+        return _decide_check(StopResult("check", "invalid", error=str(exc), fields=_base(None, [], {})))
     if dry_run:
-        return StopResult("check", "dry-run", fields=_base(threshold, [], {}))
+        return _decide_check(StopResult("check", "dry-run", fields=_base(threshold, [], {})))
     settings = settings or Settings.from_env(env)
     moment = _now(now, env)
     try:
         state = _read(gateway, threshold, settings, env, moment)
     except Unreadable as exc:
-        return StopResult("check", "unreadable", error=f"read failure markers: {exc}", fields=_base(threshold, [], {}))
+        return _decide_check(StopResult("check", "unreadable", error=f"read failure markers: {exc}",
+                                        fields=_base(threshold, [], {})))  # fmt: skip
     if state.holding:
         stop = max(state.holding, key=lambda s: s["at"])
         rows = [f for f in state.failures
                 if stop["at"] - timedelta(hours=WINDOW_HOURS) < f["at"] <= stop["at"]
                 and (state.reset is None or f["at"] > state.reset)]  # fmt: skip
         rows.sort(key=lambda f: f["at"])
-        return StopResult("check", "holds", fields={**_base(threshold, rows, state.titles), "stop_issue": stop["issue"],
-                                                    "stop_url": stop["url"], "stop_at": _iso(stop["at"])})  # fmt: skip
-    return StopResult("check", "clear", fields=_base(threshold, _counted(state, moment), state.titles))
+        return _decide_check(StopResult("check", "holds", fields={
+            **_base(threshold, rows, state.titles), "stop_issue": stop["issue"], "stop_url": stop["url"],
+            "stop_at": _iso(stop["at"])}))  # fmt: skip
+    return _decide_check(StopResult("check", "clear", fields=_base(threshold, _counted(state, moment), state.titles)))
 
 
 class InvalidRecord(ValueError):
@@ -256,9 +289,45 @@ def stop_marker(issue: int, threshold: int) -> str:
                                                        ("window_hours", str(WINDOW_HOURS))]))  # fmt: skip
 
 
+def _restart_text(issue: int, url: str) -> str:
+    """The PO's next step comes from the one shared source (issue #606); with no rendered line
+    the message keeps a plain restart sentence."""
+
+    try:
+        line = render("/unblock", issue, "a reply on GitHub", "the dispatcher starts sessions again on its next run")
+    except NextStepError:
+        line = ""
+    return f"Fix the cause first. {line or f'Post a standalone /unblock line on #{issue}.'} {url}"
+
+
+def _decide_record(issue: int, step: str, repo: str, result: StopResult) -> StopResult:
+    """The log line after a failed session, and the notice and Slack context when the stop is reached."""
+
+    f = result.fields
+    if result.result == "dry-run":
+        return result
+    if result.result != "recorded":
+        text = result.error or f"exit {result.exit_code}"
+        f["message"] = f"[FAILURE STOP ERROR] could not count the failed /{step} for #{issue} ({text}); the next failure counts it"
+        return result
+    f["message"] = f"[FAILURE STOP] recorded the failed /{step} for #{issue}: {f['count']} of {f['threshold']} in the last {f['window_hours']} hours"
+    if f["reached"]:
+        issue_url = f"https://github.com/{repo}/issues/{issue}"
+        f["notice"] = (f"[FAILURE STOP] stop recorded on #{issue}: no new session starts until the PO posts a "
+                       "standalone /unblock line there")  # fmt: skip
+        f["event"] = {"threshold": f["threshold"], "window_hours": f["window_hours"],
+                      "settings_url": f"https://github.com/{repo}/settings/variables/actions",
+                      "issue_url": issue_url,
+                      "sessions": [{**x, "issue_url": f"https://github.com/{repo}/issues/{x['issue']}"}
+                                   for x in f["sessions"]],
+                      "restart": _restart_text(issue, issue_url)}  # fmt: skip
+    return result
+
+
 def record(
     gateway: Gateway, issue: int, step: str, run_url: str, *, dry_run: bool = False,
     settings: Settings | None = None, env: Mapping[str, str] | None = None, now: datetime | None = None,
+    repo: str = "",
 ) -> StopResult:
     """The marker text for the failure comment, and whether this failure reaches the threshold.
 
@@ -274,18 +343,20 @@ def record(
     try:
         threshold = parse_threshold(env)
     except InvalidThreshold as exc:
-        return StopResult("record", "invalid", error=str(exc),
-                          fields={**_base(None, [], {}), "marker": failed, "reached": False})  # fmt: skip
+        return _decide_record(issue, step, repo, StopResult("record", "invalid", error=str(exc),
+                          fields={**_base(None, [], {}), "marker": failed, "reached": False}))  # fmt: skip
     if dry_run:
-        return StopResult("record", "dry-run", fields={**_base(threshold, [], {}), "marker": "", "reached": False})
+        return _decide_record(issue, step, repo, StopResult(
+            "record", "dry-run", fields={**_base(threshold, [], {}), "marker": "", "reached": False}))
     settings = settings or Settings.from_env(env)
     try:
         state = _read(gateway, threshold, settings, env, moment)
     except Unreadable as exc:
-        return StopResult("record", "unreadable", error=f"read failure markers: {exc}",
-                          fields={**_base(threshold, [], {}), "marker": failed, "reached": False})  # fmt: skip
+        return _decide_record(issue, step, repo, StopResult("record", "unreadable", error=f"read failure markers: {exc}",
+                          fields={**_base(threshold, [], {}), "marker": failed, "reached": False}))  # fmt: skip
     rows = _counted(state, moment) + [{"issue": issue, "step": step, "run_url": run_url, "at": moment}]
     reached = not state.holding and len(rows) >= threshold
     marker = f"{failed}\n{stop_marker(issue, threshold)}" if reached else failed
-    return StopResult("record", "recorded", fields={**_base(threshold, rows, state.titles), "marker": marker,
-                                                    "reached": reached, "holds": bool(state.holding)})  # fmt: skip
+    return _decide_record(issue, step, repo, StopResult("record", "recorded", fields={
+        **_base(threshold, rows, state.titles), "marker": marker, "reached": reached,
+        "holds": bool(state.holding)}))  # fmt: skip

@@ -984,7 +984,7 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         if args.operation == "check":
             return _emit(failure_stop_check(gateway, dry_run=args.dry_run, settings=settings))
         return _emit(failure_stop_record(gateway, args.issue, args.step, args.run_url, dry_run=args.dry_run,
-                                         settings=settings))  # fmt: skip
+                                         settings=settings, repo=args.repo))  # fmt: skip
     if args.block == "status":
         if args.operation == "sync":
             return _emit(sync_board(gateway, args.repo, epic=args.epic, attempts=args.attempts, dry_run=args.dry_run,
