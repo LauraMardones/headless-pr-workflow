@@ -618,11 +618,8 @@ register_actionable_event() {
     fi
 }
 
-# blocker_next_step <command> <number> <where> <then> — the PO's next step for a
-# Blocked Declaration (issue #606, Epic #566): prints the "Next step: ..." line
-# rendered by the one shared source, `hpw next-step render`; no text is built
-# here. Returns 1 and prints nothing when the source rejects a part, so a caller
-# posts the blocker without the field rather than not posting it.
+# blocker_next_step <command> <number> <where> <then> — the "Next step: ..." line of `hpw next-step render` (#606);
+# returns 1 and prints nothing when the source rejects a part. Blocker bodies get theirs from `post_blocker`.
 blocker_next_step() {
     local line
     if ! line=$("$HPW_BIN" next-step render --command "$1" --number "$2" --where "$3" --then "$4" 2>/dev/null) \
@@ -634,13 +631,9 @@ blocker_next_step() {
 }
 
 # register_po_blocker <issue> <title> <type> <unblocked-when> <state> [<cause>] [<next-step>]
-# Queues the po_blocker event for the "## Blocked Declaration" that
-# post_comment just posted (issue #359): a blocker only the PO can resolve.
-# The event key uses that comment's created_at, so a later blocker on the same
-# issue is a new event. Resolved by the PO's `/unblock` line or by closing the
-# issue (scripts/dispatcher-notify-retry.sh). <next-step> is the declaration's
-# "Next step:" line (issue #606); the event context carries it without the label
-# as next_step, and scripts/slack-notify.sh shows it in the message.
+# Queues the po_blocker event (issue #359) for the blocker post_comment just posted, keyed by its created_at;
+# resolved by the PO's `/unblock` or by closing the issue (scripts/dispatcher-notify-retry.sh). The event carries
+# <next-step> without its label as next_step (issue #606).
 register_po_blocker() {
     local issue_num="$1" title="$2" blocker_type="$3" unblocked_when="$4" state="$5" cause="${6:-}"
     local next_step="${7:-}"
@@ -912,27 +905,23 @@ notify_closure_if_complete() {
                '{epic_title: $et, summary_url: $su}')"
 }
 
-# ─── Utility: post a conflict blocker on the target issue and exit 1 ─────────
+# ─── Utility: post a blocker the Python rule composed ───────────────────────
+# post_blocker <kind> <issue> <title> [--part=value ...] — owner: session_blocker.blocker_declaration (#684).
+# Posts the declaration `hpw dispatcher session-blocker declare` returns and, when it says so, queues the po_blocker event.
+post_blocker() {
+    local out
+    out=$("$HPW_BIN" dispatcher session-blocker declare --kind="$1" --issue="$2" --title="$3" --declared-by="$DECLARED_BY" \
+          "${@:4}" 2>/dev/null) && [[ "$(jq -r '.ok' <<< "$out")" == true ]] \
+        || { echo "Error: hpw could not compose the $1 blocker for #$2; it is not posted." >&2; return 1; }
+    jq -r '.log' <<< "$out"
+    post_comment "$2" "$(jq -r '.body' <<< "$out")" || return 1
+    [[ "$(jq -r '.register' <<< "$out")" == true ]] || return 0  # a conflict blocker queues no po_blocker event
+    register_po_blocker "$2" "$3" "$(jq -r '.type' <<< "$out")" "$(jq -r '.unblocked_when' <<< "$out")" \
+        "$(jq -r '.state' <<< "$out")" "$(jq -r '.reason' <<< "$out")" "$(jq -r '.next_step' <<< "$out")"
+}
 
 post_conflict_blocker() {
-    local issue_num="$1"
-    local issue_title="$2"
-    local unblocked_when="$3"
-    local body next_step
-    # WIP limit or file overlap: the scheduler starts the story again by itself;
-    # a manual run is the PO's choice (issue #606).
-    next_step=$(blocker_next_step "/implement" "$issue_num" "Claude Code or Codex" \
-        "the story starts once the stated condition holds") || next_step=""
-    body="## Blocked Declaration
-Type: conflict
-Declared by: $DECLARED_BY
-Blocks: #$issue_num — $issue_title
-Unblocked when: $unblocked_when
-Owner: PO (@LauraMardones)
-State of in-progress work: none"
-    [[ -n "$next_step" ]] && body+=$'\n'"$next_step"
-    echo "BLOCKED: posting conflict blocker on #$issue_num"
-    post_comment "$issue_num" "$body"
+    post_blocker conflict "$1" "$2" --unblocked-when="$3" || true
     DISPATCH_HANDLED=true
     exit 1
 }
@@ -941,41 +930,11 @@ State of in-progress work: none"
 # "Write the board status" runs `hpw dispatcher status sync`, the board's only
 # writer, once per enabled run after this script.
 
-# ─── Utility: post a mid-cycle blocker comment (reuses Blocked Declaration format) ──
+# ─── Utility: post a mid-cycle blocker comment (optional marker, cause, condition, state, next-step parts; #293, #381, #502, #606) ──
 
 post_mid_cycle_blocker() {
-    local issue_num="$1"
-    local issue_title="$2"
-    local failed_command="$3"
-    # Optional hidden marker (issue #293): records the PR head a resumable step
-    # was tried on, so a later run does not repeat it on the same head.
-    local marker="${4:-}"
-    # Optional cause and unblock condition (issue #381): the generic text stays
-    # the default; a caller that knows the cause names it instead.
-    local reason="${5:-}"
-    local unblocked_when="${6:-/$failed_command completes successfully for #$issue_num with exit code 0}"
-    # Optional state text (issue #502); the default stays the failure text.
-    local state="${7:-execution loop halted after /$failed_command failed; board reflects last successful state}"
-    # Optional next-step parts (issue #606): command, number, where, outcome. The
-    # default is the failed command on the issue, then the PO's /unblock reply.
-    local ns_command="${8:-/$failed_command}" ns_number="${9:-$issue_num}"
-    local ns_where="${10:-Claude Code or Codex}"
-    local ns_then="${11:-the PO replies /unblock on #$issue_num and the dispatcher resumes the story}"
-    local body next_step
-    next_step=$(blocker_next_step "$ns_command" "$ns_number" "$ns_where" "$ns_then") || next_step=""
-    body="## Blocked Declaration
-Type: external
-Declared by: $DECLARED_BY
-Blocks: #$issue_num — $issue_title
-Unblocked when: $unblocked_when
-Owner: PO (@LauraMardones)
-State of in-progress work: $state"
-    [[ -n "$next_step" ]] && body+=$'\n'"$next_step"
-    [[ -n "$reason" ]] && body+=$'\n'"Cause: $reason"
-    [[ -n "$marker" ]] && body+=$'\n\n'"$marker"
-    echo "MID-CYCLE FAILURE: posting blocker on #$issue_num (/$failed_command failed)"
-    post_comment "$issue_num" "$body" || return 1
-    register_po_blocker "$issue_num" "$issue_title" "external" "$unblocked_when" "$state" "$reason" "$next_step"
+    post_blocker mid-cycle "$1" "$2" --step="$3" --marker="${4:-}" --reason="${5:-}" --unblocked-when="${6:-}" \
+        --state="${7:-}" --ns-command="${8:-}" --ns-number="${9:-}" --ns-where="${10:-}" --ns-then="${11:-}"
 }
 
 # ─── Utility: the failure stop (issue #503) ──────────────────────────────────
@@ -1210,28 +1169,11 @@ marker_holds() {
     esac
 }
 
-# post_blocker_once <issue> <title> <type> <marker> <unblocked-when> <state>
-#     <next-step-command> <next-step-number> <next-step-where> <next-step-then>
-# The four next-step parts are rendered by blocker_next_step (issue #606).
+# post_blocker_once <issue> <title> <type> <marker> <unblocked-when> <state> <next-step-command> <number> <where> <then>
 post_blocker_once() {
-    local issue_num="$1" issue_title="$2" blocker_type="$3" marker="$4" unblocked_when="$5" state="$6"
-    local next_step
-    if marker_holds "$issue_num" "$marker" 0; then
-        return 0
-    fi
-    next_step=$(blocker_next_step "${7:-}" "${8:-}" "${9:-}" "${10:-}") || next_step=""
-    echo "BLOCKED: posting $blocker_type blocker on #$issue_num"
-    post_comment "$issue_num" "## Blocked Declaration
-Type: $blocker_type
-Declared by: $DECLARED_BY
-Blocks: #$issue_num — $issue_title
-Unblocked when: $unblocked_when
-Owner: PO (@LauraMardones)
-State of in-progress work: $state${next_step:+
-$next_step}
-
-$marker" || return 1
-    register_po_blocker "$issue_num" "$issue_title" "$blocker_type" "$unblocked_when" "$state" "" "$next_step"
+    marker_holds "$1" "$4" 0 && return 0
+    post_blocker once "$1" "$2" --type="$3" --marker="$4" --unblocked-when="$5" --state="$6" \
+        --ns-command="${7:-}" --ns-number="${8:-}" --ns-where="${9:-}" --ns-then="${10:-}"
 }
 
 # ─── Utility: retry a required comment that could not be written (#348) ──────
@@ -3322,7 +3264,7 @@ head_merge_owner_evidence() {
 # on the same head: only a new head, or the PO's merge takeover, changes what
 # the dispatcher can do.
 block_ownerless_head() {
-    local issue_num="$1" pr_number="$2" pr_head="$3" where="${4:-}" marker own unblocked_when state next_step ns_command ns_number ns_where ns_then
+    local issue_num="$1" pr_number="$2" pr_head="$3" where="${4:-}" marker own unblocked_when state ns_command ns_then
     marker=$(merge_owner_missing_marker "$pr_number" "$pr_head")
     if ! own=$(bot_comments_json "$issue_num"); then
         echo "Warning: could not read the comments of #$issue_num; the missing merge owner on PR #$pr_number is checked again on the next run" >&2
@@ -3335,30 +3277,18 @@ block_ownerless_head() {
     unblocked_when="the PO follows docs/TAKEOVER-RULES.md → Merge Takeover for PR #$pr_number, or pushes a new head and posts /unblock"
     state="the merge owner is missing for head ${pr_head:0:7} on PR #$pr_number: a session stopped after its push, before the hand-off finished; the dispatcher starts no session for this head"
     # docs/TAKEOVER-RULES.md → Merge Takeover (issue #606).
-    ns_command="hpw pr-takeover"; ns_number="$pr_number"; ns_where="Claude Code or Codex"
-    ns_then="the PO follows Merge Takeover for PR #$pr_number and the merge continues"
+    ns_command="hpw pr-takeover"; ns_then="the PO follows Merge Takeover for PR #$pr_number and the merge continues"
     if [[ "$where" == "in-merge" ]]; then
         ns_command="/merge"
         ns_then="the PO runs /cleanup $pr_number (Merge Takeover)"
         unblocked_when="the PO merges PR #$pr_number by hand with /merge $pr_number and then runs /cleanup $pr_number (docs/TAKEOVER-RULES.md → Merge Takeover)"
         state="the merge owner is missing for head ${pr_head:0:7} on PR #$pr_number: no dispatcher merge-owner record exists for this head (for example a manual fix round, or a failed record write the run could not report), so the dispatcher cannot show that its own session pushed it and does not merge it"
     fi
-    next_step=$(blocker_next_step "$ns_command" "$ns_number" "$ns_where" "$ns_then") || next_step=""
-    echo "BLOCKED: posting resource blocker on #$issue_num"
-    if ! post_comment "$issue_num" "## Blocked Declaration
-Type: resource
-Declared by: $DECLARED_BY
-Blocks: #$issue_num — $TARGET_TITLE
-Unblocked when: $unblocked_when
-Owner: PO (@LauraMardones)
-State of in-progress work: $state${next_step:+
-$next_step}
-
-$marker"; then
+    if ! post_blocker once "$issue_num" "$TARGET_TITLE" --type=resource --marker="$marker" --unblocked-when="$unblocked_when" \
+            --state="$state" --ns-command="$ns_command" --ns-number="$pr_number" --ns-where="Claude Code or Codex" --ns-then="$ns_then"; then
         echo "Warning: could not post the merge-owner blocker on #$issue_num; the next run tries again." >&2
         return 0
     fi
-    register_po_blocker "$issue_num" "$TARGET_TITLE" "resource" "$unblocked_when" "$state" "" "$next_step"
     echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: PR #$pr_number head ${pr_head:0:7} has no merge-owner evidence; blocker posted"
 }
 

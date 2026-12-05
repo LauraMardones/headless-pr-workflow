@@ -37,6 +37,10 @@ the Codex review loop leads to (no PR, a draft PR, a round that pushed nothing, 
 review request with ``review_policy.is_codex_review_request``. ``hpw dispatcher session-blocker outcome`` runs both
 over facts ``hand_off_to_codex_review_loop`` in ``scripts/dispatcher-invoke.sh`` read; that shim keeps the writes
 and the exit code.
+
+Issue #684: ``blocker_declaration`` is the one rule for the blocker the dispatcher posts after a failed step (a conflict
+with the WIP limit or file overlap, a failed or stopped session, a caller-named type). ``hpw dispatcher session-blocker
+declare`` gives its body and the facts a caller registers; ``post_blocker`` in ``scripts/dispatcher-invoke.sh`` posts it.
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ import re
 from typing import Any, Iterable, Mapping
 
 from ..github.pr_context import TimelineEvent
+from ..next_step import NextStepError, render
 from ..review_policy import is_codex_review_request
 from .facts import _Facts
 from .gateway import Gateway, GatewayError
@@ -313,3 +318,79 @@ def post_implement_outcome_result(facts: Any) -> Result:
     if not isinstance(facts, Mapping):
         return _unreadable("outcome", "input: the facts are not a JSON object")
     return Result("outcome", "read", fields=post_implement_outcome(facts), block=BLOCK)
+
+
+# ── The blocker after a failed step (issue #684) ─────────────────────────────
+
+BLOCKER_KINDS = ("conflict", "mid-cycle", "once")
+CLAUDE_OR_CODEX = "Claude Code or Codex"
+
+
+def _next_step_line(command: str, number: str, where: str, then: str) -> str:
+    """The ``Next step:`` line from the one shared source (``next_step.render``, the code of ``hpw next-step render``).
+
+    A part the source rejects gives no line, so the blocker is posted without the field (issue #606).
+    """
+
+    try:
+        return render(command, number, where, then)
+    except NextStepError as exc:
+        log(f"Warning: could not render the next step for the blocker (command '{command}', number '{number}'): {exc}; "
+            "it is posted without one.")
+        return ""
+
+
+def blocker_declaration(kind: str, issue: int, title: str, declared_by: str, *, type_: str = "", step: str = "",
+                        marker: str = "", reason: str = "", unblocked_when: str = "", state: str = "",
+                        next_step: tuple[str, str, str, str] = ("", "", "", "")) -> dict[str, Any]:
+    """The Blocked Declaration the dispatcher posts after a failed step, as ``{body, type, unblocked_when, state, ...}``.
+
+    One rule for the three paths that post one (issue #684): ``conflict`` (a WIP limit or file overlap: type
+    ``conflict``, no PO event), ``mid-cycle`` (a failed or stopped session: type ``external``, defaults from the
+    failed ``step``) and ``once`` (a caller-named ``type_``). An empty part takes the kind's default. ``next_step``
+    is ``(command, number, where, then)``. ``register`` says whether the caller queues the ``po_blocker`` event.
+    """
+
+    n = str(issue)
+    if kind == "conflict":
+        type_ = "conflict"
+        state = state or "none"
+        next_step = ("/implement", n, CLAUDE_OR_CODEX, "the story starts once the stated condition holds")
+        log_line = f"BLOCKED: posting conflict blocker on #{n}"
+    elif kind == "mid-cycle":
+        type_ = "external"
+        unblocked_when = unblocked_when or f"/{step} completes successfully for #{n} with exit code 0"
+        state = state or f"execution loop halted after /{step} failed; board reflects last successful state"
+        command, number, where, then = next_step
+        next_step = (command or f"/{step}", number or n, where or CLAUDE_OR_CODEX,
+                     then or f"the PO replies /unblock on #{n} and the dispatcher resumes the story")
+        log_line = f"MID-CYCLE FAILURE: posting blocker on #{n} (/{step} failed)"
+    elif kind == "once":
+        log_line = f"BLOCKED: posting {type_} blocker on #{n}"
+    else:
+        raise ValueError(f"kind must be one of {', '.join(BLOCKER_KINDS)}: {kind}")
+    line = _next_step_line(*next_step)
+    body = (f"## Blocked Declaration\nType: {type_}\nDeclared by: {declared_by}\nBlocks: #{n} — {title}\n"
+            f"Unblocked when: {unblocked_when}\nOwner: PO (@LauraMardones)\nState of in-progress work: {state}")
+    if line:
+        body += "\n" + line
+    if reason:
+        body += f"\nCause: {reason}"
+    if marker:
+        body += "\n\n" + marker
+    return {"body": body, "type": type_, "unblocked_when": unblocked_when, "state": state, "reason": reason,
+            "next_step": line, "register": kind != "conflict", "log": log_line}  # fmt: skip
+
+
+def blocker_declaration_result(kind: str, issue: int, title: str, declared_by: str, **parts: Any) -> Result:
+    """``session-blocker declare``: the declaration to post; an unknown kind or a missing part is unreadable."""
+
+    if kind not in BLOCKER_KINDS:
+        return _unreadable("declare", f"kind must be one of {', '.join(BLOCKER_KINDS)}: {kind}")
+    if kind == "mid-cycle" and not parts.get("step"):
+        return _unreadable("declare", "mid-cycle needs the failed step")
+    if kind == "once" and not (parts.get("type_") and parts.get("unblocked_when") and parts.get("state")):
+        return _unreadable("declare", "once needs the type, the unblock condition and the state")
+    if kind == "conflict" and not parts.get("unblocked_when"):
+        return _unreadable("declare", "conflict needs the unblock condition")
+    return Result("declare", "read", fields=blocker_declaration(kind, issue, title, declared_by, **parts), block=BLOCK)
