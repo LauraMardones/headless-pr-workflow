@@ -2,7 +2,7 @@
 
 Prints exactly one JSON object on one line to stdout, on success and on
 failure. Exit codes: ``0`` yes, ``1`` no, ``2`` invalid arguments, ``3``
-(``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``usage-gate``, ``codex-worker`` and ``failure-stop``) unreadable, ``4`` (``write retry-pending`` only) retrying
+(``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``usage-gate``, ``conflict-round``, ``codex-worker`` and ``failure-stop``) unreadable, ``4`` (``write retry-pending`` only) retrying
 stopped until the PO's ``/unblock``.
 """
 
@@ -30,7 +30,7 @@ from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
 from . import no_feature_note
-from . import cleanup_retry, merge_step, usage_gate
+from . import cleanup_retry, conflict_round, merge_step, usage_gate
 from .marker import (ATTEMPT_KINDS, AUTHORS, DEFAULT_AUTHOR, InvalidMarker, attempt_marker, decide_marker, decide_merge_owner_result, list_markers,
                      marker_holds, marker_text, merge_owner_evidence, whoami, write_marker)
 from .scheduler import InvalidLimits, load_limits, next_action
@@ -59,7 +59,7 @@ _SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 # The worker compares heads with GitHub's own: only a full SHA is accepted, and it is kept in lower case (#528).
 _FULL_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9_./-]+$")
-_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note")
+_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "conflict-round", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note")
 
 
 class InvalidArguments(Exception):
@@ -216,6 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     i_plan.add_argument("--dispatcher", default="")
     i_plan.add_argument("--bookkeeping", default="")
     i_plan.add_argument("--continue-after-minutes", type=int, default=60)
+    i_plan.add_argument("--fix-round-max", default="")  # CODEX_FIX_ROUND_MAX; empty: the default (#683)
     i_plan.add_argument("--now", default="")  # an ISO time, for tests; default: the clock
     i_plan.add_argument("--dry-run", action="store_true")  # accepted: the command never writes
     i_linked = in_flight_ops.add_parser("linked", add_help=False)
@@ -230,6 +231,21 @@ def build_parser() -> argparse.ArgumentParser:
     i_hand.add_argument("--input", default="-")  # {"pr", "story_comments"}; "-" reads stdin
     i_hand.add_argument("--dispatcher", default="")
     i_hand.add_argument("--po-login", default=None)
+
+    conflict = blocks.add_parser("conflict-round", add_help=False)  # the conflict-round rule (#683)
+    conflict_ops = conflict.add_subparsers(dest="operation", parser_class=_Parser)
+    c_decide = conflict_ops.add_parser("decide", add_help=False)
+    c_decide.add_argument("--dispatcher", default="")
+    c_decide.add_argument("--bookkeeping", default="")
+    c_decide.add_argument("--po-login", default=None)
+    c_outcome = conflict_ops.add_parser("outcome", add_help=False)
+    c_outcome.add_argument("--session-rc", type=int, required=True)
+    c_pytest = conflict_ops.add_parser("pytest", add_help=False)
+    c_pytest.add_argument("--head", required=True)
+    c_max = conflict_ops.add_parser("fix-round-max", add_help=False)
+    c_max.add_argument("--max", default="")  # CODEX_FIX_ROUND_MAX; empty: the default
+    for c_rule in (c_decide, c_outcome, c_pytest, c_max):
+        c_rule.add_argument("--input", default="-")  # the facts as JSON; "-" reads stdin
 
     status = blocks.add_parser("status", add_help=False)
     status_ops = status.add_subparsers(dest="operation", parser_class=_Parser)
@@ -483,12 +499,13 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher merge-step merge|confirmation ... "
             "| hpw dispatcher cleanup-retry outcome|list|retry ... "
             "| hpw dispatcher usage-gate allowance|usage-limit|pause ... "
+            "| hpw dispatcher conflict-round decide|outcome|pytest|fix-round-max ... "
             "| hpw dispatcher codex-worker claim|progress|finish|status ... "
             "| hpw dispatcher catch-all numbers "
             "| hpw dispatcher failure-stop check|record ... "
             "| hpw dispatcher admission limits|type|executor|stories|start ... "
             "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
-    if args.block in ("catch-all", "admission") or (args.block, args.operation) == ("session-blocker", "outcome"):
+    if args.block in ("catch-all", "admission", "conflict-round") or (args.block, args.operation) == ("session-blocker", "outcome"):
         return  # reads a constant or its input: no repository
     if args.block == "session-blocker" and args.operation in ("decide", "open"):
         unknown = sorted({t.lower() for t in args.types or []} - set(BLOCKED_TYPES))
@@ -775,9 +792,33 @@ def _run_in_flight(args: argparse.Namespace, settings: Settings) -> int:
             now = datetime.fromisoformat(args.now.replace("Z", "+00:00"))
         except ValueError as exc:
             return _emit(Result(args.operation, "unreadable", error=f"--now: {exc}", block="in-flight"))
+    try:
+        maximum = conflict_round.fix_round_max(args.fix_round_max)
+    except conflict_round.InvalidMaximum as exc:
+        return _emit(Result(args.operation, "unreadable", error=f"--fix-round-max: {exc}", block="in-flight"))
     return _emit(plan_in_flight(rows, dispatcher=args.dispatcher.strip(), bookkeeping=args.bookkeeping.strip(),
                                 po=settings.po_login, continue_after_minutes=args.continue_after_minutes,
-                                now=now))  # fmt: skip
+                                now=now, fix_round_max=maximum))  # fmt: skip
+
+
+def _run_conflict_round(args: argparse.Namespace, settings: Settings) -> int:
+    try:
+        raw = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        if args.operation == "outcome":
+            data = None  # facts that cannot be read: the rule decides from none (not green)
+        else:
+            return _emit(Result(args.operation, "unreadable", error=f"read input: {exc}", block="conflict-round"))
+    if args.operation == "decide":
+        po_login = settings.po_login if args.po_login is None else args.po_login.strip()
+        return _emit(conflict_round.decide(data, dispatcher=args.dispatcher, bookkeeping=args.bookkeeping,
+                                           po=po_login))  # fmt: skip
+    if args.operation == "outcome":
+        return _emit(conflict_round.outcome(data, args.session_rc))
+    if args.operation == "pytest":
+        return _emit(conflict_round.pytest(data, args.head))
+    return _emit(conflict_round.limit(data, args.max))
 
 
 def _run_worker(args: argparse.Namespace, gateway: Gateway, settings: Settings) -> int:
@@ -852,6 +893,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _emit(post_implement_outcome_result(facts))
     if args.block == "in-flight" and args.operation in ("fix-round", "hand-off"):
         return _run_in_flight(args, settings or Settings.from_env())  # no gateway: no repository
+    if args.block == "conflict-round":
+        return _run_conflict_round(args, settings or Settings.from_env())  # decides over facts it is given
     if args.block == "merge-gates":
         return _run_merge_gates(args)  # evaluates through scripts/merge-gate-summary, not the gateway
 
