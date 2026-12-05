@@ -408,13 +408,10 @@ source "$SCRIPT_DIR/lib/evidence-pending.sh"
 source "$SCRIPT_DIR/lib/review-routing.sh"
 # shellcheck source=scripts/lib/conflict-round.sh
 source "$SCRIPT_DIR/lib/conflict-round.sh"
-
-# Most fix rounds the dispatcher starts per PR (issue #293), from the repository
-# variable CODEX_FIX_ROUND_MAX (an unset variable arrives empty: the default).
-# The one fix-round-maximum rule reads it (conflict_round.py, issue #683).
-FIX_ROUND_MAX_JSON=$("$HPW_BIN" dispatcher conflict-round fix-round-max --max "${CODEX_FIX_ROUND_MAX:-}" <<< '{"heads": []}') \
-    || { echo "Error: $(jq -r '.error // "the fix-round maximum cannot be read"' <<< "$FIX_ROUND_MAX_JSON" 2>/dev/null)" >&2; exit 1; }
-CODEX_FIX_ROUND_MAX=$(jq -r '.maximum' <<< "$FIX_ROUND_MAX_JSON")
+# CODEX_FIX_ROUND_MAX (issue #293): the one fix-round-maximum rule (conflict_round.py, #683) checks a set
+# value here and stops the run on an invalid one; empty or unset is the rule's default.
+[[ -z "${CODEX_FIX_ROUND_MAX:-}" ]] || FIX_MAX=$("$HPW_BIN" dispatcher conflict-round fix-round-max \
+    --max "$CODEX_FIX_ROUND_MAX" <<< '{"heads": []}') || { echo "Error: $(jq -r '.error' <<< "$FIX_MAX")" >&2; exit 1; }
 # The work in flight from pull request facts, shared with dispatcher-poll.sh (issue #475).
 # shellcheck source=scripts/lib/in-flight.sh
 source "$SCRIPT_DIR/lib/in-flight.sh"
@@ -3016,7 +3013,7 @@ resume_in_merge_story() {
 # allowance check inside invoke_executor_command() still applies.
 resume_fix_round() {
     local issue_num="$1" item_id="$2"
-    local pr_json pr_number pr_draft pr_head round attempt_marker_text blocker_before fix_rc=0
+    local pr_json pr_number pr_draft pr_head round="" maximum="" over="" attempt_marker_text blocker_before fix_rc=0
     load_story_context "$issue_num" "$item_id" || return 0
     is_review_loop_story || return 0
 
@@ -3045,20 +3042,16 @@ resume_fix_round() {
         return 0
     fi
 
-    # One marker per head: the count is the number of this round; the one
-    # fix-round-maximum rule (conflict_round.py, issue #683) decides the limit.
-    local limit
-    if ! limit=$("$HPW_BIN" dispatcher conflict-round fix-round-max --max "$CODEX_FIX_ROUND_MAX" <<< "$FIX_ROUND_JSON"); then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not decide the fix-round maximum on PR #$pr_number; the next run decides again"
-        return 0
-    fi
-    round=$(jq -r '.round' <<< "$limit")
-    if [[ "$(jq -r '.over' <<< "$limit")" == "true" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: fix round $round on PR #$pr_number is above the maximum of $CODEX_FIX_ROUND_MAX; no session started"
+    # The one fix-round-maximum rule (conflict_round.py, issue #683): one marker per head, the count is the round.
+    read -r round maximum over < <("$HPW_BIN" dispatcher conflict-round fix-round-max --max "${CODEX_FIX_ROUND_MAX:-}" \
+        <<< "$FIX_ROUND_JSON" | jq -r '"\(.round) \(.maximum) \(.over)"' 2>/dev/null) || true
+    [[ "$over" =~ ^(true|false)$ ]] || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not decide the fix-round maximum on PR #$pr_number; the next run decides again"; return 0; }
+    if [[ "$over" == "true" ]]; then
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: fix round $round on PR #$pr_number is above the maximum of $maximum; no session started"
         post_blocker_once "$issue_num" "$TARGET_TITLE" "resource" \
             "$(dispatcher_marker "action=fix-round-max pr=$pr_number")" \
             "the findings on PR #$pr_number are fixed by hand, or CODEX_FIX_ROUND_MAX is raised and the PO posts /unblock" \
-            "PR #$pr_number has had $CODEX_FIX_ROUND_MAX automatic fix rounds and Codex still has findings on head ${pr_head:0:7}; branch and commits intact" \
+            "PR #$pr_number has had $maximum automatic fix rounds and Codex still has findings on head ${pr_head:0:7}; branch and commits intact" \
             "/implement" "$issue_num" "Claude Code or Codex" \
             "the PO replies /unblock on #$issue_num and the dispatcher continues (or raises CODEX_FIX_ROUND_MAX first)"
         return 0
@@ -3086,7 +3079,7 @@ resume_fix_round() {
 
     resume_session_allowed "$issue_num" || return 0
     echo ""
-    echo "${LOG_PREFIX}[RESUME] #$issue_num: fix round $round of $CODEX_FIX_ROUND_MAX, /implement on PR #$pr_number"
+    echo "${LOG_PREFIX}[RESUME] #$issue_num: fix round $round of $maximum, /implement on PR #$pr_number"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
     LAST_ACTION="invoking /implement for #$issue_num (fix round $round)"
     # The allowance check must not put this story back to "Ready for
@@ -3397,23 +3390,18 @@ reset_conflict_round_session() {
     RESUMED_ROUND_PLACE='"In implementation"'
 }
 
-# conflict_round_outcome <session-rc> <pr> <head> — prints how the conflict
-# round ends, decided by the one rule (`hpw dispatcher conflict-round outcome`,
-# conflict_round.py, issue #683): session-failed, conflicting, not-green or
-# hand-off. After a session that exited 0 it reads the PR and the head's check
-# runs (a failed read is null; a dry run reads nothing). When the rule cannot
-# be asked it fails closed: session-failed or not-green.
+# conflict_round_outcome <session-rc> <pr> <head> — how the round ends, by the one rule (conflict_round.py, #683):
+# session-failed, conflicting, not-green or hand-off, from the PR and the head's check runs read now (a failed
+# read is null; a dry run reads nothing). A rule that cannot be asked fails closed: session-failed or not-green.
 conflict_round_outcome() {
-    local rc="$1" pr_number="$2" head="$3" detail=null runs=null out
-    if [[ "$rc" -eq 0 ]] && ! $DRY_RUN; then
-        detail=$(gh api "repos/$REPO/pulls/$pr_number" 2>/dev/null) || detail=null
-        runs=$(gh api "repos/$REPO/commits/$head/check-runs?check_name=pytest&per_page=100" 2>/dev/null) || runs=null
+    local detail=null runs=null
+    if [[ "$1" -eq 0 ]] && ! $DRY_RUN; then
+        detail=$(gh api "repos/$REPO/pulls/$2" 2>/dev/null) || detail=null
+        runs=$(gh api "repos/$REPO/commits/$3/check-runs?check_name=pytest&per_page=100" 2>/dev/null) || runs=null
     fi
-    out=$(jq -n --argjson pr "${detail:-null}" --argjson runs "${runs:-null}" --argjson dry "$DRY_RUN" \
-            '{pr: $pr, check_runs: $runs, dry_run: $dry}' 2>/dev/null \
-        | "$HPW_BIN" dispatcher conflict-round outcome --session-rc "$rc" 2>/dev/null) || out=""
-    jq -er '.outcome | strings' <<< "$out" 2>/dev/null \
-        || { [[ "$rc" -ne 0 ]] && echo session-failed || echo not-green; }
+    printf '{"pr":%s,"check_runs":%s,"dry_run":%s}' "${detail:-null}" "${runs:-null}" "$DRY_RUN" \
+        | "$HPW_BIN" dispatcher conflict-round outcome --session-rc "$1" 2>/dev/null | jq -er '.outcome | strings' 2>/dev/null \
+        || { [[ "$1" -ne 0 ]] && echo session-failed || echo not-green; }
 }
 
 # conflict_round_blocker <pr> <head> <cause> — AC 6: one blocker that names the
@@ -3468,8 +3456,7 @@ run_conflict_round() {
         after_head=$(jq -r '.head.sha // empty' <<< "$(find_linked_pr_json "$issue_num" 2>/dev/null || true)" 2>/dev/null || true)
         [[ -n "$after_head" ]] && pr_head="$after_head"
     fi
-    # Success is judged from the PR as it is now, not from a new head (the one rule, #683).
-    outcome=$(conflict_round_outcome "$session_rc" "$pr_number" "$pr_head")
+    outcome=$(conflict_round_outcome "$session_rc" "$pr_number" "$pr_head")  # judged from the PR as it is now
     if [[ "$outcome" == session-failed ]]; then
         check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
         conflict_round_blocker "$pr_number" "$pr_head" "the conflict round (/implement) failed" session-failed "$round_start_head"
@@ -3477,17 +3464,11 @@ run_conflict_round() {
     reset_conflict_round_session
     echo "✓ /implement completed for #$issue_num (conflict round)"
     notify_open_decision_blocker "$issue_num" "$TARGET_TITLE"
-    case "$outcome" in
-        conflicting)
-            conflict_round_blocker "$pr_number" "$pr_head" \
-                "the PR still conflicts with main at head ${pr_head:0:7} after the conflict round" ;;
-        not-green)
-            # The round keeps the PR Ready for review even when its pytest check
-            # is not green (implement.md step 10), so a red head must not be
-            # handed off: nothing would request its review.
-            conflict_round_blocker "$pr_number" "$pr_head" \
-                "the required pytest check is not green on head ${pr_head:0:7} after the conflict round, so it was not handed to the review loop" ;;
-    esac
+    [[ "$outcome" == conflicting ]] && conflict_round_blocker "$pr_number" "$pr_head" \
+        "the PR still conflicts with main at head ${pr_head:0:7} after the conflict round"
+    # The round keeps a red PR Ready for review (implement.md step 10): nothing would request its review.
+    [[ "$outcome" == not-green ]] && conflict_round_blocker "$pr_number" "$pr_head" \
+        "the required pytest check is not green on head ${pr_head:0:7} after the conflict round, so it was not handed to the review loop"
     record_merge_owner "$issue_num" || exit 1
     hand_off_to_codex_review_loop "$(jq -r '.head.sha // empty' <<< "$pr_json")" "$blocker_before"
 }

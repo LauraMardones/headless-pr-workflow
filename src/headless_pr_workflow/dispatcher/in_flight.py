@@ -323,13 +323,13 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
     file-overlap place, never started as new work.
 
     The fix-round maximum (``CODEX_FIX_ROUND_MAX``, issue #683) is applied here with the one rule,
-    ``conflict_round.decide_fix_round_limit``: a due round above ``fix_round_max`` is listed in
-    ``fix_round`` with ``over_max`` true (``None``: the default) until the dispatcher's fix-round-max blocker holds for the PR
-    (the resume pass posts it there); then the story is in ``in_flight``: no session, no WIP place,
-    not resumable, until the PO's ``/unblock`` lifts the blocker.
+    ``conflict_round.decide_fix_round_limit`` (``fix_round_max`` ``None``: the default): a due round
+    above it stays in ``fix_round``, with ``over_max`` true, so the resume pass's fix round, which asks
+    the same rule, starts no session and posts the resource blocker once; the story keeps its WIP place
+    as before #683.
     """
 
-    from .conflict_round import DEFAULT_FIX_ROUND_MAX, decide_fix_round_limit, fix_round_max_marker  # imports us
+    from .conflict_round import DEFAULT_FIX_ROUND_MAX, decide_fix_round_limit  # imports us
 
     fix_round_max = DEFAULT_FIX_ROUND_MAX if fix_round_max is None else fix_round_max
 
@@ -369,10 +369,6 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
                                       dispatcher=dispatcher, bookkeeping=bookkeeping, po=po)  # fmt: skip
             if fields["due"]:
                 over = decide_fix_round_limit(fields["heads"], fix_round_max)["over"]
-                if over and decide_holds(list(story_comments), dispatcher, fix_round_max_marker(int(pr["number"])),
-                                         po_login=po)[0] == "holds":  # fmt: skip
-                    flight.add(number)  # the fix-round-max blocker waits for the PO (issue #683)
-                    continue
                 steps["fix_round"].append({**_entry(row), "over_max": over})
                 implementing.add(number)
                 continue
