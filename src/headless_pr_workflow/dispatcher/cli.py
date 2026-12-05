@@ -2,7 +2,7 @@
 
 Prints exactly one JSON object on one line to stdout, on success and on
 failure. Exit codes: ``0`` yes, ``1`` no, ``2`` invalid arguments, ``3``
-(``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``usage-gate``, ``conflict-round``, ``codex-worker`` and ``failure-stop``) unreadable, ``4`` (``write retry-pending`` only) retrying
+(``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``usage-gate``, ``conflict-round``, ``codex-worker`` and ``failure-stop``) unreadable, ``4`` (``write retry-pending`` and ``record-failure`` only) retrying
 stopped until the PO's ``/unblock``.
 """
 
@@ -44,6 +44,8 @@ from .write import (
     EXIT_UNREADABLE,
     Result,
     Settings,
+    record_failure,
+    unwritable_alert,
     retry_pending,
     write_board_status,
     write_comment,
@@ -121,6 +123,25 @@ def build_parser() -> argparse.ArgumentParser:
     pending.add_argument("--story", type=_positive, required=True)
     pending.add_argument("--expected-head")
     common(pending, attempts=False)
+
+    alert = operations.add_parser("unwritable-alert", add_help=False)
+    alert.add_argument("--story", type=_positive, required=True)
+    alert.add_argument("--title", default="")
+    alert.add_argument("--item", required=True)
+    alert.add_argument("--ref", required=True)
+    alert.add_argument("--target", type=_positive, required=True)
+    alert.add_argument("--since", default="")
+    alert.add_argument("--kind", required=True, choices=["payload", "merge-gate", "cleanup-summary"])
+    alert.add_argument("--text", default="")
+    alert.add_argument("--repo", required=True)
+    alert.add_argument("--dry-run", action="store_true")  # accepted: the command never writes
+
+    failure = operations.add_parser("record-failure", add_help=False)
+    failure.add_argument("--story", type=_positive, required=True)
+    failure.add_argument("--item", required=True)
+    failure.add_argument("--ref", required=True)
+    failure.add_argument("--what", required=True)
+    common(failure, attempts=False)
 
     facts = blocks.add_parser("facts", add_help=False)
     facts_ops = facts.add_subparsers(dest="operation", parser_class=_Parser)
@@ -496,7 +517,7 @@ def _fields(args: argparse.Namespace) -> list[tuple[str, str]]:
 def _validate(args: argparse.Namespace) -> None:
     if args.block not in _BLOCKS or not args.operation:
         raise InvalidArguments(
-            "usage: hpw dispatcher write comment|board-status|label|retry-pending ... "
+            "usage: hpw dispatcher write comment|board-status|label|retry-pending|record-failure|unwritable-alert ... "
             "| hpw dispatcher marker write|holds|decide|merge-owner|merge-owner-decide|list|whoami ... "
             "| hpw dispatcher state read|write|read-pending ... "
             "| hpw dispatcher facts read ... "
@@ -591,6 +612,13 @@ def _validate(args: argparse.Namespace) -> None:
         raise InvalidArguments("--status must not be empty")
     if args.operation == "label" and not (args.add or args.remove or "").strip():
         raise InvalidArguments("the label name must not be empty")
+    if args.operation == "unwritable-alert" and not (_ITEM.match(args.item) and _ITEM.match(args.ref)):
+        raise InvalidArguments("--item and --ref must be words such as merge-confirmation-missing and pr12")
+    if args.operation == "record-failure":
+        if not _ITEM.match(args.item) or not _ITEM.match(args.ref):
+            raise InvalidArguments("--item and --ref must be words such as merge-confirmation-missing and pr12")
+        if not args.what.strip():
+            raise InvalidArguments("--what must not be empty")
     if args.operation == "retry-pending":
         if not _ITEM.match(args.item) or not _ITEM.match(args.ref):
             raise InvalidArguments("--item and --ref must be words such as merge-owner and pr12")
@@ -983,6 +1011,12 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         name = args.add if args.add is not None else args.remove
         return _emit(write_label(gateway, args.number, name, add=args.add is not None, attempts=args.attempts,
                                  dry_run=args.dry_run, settings=settings))  # fmt: skip
+    if args.operation == "unwritable-alert":
+        return _emit(unwritable_alert(args.story, args.title, args.item, args.ref, args.target, args.since, args.kind,
+                                      args.text, args.repo))  # fmt: skip
+    if args.operation == "record-failure":
+        return _emit(record_failure(gateway, args.story, args.item, args.ref, args.what, dry_run=args.dry_run,
+                                    settings=settings))  # fmt: skip
     return _emit(retry_pending(gateway, args.target, args.item, args.ref, args.story,
                                expected_head=args.expected_head, dry_run=args.dry_run, settings=settings))  # fmt: skip
 

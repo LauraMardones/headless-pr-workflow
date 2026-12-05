@@ -457,15 +457,6 @@ CONFLICT_ROUND_SESSION=false
 FIX_ROUND_START_HEAD=""
 FIX_ROUND_BLOCKER_BEFORE=""
 
-# ─── Utility: ISO-8601 timestamp to unix seconds (Linux + macOS) ──────────────
-
-iso_to_ts() {
-    local iso="$1"
-    date -u -d "$iso" +%s 2>/dev/null \
-        || date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$iso" +%s 2>/dev/null \
-        || echo 0
-}
-
 # ─── Utility: the verified GitHub write (ADR-014 → Block 1, issue #432) ──────
 # Every comment and label the dispatcher writes goes through
 # `hpw dispatcher write`, which writes, reads back, retries and fails closed.
@@ -481,7 +472,6 @@ dispatcher_write() {
     $DRY_RUN && dry=(--dry-run)
     WRITE_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" \
         DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" \
-        EVIDENCE_RETRY_MAX="${EVIDENCE_RETRY_MAX:-3}" \
         "$HPW_BIN" dispatcher write "$@" --repo "$REPO" ${dry[@]+"${dry[@]}"}) || rc=$?
     return "$rc"
 }
@@ -1118,19 +1108,9 @@ post_blocker_once() {
 
 # ─── Utility: retry a required comment that could not be written (#348) ──────
 # The merge-owner marker, the merge confirmation and the cleanup closing
-# summary are durable evidence. When a write of one fails, the writer leaves an
-# evidence-pending comment (scripts/lib/evidence-pending.sh) whose hidden
-# payload is the exact text. evidence_retry posts that text once, on a later
-# run, and counts the runs that failed on hidden markers on the story, never on
-# the runner: after EVIDENCE_RETRY_MAX failed runs it posts one blocker (which queues one
-# po_blocker event, no dispatcher_error), and stops retrying until the PO posts `/unblock`.
-# Every marker is honoured only on a comment of the dispatcher's own account.
-
-EVIDENCE_RETRY_MAX="${EVIDENCE_RETRY_MAX:-3}"
-
-evidence_failed_marker() {
-    dispatcher_marker "action=evidence-retry-failed item=$1 ref=$2"
-}
+# summary are durable evidence. A failed write leaves an evidence-pending comment
+# (scripts/lib/evidence-pending.sh) whose hidden payload is the exact text.
+# write.py (retry_pending, record_failure) decides when it is retried or given up.
 
 evidence_gave_up_marker() {
     dispatcher_marker "action=evidence-gave-up item=$1 ref=$2"
@@ -1159,76 +1139,44 @@ bookkeeping_fix_marker_init() {
 }
 bookkeeping_fix_marker_init
 
-# evidence_failure_count <story> <item> <ref> — failed runs recorded since the
-# last give-up marker for the item.
-evidence_failure_count() {
-    local story="$1" item="$2" ref="$3" own
-    own=$(bot_comments_json "$story") || { echo 0; return 0; }
-    jq -r --arg failed "$(evidence_failed_marker "$item" "$ref")" \
-          --arg gave "$(evidence_gave_up_marker "$item" "$ref")" '
-        ([.[] | select((.body // "") | contains($gave)) | .created_at] | max // "") as $since
-        | [.[] | select(((.body // "") | contains($failed)) and .created_at > $since)] | length' <<< "$own"
-}
-
 # pr_merged_at <pr> — the merged_at of the PR; empty when it cannot be read.
 pr_merged_at() {
     gh api "repos/$REPO/pulls/$1" --jq '.merged_at // empty' 2>/dev/null || true
 }
 
 # ─── Utility: alert when the story cannot be written at all (#372) ───────────
-# #348 counts failed runs with marker comments on the story. When the story's
-# comments cannot be written those markers fail too, nothing is counted and the
-# PO hears nothing. Then the alert is timed from a GitHub timestamp instead: the
-# item has been missing for EVIDENCE_UNWRITABLE_MINUTES or more. The one-time
-# "already alerted" is kept in the notification state (the event key holds the
-# item), and the state only decides whether to send the alert, never a merge or
-# cleanup decision.
-
-EVIDENCE_UNWRITABLE_MINUTES="${EVIDENCE_UNWRITABLE_MINUTES:-15}"
+# When the #348 failed-run markers cannot be written, write.py unwritable_alert times the alert from a GitHub
+# timestamp; the notification state keeps the one-time "already alerted" and never decides a merge or cleanup.
 
 # evidence_unwritable_alert <story> <title> <item> <ref> <target> <since> <kind> [<text>]
-# <since> is the created_at of the dispatcher's evidence-pending comment, or the
-# PR's merged_at. <kind> says how the notification state tells the evidence is
-# posted: payload (the exact <text> on <target>), merge-gate (the `Merge gate:`
-# line on the PR) or cleanup-summary (the `Command: cleanup` summary on the story).
+# <since> is the created_at of the evidence-pending comment, or the PR's merged_at; <kind> is payload (the
+# exact <text> on <target>), merge-gate (the `Merge gate:` line on the PR) or cleanup-summary (the story's summary).
 evidence_unwritable_alert() {
     local story="$1" title="$2" item="$3" ref="$4" target="$5" since="$6" kind="$7" text="${8:-}"
-    local since_ts now_ts minutes
-    if [[ -z "$since" ]]; then
-        echo "Warning: the start of the missing $item evidence on #$target is unknown; no PO alert in this run." >&2
-        return 0
-    fi
-    since_ts=$(iso_to_ts "$since")
-    now_ts=$(date -u +%s)
-    [[ "$since_ts" -gt 0 ]] || return 0
-    minutes=$(( (now_ts - since_ts) / 60 ))
-    [[ $minutes -ge $EVIDENCE_UNWRITABLE_MINUTES ]] || return 0
-    echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence on #$target has been missing for $minutes min and the story cannot be written; PO alert queued"
-    register_actionable_event "evidence_unwritable" "$story" "$since:$item:$ref" \
-        "$(jq -nc --arg st "$title" --arg sn "$story" --arg iu "https://github.com/$REPO/issues/$story" \
-                  --arg item "$item" --arg ref "$ref" --arg tn "$target" \
-                  --arg tu "https://github.com/$REPO/issues/$target" --argjson min "$minutes" \
-                  --arg kind "$kind" --arg text "$text" --arg gave "$(evidence_gave_up_marker "$item" "$ref")" \
-                  '{story_title: $st, story_number: $sn, issue_url: $iu, item: $item, ref: $ref,
-                    target_number: $tn, target_url: $tu, minutes: $min, has_pending_text: ($text != ""),
-                    resolve_kind: $kind, resolve_text: $text, gave_up_marker: $gave}')"
+    dispatcher_write unwritable-alert --story "$story" --title "$title" --item "$item" --ref "$ref" --target "$target" \
+        --since "$since" --kind "$kind" --text "$text" || true
+    case "$(write_field result)" in
+        queued)
+            echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence on #$target has been missing for $(write_field minutes) min and the story cannot be written; PO alert queued"
+            register_actionable_event "evidence_unwritable" "$story" "$(write_field event_key)" "$(jq -c .context <<< "$WRITE_JSON")" ;;
+        none)
+            [[ "$(write_field reason)" != unknown-start ]] || echo "Warning: the start of the missing $item evidence on #$target is unknown; no PO alert in this run." >&2 ;;
+    esac
 }
 
 # evidence_record_failure <story> <title> <item> <ref> <what> [<target> <since> <kind> [<text>]]
-# Records one failed run. Returns 1 while retries remain, 2 when this run is the
-# last one. With the optional arguments, a failed write of the marker or of the
-# give-up blocker on the story also checks the unwritable-story alert (#372).
+# Records one failed run through `hpw dispatcher write record-failure` (write.py decides). Returns 1 while
+# retries remain, 2 when this run is the last one. With the optional arguments, a failed write of the marker
+# or of the give-up blocker on the story also checks the unwritable-story alert (#372).
 evidence_record_failure() {
-    local story="$1" title="$2" item="$3" ref="$4" what="$5" count run unwritable=false
-    count=$(evidence_failure_count "$story" "$item" "$ref")
-    run=$(( count + 1 ))
-    post_comment "$story" "Dispatcher: $what could not be written to GitHub (failed run $run of $EVIDENCE_RETRY_MAX). It is retried on the next run.
-
-$(evidence_failed_marker "$item" "$ref")" || unwritable=true
-    if [[ $run -ge $EVIDENCE_RETRY_MAX ]] && ! marker_holds "$story" "$(evidence_gave_up_marker "$item" "$ref")" 0; then
+    local story="$1" title="$2" item="$3" ref="$4" what="$5" max unwritable=false rc=0
+    dispatcher_write record-failure --story "$story" --item "$item" --ref "$ref" --what "$what" || rc=$?
+    max=$(write_field max)
+    [[ "$(write_field failure_recorded)" == true ]] || unwritable=true
+    if [[ "$(write_field blocker_due)" == true ]]; then
         post_blocker_once "$story" "$title" "external" "$(evidence_gave_up_marker "$item" "$ref")" \
             "the evidence ($what) is posted by hand, then the PO posts /unblock" \
-            "the dispatcher failed $EVIDENCE_RETRY_MAX runs in a row to write $what; no further retry until /unblock. The text is in the evidence-pending comment ($item) on the PR or issue." \
+            "the dispatcher failed $max runs in a row to write $what; no further retry until /unblock. The text is in the evidence-pending comment ($item) on the PR or issue." \
             "/unblock" "$story" "a reply on GitHub" \
             "the dispatcher continues; the PO first posts the evidence ($item) by hand on the PR or issue" \
             || unwritable=true
@@ -1236,84 +1184,56 @@ $(evidence_failed_marker "$item" "$ref")" || unwritable=true
     if $unwritable && [[ $# -ge 8 ]]; then
         evidence_unwritable_alert "$story" "$title" "$item" "$ref" "$6" "$7" "$8" "${9:-}"
     fi
-    [[ $run -lt $EVIDENCE_RETRY_MAX ]] && return 1
-    return 2
+    [[ $rc -eq 4 ]] && return 2
+    return 1
 }
 
 # evidence_retry <target> <item> <ref> <story> <title> [<expected-head>]
-# Posts the pending evidence of <item> on <target> (a PR or an issue) once,
-# through `hpw dispatcher write retry-pending` (issue #432), which also counts a
-# failed run on the story. This shim keeps the return codes and log lines:
+# Posts the pending evidence of <item> on <target> (a PR or an issue) once, through
+# `hpw dispatcher write retry-pending` (write.py decides, issue #432), which also counts a failed run on the
+# story. This shim logs the notes the rule returns, posts the give-up blocker and returns its `rc`:
 #   0  nothing is pending, it is stale, or the evidence is posted (now or earlier)
 #   1  still missing: this run's write failed, or a read failed; retries remain
 #   2  still missing and retrying has stopped (blocker posted, or /unblock needed)
 # With <expected-head>, evidence recorded for another head is never posted.
-# The give-up blocker is posted here, through post_blocker_once (#433 moves it).
 evidence_retry() {
     local target="$1" item="$2" ref="$3" story="$4" title="$5" expected_head="${6:-}"
-    local rc=0 result reason head error payload pending_at recorded args unwritable=false
+    local rc=0 kind text args unwritable=false max pending_at payload alert blocker dry
     args=(retry-pending --target "$target" --item "$item" --ref "$ref" --story "$story")
     [[ -n "$expected_head" ]] && args+=(--expected-head "$expected_head")
-    dispatcher_write "${args[@]}" || rc=$?
-    # Read every field now: post_blocker_once below writes through the block too,
-    # which replaces WRITE_JSON.
-    result=$(write_field result)
-    reason=$(write_field reason)
-    head=$(write_field head)
-    error=$(write_field error)
-    payload=$(write_field payload)
-    pending_at=$(write_field pending_at)
-    recorded=$(write_field failure_recorded)
-    # The block tried to post the text in this run.
-    if [[ "$reason" == now || "$reason" == write-failed || "$reason" == limit ]]; then
-        echo "${LOG_PREFIX}[RESUME] #$story: posting the missing $item evidence on #$target"
+    dispatcher_write "${args[@]}" || true
+    # Read every field now: post_blocker_once below writes through the block too, which replaces WRITE_JSON.
+    max=$(write_field max); pending_at=$(write_field pending_at); payload=$(write_field payload)
+    alert=$(write_field alert); blocker=$(write_field blocker_due); rc=$(write_field rc)
+    dry=false; [[ "$(write_field result)" == dry-run ]] && dry=true
+    if [[ -z "$rc" ]]; then
+        echo "Warning: the $item evidence on #$target could not be retried ($(write_field error)); retried on the next run." >&2
+        return 1
     fi
-    case "$result" in
-        none)
-            case "$reason" in
-                malformed)   echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence-pending comment on #$target is malformed; ignored" >&2 ;;
-                undecodable) echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence payload on #$target could not be decoded; ignored" >&2 ;;
-            esac
-            return 0 ;;
-        stale)
-            echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence on #$target is for head ${head:0:7}, not ${expected_head:0:7}; not posted"
-            return 0 ;;
-        posted)
-            return 0 ;;
-        dry-run)
-            echo "${LOG_PREFIX}[RESUME] #$story: posting the missing $item evidence on #$target"
-            echo "[DRY RUN] Would post comment on #$target:"
-            write_field payload | sed 's/^/  /'
-            return 0 ;;
-        missing)
-            if [[ "$reason" == unreadable ]]; then
-                echo "Warning: could not read the comments on #$target; the $item evidence is not retried in this run." >&2
-                return 1
-            fi
-            echo "Warning: the $item evidence on #$target could not be posted; retried on the next run." >&2
-            [[ "$recorded" == true ]] || unwritable=true ;;
-        gave-up)
-            if [[ "$reason" == stopped ]]; then
-                echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence on #$target is still missing; retrying stopped after $EVIDENCE_RETRY_MAX runs, waiting for a PO /unblock line"
-                return 2
-            fi
-            echo "Warning: the $item evidence on #$target could not be posted; retrying stops after $EVIDENCE_RETRY_MAX runs." >&2
-            [[ "$recorded" == true ]] || unwritable=true
-            post_blocker_once "$story" "$title" "external" "$(evidence_gave_up_marker "$item" "$ref")" \
-                "the evidence (the $item evidence on #$target) is posted by hand, then the PO posts /unblock" \
-                "the dispatcher failed $EVIDENCE_RETRY_MAX runs in a row to write the $item evidence on #$target; no further retry until /unblock. The text is in the evidence-pending comment ($item) on the PR or issue." \
-                "/unblock" "$story" "a reply on GitHub" \
-                "the dispatcher continues; the PO first posts the $item evidence by hand on #$target" \
-                || unwritable=true ;;
-        *)
-            echo "Warning: the $item evidence on #$target could not be retried ($error); retried on the next run." >&2
-            return 1 ;;
-    esac
-    if $unwritable; then
+    while IFS=$'\t' read -r kind text; do
+        case "$kind" in
+            resume) echo "${LOG_PREFIX}[RESUME] #$story: $text" ;;
+            skip) echo "${LOG_PREFIX}[RESUME SKIP] #$story: $text" ;;
+            skip-err) echo "${LOG_PREFIX}[RESUME SKIP] #$story: $text" >&2 ;;
+            warn) echo "Warning: $text" >&2 ;;
+        esac
+    done < <(jq -r '.notes[]? | [.kind, .text] | @tsv' <<< "$WRITE_JSON")
+    if $dry; then
+        echo "[DRY RUN] Would post comment on #$target:"
+        sed 's/^/  /' <<< "$payload"
+    fi
+    if [[ "$blocker" == true ]]; then
+        post_blocker_once "$story" "$title" "external" "$(evidence_gave_up_marker "$item" "$ref")" \
+            "the evidence (the $item evidence on #$target) is posted by hand, then the PO posts /unblock" \
+            "the dispatcher failed $max runs in a row to write the $item evidence on #$target; no further retry until /unblock. The text is in the evidence-pending comment ($item) on the PR or issue." \
+            "/unblock" "$story" "a reply on GitHub" \
+            "the dispatcher continues; the PO first posts the $item evidence by hand on #$target" \
+            || alert=true
+    fi
+    if [[ "$alert" == true ]]; then
         evidence_unwritable_alert "$story" "$title" "$item" "$ref" "$target" "$pending_at" payload "$payload"
     fi
-    [[ "$result" == gave-up ]] && return 2
-    return 1
+    return "$rc"
 }
 
 # The cleanup closing summary is written on a Done story, so no board state leads back to it. While only
@@ -2359,7 +2279,7 @@ settle_merge_confirmation() {
             echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: the missing merge confirmation on PR #$pr_number was waived with /unblock"
             return 0 ;;
         gave_up)
-            echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: PR #$pr_number is merged but carries no merge confirmation from the dispatcher; retrying stopped after $EVIDENCE_RETRY_MAX runs, waiting for a PO /unblock line"
+            echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: PR #$pr_number is merged but carries no merge confirmation from the dispatcher; retrying stopped, waiting for a PO /unblock line"
             return 2 ;;
         missing) ;;
         *)

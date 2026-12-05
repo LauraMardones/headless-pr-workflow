@@ -294,10 +294,11 @@ RULES: tuple[Rule, ...] = (
           "invoke resume",
           "test_dispatcher_usage_gate.py test_dispatcher_allowance_invoke.py test_dispatcher_usage_limit.py "
           "test_dispatcher_usage_limit_pause.py test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py"),
-    _rule("evidence_retry_max", "How many times an unwritten evidence comment is retried before a blocker.", WRITE,
-          [(WRITE, "DEFAULT_EVIDENCE_RETRY_MAX"), (INVOKE, "EVIDENCE_RETRY_MAX")],
+    _rule("evidence_retry_max", "How many times an unwritten evidence comment is retried before a blocker, and when a "
+          "failed evidence write is retried or given up.", WRITE,
+          [(WRITE, "DEFAULT_EVIDENCE_RETRY_MAX"), (WRITE, "EVIDENCE_RETRY_MAX"), (WRITE, "retry_pending"),
+           (WRITE, "record_failure"), (WRITE, "unwritable_alert")],
           "resume",
-          "test_dispatcher_evidence_unwritable.py",
-          "`write.py` clamps the value to at least 1 and falls back to 3 on an invalid value; the shell "
-          "compares the raw value."),
+          "test_dispatcher_evidence_unwritable.py test_dispatcher_write_block.py "
+          "test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py test_dispatcher_parity_codex.py"),
 )
