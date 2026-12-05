@@ -20,12 +20,20 @@ Inputs:
                     `## Epic and Feature Requirements Mapping`.
   Child issues      every issue with a `Parent epic: #<epic>` body line, except
                     issues closed as not planned.
-  Closed date       each closed child's `closedAt` from the issue list. A child
-                    Feature, Story, Task or Bug closed before 2026-10-01T00:00:00Z
-                    is skipped (ADR-018): it gives no finding, adds no prefix and
-                    no Feature criterion, and is listed as `skip: #<n> - closed
-                    before 2026-10-01 (<closedAt>)`. It still counts as a Feature
-                    of the Epic for a story's `Feature group:` line.
+  Creation date     each closed child's `createdAt` from the issue list. A closed
+                    child Feature, Story, Task or Bug created before
+                    2026-11-07T00:00:00Z that carries no criterion ids is skipped
+                    (ADR-019): a Feature with no `Criterion prefix: F<k>` line, or
+                    a Story, Task or Bug with no `F<k>.<m>` parent from an
+                    `AC <n> serves F<k>.<m>` phrase. It gives no finding, adds no
+                    prefix and no Feature criterion, and is listed as `skip: #<n>
+                    - created before 2026-11-07 (<createdAt>), no criterion ids`.
+                    It still counts as a Feature of the Epic for a story's
+                    `Feature group:` line, and the `**F<k>.<m>**` ids of a
+                    skipped Feature's Success Criteria stay known parents for
+                    its stories (they serve no Epic criterion). Open issues,
+                    newer issues and issues that carry criterion ids are
+                    checked in full.
   Coverage table    the first markdown table in the Epic body, outside code
                     fences, whose header's first cell is `Epic criterion` and that
                     has a `Delivered by` column. For an Epic criterion that no
@@ -46,7 +54,7 @@ Exit codes:
   0  no finding (skipped issues and traced Epic criteria are not findings).
   1  one or more findings.
   2  a read failed, the issue list may be cut off, the spec is missing or
-     ambiguous, the Epic is not type:epic, a closed child issue's closed date
+     ambiguous, the Epic is not type:epic, a closed child issue's creation date
      cannot be read, or the arguments are invalid. Never a pass.
 """
 
@@ -66,8 +74,9 @@ from datetime import datetime, timezone
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 ISSUE_LIMIT = 2000
 IMPLEMENTATION_TYPES = ("story", "task", "bug")
-CUTOFF = datetime(2026, 10, 1, tzinfo=timezone.utc)  # ADR-018 Decision 1
-CUTOFF_LABEL = "2026-10-01"
+CREATED_CUTOFF = datetime(2026, 11, 7, tzinfo=timezone.utc)  # ADR-019 Decision 1
+CREATED_CUTOFF_LABEL = "2026-11-07"
+_PREFIX_LINE = re.compile(r"^[ \t]*Criterion prefix:\s*F(\d+)\b", re.I | re.M)
 _UTC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)")
 
 
@@ -83,7 +92,7 @@ class Issue:
     labels: tuple[str, ...]
     state: str
     state_reason: str = ""
-    closed_at: str = ""
+    created_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -131,7 +140,7 @@ def _parse_issue(raw: dict) -> Issue:
     return Issue(
         number=int(raw["number"]), title=str(raw.get("title") or ""), body=str(raw.get("body") or ""),
         labels=tuple(str(label["name"]) for label in raw["labels"]), state=str(raw["state"]),
-        state_reason=str(raw.get("stateReason") or ""), closed_at=str(raw.get("closedAt") or ""),
+        state_reason=str(raw.get("stateReason") or ""), created_at=str(raw.get("createdAt") or ""),
     )
 
 
@@ -146,7 +155,7 @@ def read_issue(repo: str, number: int) -> Issue:
 
 def read_issue_list(repo: str, limit: int) -> list[Issue]:
     out = _gh(["issue", "list", "--repo", repo, "--state", "all", "--limit", str(limit), "--json",
-               "number,title,body,labels,state,stateReason,closedAt"], "issue list")
+               "number,title,body,labels,state,stateReason,createdAt"], "issue list")
     try:
         return [_parse_issue(raw) for raw in json.loads(out)]
     except (ValueError, KeyError, TypeError) as error:
@@ -255,15 +264,38 @@ def story_mapping(body: str) -> dict[str, list[str]]:
     return mapping
 
 
-def closed_time(issue: Issue) -> datetime:
-    """The issue's `closedAt` as a UTC time; ReadError when it is missing or not ISO 8601 UTC."""
-    value = issue.closed_at.strip()
+def created_time(issue: Issue) -> datetime:
+    """The issue's `createdAt` as a UTC time; ReadError when it is missing or not ISO 8601 UTC."""
+    value = issue.created_at.strip()
     try:
         if not _UTC_TIME.fullmatch(value):
             raise ValueError(value)
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as error:
-        raise ReadError(f"issue #{issue.number}: closed date could not be read") from error
+        raise ReadError(
+            f"issue #{issue.number}: creation date could not be read ({issue.created_at!r})") from error
+
+
+def success_criteria_ids(body: str) -> set[str]:
+    """The `**F<k>.<m>**` ids that head the items under a Feature's `## Success Criteria`."""
+    heads = (re.match(r"\*\*(F\d+\.\d+)\*\*", item)
+             for item in list_items(parse_sections(body).get("Success Criteria", "")))
+    return {head.group(1) for head in heads if head}
+
+
+def carries_criterion_ids(issue: Issue) -> bool:
+    """True when the issue carries criterion ids in the form this check reads (ADR-019).
+
+    A Feature carries a `Criterion prefix: F<k>` line; a Story, Task or Bug has at least
+    one `F<k>.<m>` parent from an `AC <n> serves F<k>.<m>` phrase (`story_mapping`).
+    """
+    types = issue_types(issue)
+    if "feature" in types and _PREFIX_LINE.search(issue.body):
+        return True
+    if any(t in IMPLEMENTATION_TYPES for t in types):
+        return any(re.fullmatch(r"F\d+\.\d+", parent)
+                   for parents in story_mapping(issue.body).values() for parent in parents)
+    return False
 
 
 def _table_cells(line: str) -> list[str] | None:
@@ -315,7 +347,7 @@ def coverage_table_issues(body: str, epic_id: str) -> list[int] | None:
 
 def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues: list[Issue],
                epic_body: str = "") -> Result:
-    """Check one Epic. Raises ReadError when a closed child's closed date cannot be read."""
+    """Check one Epic. Raises ReadError when a closed child's creation date cannot be read."""
     result = Result(spec_path, spec_ref)
     add = lambda *args: result.findings.append(Finding(*args))  # noqa: E731
 
@@ -328,15 +360,19 @@ def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues:
         if issue.number != epic and body_issue_ref(issue.body, "Parent epic") == epic
         and not (issue.state.upper() == "CLOSED" and issue.state_reason.upper() == "NOT_PLANNED")
     ), key=lambda i: i.number)
-    # ADR-018: a child Feature, Story, Task or Bug closed before the cut-off gives no finding.
+    # ADR-019: a closed child Feature, Story, Task or Bug created before the cut-off that
+    # carries no criterion ids gives no finding.
     pre_cutoff: set[int] = set()
     for issue in children:
         if issue.state.upper() != "CLOSED":
             continue
-        closed = closed_time(issue)
-        if closed < CUTOFF and any(t == "feature" or t in IMPLEMENTATION_TYPES for t in issue_types(issue)):
+        created = created_time(issue)
+        if (created < CREATED_CUTOFF
+                and any(t == "feature" or t in IMPLEMENTATION_TYPES for t in issue_types(issue))
+                and not carries_criterion_ids(issue)):
             pre_cutoff.add(issue.number)
-            result.skipped.append((issue.number, f"closed before {CUTOFF_LABEL} ({issue.closed_at.strip()})"))
+            result.skipped.append((issue.number, f"created before {CREATED_CUTOFF_LABEL} "
+                                                 f"({issue.created_at.strip()}), no criterion ids"))
     all_features = [i for i in children if "feature" in issue_types(i)]
     features = [i for i in all_features if i.number not in pre_cutoff]
     implementations = [
@@ -346,7 +382,7 @@ def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues:
     feature_criteria: dict[int, set[str]] = {}
     prefixes: dict[str, int] = {}
     for feature in features:
-        match = re.search(r"^[ \t]*Criterion prefix:\s*F(\d+)\b", feature.body, re.I | re.M)
+        match = _PREFIX_LINE.search(feature.body)
         prefix = f"F{int(match.group(1))}" if match else None
         if prefix is None:
             add("feature-prefix-missing", feature.number, None, "no 'Criterion prefix: F<k>' line")
@@ -379,6 +415,12 @@ def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues:
                     served[parent_id].append((cid, feature.number))
                 else:
                     add("feature-criterion-unknown-parent", feature.number, cid, f"{parent_id} is not an Epic criterion of the spec")
+
+    # #759 Decision A (2026-12-04): a skipped Feature gives no finding and serves no Epic
+    # criterion, but the `**F<k>.<m>**` ids of its Success Criteria stay known parents for its stories.
+    for feature in all_features:
+        if feature.number in pre_cutoff:
+            feature_criteria[feature.number] = success_criteria_ids(feature.body)
 
     child_states = {issue.number: issue.state.upper() for issue in children}
     for epic_id in epic_ids:
