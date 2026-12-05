@@ -11,6 +11,8 @@ Spec #504 calls the catch-all "slask"; the two words name the same thing.
 
 The scope change of 2026-12-05 answers four catch-all findings that waited for this spec. Lines in the dispatcher's and board-status's run log become allowed maintenance (M11; #641, #717). A refinement names a PO merge before the PR exists (#484). An open PR keeps its board status after a scope change makes its refinement stale (#698).
 
+A second scope change of 2026-12-05 answers two more. When a dispatcher draft stops, the PO is told to reply `/unblock` and let the dispatcher continue it, not to start a manual `/implement` that leaves a head the dispatcher cannot merge (#724). The dispatcher workflow sets one commit identity before any session starts, so no session spends turns on it (#732).
+
 ## Scope
 
 In:
@@ -25,6 +27,8 @@ In:
 - Run-log lines as allowed maintenance (scope change, 2026-12-05, issues #641 and #717): a new or changed line in the dispatcher's or board-status's run log is allowed maintenance M11 under the conditions under Decisions. Catch-all issues for it are refined under the catch-all Feature.
 - The PO merge named at refinement (scope change, 2026-12-05, issue #484): when a story, task or bug changes an ADR (`docs/decisions/ADR-*.md`) or an Epic spec (`specs/<number>-*/`), its refinement records that the PR is a PO merge (ADR-011 item 5) or that the decision-document change goes in its own PR, and `scripts/refine-check` fails such a refinement without that record. A Feature under this Epic delivers it and closes as usual.
 - The board status of an open PR under a stale refinement (scope change, 2026-12-05, issue #698): a story, task or bug with an open linked PR shows the PR's status (In implementation, In review, Mergeable) when a scope change has made its refinement stale, not Not refined. The session gate stays: no fix round, conflict round, `/review` or `/merge` starts for it until it is re-refined. A Feature under this Epic delivers it and closes as usual.
+- Continue the draft, not a manual `/implement` (second scope change, 2026-12-05, issue #724): the Merge Takeover text in `docs/TAKEOVER-RULES.md` and `docs/MERGE-POLICY.md`, and the dispatcher's merge-owner-missing blocker, tell the PO to reply `/unblock` and let the dispatcher continue the draft, where that flow applies (#578: a failed dispatcher `/implement` session; a silent stop after `CONTINUE_DRAFT_AFTER_MINUTES`), instead of starting a manual `/implement`. The Merge Takeover stays the path for a head the dispatcher does not own. A Feature under this Epic delivers it and closes as usual.
+- One commit identity for dispatcher sessions (second scope change, 2026-12-05, issue #732): the dispatcher workflow sets git's user name and email to `hpw-automation[bot]` and `359569321+hpw-automation[bot]@users.noreply.github.com` once, before any session it starts, with a test. A Feature under this Epic delivers it and closes as usual.
 
 Out:
 
@@ -44,10 +48,13 @@ Out:
 - The dispatcher treating a story whose PR changes an ADR or an Epic spec as a PO merge from the start, with no `/merge` attempt (#484 option b, scope change, 2026-12-05): it becomes its own finding if the blocker after a refused `/merge` still recurs.
 - Starting a fix round, conflict round, `/review` or `/merge` for a story whose refinement is stale (scope change, 2026-12-05): the session gate of Feature #460 criterion F2.7 stays as it is.
 - Making a scope change stale only for the issues it touches (#698 option c, scope change, 2026-12-05).
+- A merge-owner marker written from the PO's account for a head a manual session pushed (#724, the PO's decision of 2026-12-04): the rule in `docs/MERGE-POLICY.md` "A head pushed by a human or a manual session gets no marker" stays.
+- New ways for the dispatcher to continue a draft: E9 changes only what the PO is told, not when the dispatcher continues (second scope change, 2026-12-05).
+- The commit identity of the PO's own sessions and of sessions the dispatcher workflow does not start (second scope change, 2026-12-05).
 
 ## Acceptance Criteria
 
-This Epic never closes, so its criteria are standing outcomes. Each is verified at a closure the PO confirms: #504's, or that of a Feature under this Epic that closes (the second Feature for E3, the Feature that delivers the account for E4, the Feature that delivers the closure rule for E5, the Feature that delivers the Codex allowance reader for E6, the Feature that delivers the PO-merge record for E7, the Feature that delivers the board status under a stale refinement for E8).
+This Epic never closes, so its criteria are standing outcomes. Each is verified at a closure the PO confirms: #504's, or that of a Feature under this Epic that closes (the second Feature for E3, the Feature that delivers the account for E4, the Feature that delivers the closure rule for E5, the Feature that delivers the Codex allowance reader for E6, the Feature that delivers the PO-merge record for E7, the Feature that delivers the board status under a stale refinement for E8, the Feature that delivers the continue-the-draft text for E9, the Feature that delivers the commit identity for E10).
 
 - **E1:** A catch-all issue filed with the lines spec #504 decides is scheduled like any other issue. It is never skipped as `no-feature` or `no-parent`.
   - **Verified by:** #504's closure evidence: a catch-all issue under this Epic's catch-all Feature refined and implemented by the scheduler, and the scheduler log for it with no `no-feature` or `no-parent` skip.
@@ -66,8 +73,44 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** the closure evidence of the Feature that delivers the record: an issue refined after the change whose scope changes an ADR or an Epic spec and that carries the record, and a `scripts/refine-check` run on such an issue without the record that fails and names the missing record.
 - **E8:** After a scope change, a story, task or bug with an open linked PR keeps showing the PR's status on the board (In implementation, In review or Mergeable), not Not refined, while no session starts for it until it is re-refined. (Added 2026-12-05.)
   - **Verified by:** the closure evidence of the Feature that delivers the status: a board-status run after a spec PR merged in which an issue with an open linked PR and a stale refinement shows its PR's status, and the dispatcher log for the same issue with the `[RESUME SKIP] #<n>: stale spec record` line until its re-refinement.
+- **E9:** When a dispatcher draft stops where the dispatcher can continue it, the PO is told to reply `/unblock` and let the dispatcher continue, not to start a manual `/implement`; the Merge Takeover is named only for a head the dispatcher does not own. (Added 2026-12-05.)
+  - **Verified by:** the closure evidence of the Feature that delivers the text: `docs/TAKEOVER-RULES.md` and `docs/MERGE-POLICY.md` on `main` name the `/unblock` path where it applies, and a test of the merge-owner-missing blocker that passes and shows its next step naming `/unblock` where the flow applies and the Merge Takeover otherwise.
+- **E10:** Every session the dispatcher workflow starts commits as `hpw-automation[bot] <359569321+hpw-automation[bot]@users.noreply.github.com>` without setting git's identity itself. (Added 2026-12-05.)
+  - **Verified by:** the closure evidence of the Feature that delivers the identity: a test that checks the dispatcher workflow sets the user name and email before the session starts, and the commits of a dispatcher `/implement` session after the change that carry that author with no `git config` call by the session.
 
 ## Decisions
+
+### The PO is told to continue the draft, not to start a manual `/implement` (E9) — 2026-12-05
+
+Second scope change of 2026-12-05. It answers the second decision blocker on #724 with option b (the PO's reply `Decision B`, 2026-12-05), after the PO's reply `Decision b` of 2026-12-04 kept the rule that a manual session gets no merge-owner marker. It records the PO's choice in this session that the change gets its own Epic criterion. No earlier decision is reversed.
+
+Problem (#724): a head pushed by a manual `/implement` session has no merge-owner marker, so the dispatcher blocks it (merge-owner-missing) and the PO must merge it as a Merge Takeover, as on PR #722. The dispatcher already continues a stopped draft itself (#578, Feature #560 F1.8): after the PO's `/unblock` when a dispatcher `/implement` session failed, and after `CONTINUE_DRAFT_AFTER_MINUTES` with a green check after a silent stop. The Merge Takeover text and the blocker do not say so, so the PO starts a manual session where the dispatcher could have continued.
+
+**Chosen:**
+- The Merge Takeover text in `docs/TAKEOVER-RULES.md` and `docs/MERGE-POLICY.md` and the merge-owner-missing blocker in `scripts/dispatcher-invoke.sh` tell the PO to reply `/unblock` and let the dispatcher continue the draft, where that flow applies, instead of starting a manual `/implement`.
+- The Merge Takeover stays the path for a head the dispatcher does not own. The rule "A head pushed by a human or a manual session gets no marker" stays.
+- A new Epic criterion E9; a Feature under this Epic delivers it and closes as usual. #724 is a story of that Feature.
+
+**Rejected:**
+- The dispatcher accepts a merge-owner marker from the PO's account (#724 first blocker, option a) — rejected by the PO on 2026-12-04; it widens who may write merge-owner evidence.
+- Close #724 as not planned (#724 second blocker, option a) — the PO chose to change the text so the PO is pointed to the existing flow.
+- No Epic criterion, only a scope line with the story under the catch-all Feature — the story would have no criterion to trace to, which stopped `/refine 724`, and M9 keeps a change to `docs/MERGE-POLICY.md` out of allowed maintenance.
+
+### One commit identity for dispatcher sessions (E10) — 2026-12-05
+
+Second scope change of 2026-12-05. It answers the decision blocker on #732 with option a (the PO's reply `Decision A`, 2026-12-05), with the PO's choices in this session of the identity and of an Epic criterion. No earlier decision is reversed.
+
+Problem (#732): no script or workflow sets git's user name or email for the Claude Code session the dispatcher starts. On 2026-12-01 the `/implement #712` session (PR #728) found its first commit had no author, then ran `git config` and committed again: 2 of its 41 tool calls. Every `/implement` session on a fresh runner pays the same. No merged spec, ADR or `docs/*.md` rule says which author a dispatcher session's commits carry.
+
+**Chosen:**
+- The dispatcher workflow sets git's user name to `hpw-automation[bot]` and email to `359569321+hpw-automation[bot]@users.noreply.github.com` once, before any session it starts. It is the author of the repository's merged automation commits and the App's account (2026-11-21).
+- A test checks that the workflow sets it before the session starts. `docs/DISPATCHER-CONFIG.md` describes it.
+- A new Epic criterion E10; a Feature under this Epic delivers it and closes as usual. #732 is a story or bug of that Feature.
+
+**Rejected:**
+- Sessions keep setting their own identity (#732 option b) — every session on a fresh runner keeps paying for it.
+- The Tech Lead chooses the identity — it is the author the PO sees on every automation commit, so the PO chose it.
+- The rule under the account Feature #633 (E4), with no new criterion — E4 measures API rate-limit failures, not commit authors, and #633 would be re-refined for an unrelated change.
 
 ### Run-log lines are allowed maintenance (M11) — 2026-12-05
 
@@ -317,6 +360,14 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - Feature #460 criterion F2.7 (Epic #306, closed), `docs/DISPATCHER-CONFIG.md` → Stale spec record and `scheduler.py` (a stale in-flight story is chosen for re-refinement) — no conflict. The session gate and the scheduler do not change.
 - #484, #641, #698 and #717 (`## Decisions` on each, 2026-11-28 to 2026-12-04) — consistent with this entry.
 - ADR-009 item 7 — consequence: this spec change makes every refined open issue under this Epic stale (#698's problem, until E8 is delivered). #641 and #717 are refined as M11 under the catch-all Feature; #484 and #698 move to the Features that deliver E7 and E8 at their re-refinement.
+- Second scope change of 2026-12-05: `docs/MERGE-POLICY.md` (Merge Ownership, lines 184 and 201) and `docs/TAKEOVER-RULES.md` → Merge Takeover — conflict: they name only the Merge Takeover for a head with no dispatcher owner. Resolved: the Feature that delivers E9 adds the `/unblock` path where it applies. The rule that a manual session gets no marker stays.
+- M9 — no conflict. A change to `docs/MERGE-POLICY.md` is never allowed maintenance, which is why #724 reached the PO and is in this spec. `docs/MERGE-POLICY.md` is not a decision document (ADR-011 item 1), so the story's PR needs no PO merge and no E7 record.
+- `scripts/dispatcher-invoke.sh` (the merge-owner-missing blocker: "the PO follows docs/TAKEOVER-RULES.md → Merge Takeover for PR #<n>, or pushes a new head and posts /unblock") and `docs/NEXT-STEP-KINDS.md` (`dispatcher-merge-owner-blocker`) — conflict. Resolved: the Feature that delivers E9 changes the blocker's text and the doc that lists it.
+- #578 (closed, PR #659), Feature #560 F1.8 and `docs/DISPATCHER-CONFIG.md` (the continue rules, `CONTINUE_DRAFT_AFTER_MINUTES`) — no conflict. E9 names that flow; it does not change it.
+- `docs/DISPATCHER-CONFIG.md` (Token of each step in a dispatcher-started session; GitHub App — the account of the automation), `.github/workflows/dispatcher.yml` and `.claude/commands/implement.md` — no rule names a commit identity for a dispatcher session today (checked 2026-12-05). Resolved: the Feature that delivers E10 adds the step and its description.
+- ADR-016 (GitHub App for the automation) and the account decision of 2026-11-21 — no conflict. The identity is the App's account; the token a session pushes with does not change.
+- #724 and #732 (`## Decisions` on each, 2026-12-04 and 2026-12-05) — consistent with these entries.
+- ADR-009 item 7 — consequence: this spec change makes every refined open issue under this Epic stale again. #724 and #732 move to the Features that deliver E9 and E10 at their re-refinement.
 
 ## Delegated to the Tech Lead
 
@@ -332,6 +383,8 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - Classifying #641, #717 and later run-log findings as M11, and checking for each that no script or command reads the line.
 - The PO-merge record (2026-12-05): slicing it into a Feature (it closes, so E7 can be verified) and its stories, with #484 as one of them; the wording and place of the record in the issue; how `scripts/refine-check` decides that an issue's scope changes an ADR or an Epic spec; and the name of the failed check.
 - The board status under a stale refinement (2026-12-05): slicing it into a Feature (it closes, so E8 can be verified) and its stories, with #698 as one of them; whether E7 and E8 get one Feature each or share one; and the wording of `docs/PROJECT-STATUS.md`.
+- The continue-the-draft text (second scope change, 2026-12-05): slicing it into a Feature (it closes, so E9 can be verified) and its stories, with #724 as one of them; in which cases of the merge-owner-missing blocker the continue flow applies; and the wording of the docs and the blocker.
+- The commit identity (second scope change, 2026-12-05): slicing it into a Feature (it closes, so E10 can be verified) and its stories, with #732 as one of them; whether E9 and E10 get one Feature each or share one; where the workflow sets the identity (a `git config` step or environment variables) and the form of the test.
 
 ## Dependencies
 
@@ -347,6 +400,9 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - #484 — the task that holds the PO-merge record; re-refined after this spec merges and moved to the Feature that delivers E7 (2026-12-05).
 - #698 — the bug that holds the board status under a stale refinement; re-refined after this spec merges and moved to the Feature that delivers E8 (2026-12-05).
 - No decision-document PR is needed for the scope change of 2026-12-05: it changes no ADR (Checked Against).
+- #724 — the story that holds the continue-the-draft text; re-refined after this spec merges and moved to the Feature that delivers E9 (second scope change, 2026-12-05).
+- #732 — the bug that holds the commit identity; re-refined after this spec merges and moved to the Feature that delivers E10 (second scope change, 2026-12-05).
+- No decision-document PR is needed for the second scope change of 2026-12-05: it changes no ADR (Checked Against).
 - #638 (the full Git Bash path) and #640 (the sandbox and token side) — soft: the docs of the reader use the path from #638 and link #640.
 - The PO sets up the scheduled job on the PO's own computer; an agent never holds the Codex login.
 - The PO creates the GitHub App and stores its credential as a repository secret. An agent never holds or prints it.
