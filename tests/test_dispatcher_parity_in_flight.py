@@ -1393,7 +1393,7 @@ def _entry_facts(**story: Any) -> dict[str, Any]:
     return scheduler_facts([epic(10)], [feature(20), {**issue(STORY, ready=True), **story}])
 
 
-ENTRY_CASES = {
+GATE_ENTRY_CASES = {
     "current record": (lambda: json.dumps(_entry_facts()), 0, "allow"),
     "stale record": (lambda: json.dumps(_entry_facts(stale=True, record={"state": "stale", "commit": "d" * 40})), 0,
                      "skip"),
@@ -1404,10 +1404,10 @@ ENTRY_CASES = {
 
 
 @needs_tools
-@pytest.mark.parametrize("case", list(ENTRY_CASES))
+@pytest.mark.parametrize("case", list(GATE_ENTRY_CASES))
 def test_773_new_work_and_the_resume_pass_give_the_same_answer(case, tmp_path):
     """AC 3: the same facts through the scheduler (new work) and the resume pass give the same allow-or-skip."""
 
-    text, rc, expected = ENTRY_CASES[case]
+    text, rc, expected = GATE_ENTRY_CASES[case]
     facts_text = text()
     assert (_new_work_answer(json.loads(facts_text)), _resume_pass_answer(tmp_path, facts_text, rc)) == (expected, expected)
