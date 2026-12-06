@@ -58,7 +58,7 @@ BOARD_ITEMS_QUERY = """query($owner: String!, $repo: String!, $cursor: String) {
           pageInfo { hasNextPage endCursor }
           nodes {
             id
-            content { __typename ... on Issue { number state repository { nameWithOwner } labels(first: 50) { nodes { name } } } }
+            content { __typename ... on Issue { number state body repository { nameWithOwner } labels(first: 50) { nodes { name } } } }
             fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
           }
         }
@@ -132,6 +132,7 @@ class BoardCard:
     state: str | None = None  # "open" or "closed" for an issue
     labels: tuple[str, ...] = ()
     status: str | None = None
+    body: str = ""  # the issue's body, for the closure rule (#772)
 
 
 @dataclass(frozen=True)
@@ -194,6 +195,8 @@ class Gateway(Protocol):
     def list_board_items(self) -> BoardSnapshot: ...
 
     def issue_body(self, number: int) -> str: ...
+
+    def issue_title(self, number: int) -> str: ...
 
     def edit_issue_body(self, number: int, body: str) -> None: ...
 
@@ -596,6 +599,7 @@ class GhGateway:
                     item_id=str(node["id"]), number=content["number"] if is_issue else None,
                     state=str(content.get("state") or "").lower() or None if is_issue else None, labels=labels,
                     status=(node.get("fieldValueByName") or {}).get("name"),
+                    body=str(content.get("body") or "") if is_issue else "",
                 ))  # fmt: skip
             info = page.get("pageInfo") or {}
             if not info.get("hasNextPage"):
@@ -611,6 +615,13 @@ class GhGateway:
         if not isinstance(payload, dict):
             raise GatewayError(step, "GitHub returned an issue that could not be parsed")
         return str(payload.get("body") or "")
+
+    def issue_title(self, number: int) -> str:
+        step = f"read title of #{number}"
+        payload = self._json(step, ["api", f"repos/{self.repo}/issues/{number}"])
+        if not isinstance(payload, dict):
+            raise GatewayError(step, "GitHub returned an issue that could not be parsed")
+        return str(payload.get("title") or "")
 
     def pull_request(self, number: int) -> dict[str, Any]:
         """The pulls API object of PR ``number``; raises with ``not_found`` for an unknown PR."""

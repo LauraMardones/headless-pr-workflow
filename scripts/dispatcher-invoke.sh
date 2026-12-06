@@ -669,163 +669,22 @@ decision_blocker_created_at() {
 DECISION_BLOCKER_PO_LOGIN=$("$HPW_BIN" dispatcher marker po-login | jq -er '.login') || { echo "Error: could not read the PO login from hpw." >&2; exit 1; }
 
 # ─── Utility: notify Slack on feature/epic closure after a story completes ───
-# Uses the BOARD_DATA snapshot from the start of the run. Treats every story
-# finished in this run (FINISHED_ISSUES) as Done regardless of the snapshot:
-# the dispatcher writes no "Done" (issue #478), the board writer shows it only
-# after the invoke step. Sends
-# feature_closure_confirmation when all feature stories are Done, then sends
-# epic_closure_approval when all features in the epic are also Done. The standing
-# catch-all Feature and Epic never close (issue #550): neither notification is
-# registered for them. Their numbers come from `hpw dispatcher catch-all numbers`
-# (src/headless_pr_workflow/catch_all.py), never from a literal here. When that
-# call fails or prints something else, no closure notification is registered
-# for the story, one `Error:` line names the failure and the run continues.
-
+# Owner: src/headless_pr_workflow/dispatcher/notify.py (`hpw dispatcher notify closure`, #772). The rule reads the board
+# itself, counts the stories finished in this run (FINISHED_ISSUES) as Done and returns the events due; this shim registers them.
 FINISHED_ISSUES="${FINISHED_ISSUES:-}"
 
 notify_closure_if_complete() {
-    local completed_story_num="$1" finished_json catch_all_json catch_all_epic catch_all_feature
-    [[ " ${FINISHED_ISSUES:-} " == *" $completed_story_num "* ]] \
-        || FINISHED_ISSUES="${FINISHED_ISSUES:+$FINISHED_ISSUES }$completed_story_num"
+    local story="$1" out i
+    [[ " ${FINISHED_ISSUES:-} " == *" $story "* ]] || FINISHED_ISSUES="${FINISHED_ISSUES:+$FINISHED_ISSUES }$story"
     export FINISHED_ISSUES
-    finished_json=$(jq -cn --arg s "$FINISHED_ISSUES" '$s | split(" ") | map(select(length > 0) | tonumber)')
-
-    # ── Feature closure ──────────────────────────────────────────────────────
-    local feature_num
-    feature_num=$(echo "$TARGET_BODY" \
-        | sed -n 's/.*Feature group: #\([0-9][0-9]*\).*/\1/p' | head -1)
-    [[ -z "$feature_num" ]] && return 0
-
-    if $DRY_RUN; then
-        echo "[DRY RUN] Would check feature #$feature_num closure after #$completed_story_num Done"
-        return 0
-    fi
-
-    if ! catch_all_json=$("$HPW_BIN" dispatcher catch-all numbers 2>/dev/null) \
-        || ! catch_all_epic=$(jq -er 'select(type == "object" and (keys | sort) == ["epic", "feature"] and (.epic | type) == "number" and (.feature | type) == "number") | .epic' <<< "$catch_all_json" 2>/dev/null) \
-        || ! catch_all_feature=$(jq -er '.feature' <<< "$catch_all_json" 2>/dev/null); then
-        echo "Error: cannot read the catch-all numbers (hpw dispatcher catch-all numbers failed or printed no {epic, feature} JSON): no closure notification for #$completed_story_num." >&2
-        return 0
-    fi
-
-    local feature_total feature_done
-    feature_total=$(echo "$BOARD_DATA" | jq \
-        --arg fn "$feature_num" \
-        '[.data.repository.projectsV2.nodes[0].items.nodes[]
-          | select(
-              (.content | type) == "object" and
-              (.content.number != null) and
-              ((.content.body // "") | test("Feature group: #" + $fn + "([^0-9]|$)"))
-            )] | length')
-
-    [[ -z "$feature_total" || "$feature_total" -eq 0 ]] && return 0
-
-    # Count Done stories; treat the stories finished in this run as Done even if the snapshot is stale
-    feature_done=$(echo "$BOARD_DATA" | jq \
-        --arg fn "$feature_num" \
-        --argjson done "$finished_json" \
-        '[.data.repository.projectsV2.nodes[0].items.nodes[]
-          | select(
-              (.content | type) == "object" and
-              (.content.number != null) and
-              ((.content.body // "") | test("Feature group: #" + $fn + "([^0-9]|$)")) and
-              (
-                (.content.number | IN($done[])) or
-                ([.fieldValues.nodes[]
-                  | select((.field.name? // "") == "Status" and (.name? // "") == "Done")
-                ] | length > 0)
-              )
-            )] | length')
-
-    [[ -z "$feature_done" || "$feature_done" -lt "$feature_total" ]] && return 0
-
-    # All stories in the feature are Done — notify feature closure confirmation
-    if [[ "$feature_num" == "$catch_all_feature" ]]; then
-        echo "Feature #$feature_num is the standing catch-all Feature: no feature_closure_confirmation."
-    else
-        local feature_title feature_url
-        feature_title=$(gh api "repos/$REPO/issues/$feature_num" --jq '.title' 2>/dev/null \
-                        || echo "Feature #$feature_num")
-        feature_url="https://github.com/$REPO/issues/$feature_num"
-        echo "Feature #$feature_num: all $feature_total stories Done. Queuing Slack notification (feature_closure_confirmation)."
-        register_actionable_event "feature_closure_confirmation" "$feature_num" "" \
-            "$(jq -n \
-                   --arg ft "$feature_title" \
-                   --arg su "$feature_url" \
-                   '{feature_title: $ft, summary_url: $su}')"
-    fi
-
-    # ── Epic closure ─────────────────────────────────────────────────────────
-    local feature_body epic_num
-    feature_body=$(gh api "repos/$REPO/issues/$feature_num" --jq '.body // ""' 2>/dev/null \
-                   || echo "")
-    epic_num=$(echo "$feature_body" \
-        | sed -n 's/.*Parent epic: #\([0-9][0-9]*\).*/\1/p' | head -1)
-    [[ -z "$epic_num" ]] && return 0
-    if [[ "$epic_num" == "$catch_all_epic" ]]; then
-        echo "Epic #$epic_num is the standing catch-all Epic: no epic_closure_approval."
-        return 0
-    fi
-
-    # Collect all features in the epic from the board (features reference epic via body)
-    local epic_feature_nums
-    epic_feature_nums=$(echo "$BOARD_DATA" | jq -r \
-        --arg en "$epic_num" \
-        '.data.repository.projectsV2.nodes[0].items.nodes[]
-          | select(
-              (.content | type) == "object" and
-              (.content.number != null) and
-              ((.content.body // "") | test("Parent epic: #" + $en + "([^0-9]|$)"))
-            )
-          | .content.number')
-    [[ -z "$epic_feature_nums" ]] && return 0
-
-    # Verify all features' stories on the board are Done
-    local all_features_done=true
-    while IFS= read -r fn; do
-        local ftotal fdone
-        ftotal=$(echo "$BOARD_DATA" | jq \
-            --arg fn "$fn" \
-            '[.data.repository.projectsV2.nodes[0].items.nodes[]
-              | select(
-                  (.content | type) == "object" and
-                  (.content.number != null) and
-                  ((.content.body // "") | test("Feature group: #" + $fn + "([^0-9]|$)"))
-                )] | length')
-        fdone=$(echo "$BOARD_DATA" | jq \
-            --arg fn "$fn" \
-            --argjson done "$finished_json" \
-            '[.data.repository.projectsV2.nodes[0].items.nodes[]
-              | select(
-                  (.content | type) == "object" and
-                  (.content.number != null) and
-                  ((.content.body // "") | test("Feature group: #" + $fn + "([^0-9]|$)")) and
-                  (
-                    (.content.number | IN($done[])) or
-                    ([.fieldValues.nodes[]
-                      | select((.field.name? // "") == "Status" and (.name? // "") == "Done")
-                    ] | length > 0)
-                  )
-                )] | length')
-        if [[ -n "$ftotal" && "$ftotal" -gt 0 && "$fdone" -lt "$ftotal" ]]; then
-            all_features_done=false
-            break
-        fi
-    done <<< "$epic_feature_nums"
-
-    $all_features_done || return 0
-
-    # All features' stories are Done — notify epic closure approval
-    local epic_title epic_url
-    epic_title=$(gh api "repos/$REPO/issues/$epic_num" --jq '.title' 2>/dev/null \
-                 || echo "Epic #$epic_num")
-    epic_url="https://github.com/$REPO/issues/$epic_num"
-    echo "Epic #$epic_num: all features complete. Queuing Slack notification (epic_closure_approval)."
-    register_actionable_event "epic_closure_approval" "$epic_num" "" \
-        "$(jq -n \
-               --arg et "$epic_title" \
-               --arg su "$epic_url" \
-               '{epic_title: $et, summary_url: $su}')"
+    out=$("$HPW_BIN" dispatcher notify closure --repo "$REPO" --story "$story" --finished "$FINISHED_ISSUES" \
+          $($DRY_RUN && echo --dry-run) <<< "$TARGET_BODY" 2>/dev/null) && [[ "$(jq -r '.ok' <<< "$out")" == true ]] \
+        || { echo "Error: hpw could not decide the closure notification for #$story: none is registered." >&2; return 0; }
+    jq -r '.log[]' <<< "$out"
+    for i in $(seq 0 $(( $(jq '.events | length' <<< "$out") - 1 ))); do
+        register_actionable_event "$(jq -r ".events[$i].event" <<< "$out")" "$(jq -r ".events[$i].issue" <<< "$out")" "" \
+            "$(jq -c ".events[$i].context" <<< "$out")"
+    done
 }
 
 # ─── Utility: post a blocker the Python rule composed ───────────────────────
@@ -3331,9 +3190,9 @@ $marker" || echo "Warning: could not record the /review attempt for PR #$pr_numb
     echo "${LOG_PREFIX}[RESUME] #$issue_num: /review left PR #$pr_number outside the merge step; no merge"
 }
 
-# The closure check of each finished story reads $BOARD_DATA. Re-read it after
-# every story the resume pass finishes, so the last two stories of a feature
-# finished in one pass see each other as Done.
+# Re-read $BOARD_DATA after every story the resume pass finishes, so the board
+# facts read later in this pass are current. The closure rule reads the board
+# itself (notify.py, #772); #779 removes this snapshot.
 refresh_board_after_resumed_story() {
     $DRY_RUN && return 0
     BOARD_DATA=$(fetch_board_data) || {
