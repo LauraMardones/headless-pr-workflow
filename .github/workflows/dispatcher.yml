@@ -140,6 +140,9 @@ jobs:
       DISPATCHER_LOGIN: hpw-automation[bot]
       CODEX_BOOKKEEPING_LOGIN: LauraMardones
       HPW_API_CALL_LOG: /tmp/hpw-api-calls.log
+      # Issue #801: the list reads send If-None-Match and keep their answers
+      # here, in the folder the cache steps already carry between runs.
+      HPW_READ_STORE_DIR: ${{ github.workspace }}/.dispatcher-state/read-store
 
     steps:
       - name: Checkout

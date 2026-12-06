@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import os
 import re
 import shutil
 import stat
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -319,3 +321,80 @@ def read_pending(
         fields["reason"] = reason
     error = None if result == "ok" else f"read pending {item} on #{number}: {reason}"
     return _result("read-pending", result, error=error, **fields)
+
+
+# ── conditional-read store (issue #801) ─────────────────────────────────────
+# One entry per page of a list read: the request URL, its ETag, the next-page flag and the body.
+# A bad entry is never used and a store that cannot be written never fails a read.
+
+READ_STORE_MAX_AGE_SECONDS = 7 * 24 * 3600
+
+
+def _entry_path(directory: str | Path, url: str) -> Path:
+    return Path(directory) / (hashlib.sha256(url.encode("utf-8")).hexdigest() + ".json")
+
+
+def read_store_entry(directory: str | Path, url: str) -> dict[str, Any] | None:
+    """The stored entry of ``url``, or ``None`` when it is missing, unreadable, malformed or stored for another URL."""
+
+    try:
+        entry = json.loads(_entry_path(directory, url).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(entry, dict) or entry.get("url") != url:
+        return None
+    etag = entry.get("etag")
+    if not isinstance(etag, str) or not etag or not isinstance(entry.get("next"), bool):
+        return None
+    body = entry.get("body")
+    if not isinstance(body, list) or not all(isinstance(item, dict) for item in body):
+        return None
+    return entry
+
+
+def touch_store_entry(directory: str | Path, url: str) -> None:
+    """Mark the entry of ``url`` as used now; a failure is ignored."""
+
+    try:
+        os.utime(_entry_path(directory, url))
+    except OSError:
+        pass
+
+
+def write_store_entry(directory: str | Path, url: str, etag: str, next_page: bool, body: list[dict[str, Any]]) -> bool:
+    """Write the entry (temp file, rename, read-back), then remove entries unused for 7 days; ``False`` when it failed."""
+
+    path = _entry_path(directory, url)
+    temp = path.with_name(path.name + ".tmp")
+    entry = {"url": url, "etag": etag, "next": next_page, "body": body}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temp.write_text(json.dumps(entry), encoding="utf-8")
+        os.replace(temp, path)
+        stored = read_store_entry(directory, url)
+    except OSError:
+        stored = None
+    finally:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
+    if stored != entry:
+        return False
+    prune_read_store(directory, keep=path)
+    return True
+
+
+def prune_read_store(directory: str | Path, *, keep: Path | None = None) -> None:
+    """Remove entry files whose last use is older than 7 days; failures are ignored."""
+
+    cutoff = time.time() - READ_STORE_MAX_AGE_SECONDS
+    try:
+        for item in Path(directory).glob("*.json"):
+            try:
+                if item != keep and item.stat().st_mtime < cutoff:
+                    item.unlink()
+            except OSError:
+                continue
+    except OSError:
+        pass

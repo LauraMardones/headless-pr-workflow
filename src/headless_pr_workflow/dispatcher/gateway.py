@@ -22,6 +22,7 @@ from typing import Any, Protocol, Sequence
 
 TOKEN_ENV_NAMES = ("GH_TOKEN", "GITHUB_TOKEN")
 BOARD_TOKEN_ENV = "HPW_BOARD_TOKEN"
+READ_STORE_ENV = "HPW_READ_STORE_DIR"
 
 BOARD_QUERY = """query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
@@ -380,8 +381,11 @@ class GhGateway:
 
     def _list_comments(self, number: int) -> list[dict[str, Any]]:
         step = f"read comments on #{number}"
-        output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/issues/{number}/comments?per_page=100"])
-        return self._pages(step, output, what="comments")
+        url = f"repos/{self.repo}/issues/{number}/comments?per_page=100"
+        stored = self._read_stored(step, url, "comments")
+        if stored is not None:
+            return stored
+        return self._pages(step, self._run(step, ["api", "--paginate", url]), what="comments")
 
     def rate_limit_reset(self) -> int | None:
         """The epoch second the core rate limit resets (``GET /rate_limit`` does not count against it), else ``None``."""
@@ -399,8 +403,11 @@ class GhGateway:
         """Every open issue of the repository; pull requests (which the issues API also lists) are left out."""
 
         step = "read open issues"
-        output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/issues?state=open&per_page=100"])
-        return [item for item in self._pages(step, output) if "pull_request" not in item]
+        url = f"repos/{self.repo}/issues?state=open&per_page=100"
+        items = self._read_stored(step, url, "a list")
+        if items is None:
+            items = self._pages(step, self._run(step, ["api", "--paginate", url]))
+        return [item for item in items if "pull_request" not in item]
 
     def issue_state(self, number: int) -> str:
         step = f"read state of #{number}"
@@ -452,8 +459,11 @@ class GhGateway:
         """Every open pull request (all pages), as the pulls API returns it."""
 
         step = "read open pull requests"
-        output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/pulls?state=open&per_page=100"])
-        return self._pages(step, output, what="pull requests")
+        url = f"repos/{self.repo}/pulls?state=open&per_page=100"
+        stored = self._read_stored(step, url, "pull requests")
+        if stored is not None:
+            return stored
+        return self._pages(step, self._run(step, ["api", "--paginate", url]), what="pull requests")
 
     def pr_files(self, number: int) -> list[str]:
         """The paths a pull request changes."""
@@ -712,6 +722,50 @@ class GhGateway:
             items.extend(item for item in page if isinstance(item, dict))
         return items
 
+    def _read_stored(self, step: str, url: str, what: str) -> list[dict[str, Any]] | None:
+        """A list read through the conditional-read store (issue #801); ``None`` when ``HPW_READ_STORE_DIR`` is unset.
+
+        Each page is asked for with ``If-None-Match`` when an entry exists; ``gh`` exits ``1`` with status 304 on
+        stdout for an unchanged page, which uses the stored body. The next page is read when the answer links to
+        it or the page is full, so a page added behind a full unchanged page is never missed.
+        """
+
+        directory = (os.environ.get(READ_STORE_ENV) or "").strip()
+        if not directory:
+            return None
+        from . import state  # imported here: state.py imports this module
+
+        items: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            page_url = f"{url}&page={page}"
+            entry = state.read_store_entry(directory, page_url)
+            arguments = ["api", "-i"]
+            if entry is not None:
+                arguments += ["-H", f"If-None-Match: {entry['etag']}"]
+            arguments.append(page_url)
+            output = self._run(step, arguments, accept_not_modified=entry is not None)
+            status, headers, text = _split_response(output)
+            if status == 304 and entry is not None:
+                body, has_next = entry["body"], entry["next"]
+                state.touch_store_entry(directory, page_url)
+            else:
+                try:
+                    payload = json.loads(text)
+                except json.JSONDecodeError:
+                    raise GatewayError(step, f"GitHub returned {what} that could not be parsed") from None
+                if status != 200 or not isinstance(payload, list):
+                    raise GatewayError(step, f"GitHub returned {what} that could not be parsed")
+                body = [item for item in payload if isinstance(item, dict)]
+                has_next = 'rel="next"' in headers.get("link", "")
+                etag = headers.get("etag", "")
+                if etag:
+                    state.write_store_entry(directory, page_url, etag, has_next, body)
+            items.extend(body)
+            if not (has_next or len(body) >= 100):
+                return items
+            page += 1
+
     def _json(self, step: str, arguments: list[str], *, board: bool = False) -> Any:
         output = self._run(step, arguments, board=board)
         try:
@@ -732,7 +786,10 @@ class GhGateway:
         except OSError:
             pass  # a count that cannot be written never fails the call
 
-    def _run(self, step: str, arguments: list[str], *, stdin: str | None = None, board: bool = False) -> str:
+    def _run(
+        self, step: str, arguments: list[str], *, stdin: str | None = None, board: bool = False,
+        accept_not_modified: bool = False,
+    ) -> str:  # fmt: skip
         self._count_call(arguments)
         try:
             result = subprocess.run(
@@ -743,8 +800,32 @@ class GhGateway:
             raise GatewayError(step, f"GitHub CLI executable not found: {self.gh_command[0]}") from None
         if result.returncode != 0:
             stderr = (result.stderr or "").strip()
+            if accept_not_modified and _is_not_modified(result.stdout or "", stderr):
+                return result.stdout or ""
             lines = stderr.splitlines()
             reason = _missing_scope(stderr) or (lines[-1] if lines else f"gh exited with code {result.returncode}")
             not_found = "404" in stderr or "Not Found" in stderr
             raise GatewayError(step, mask_tokens(reason[:300]), not_found=not_found)
+        if accept_not_modified and _split_response(result.stdout or "")[0] == 304:
+            raise GatewayError(step, "GitHub answered 304 with a success exit code")
         return result.stdout or ""
+
+
+def _split_response(output: str) -> tuple[int, dict[str, str], str]:
+    """The status code, lower-cased headers and body of a ``gh api -i`` answer (status 0 when unreadable)."""
+
+    parts = re.split(r"\r?\n\r?\n", output, maxsplit=1)
+    head, body = parts[0], parts[1] if len(parts) > 1 else ""
+    lines = head.splitlines()
+    match = re.match(r"HTTP/\S+\s+(\d{3})", lines[0]) if lines else None
+    headers: dict[str, str] = {}
+    for line in lines[1:]:
+        name, _, value = line.partition(":")
+        headers[name.strip().lower()] = value.strip()
+    return (int(match.group(1)) if match else 0), headers, body
+
+
+def _is_not_modified(stdout: str, stderr: str) -> bool:
+    """``gh api`` exits 1 on a 304: status 304 on stdout and ``gh: HTTP 304`` on stderr."""
+
+    return _split_response(stdout)[0] == 304 and "HTTP 304" in stderr
