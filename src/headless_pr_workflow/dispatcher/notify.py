@@ -11,7 +11,7 @@ the returned comment body by ``scripts/lib/decision-blocker.sh``.
   ``/unblock`` line after it, the one open-blocker rule of ``session_blocker.py``); a lifted one is not announced again.
   The event state of ``dispatcher-notify-retry.sh`` de-duplicates a blocker already registered.
 - ``po_blocker``: the event for a blocker the dispatcher posted, keyed by its ``created_at``; it carries the declaration's
-  ``Next step:`` text without its label.
+  next-step text without its label (``next_step.LABEL``).
 - ``drain_due``: queued events are delivered before the script replaces itself with the next story's run, never under
   ``--dry-run``.
 
@@ -23,6 +23,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
+from ..next_step import LABEL as NEXT_STEP_LABEL
 from .facts import _Facts
 from .session_blocker import decide_open_blocker
 from .write import Result
@@ -111,9 +112,9 @@ def latest_blocker_result(comments: Any, po_login: str) -> Result:
 
 def po_blocker_event(repo: str, issue: int, title: str, blocker_type: str, unblocked_when: str, state: str,
                      cause: str = "", next_step: str = "") -> Result:
-    """``notify po-blocker``: the ``po_blocker`` event context; ``next_step`` loses its ``Next step: `` label (#606)."""
+    """``notify po-blocker``: the ``po_blocker`` event context; ``next_step`` loses its label (#606)."""
 
-    next_step = next_step.removeprefix("Next step: ")
+    next_step = next_step.removeprefix(f"{NEXT_STEP_LABEL}: ")
     context = {"story_title": title, "issue_url": f"https://github.com/{repo}/issues/{issue}", "blocker_type": blocker_type,
                "unblocked_when": unblocked_when, "state": state, "cause": cause, "next_step": next_step}  # fmt: skip
     return Result("po-blocker", "read", fields={"event": PO_EVENT, "context": context}, block=BLOCK)

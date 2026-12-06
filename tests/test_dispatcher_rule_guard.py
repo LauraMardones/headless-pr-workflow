@@ -99,7 +99,10 @@ def test_649_open_blocker_has_one_implementation_and_an_empty_allowlist() -> Non
     assert "def open_blocker" not in conflict_round and "dispatcher conflict-round decide" in conflict_round
     assert "decide_open_blocker(" in CONFLICT_ROUND_PY  # the conflict-round rule asks the one rule (#683)
     invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
-    assert '"$HPW_BIN" dispatcher session-blocker decide --type decision' in invoke
+    # The decision-blocker read asks the one rule through notify.py since #771 (types=("decision",)).
+    assert '"$HPW_BIN" dispatcher notify latest-blocker' in invoke
+    notify_py = (ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "notify.py").read_text(encoding="utf-8")
+    assert 'decide_open_blocker(facts, comments, types=("decision",))' in notify_py
     assert rule_guard.find_violations(ROOT, [rule]) == []
 
 
