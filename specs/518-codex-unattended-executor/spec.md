@@ -13,6 +13,7 @@ Claude's allowance ran out before Codex could take a comparable share of impleme
 
 In:
 
+- An accepted ADR-012 amendment for the scheduled WSL 2 Codex worker is a required capability of Feature #522 (serves E1 and E4). Its Feature criterion covers recording the already-decided content of decisions A–D in the ADR, in a separate decision-document PR personally merged by the PO before the revised route is implemented. Story #787 moves from catch-all Feature #538 to #522 after this spec change merges; it does not depend on #805.
 - Windows Task Scheduler launches the local worker in WSL 2. A launcher checks allowances and claims one assigned item before handing its invocation to a sandboxed Codex CLI session for refinement, implementation or a fix round.
 - Durable GitHub evidence records ownership, progress, interruption and handoff, allowing work to resume without duplicate starts or lost pushed commits.
 - Codex uses the same tests, PR evidence, Session Summary and review of the current head SHA as Claude. Codex PRs go to independent Claude review and pass the existing merge gates.
@@ -26,6 +27,7 @@ Out:
 - Automatic transfer of Codex-assigned stories to Claude when Codex cannot run.
 - General dispatcher simplification, which belongs to Epic #519.
 - Changes to independent review, merge, PO decision or personal approval rules.
+- Changes to the general PO one-off route under Epic #530, its Feature #805, or M9. #805 remains open work for the general rule; moving #787 does not change or close it.
 - Deployment and maintenance of apps developed through HPW.
 
 ## Acceptance Criteria
@@ -37,7 +39,7 @@ Out:
 - **E3:** An interruption, an unavailable laptop or WSL worker, or a reserve or usage limit leaves work waiting and resumable without a duplicate start, lost pushed commits or automatic transfer to Claude.
   - **Verified by:** A later scheduled WSL run resumes a proof attempt on the same branch and PR after an interruption or limit clears. The proof may use a naturally occurring interruption, an interruption induced by stopping the WSL worker or turning off the laptop, or a reserve or usage-limit wait. The record shows the wait reason and resumed attempt. Deterministic tests cover reserve and usage limits, repeated runs and a lost response after a GitHub write. This covers F3.1–F3.3 and F3.6.
 - **E4:** Codex work meets the same test, PR evidence, handoff and merge requirements as Claude work and incurs no separate API billing.
-  - **Verified by:** Focused and CI tests are green on the proof PRs' current head SHAs, including the required `pytest` check. GitHub carries the handoff evidence and the proof PRs pass the existing merge gates. The F3.7 record maps the proof to E1–E4 and F3.4–F3.7 and names the proof period. The PO confirms during closure that the period incurred no OpenAI API usage.
+  - **Verified by:** ADR-012 contains the dated scheduled WSL 2 amendment from decisions A–D, and #787's separate decision-document PR shows the PO's personal merge before implementation of the revised route. Focused and CI tests are green on the proof PRs' current head SHAs, including the required `pytest` check. GitHub carries the handoff evidence and the proof PRs pass the existing merge gates. The F3.7 record maps the proof to E1–E4 and F3.4–F3.7 and names the proof period. The PO confirms during closure that the period incurred no OpenAI API usage.
 
 ## Decisions
 
@@ -89,6 +91,16 @@ Out:
 
 **Rejected:** Using the Windows desktop app with the push workaround. The PO observed that `git push` worked with `GIT_ASKPASS` pointing to a .cmd script that returned `GH_TOKEN` from the environment. Git invokes credential helpers through `sh.exe` and invokes askpass directly. This restored push only. The Bash failures still prevent running the worker.
 
+### E. The WSL ADR amendment belongs to the worker Feature — 2026-12-06
+
+**Chosen:** The PO chooses option b of the Blocked Declaration on #787 posted on 2026-12-06 at 13:05 UTC ([declaration](https://github.com/LauraMardones/headless-pr-workflow/issues/787#issuecomment-7457872557)). Add the ADR-012 amendment to this Epic's scope as a Feature criterion and move #787 under that Feature. Feature #522 is the selected owner: it owns worker startup, subscription authentication, sandbox setup and recovery, so accepting the worker's launch mechanism belongs with that capability rather than command execution (#523) or the reserve and live-proof capability (#524). The new criterion serves E1 and E4; it requires the accepted ADR record and the PO-merged PR, not another live proof.
+
+Decisions A–D are final and unchanged. #787 remains a separate ADR-only decision-document PR that only the PO personally merges in GitHub (ADR-011 item 5); this spec PR does not amend ADR-012 itself. After this spec PR merges, refinement moves #787 from Epic #530 / Feature #538 to Epic #518 / Feature #522, maps its criteria to the new Feature criterion, removes its hard dependency on #805 and replaces its catch-all one-off route with the Feature route. #788 still waits for the accepted amendment, and #543 still waits for #788. No board status or implementation is authorized by the unmerged spec PR.
+
+This decision replaces, for #787 alone, the earlier option-a routing recorded in #787's Decisions ("M9 one-off route for an ADR amendment", "Sort outcome for a PO one-off" and the associated resume entries, 2026-12-06), and the specific #787 example and dependency in spec #530's 2026-12-06 one-off change. The general PO one-off outcome approved by spec PR #804 remains in force. #805 remains the general rule for one-offs and is neither changed nor closed by this decision.
+
+**Rejected:** Continuing #787 as a PO one-off under #538 and waiting for #805 — the amendment is now explicitly owned by this Epic's worker Feature, so it needs no catch-all check exception. Changing or closing #805 — the general one-off rule still has its own purpose. Reopening decisions A–D or merging the ADR amendment together with #788 — the content is already decided, and the ADR must retain its separate PO-merged decision-document PR.
+
 ## Checked Against
 
 - ADR-006, ADR-007 and `docs/MERGE-POLICY.md` require independent Claude review of Codex PRs at the current head SHA and the existing merge gates.
@@ -98,6 +110,10 @@ Out:
 - ADR-014 and Epic #418 retain the approved GitHub building blocks for writes, markers and persisted state.
 - Epic #160's limit on persistent hosts applies to that Epic. Epic #518 permits the PO's laptop as the local Codex host and retains the prohibition on automatic provider failover. Epic #519 remains separate.
 - Features #522 and #523 and `scripts/codex-worker.sh` define the worker and invocation contracts. Feature #524's F3.1–F3.3 use the outside-sandbox eligibility path. F3.4–F3.7 use the scheduled WSL worker for the live proof in #543, including WSL worker or laptop unavailability for F3.6. #788 tracks aligning the proof instructions with this route.
+- ADR-009 items 3, 5 and 7, `specs/README.md` and `.claude/commands/refine.md` — the amendment now has a parent capability under #522 serving E1/E4, and E4's verification explicitly includes the accepted ADR. Only the PO's merge makes the new scope effective. Refinement writes the Feature criterion and its story mapping against that merged spec before further implementation.
+- ADR-011 items 1 and 5, `docs/ROLES.md` and `docs/MERGE-POLICY.md` — no conflict. This spec PR changes only this spec folder. #787 subsequently changes only ADR-012 in its own decision-document PR. Both PRs are personally merged by the PO in GitHub; no agent approval or merge substitutes for that.
+- Spec #530's 2026-12-06 one-off decision and Dependencies, Features #538 and #805, and #787's current one-off refinement — conflict for #787's ownership and dependency only. Decision E supersedes that specific routing after this spec merges. The general one-off outcome, M9 and #805's general work remain unchanged; #787 no longer supplies the one-off example for #538's verification.
+- ADR-009 item 7 — stale refinements after this scope change: **#522** (add the amendment criterion, take #787 as a Seed Story and replace its external-amendment dependency with owned work); **#523** (refresh its spec record and its assumptions about #787's catch-all ownership and the #522/#788 prerequisites); **#524** (refresh its spec record, the amendment's ownership and the proof prerequisites); **#538** (remove #787 from its inventory, routing and one-off proof example). #522, #523 and #524 currently record spec commit `1647437`; #538 records `6fc44ed` of spec #530 and needs this targeted reconciliation, not a change to that spec's general rule. #805 has no completed refinement to invalidate and remains unchanged. Re-refine #787 against the new parent criterion and refresh affected open stories, including #788 and #543, before further implementation; closed delivered stories are not rewritten.
 
 ## Delegated to the Tech Lead
 
@@ -105,10 +121,11 @@ Out:
 - Choose module boundaries, tests, and ordering within the implementation dependencies. Implement the existing reserve checks with their configurable values.
 - Reuse the refinement, implementation and fix-round contracts and give their final checks authenticated GitHub access within the decided sandbox boundary.
 - If the subscription-backed route cannot meet the objective, stop for a new PO decision. The billing model, provider tiers, review independence, reserve policy and PO and merge gates require PO decisions.
+- After this spec change merges, write the amendment criterion under #522 (serves E1 and E4), choosing its next unused criterion id and exact testable wording, and trace #787's existing amendment criteria to it. Reconcile #522, #523, #524 and #538 as listed above. Move #787's parent metadata and GitHub sub-issue relationship from #538 to #522, record the superseded one-off route without erasing its decision history, and remove #805 from #787's hard dependencies. This is post-merge refinement, not work performed by the spec session. It changes no content of decisions A–D or rule delivered by #805.
 
 ## Dependencies
 
-- The accepted ADR-012 Codex Plus amendment (#527) established the local subscription-backed route. The separate WSL amendment tracked in #787 must be accepted before implementing the revised route.
+- The accepted ADR-012 Codex Plus amendment (#527) established the local subscription-backed route. The separate WSL amendment tracked in #787, owned by #522 after this spec change merges, must be accepted through the PO's personal merge before implementing the revised route. #788 remains hard-dependent on #787. #787 has no dependency on #805; it uses the ordinary Feature route rather than the catch-all one-off route.
 - The live proof (#543) waits for the WSL spec and the launcher, tests and documentation tracked in #788 to merge.
 - External operating conditions are the PO's ChatGPT Plus and Claude subscriptions, the PO logged on to an awake Windows laptop with Task Scheduler and WSL 2 Ubuntu available, and GitHub access for the required checks and evidence.
 - Coordinate with the session, refinement and review contracts of Epics #160 and #306. Their closure is not a hard dependency.
