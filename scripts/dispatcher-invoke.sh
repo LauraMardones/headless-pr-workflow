@@ -3190,9 +3190,9 @@ $marker" || echo "Warning: could not record the /review attempt for PR #$pr_numb
     echo "${LOG_PREFIX}[RESUME] #$issue_num: /review left PR #$pr_number outside the merge step; no merge"
 }
 
-# The closure check of each finished story reads $BOARD_DATA. Re-read it after
-# every story the resume pass finishes, so the last two stories of a feature
-# finished in one pass see each other as Done.
+# Re-read $BOARD_DATA after every story the resume pass finishes, so the board
+# facts read later in this pass are current. The closure rule reads the board
+# itself (notify.py, #772); #779 removes this snapshot.
 refresh_board_after_resumed_story() {
     $DRY_RUN && return 0
     BOARD_DATA=$(fetch_board_data) || {
