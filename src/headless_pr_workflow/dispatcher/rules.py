@@ -46,6 +46,7 @@ CLEANUP_RETRY = _PY + "cleanup_retry.py"
 USAGE_GATE = _PY + "usage_gate.py"
 CONFLICT_ROUND = _PY + "conflict_round.py"
 FAILURE_STOP = _PY + "failure_stop.py"
+NOTIFY = _PY + "notify.py"
 
 
 @dataclass(frozen=True)
@@ -194,6 +195,13 @@ RULES: tuple[Rule, ...] = (
           [(FAILURE_STOP, "_decide_check"), (FAILURE_STOP, "_decide_record")],
           "invoke resume",
           "test_dispatcher_failure_stop.py test_dispatcher_failure_stop_invoke.py "
+          "test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py"),
+    _rule("decision_blocker_notify", "Whether a decision-blocker or PO-blocker notification is due, and whether queued "
+          "events are drained before the next story's run.", NOTIFY,
+          [(NOTIFY, "decision_blocker_due"), (NOTIFY, "latest_decision_blocker"), (NOTIFY, "po_blocker_event"),
+           (NOTIFY, "drain_due")],
+          "invoke resume",
+          "test_dispatcher_notify.py test_dispatcher_po_blocker_notify.py test_dispatcher_invoke_notifications.sh "
           "test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py"),
     _rule("conflict_round_owed", "A conflict round, or tried, blocked, unknown or ownerless, for a review-loop PR.",
           CONFLICT_ROUND,

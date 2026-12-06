@@ -583,12 +583,8 @@ _dispatcher_exit_hook() {
 trap _dispatcher_exit_hook EXIT
 
 # ─── Utility: queue an event that needs PO action (issue #295) ───────────────
-# decision_blocker, po_blocker, feature_closure_confirmation and
-# epic_closure_approval are recorded in the notification state and delivered, retried and bounded by
-# scripts/dispatcher-notify-retry.sh run, which the workflow runs on every
-# cycle. A registration failure (storage and the direct Slack send both failed)
-# never aborts the invoke loop, but it is recorded and the EXIT hook reports each
-# lost event and makes the run exit 1 at its end (issue #352).
+# The event is stored, delivered, retried and bounded by scripts/dispatcher-notify-retry.sh (run every cycle). A failed
+# registration never aborts the loop; the EXIT hook reports each lost event and the run exits 1 (issue #352).
 
 register_actionable_event() {
     local event_type="$1" issue_num="$2" since="$3" context_json="$4"
@@ -620,28 +616,24 @@ blocker_next_step() {
 # comes from `hpw dispatcher notify po-blocker` (notify.py, issues #359, #606, #771).
 register_po_blocker() {
     local issue_num="$1" out
-    if ! out=$("$HPW_BIN" dispatcher notify po-blocker --repo "$REPO" --issue "$issue_num" --title "$2" --type "$3" \
-            --unblocked-when "$4" --state "$5" --cause "${6:-}" --next-step "${7:-}"); then
+    out=$("$HPW_BIN" dispatcher notify po-blocker --repo "$REPO" --issue "$issue_num" --title "$2" --type "$3" \
+            --unblocked-when "$4" --state "$5" --cause "${6:-}" --next-step "${7:-}") || {
         echo "po_blocker #$issue_num" >> "$DISPATCH_REGISTER_FAILURES_FILE" 2>/dev/null || true
-        echo "Error: could not decide the po_blocker event for #$issue_num; it will not be delivered" >&2
-        return 0
-    fi
+        echo "Error: could not decide the po_blocker event for #$issue_num; it will not be delivered" >&2; return 0; }
     register_actionable_event "po_blocker" "$issue_num" "$LAST_POSTED_AT" "$(jq -c '.context' <<< "$out")"
 }
 
 # Delivers queued actionable events before the next story's run (issue #295); `hpw dispatcher notify drain-due`
 # says whether it is due (notify.py, #771). A failure never aborts and never counts toward the bound.
 drain_actionable_events() {
-    local args=()
-    $DRY_RUN && args+=(--dry-run)
-    [[ "$("$HPW_BIN" dispatcher notify drain-due ${args[@]+"${args[@]}"} | jq -r '.due')" == "true" ]] || return 0
+    local flag=""; $DRY_RUN && flag=--dry-run
+    [[ "$("$HPW_BIN" dispatcher notify drain-due $flag | jq -r '.due')" == "true" ]] || return 0
     bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dispatcher-notify-retry.sh" run --repo "$REPO" --drain \
         || echo "Warning: could not deliver queued notifications before the next story" >&2
 }
 
-# The decision_blocker event (issues #179, #357, #771): `hpw dispatcher notify decision-blocker` decides whether one is due
-# for the story's comments (mode scan: after a failed session, any Type: decision declaration; open: after a session that
-# exited 0, only an open blocker); this registers it with the Slack payload of lib/decision-blocker.sh.
+# notify_decision_blocker scan|open <issue> <title>: the decision_blocker event is due when `hpw dispatcher notify
+# decision-blocker` says so (notify.py, #179, #357, #771); the payload comes from lib/decision-blocker.sh.
 notify_decision_blocker() {
     local mode="$1" issue_num="$2" title="$3" comments out
     comments=$(gh api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" | jq -s 'add // []') || {
@@ -653,9 +645,8 @@ notify_decision_blocker() {
         "$(decision_blocker_context "$(jq -r '.body' <<< "$out")" "$title" "https://github.com/$REPO/issues/$issue_num")"
 }
 
-# The story's latest decision blocker as one JSON object (`hpw dispatcher notify latest-blocker`, notify.py): the comment
-# plus `unblocked` and `unblocked_at`. Prints nothing when the story has none; returns 1 when the comments cannot be read
-# or the rule cannot decide.
+# The story's latest decision blocker plus `unblocked` and `unblocked_at` (`hpw dispatcher notify latest-blocker`, notify.py);
+# nothing without one; returns 1 when the comments cannot be read or the rule cannot decide.
 latest_decision_blocker_json() {
     local comments out
     comments=$(gh api --paginate "repos/$REPO/issues/$1/comments?per_page=100" | jq -s 'add // []') || return 1
