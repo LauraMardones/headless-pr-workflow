@@ -269,10 +269,18 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_invoke_resume.sh",
           ""),
     _rule("stale_spec_gate", "No session for a story whose spec record is stale.", SCHEDULER,
-          [(SCHEDULER, "choose_next"), (INVOKE, "resume_session_allowed"), (INVOKE, "read_resume_facts")],
+          [(SCHEDULER, "choose_next"), (SCHEDULER, "spec_record_gate")],
           "poll invoke resume",
-          "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_dispatcher_scheduler.py",
+          "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_dispatcher_scheduler.py "
+          "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py",
           "the Codex worker `claim` starts /implement on board-status items with no stale-record check."),
+    _rule("resume_gate", "Whether the resume pass may start a fix round, conflict round, /review or /merge for an "
+          "in-flight story: not an executable story, no known executor label, unreadable facts, a stale spec record.",
+          IN_FLIGHT,
+          [(IN_FLIGHT, "resume_gate")],
+          "resume",
+          "test_dispatcher_in_flight_facts.py test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py "
+          "test_dispatcher_invoke_resume.sh"),
     _rule("codex_claim_lease", "Whether the Codex worker's claim on a story is held, expired or retried.",
           CODEX_WORKER,
           [(CODEX_WORKER, "derive_state"), (CODEX_WORKER, "DEFAULT_LEASE_MINUTES"),

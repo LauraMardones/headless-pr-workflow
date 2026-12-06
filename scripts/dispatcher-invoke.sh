@@ -2433,12 +2433,8 @@ $(fix_round_attempt_marker "$pr_number" "$pr_head")" \
 # (issue #475). No board status chooses a story; moving a card starts nothing.
 # Order: the merge step (and the finish step), then due fix rounds, then
 # hand-offs that are still pending, then the review step, then conflict rounds
-# (issue #409). A story whose spec record is stale gets no fix round, conflict
-# round, /review or /merge (resume_session_allowed, F2.7).
-#
-# load_story_context sets the per-story globals the session helpers read
-# (ISSUE_NUMBER, TARGET_*, EXECUTOR_LABEL). It returns 1 with
-# STORY_SKIP_REASON set when the resume gate skips the item.
+# (issue #409). Whether a story's session may start is the resume gate
+# (ask_resume_gate, owned by in_flight.resume_gate, issue #773).
 
 RESUME_SESSIONS=0
 STORY_SKIP_REASON=""
@@ -2449,6 +2445,7 @@ STORY_HAND_OFF_REVIEWER=""
 LOG_PREFIX=""
 $DRY_RUN && LOG_PREFIX="[DRY RUN] "
 
+# load_story_context <issue> <item> sets ISSUE_NUMBER, TARGET_* and EXECUTOR_LABEL; 1 when the resume gate skips it.
 load_story_context() {
     local issue_num="$1" item_id="$2"
     STORY_SKIP_REASON=""
@@ -2459,38 +2456,30 @@ load_story_context() {
     TARGET_TITLE=$(echo "$TARGET" | jq -r '.title')
     TARGET_BODY=$(echo "$TARGET" | jq -r '.body // ""')
     TARGET_LABELS=$(echo "$TARGET" | jq -r '[.labels[].name] | join(" ")')
-    resume_gate "$issue_num" "$(jq -c '{labels: [.labels[].name], native: (.type.name? // "")}' <<< "$TARGET")" || return 1
+    ask_resume_gate "$issue_num" "$(jq -c '{labels: [.labels[].name], native: (.type.name? // "")}' <<< "$TARGET")" || return 1
     admission_executor "$TARGET_LABELS" || true
 }
 
-# ─── Resume gate (issue #773): in_flight.resume_gate owns the rule and its log lines
-# The facts of `hpw dispatcher facts read` are read once per run, and the
-# "facts unreadable" line is printed once per run.
-RESUME_FACTS_JSON=""
-RESUME_FACTS_LOGGED=""
-
-# resume_gate <issue> <input> — 0 when the rule allows; else 1 with
-# STORY_SKIP_REASON set and the rule's log line printed.
-resume_gate() {
-    local out line
-    out=$("$HPW_BIN" dispatcher in-flight gate --issue "$1" --executors "${!EXECUTOR_ROUTING[*]}" <<< "$2" 2>/dev/null) || true
+# ask_resume_gate <issue> <input> — 0 when the rule allows; else 1 with
+# STORY_SKIP_REASON set and the rule's log line printed (the facts line once per run).
+RESUME_FACTS_JSON="" RESUME_FACTS_LOGGED=""
+ask_resume_gate() {
+    local line out=$("$HPW_BIN" dispatcher in-flight gate --issue "$1" --executors "${!EXECUTOR_ROUTING[*]}" <<< "$2" 2>/dev/null) || true
     jq -e '.allowed == true' <<< "$out" >/dev/null 2>&1 && return 0
     STORY_SKIP_REASON=$(jq -r '.detail // empty' <<< "$out" 2>/dev/null) || STORY_SKIP_REASON=""
     line=$(jq -r '.log // empty' <<< "$out" 2>/dev/null) || line=""
-    [[ -n "$STORY_SKIP_REASON" ]] || { STORY_SKIP_REASON="the resume gate could not decide"
-        line="[RESUME SKIP] #$1: $STORY_SKIP_REASON; trying again on the next run"; }
+    [[ -n "$STORY_SKIP_REASON" ]] || { STORY_SKIP_REASON="the resume gate could not decide"; line="[RESUME SKIP] #$1: $STORY_SKIP_REASON"; }
     [[ -n "$line" && "$line" != "$RESUME_FACTS_LOGGED" ]] || return 1
     [[ "$line" != *"no in-flight session in this run" ]] || RESUME_FACTS_LOGGED="$line"
     if jq -e '.stderr == false' <<< "$out" >/dev/null 2>&1; then echo "${LOG_PREFIX}$line"; else echo "${LOG_PREFIX}$line" >&2; fi
     return 1
 }
 
-# resume_session_allowed <issue> — the spec part of the resume gate, before a
-# fix round, conflict round, /review or /merge; finishing a merged PR skips it.
+# resume_session_allowed <issue> — the spec part of the gate, on facts read once per run.
 resume_session_allowed() {
     [[ -n "$RESUME_FACTS_JSON" ]] || RESUME_FACTS_JSON=$("$HPW_BIN" dispatcher facts read --repo "$REPO" 2>/dev/null) \
         || RESUME_FACTS_JSON="${RESUME_FACTS_JSON:-null}"
-    resume_gate "$1" "$(jq -c '{facts: .}' <<< "$RESUME_FACTS_JSON" 2>/dev/null || echo '{"facts": null}')"
+    ask_resume_gate "$1" "$(jq -c '{facts: .}' <<< "$RESUME_FACTS_JSON" 2>/dev/null || echo '{"facts": null}')"
 }
 
 # A story in the merge step (issue #475): an open, non-draft linked PR whose
@@ -2500,10 +2489,7 @@ resume_session_allowed() {
 resume_in_merge_story() {
     local issue_num="$1" item_id="$2"
     local pr_json pr_number pr_draft pr_head merged_pr
-    if ! load_story_context "$issue_num" "$item_id"; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2
-        return 0
-    fi
+    load_story_context "$issue_num" "$item_id" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
     pr_json=$(find_linked_pr_json "$issue_num")
     pr_number=$(jq -r '.number // empty' <<< "$pr_json")
     pr_draft=$(jq -r '.draft // false' <<< "$pr_json")
@@ -3078,10 +3064,7 @@ review_attempt_marker() {
 resume_review_story() {
     local issue_num="$1" item_id="$2"
     local review_label pr_json pr_number pr_draft pr_head marker
-    if ! load_story_context "$issue_num" "$item_id"; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2
-        return 0
-    fi
+    load_story_context "$issue_num" "$item_id" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
     # A story that uses the Codex review loop waits for Codex Cloud: no
     # /review session. Its PR may conflict with main after another merge (a
     # conflict round, issue #409), or a stopped session may have left its head
@@ -3275,11 +3258,8 @@ if [[ " $HAND_OFF_RESUMED_ISSUES " == *" $ISSUE_NUMBER "* ]]; then
 fi
 
 # ─── Utility: skip a story for this run and go on (issues #256, #315, #474) ──
-# Adds the story to the run's skip list (carried across the recursive exec by
-# --non-executable-issues), then asks the scheduler again (next_new_work): it
-# starts the scheduler's next action or exits 0. It writes nothing: no board
-# status, comment, blocker, Slack message, session count or allowance probe. It
-# never returns.
+# Adds the story to the run's skip list (--non-executable-issues) and asks the
+# scheduler again (next_new_work). It writes nothing and never returns.
 
 skip_story_and_continue() {
     local skipped="$1" action="$2"

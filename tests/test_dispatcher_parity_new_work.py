@@ -252,7 +252,7 @@ assert HAND_OFF_CHECK in INVOKE_TEXT, "the review-path check after /implement wa
 INVOKE_PIECES = "\n".join([
     _declare("EXECUTOR_ROUTING"), _declare("EXECUTOR_PROVIDER"), _declare("EXECUTOR_MODEL"),
     *(_function(name) for name in ("admission_issue_type", "admission_executor", "ask_scheduler", "next_new_work",
-                                   "load_story_context", "is_review_loop_story", "read_resume_facts",
+                                   "load_story_context", "is_review_loop_story", "ask_resume_gate",
                                    "resume_session_allowed")),
 ])  # fmt: skip
 
@@ -280,8 +280,8 @@ def bash(tmp: Path, f: dict[str, Any], body_text: str) -> tuple[int, str, str]:
         "set -uo pipefail", f'export FACTS="{tmp.as_posix()}"', f'REPO="{REPO}"', f'HPW_BIN="{hpw.as_posix()}"',
         f'MERGE_GATE_SCRIPT="{gate.as_posix()}"', f'BOT_LOGIN="{BOT}"', f'BK_LOGIN="{BK}"', f"ISSUE_NUMBER={STORY}",
         "DRY_RUN=false", 'LOG_PREFIX=""', 'LAST_ACTION=""', "DISPATCH_HANDLED=false", 'NON_EXECUTABLE_ISSUES=""',
-        'DISPATCH_RUN_STARTED_ISSUES=""', 'HAND_OFF_RESUMED_ISSUES=""', 'RESUME_FACTS_STATE=""',
-        'RESUME_FACTS_JSON=""', 'RESUME_FACTS_ERROR=""', "STORY_EXECUTOR_LABEL_COUNT=0",
+        'DISPATCH_RUN_STARTED_ISSUES=""', 'HAND_OFF_RESUMED_ISSUES=""', 'RESUME_FACTS_JSON=""',
+        'RESUME_FACTS_LOGGED=""', "STORY_EXECUTOR_LABEL_COUNT=0",
         *(f'source "{(LIB / name).as_posix()}"' for name in ("review-routing.sh", "in-flight.sh", "scheduler.sh",
                                                              "limits.sh")),
         INVOKE_PIECES, FAKE_GH, 'read_limits || exit 9; WIP_LIMIT="$WIP_LIMIT_IMPLEMENTATION"', body_text])  # fmt: skip
@@ -495,7 +495,7 @@ def stale_spec_gate_decisions(f: dict[str, Any], tmp: Path, monkeypatch: pytest.
     resume = "allowed" if rc == 0 else "unreadable" if "facts unreadable" in out + err else "blocked"
     claimed = codex_claim(f)
     return {"scheduler.py:choose_next": scheduler,
-            "dispatcher-invoke.sh:resume_session_allowed + read_resume_facts": resume,
+            "dispatcher-invoke.sh:resume_session_allowed (in_flight.resume_gate)": resume,
             "codex_worker.py:claim (suspected)": "allowed" if claimed == f"implement #{STORY}" else
                                                  "unreadable" if claimed == "unreadable" else "blocked"}  # fmt: skip
 
@@ -544,7 +544,7 @@ TYPES = ("facts.py:STORY_TYPES", "dispatcher-invoke.sh:classify_issue_type (Step
 ROUTE = ("dispatcher-invoke.sh:EXECUTOR_ROUTING + ROUTING_ENTRY + skip_story_and_continue (Step 2, hand-off)",
          "dispatcher-invoke.sh:load_story_context + is_review_loop_story (resume)",
          "in-flight.sh:inflight_compute (review_loop)")  # fmt: skip
-STALE_COPIES = ("scheduler.py:choose_next", "dispatcher-invoke.sh:resume_session_allowed + read_resume_facts",
+STALE_COPIES = ("scheduler.py:choose_next", "dispatcher-invoke.sh:resume_session_allowed (in_flight.resume_gate)",
                 "codex_worker.py:claim (suspected)")  # fmt: skip
 
 TARGET = story(STORY, "type:story", OPUS, "prio:P1")
