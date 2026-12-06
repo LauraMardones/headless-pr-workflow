@@ -13,6 +13,8 @@ The scope change of 2026-12-05 answers four catch-all findings that waited for t
 
 A second scope change of 2026-12-05 answers two more. When a dispatcher draft stops, the PO is told to reply `/unblock` and let the dispatcher continue it, not to start a manual `/implement` that leaves a head the dispatcher cannot merge (#724). The dispatcher workflow sets one commit identity before any session starts, so no session spends turns on it (#732).
 
+The scope change of 2026-12-06 adds a fourth outcome to the catch-all sort: the PO one-off (#787). Sometimes a merged Epic spec already decides the content of a catch-all finding, but no Feature criterion covers it. The PO can approve such a finding with a reply on the issue, and it is refined under the catch-all Feature without another spec change. #787 is the first: an ADR-012 amendment whose content spec #518 decides.
+
 ## Scope
 
 In:
@@ -29,6 +31,7 @@ In:
 - The board status of an open PR under a stale refinement (scope change, 2026-12-05, issue #698): a story, task or bug with an open linked PR shows the PR's status (In implementation, In review, Mergeable) when a scope change has made its refinement stale, not Not refined. The session gate stays: no fix round, conflict round, `/review` or `/merge` starts for it until it is re-refined. A Feature under this Epic delivers it and closes as usual.
 - Continue the draft, not a manual `/implement` (second scope change, 2026-12-05, issue #724): the Merge Takeover text in `docs/TAKEOVER-RULES.md` and `docs/MERGE-POLICY.md`, and the dispatcher's merge-owner-missing blocker, tell the PO to reply `/unblock` and let the dispatcher continue the draft, where that flow applies (#578: a failed dispatcher `/implement` session; a silent stop after `CONTINUE_DRAFT_AFTER_MINUTES`), instead of starting a manual `/implement`. The Merge Takeover stays the path for a head the dispatcher does not own. A Feature under this Epic delivers it and closes as usual.
 - One commit identity for dispatcher sessions (second scope change, 2026-12-05, issue #732): the dispatcher workflow sets git's user name and email to `hpw-automation[bot]` and `359569321+hpw-automation[bot]@users.noreply.github.com` once, before any session it starts, with a test. A Feature under this Epic delivers it and closes as usual.
+- The PO one-off (scope change, 2026-12-06, issue #787): a fourth outcome of the catch-all sort, next to Moved, Maintenance and Decision. A catch-all finding that is not allowed maintenance is refined under the catch-all Feature, with no spec change, when a merged Epic spec already decides its content and the PO approves it with a `Decision` reply on the issue. The sort entry names that spec and its decisions, and links the PO's reply. `scripts/refine-check` reads the linked comment. It passes the entry only when the comment is on the same issue, the PO's account wrote it, and it starts with `Decision`. It fails when the comment cannot be read. E2 covers the one-off.
 
 Out:
 
@@ -51,6 +54,9 @@ Out:
 - A merge-owner marker written from the PO's account for a head a manual session pushed (#724, the PO's decision of 2026-12-04): the rule in `docs/MERGE-POLICY.md` "A head pushed by a human or a manual session gets no marker" stays.
 - New ways for the dispatcher to continue a draft: E9 changes only what the PO is told, not when the dispatcher continues (second scope change, 2026-12-05).
 - The commit identity of the PO's own sessions and of sessions the dispatcher workflow does not start (second scope change, 2026-12-05).
+- A PO one-off for a finding whose content no merged spec decides (scope change, 2026-12-06): it still reaches the PO as a decision blocker, and new scope still enters only through a spec PR (ADR-008 item 5).
+- Changing M9, or a maintenance class for an ADR change that a merged spec names (#787's first blocker, option c; scope change, 2026-12-06): the PO approves each one-off on its own issue.
+- A one-off approved by anything other than the PO's own reply on the issue, such as a line in the issue body or a comment by another account (scope change, 2026-12-06).
 
 ## Acceptance Criteria
 
@@ -58,8 +64,8 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
 
 - **E1:** A catch-all issue filed with the lines spec #504 decides is scheduled like any other issue. It is never skipped as `no-feature` or `no-parent`.
   - **Verified by:** #504's closure evidence: a catch-all issue under this Epic's catch-all Feature refined and implemented by the scheduler, and the scheduler log for it with no `no-feature` or `no-parent` skip.
-- **E2:** A catch-all finding is refined without the PO only when it is allowed maintenance (M1–M11 under Decisions; M11 added 2026-12-05). Every other finding reaches the PO.
-  - **Verified by:** #504's closure evidence (its E2 proof): one allowed finding refined with no PO action, and one finding that is not allowed, such as a refactoring on its own, raised as a decision blocker.
+- **E2:** A catch-all finding is refined without the PO only when it is allowed maintenance (M1–M11 under Decisions; M11 added 2026-12-05). Every other finding reaches the PO. A finding whose content a merged Epic spec decides is refined under the catch-all Feature only after the PO approves it as a one-off with a reply on the issue (added 2026-12-06).
+  - **Verified by:** #504's closure evidence (its E2 proof): one allowed finding refined with no PO action; one finding that is not allowed, such as a refactoring on its own, raised as a decision blocker; and one PO one-off, such as #787, whose `scripts/refine-check` run passes `catch_all_sort` with the PO's reply linked, together with a passing test in which a one-off entry whose linked comment the PO did not write fails the check.
 - **E3:** The PO never gets a closure request or a closure verification for this Epic or its catch-all Feature, even when the catch-all is empty.
   - **Verified by:** the second Feature's closure evidence: the catch-all Feature with every issue closed, no `feature_closure_confirmation` or `epic_closure_approval` notification for it or for this Epic, and `/verify-closure 530` refusing with a stated reason.
 - **E4:** Everything except the board runs under the App's token, and dispatcher and board-status runs fail less often on the shared API rate limit than before the switch.
@@ -79,6 +85,27 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** the closure evidence of the Feature that delivers the identity: a test that checks the dispatcher workflow sets the user name and email before the session starts, and the commits of a dispatcher `/implement` session after the change that carry that author with no `git config` call by the session.
 
 ## Decisions
+
+### A PO one-off for a finding whose content a merged spec decides (E2) — 2026-12-06
+
+Scope change. It answers the second decision blocker on #787 with option a (the PO's reply `Decision a`, 2026-12-06). Earlier the same day, the PO's first `Decision a` on #787 approved it as a one-off under the catch-all Feature. This entry also records the PO's choices in this session: how wide the outcome is, how its criteria trace, and how the check confirms the approval. It adds a fourth outcome to the sort. "Allowed maintenance and where the line goes — 2026-11-13", M1–M11 and the general line are unchanged. No earlier decision is reversed.
+
+Problem (#787): spec #518 decides the content of an ADR-012 amendment (its decisions A–D). It says that the amendment's own PO-merged PR is tracked in #787, but it gives the amendment no Feature criterion. So #787 is a catch-all issue. M9 keeps an ADR change out of allowed maintenance, so the sort can only end in a decision blocker. `scripts/refine-check` fails `catch_all_sort` for anything but an allowed class. The PO approved #787, but no rule lets its refinement record that approval and pass.
+
+**Chosen:**
+- A fourth sort outcome, **PO one-off**, for a catch-all finding that is not allowed maintenance and whose content a merged Epic spec already decides. The PO approves each one with a `Decision` reply on the issue. The finding is then refined under the catch-all Feature, with no spec change.
+- The sort entry names the merged spec and the decisions that decide the content, and links the PO's reply.
+- `scripts/refine-check` reads the linked comment. It passes `catch_all_sort` only when the comment is on the same issue, the PO's account wrote it, and it starts with `Decision`. When the comment cannot be read, the check fails.
+- E2 names the one-off. The one-off's criteria serve an F1 criterion of the catch-all Feature, and that criterion serves E2 (ADR-009 item 3), so no ADR changes. The catch-all Feature #538 is re-refined.
+- M9 stays as written: an ADR or a spec never changes as allowed maintenance. A one-off that changes an ADR or an Epic spec is a PO merge and carries the E7 record.
+
+**Rejected:**
+- A one-off for any finding the PO approves — new behaviour would enter through a reply on a blocker, not through a spec PR (ADR-008 item 5, ADR-009 item 5).
+- An exception for #787 alone — the next decision document that a merged spec decides would need another scope change of this spec.
+- The one-off's criteria trace to the deciding spec's decisions, with an ADR-009 amendment — it needs a separate ADR PR, and #787 would wait for it too.
+- The check passes on a link in the sort entry alone — a session could write the entry without a real reply from the PO.
+- Move the ADR-012 amendment to a Feature criterion of Epic #518 (option b in both blockers on #787) — it needs a spec PR for #518 and makes the refinement of #522 and #524 stale (ADR-009 item 7).
+- A maintenance class for an ADR change that a merged spec names (#787's first blocker, option c) — it relaxes M9 for every Epic, with no PO approval per issue.
 
 ### The PO is told to continue the draft, not to start a manual `/implement` (E9) — 2026-12-05
 
@@ -368,6 +395,18 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - ADR-016 (GitHub App for the automation) and the account decision of 2026-11-21 — no conflict. The identity is the App's account; the token a session pushes with does not change.
 - #724 and #732 (`## Decisions` on each, 2026-12-04 and 2026-12-05) — consistent with these entries.
 - ADR-009 item 7 — consequence: this spec change makes every refined open issue under this Epic stale again. #724 and #732 move to the Features that deliver E9 and E10 at their re-refinement.
+- Scope change of 2026-12-06: ADR-008 item 5 and ADR-009 item 5 (an answer that changes scope goes into a spec PR) — no conflict. A one-off adds no scope: a merged spec already decides its content, and the PO's reply only places it under the catch-all Feature.
+- ADR-009 item 3 (a criterion without a parent is not allowed) — conflict for #787, whose criteria serve no Feature criterion. Resolved: E2 names the one-off, and the one-off's criteria serve an F1 criterion that serves E2. No ADR changes.
+- ADR-009 item 4 (refinement makes no product decision) — no conflict. The PO approves each one-off; the refinement only records the approval.
+- ADR-011 items 1 and 5 and E7 — no conflict. A one-off that changes an ADR or an Epic spec is a PO merge and carries the E7 record. This spec PR changes only the spec folder.
+- M9 — no conflict. M9 does not change; a one-off is the PO's approval of one issue, not allowed maintenance.
+- Spec #504 E2 and its sort decision ("Anything else becomes a decision blocker"; its Checked Against: a new criterion enters a spec only through a spec PR, never through the answer on the blocker) — no conflict. A one-off first reaches the PO as a decision blocker and adds nothing that a merged spec does not already decide. Spec #504 delegates how the sort marks each outcome to the Tech Lead.
+- `.claude/commands/refine-story.md` and `refine-bug.md` → Catch-all sort, `docs/REFINEMENT-PIPELINE.md` → Catch-all sort, and `scripts/refine-check` (`catch_all_sort_check`: three outcomes, a pass only for M1, M2, M3, M4, M6 or M8) — conflict. Resolved: the work that delivers the one-off adds the fourth outcome and its check.
+- `scripts/refine-check` (`MAINTENANCE_CLASSES` has no M11, checked 2026-12-06) — conflict with M11 (2026-12-05) and with F1.2 of #538, which name M11 as allowed. Not decided by this scope change; see Delegated to the Tech Lead.
+- Feature #538 (F1.2 and F1.3 know three outcomes) — conflict. Resolved: #538 is re-refined after this spec merges (ADR-009 item 7).
+- Spec #518 → Checked Against (the ADR amendment "has its own PO-merged PR tracked in #787") and its decisions A–D — consistent. They are the merged spec that decides #787's content.
+- #787 (`## Decisions`, 2026-12-06, the PO's two `Decision a` replies) — consistent with this entry.
+- ADR-009 item 7 — consequence: this spec change makes every refined open issue under this Epic stale again. #787 is re-refined as a PO one-off.
 
 ## Delegated to the Tech Lead
 
@@ -385,6 +424,7 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - The board status under a stale refinement (2026-12-05): slicing it into a Feature (it closes, so E8 can be verified) and its stories, with #698 as one of them; whether E7 and E8 get one Feature each or share one; and the wording of `docs/PROJECT-STATUS.md`.
 - The continue-the-draft text (second scope change, 2026-12-05): slicing it into a Feature (it closes, so E9 can be verified) and its stories, with #724 as one of them; in which cases of the merge-owner-missing blocker the continue flow applies; and the wording of the docs and the blocker.
 - The commit identity (second scope change, 2026-12-05): slicing it into a Feature (it closes, so E10 can be verified) and its stories, with #732 as one of them; whether E9 and E10 get one Feature each or share one; where the workflow sets the identity (a `git config` step or environment variables) and the form of the test.
+- The PO one-off (2026-12-06): the F1 criterion of the catch-all Feature that a one-off's criteria serve, and the re-refinement of #538; which issue and Feature deliver the check and the command changes (a story under the catch-all Feature cannot pass the sort it changes); the wording of the sort entry and of the Session Summary line; how `scripts/refine-check` finds and reads the linked reply and knows the PO's account; and whether the same change also adds M11 to the classes `scripts/refine-check` accepts.
 
 ## Dependencies
 
@@ -403,6 +443,8 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - #724 — the story that holds the continue-the-draft text; re-refined after this spec merges and moved to the Feature that delivers E9 (second scope change, 2026-12-05).
 - #732 — the bug that holds the commit identity; re-refined after this spec merges and moved to the Feature that delivers E10 (second scope change, 2026-12-05).
 - No decision-document PR is needed for the second scope change of 2026-12-05: it changes no ADR (Checked Against).
+- #787 — the first PO one-off. It is re-refined after this spec merges, and its `catch_all_sort` passes only after the `scripts/refine-check` change that reads the PO's reply merges (scope change, 2026-12-06).
+- No decision-document PR is needed for the scope change of 2026-12-06: it changes no ADR (Checked Against). #787's own PR is the PO-merged ADR-012 amendment.
 - #638 (the full Git Bash path) and #640 (the sandbox and token side) — soft: the docs of the reader use the path from #638 and link #640.
 - The PO sets up the scheduled job on the PO's own computer; an agent never holds the Codex login.
 - The PO creates the GitHub App and stores its credential as a repository secret. An agent never holds or prints it.
