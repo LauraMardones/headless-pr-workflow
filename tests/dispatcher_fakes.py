@@ -244,8 +244,10 @@ if [[ "$endpoint" == "graphql" ]]; then
                 nodes: [$b.items[] | {
                     id: .id,
                     updatedAt: (.updatedAt // "2026-09-27T00:00:00Z"),
-                    content: {number: .number, title: .title, body: (.body // ""),
+                    content: {__typename: "Issue", number: .number, title: .title, body: (.body // ""), state: "OPEN",
+                              repository: {nameWithOwner: "o/r"}, labels: {nodes: []},
                               updatedAt: (.updatedAt // "2026-09-27T00:00:00Z")},
+                    fieldValueByName: {name: ($st[0][.id] // .status)},
                     fieldValues: {nodes: [{name: ($st[0][.id] // .status),
                                            field: {name: "Status"}}]}
                 }]
