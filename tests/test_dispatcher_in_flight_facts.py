@@ -443,3 +443,96 @@ def test_the_facts_are_read_once_per_run(d):
     d.resume()
 
     assert (d.mock / "facts.log").read_text(encoding="utf-8").splitlines() == ["facts"]
+
+
+# ── Issue #773: the resume gate is one Python rule (in_flight.resume_gate) ────
+
+
+from headless_pr_workflow.dispatcher import cli as dispatcher_cli  # noqa: E402
+from headless_pr_workflow.dispatcher.in_flight import resume_gate  # noqa: E402
+
+KNOWN = ("claude-code-opus", "codex")
+
+
+@pytest.mark.parametrize("labels, native, reason, detail", [
+    (["type:epic", "executor:codex"], "", "not-executable", "not an executable Story, Task, or Bug (detected type: type:epic)"),
+    (["executor:codex"], "", "not-executable", "not an executable Story, Task, or Bug (type missing: no type: label or native issue type)"),
+    (["type:story"], "", "no-executor", "no known executor: label"),
+    (["type:story", "executor:gpt-x"], "", "no-executor", "no known executor: label"),
+])  # fmt: skip
+def test_773_the_story_part_skips_a_non_executable_item_or_an_unknown_executor(labels, native, reason, detail):
+    answer = resume_gate(STORY, labels=labels, native=native, executors=KNOWN)
+    assert (answer["allowed"], answer["reason"], answer["detail"], answer["log"]) == (False, reason, detail, None)
+
+
+def test_773_the_story_part_allows_an_executable_story_with_a_known_executor():
+    assert resume_gate(STORY, labels=["type:bug", "executor:codex"], executors=KNOWN)["allowed"] is True
+    assert resume_gate(STORY, labels=["executor:claude-code-opus"], native="Task", executors=KNOWN)["allowed"] is True
+
+
+def test_773_the_story_part_alone_never_holds_back_a_stale_story():
+    """Finishing a merged PR asks only the story part (load_story_context), so a stale record never holds it."""
+
+    assert resume_gate(STORY, labels=["type:story", "executor:codex"], executors=KNOWN, facts=STALE)["allowed"]
+
+
+@pytest.mark.parametrize("facts, reason, line, stderr", [
+    (STALE, "stale-record", STALE_LINE, False),
+    ({**STALE, "issues": [{**STALE["issues"][0], "stale": False, "reasons": ["unreadable: body"]}]},
+     "unreadable: body", f"[RESUME SKIP] #{STORY}: facts unreadable (body); trying again on the next run", True),
+    ({"result": "unreadable", "error": "open issues: HTTP 502"}, "facts-unreadable",
+     "[RESUME SKIP] facts unreadable: open issues: HTTP 502; no in-flight session in this run", True),
+    (None, "facts-unreadable",
+     "[RESUME SKIP] facts unreadable: hpw dispatcher facts read gave no read result; no in-flight session in this run",
+     True),
+])  # fmt: skip
+def test_773_the_spec_part_skips_a_stale_record_and_unreadable_facts(facts, reason, line, stderr):
+    answer = resume_gate(STORY, facts=facts, read_facts=True)
+    assert (answer["allowed"], answer["reason"], answer["log"], answer["stderr"]) == (False, reason, line, stderr)
+
+
+@pytest.mark.parametrize("facts", [{**STALE, "issues": []}, STALE], ids=["no-entry", "current"])
+def test_773_the_spec_part_allows_a_current_story_and_one_outside_any_epic(facts):
+    number = STORY if not facts["issues"] else OTHER
+    assert resume_gate(number, facts=facts, read_facts=True)["allowed"] is True
+
+
+def test_773_the_command_keeps_the_adr_014_call_contract(capsys, monkeypatch):
+    import io
+    import json
+
+    def run(stdin, *args):
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(stdin.encode("utf-8"))))
+        rc = dispatcher_cli.main(["in-flight", "gate", "--issue", str(STORY), *args])
+        return rc, json.loads(capsys.readouterr().out)
+
+    rc, out = run(json.dumps({"facts": STALE}))
+    assert rc == 0 and out["ok"] and (out["block"], out["operation"], out["result"]) == ("in-flight", "gate", "read")
+    assert (out["allowed"], out["reason"], out["log"]) == (False, "stale-record", STALE_LINE)
+    rc, out = run(json.dumps({"labels": ["type:story", "executor:codex"], "native": ""}), "--executors", "codex")
+    assert rc == 0 and out["allowed"] is True
+    rc, out = run("not json")
+    assert rc == 3 and out["result"] == "unreadable" and not out["ok"]
+    rc, out = run(json.dumps({"labels": "type:story"}))
+    assert rc == 3 and out["result"] == "unreadable"
+
+
+def test_773_the_facts_unreadable_line_is_printed_once_per_run(tmp_path):
+    funcs = "".join(re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", INVOKE.read_text(encoding="utf-8"),
+                              re.MULTILINE | re.DOTALL).group(0) for name in ("ask_resume_gate", "resume_session_allowed"))  # fmt: skip
+    hpw = tmp_path / "hpw"
+    hpw.write_text("#!/usr/bin/env bash\n"
+                   'if [[ "$1 $2 $3" == "dispatcher facts read" ]]; then echo x >> "$CALLS"; '
+                   'echo \'{"ok": false, "result": "unreadable", "error": "open issues: HTTP 502"}\'; exit 3; fi\n'
+                   f'PYTHONPATH="{(REPO_ROOT / "src").as_posix()}" exec "{__import__("sys").executable}" '
+                   "-m headless_pr_workflow.cli \"$@\"\n", encoding="utf-8", newline="\n")  # fmt: skip
+    hpw.chmod(0o755)
+    script = "\n".join(["set -uo pipefail", f'HPW_BIN="{hpw.as_posix()}"', 'REPO="o/r"', 'LOG_PREFIX=""',
+                        f'export CALLS="{(tmp_path / "calls").as_posix()}"', "declare -A EXECUTOR_ROUTING=([codex]=x)",
+                        'RESUME_FACTS_JSON="" RESUME_FACTS_LOGGED=""', funcs,
+                        f"resume_session_allowed {STORY} || echo skip; resume_session_allowed {OTHER} || echo skip"])  # fmt: skip
+    proc = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=windows_env(), timeout=120,
+                          check=False)  # fmt: skip
+    assert proc.stdout.split() == ["skip", "skip"], proc.stderr
+    assert proc.stderr.count("[RESUME SKIP] facts unreadable: open issues: HTTP 502") == 1, proc.stderr
+    assert (tmp_path / "calls").read_text(encoding="utf-8").split() == ["x"]  # read once per run
