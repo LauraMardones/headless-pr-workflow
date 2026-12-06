@@ -423,6 +423,11 @@ def build_parser() -> argparse.ArgumentParser:
         n_po.add_argument(f"--{part}", required=True)
     n_po.add_argument("--cause", default="")
     n_po.add_argument("--next-step", default="")
+    n_closure = notify_ops.add_parser("closure", add_help=False)  # the closure notification (#772); the story body is stdin
+    n_closure.add_argument("--repo", required=True)
+    n_closure.add_argument("--story", type=_positive, required=True)
+    n_closure.add_argument("--finished", default="")  # the stories finished in this run, space separated
+    n_closure.add_argument("--dry-run", action="store_true")
     n_drain = notify_ops.add_parser("drain-due", add_help=False)
     n_drain.add_argument("--dry-run", action="store_true")
     admission = blocks.add_parser("admission", add_help=False)
@@ -550,11 +555,12 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher codex-worker claim|progress|finish|status ... "
             "| hpw dispatcher catch-all numbers "
             "| hpw dispatcher failure-stop check|record ... "
-            "| hpw dispatcher notify decision-blocker|latest-blocker|po-blocker|drain-due ... "
+            "| hpw dispatcher notify decision-blocker|latest-blocker|po-blocker|closure|drain-due ... "
             "| hpw dispatcher admission limits|type|executor|stories|start ... "
             "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
-    if args.block in ("catch-all", "admission", "conflict-round", "notify") or (args.block, args.operation) in (
-            ("session-blocker", "outcome"), ("session-blocker", "declare")):
+    if args.block in ("catch-all", "admission", "conflict-round") or (args.block, args.operation) in (
+            ("session-blocker", "outcome"), ("session-blocker", "declare")) or (
+            args.block == "notify" and args.operation != "closure"):
         return  # reads a constant or its input: no repository
     if args.block == "session-blocker" and args.operation in ("decide", "open"):
         unknown = sorted({t.lower() for t in args.types or []} - set(BLOCKED_TYPES))
@@ -755,6 +761,17 @@ def _run_notify(args: argparse.Namespace) -> int:
     return _emit(notify.decision_blocker_result(comments, args.mode, args.po_login))
 
 
+def _run_notify_closure(args: argparse.Namespace, gateway: Gateway) -> int:
+    """The closure notification rule (#772): the finished story's body is stdin, the board is read through the gateway."""
+
+    try:
+        body = sys.stdin.buffer.read().decode("utf-8")
+        finished = [int(n) for n in args.finished.split()]
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return _emit(Result("closure", "unreadable", error=f"read input: {exc}", block="notify"))
+    return _emit(notify.closure_result(gateway, args.repo, args.story, body, finished, args.dry_run))
+
+
 def _merge_gates_result(operation: str, decision: dict[str, Any], error: str | None) -> Result:
     word = "unreadable" if decision["outcome"] == "unreadable" else "read"
     return Result(operation, word, error=error, fields=decision, block="merge-gates")
@@ -946,7 +963,7 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _run_catch_all_numbers()
     if args.block == "admission":
         return _run_admission(args)
-    if args.block == "notify":
+    if args.block == "notify" and args.operation != "closure":
         return _run_notify(args)
     if args.block == "marker" and args.operation == "attempt":
         return _emit(Result("attempt", "read", fields={"marker": attempt_marker(args.kind, args.pr, args.head)},
@@ -1002,6 +1019,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _run_marker(args, gateway, settings)
     if args.block == "no-feature-note":
         return _run_no_feature_note(args, gateway, settings)
+    if args.block == "notify":
+        return _run_notify_closure(args, gateway)
     if args.block == "state":
         return _run_state(args, gateway)
     if args.block == "facts":

@@ -12,7 +12,7 @@
 #   6. feature_closure_confirmation: last story in feature Done → Slack fired
 #   7. feature closure silent when sibling stories remain
 #   8. epic_closure_approval: last feature in epic Done → Slack fired (requires jq)
-#   (closure tests call the real notify_closure_if_complete; number parsing and no grep -P: #427)
+#   (closure tests call the real notify_closure_if_complete shim; the rule is Python: #772; no grep -P: #427)
 #   9. EXIT trap fires dispatcher_error on unexpected non-zero exit
 #  10. EXIT trap suppressed when DISPATCH_HANDLED=true
 #  11. EXIT trap suppressed on clean exit (rc=0)
@@ -239,54 +239,35 @@ test_decision_blocker_silent_for_conflict_type() {
         "SLACK_CALLED: decision_blocker"
 }
 
-# ─── Closure tests (6-8): call the real notify_closure_if_complete ─────────────
-# The function is extracted from scripts/dispatcher-invoke.sh and run with a
-# mocked gh and register_actionable_event (#427). Requires jq.
+# ─── Closure tests (6-8): call the real notify_closure_if_complete shim ───────
+# The rule is Python (`hpw dispatcher notify closure`, #772; its cases are in tests/test_dispatcher_notify.py).
+# The function is extracted from scripts/dispatcher-invoke.sh and run with an HPW_BIN fake that prints the JSON
+# the test chooses and records its arguments and stdin, and a mocked register_actionable_event. Requires jq.
 
-# run_real_closure_check <target_body> <board_data> <completed_story> [catch_all_output [catch_all_exit]]
-# Prints one "SLACK_CALLED: <event> <number>" line per registered event, then
-# the function's own output lines prefixed "OUT: " (issue #550). The catch-all
-# numbers it reads come from an HPW_BIN fake that prints <catch_all_output>
-# (default: a catch-all Feature and Epic that no test story uses) and exits
-# <catch_all_exit> (default 0). No catch-all number is written in this file.
-DEFAULT_CATCH_ALL='{"epic": 9001, "feature": 9002}'
+# run_real_closure_check <target_body> <hpw_output> <completed_story> [hpw_exit [dry_run]]
+# Prints one "SLACK_CALLED: <event> <number> <context>" line per registered event, "HPW_ARGS: ..." and
+# "HPW_STDIN: ..." for the call, then the function's own output lines prefixed "OUT: ".
 run_real_closure_check() {
-    local target_body="$1" board_data="$2" completed="$3"
-    local catch_all_output="${4-$DEFAULT_CATCH_ALL}" catch_all_exit="${5:-0}" tmpdir call_log fn
+    local target_body="$1" hpw_output="$2" completed="$3" hpw_exit="${4:-0}" dry_run="${5:-false}" tmpdir call_log fn
     tmpdir=$(mktemp -d "$GLOBAL_TMP/XXXXXX")
     call_log="$tmpdir/calls.log"
     cat > "$tmpdir/hpw" <<'FAKE'
 #!/usr/bin/env bash
-[[ "$*" == "dispatcher catch-all numbers" ]] || exit 9
-printf '%s\n' "$FAKE_CATCH_ALL_OUTPUT"
-exit "$FAKE_CATCH_ALL_EXIT"
+echo "HPW_ARGS: $*" >> "$FAKE_CALL_LOG"
+echo "HPW_STDIN: $(cat)" >> "$FAKE_CALL_LOG"
+printf '%s\n' "$FAKE_HPW_OUTPUT"
+exit "$FAKE_HPW_EXIT"
 FAKE
     chmod +x "$tmpdir/hpw"
     fn=$(sed -n '/^notify_closure_if_complete() {/,/^}/p' "$INVOKE_SCRIPT")
-    FAKE_CATCH_ALL_OUTPUT="$catch_all_output" FAKE_CATCH_ALL_EXIT="$catch_all_exit" \
-    TARGET_BODY="$target_body" BOARD_DATA="$board_data" bash -c "
+    FAKE_HPW_OUTPUT="$hpw_output" FAKE_HPW_EXIT="$hpw_exit" FAKE_CALL_LOG="$call_log" \
+    TARGET_BODY="$target_body" bash -c "
         set -euo pipefail
-        DRY_RUN=false
+        DRY_RUN=$dry_run
         REPO='owner/repo'
         HPW_BIN='$tmpdir/hpw'
-        # Smart mock: passes the --jq filter through real jq
-        gh() {
-            local url=\"\${2:-}\" jq_filter=\"\" result
-            [[ \"\${3:-}\" == '--jq' ]] && jq_filter=\"\${4:-}\"
-            if [[ \"\$url\" == *'issues/10' ]]; then
-                result='{\"title\":\"Feature: Notifications\",\"body\":\"Parent epic: #30\"}'
-            elif [[ \"\$url\" == *'issues/30' ]]; then
-                result='{\"title\":\"Epic: Autonomous Dispatcher\",\"body\":\"\"}'
-            else
-                result='{\"title\":\"\",\"body\":\"\"}'
-            fi
-            if [[ -n \"\$jq_filter\" ]]; then
-                echo \"\$result\" | jq -r \"\$jq_filter\"
-            else
-                echo \"\$result\"
-            fi
-        }
-        register_actionable_event() { echo \"SLACK_CALLED: \$1 \$2\" >> '$call_log'; }
+        FINISHED_ISSUES=\"\${FINISHED_ISSUES:-}\"
+        register_actionable_event() { echo \"SLACK_CALLED: \$1 \$2 \$4\" >> '$call_log'; }
         $fn
         notify_closure_if_complete $completed
     " > "$tmpdir/out.log" 2>&1 || true
@@ -294,64 +275,56 @@ FAKE
     sed 's/^/OUT: /' "$tmpdir/out.log"
 }
 
-CLOSURE_STORY_A='{"id":"I1","content":{"number":4,"title":"Story A","body":"Feature group: #10\n","updatedAt":"2026-01-01T00:00:00Z"},"fieldValues":{"nodes":[{"name":"Done","field":{"name":"Status"}}]}}'
-CLOSURE_STORY_B='{"id":"I2","content":{"number":5,"title":"Story B","body":"Feature group: #10\n","updatedAt":"2026-01-01T00:00:00Z"},"fieldValues":{"nodes":[{"name":"In implementation","field":{"name":"Status"}}]}}'
-CLOSURE_FEATURE='{"id":"F1","content":{"number":10,"title":"Feature: Notifications","body":"Parent epic: #30\n","updatedAt":"2026-01-01T00:00:00Z"},"fieldValues":{"nodes":[{"name":"In implementation","field":{"name":"Status"}}]}}'
+FEATURE_EVENT_JSON='{"ok": true, "log": ["Feature #10: all 2 stories Done."], "events": [{"event": "feature_closure_confirmation", "issue": 10, "context": {"feature_title": "F", "summary_url": "u"}}]}'
+BOTH_EVENTS_JSON='{"ok": true, "log": [], "events": [{"event": "feature_closure_confirmation", "issue": 10, "context": {"feature_title": "F", "summary_url": "u"}}, {"event": "epic_closure_approval", "issue": 30, "context": {"epic_title": "E", "summary_url": "v"}}]}'
+NO_EVENT_JSON='{"ok": true, "log": ["Epic #30 is the standing catch-all Epic: no epic_closure_approval."], "events": []}'
 
-closure_board() {
-    local IFS=,
-    echo "{\"data\":{\"repository\":{\"projectsV2\":{\"nodes\":[{\"id\":\"P1\",\"fields\":{\"nodes\":[]},\"items\":{\"nodes\":[$*]}}]}}}}"
-}
+# ─── Test 6: the shim registers each event the rule returns, in order ──────────
 
-# ─── Test 6: feature_closure_confirmation fires when all feature stories Done ──
-
-test_feature_closure_fires_when_all_done() {
+test_closure_shim_registers_the_returned_events() {
     if ! $JQ_AVAILABLE; then
-        skip_test "feature_closure_confirmation fires when all stories Done"
+        skip_test "closure shim registers the returned events"
         return
     fi
-    assert_contains "feature_closure_confirmation fires when all stories Done" \
-        "$(run_real_closure_check 'Feature group: #10' \
-            "$(closure_board "$CLOSURE_STORY_A" "$CLOSURE_STORY_B")" 5)" \
-        "SLACK_CALLED: feature_closure_confirmation 10"
+    local out
+    out=$(run_real_closure_check 'Feature group: #10' "$BOTH_EVENTS_JSON" 5)
+    assert_contains "feature_closure_confirmation registered with its issue and context" "$out" \
+        'SLACK_CALLED: feature_closure_confirmation 10 {"feature_title":"F","summary_url":"u"}'
+    assert_contains "epic_closure_approval registered with its issue and context" "$out" \
+        'SLACK_CALLED: epic_closure_approval 30 {"epic_title":"E","summary_url":"v"}'
+    out=$(run_real_closure_check 'Feature group: #10' "$FEATURE_EVENT_JSON" 5)
+    assert_not_contains "no epic event unless the rule returns one" "$out" "SLACK_CALLED: epic_closure_approval"
+    assert_contains "the rule's log lines are printed" "$out" "OUT: Feature #10: all 2 stories Done."
 }
 
-# ─── Test 7: feature closure silent when sibling stories remain ────────────────
+# ─── Test 7: no event, nothing registered ──────────────────────────────────────
 
-test_feature_closure_silent_when_stories_remain() {
+test_closure_shim_registers_nothing_without_an_event() {
     if ! $JQ_AVAILABLE; then
-        skip_test "no feature_closure_confirmation when stories remain"
+        skip_test "closure shim registers nothing without an event"
         return
     fi
-    # Story #5 is still In implementation and #4 completes
-    local sibling='{"id":"I2","content":{"number":6,"title":"Story C","body":"Feature group: #10\n","updatedAt":"2026-01-01T00:00:00Z"},"fieldValues":{"nodes":[{"name":"In implementation","field":{"name":"Status"}}]}}'
-    assert_not_contains "no feature_closure_confirmation when stories remain" \
-        "$(run_real_closure_check 'Feature group: #10' \
-            "$(closure_board "$CLOSURE_STORY_A" "$sibling")" 4)" \
-        "SLACK_CALLED: feature_closure_confirmation"
+    local out
+    out=$(run_real_closure_check 'Feature group: #10' "$NO_EVENT_JSON" 4)
+    assert_not_contains "no SLACK_CALLED without an event" "$out" "SLACK_CALLED"
+    assert_contains "the log line is still printed" "$out" "OUT: Epic #30 is the standing catch-all Epic"
 }
 
-# ─── Test 7b: feature number parsing (#427) ────────────────────────────────────
+# ─── Test 7b: what the shim passes to the rule ─────────────────────────────────
 
-test_feature_number_parsing() {
+test_closure_shim_passes_the_story_the_finished_stories_and_the_body() {
     if ! $JQ_AVAILABLE; then
-        skip_test "feature number parsing"
+        skip_test "closure shim arguments"
         return
     fi
-    local board out
-    board=$(closure_board "$CLOSURE_STORY_A" "$CLOSURE_STORY_B")
-    assert_contains "feature number read from 'Feature group: #10 Feature: X'" \
-        "$(run_real_closure_check $'Feature group: #10 Feature: X\n' "$board" 5)" \
-        "SLACK_CALLED: feature_closure_confirmation 10"
-    assert_contains "first 'Feature group' match wins" \
-        "$(run_real_closure_check $'Feature group: #10\nFeature group: #99\n' "$board" 5)" \
-        "SLACK_CALLED: feature_closure_confirmation 10"
-    out=$(run_real_closure_check $'No group line here\n' "$board" 5)
-    assert_not_contains "no Slack call without a 'Feature group' line" \
-        "$out" "SLACK_CALLED"
-    assert_not_contains "'Feature group: #100' does not match feature 10" \
-        "$(run_real_closure_check 'Feature group: #100' "$board" 5)" \
-        "SLACK_CALLED"
+    local out
+    out=$(FINISHED_ISSUES="4 6" run_real_closure_check $'Feature group: #10\n' "$NO_EVENT_JSON" 5)
+    assert_contains "story, repo and the finished stories incl. this one" "$out" \
+        "HPW_ARGS: dispatcher notify closure --repo owner/repo --story 5 --finished 4 6 5"
+    assert_contains "the story body is stdin" "$out" "HPW_STDIN: Feature group: #10"
+    assert_not_contains "no --dry-run on a real run" "$out" "finished 5 --dry-run"
+    out=$(run_real_closure_check 'Feature group: #10' "$NO_EVENT_JSON" 5 0 true)
+    assert_contains "--dry-run is passed on" "$out" "story 5 --finished 5 --dry-run"
 }
 
 # ─── Test 7c: no grep -P in the dispatcher (#427) ──────────────────────────────
@@ -364,71 +337,19 @@ test_dispatcher_has_no_grep_perl_regex() {
         "$hits" "grep"
 }
 
-# ─── Test 8: epic_closure_approval fires when all epic features' stories Done ──
-# Stories #4 and #5 are in Feature group #10 (Done / just completed); feature
-# item #10 has body "Parent epic: #30".
+# ─── Test 8: an unreadable rule registers nothing and one Error: line says so ──
 
-test_epic_closure_fires_when_all_done() {
+test_closure_shim_fails_soft_when_hpw_cannot_be_asked() {
     if ! $JQ_AVAILABLE; then
-        skip_test "epic_closure_approval fires when all epic features Done"
+        skip_test "closure shim fails soft"
         return
     fi
-    assert_contains "epic_closure_approval fires when all epic features Done" \
-        "$(run_real_closure_check 'Feature group: #10' \
-            "$(closure_board "$CLOSURE_STORY_A" "$CLOSURE_STORY_B" "$CLOSURE_FEATURE")" 5)" \
-        "SLACK_CALLED: epic_closure_approval 30"
-}
-
-# ─── Tests for issue #550: the standing catch-all Feature and Epic ─────────────
-# The fake prints the numbers the test chooses: Feature 10 is the catch-all
-# Feature here, and Epic 30 the catch-all Epic.
-
-test_catch_all_feature_registers_no_closure() {
-    if ! $JQ_AVAILABLE; then
-        skip_test "catch-all Feature registers no closure notification"
-        return
-    fi
-    local out
-    out=$(run_real_closure_check 'Feature group: #10' \
-        "$(closure_board "$CLOSURE_STORY_A" "$CLOSURE_STORY_B" "$CLOSURE_FEATURE")" 5 \
-        '{"epic": 30, "feature": 10}')
-    assert_not_contains "catch-all Feature: no SLACK_CALLED at all" "$out" "SLACK_CALLED"
-    assert_contains "catch-all Feature: feature skip line" "$out" \
-        "Feature #10 is the standing catch-all Feature: no feature_closure_confirmation."
-    assert_contains "catch-all Epic: epic skip line" "$out" \
-        "Epic #30 is the standing catch-all Epic: no epic_closure_approval."
-}
-
-test_closure_feature_notifies_without_epic_notification() {
-    if ! $JQ_AVAILABLE; then
-        skip_test "closure Feature notifies, catch-all Epic does not"
-        return
-    fi
-    local out
-    out=$(run_real_closure_check 'Feature group: #10' \
-        "$(closure_board "$CLOSURE_STORY_A" "$CLOSURE_STORY_B" "$CLOSURE_FEATURE")" 5 \
-        '{"epic": 30, "feature": 77}')
-    assert_contains "closure Feature still gets feature_closure_confirmation" "$out" \
-        "SLACK_CALLED: feature_closure_confirmation 10"
-    assert_not_contains "catch-all Epic gets no epic_closure_approval" "$out" \
-        "SLACK_CALLED: epic_closure_approval"
-    assert_contains "catch-all Epic skip is logged" "$out" \
-        "Epic #30 is the standing catch-all Epic: no epic_closure_approval."
-}
-
-test_unreadable_catch_all_numbers_register_nothing() {
-    if ! $JQ_AVAILABLE; then
-        skip_test "unreadable catch-all numbers register no closure notification"
-        return
-    fi
-    local board case_name out
-    board=$(closure_board "$CLOSURE_STORY_A" "$CLOSURE_STORY_B" "$CLOSURE_FEATURE")
-    for case_name in 'exit-2|{"epic": 1, "feature": 2}|2' 'bad-json|not json|0' 'missing-key|{"epic": 1}|0' \
-        'string-number|{"epic": "1", "feature": "2"}|0' 'empty||0'; do
+    local case_name label output code out
+    for case_name in 'exit-3|{"ok": false, "events": []}|3' 'bad-json|not json|0' 'empty||0' 'not-ok|{"ok": false}|0'; do
         IFS='|' read -r label output code <<< "$case_name"
-        out=$(run_real_closure_check 'Feature group: #10' "$board" 5 "$output" "$code")
+        out=$(run_real_closure_check 'Feature group: #10' "$output" 5 "$code")
         assert_not_contains "$label: no closure notification" "$out" "SLACK_CALLED"
-        assert_contains "$label: one Error: line" "$out" "OUT: Error: cannot read the catch-all numbers"
+        assert_contains "$label: one Error: line" "$out" "OUT: Error: hpw could not decide the closure notification for #5"
     done
 }
 
@@ -644,14 +565,11 @@ run_all_tests() {
     test_decision_blocker_silent_for_conflict_type
     test_decision_blocker_context_fields
     test_decision_blocker_wired_passes_fields
-    test_feature_closure_fires_when_all_done
-    test_feature_closure_silent_when_stories_remain
-    test_feature_number_parsing
+    test_closure_shim_registers_the_returned_events
+    test_closure_shim_registers_nothing_without_an_event
+    test_closure_shim_passes_the_story_the_finished_stories_and_the_body
     test_dispatcher_has_no_grep_perl_regex
-    test_epic_closure_fires_when_all_done
-    test_catch_all_feature_registers_no_closure
-    test_closure_feature_notifies_without_epic_notification
-    test_unreadable_catch_all_numbers_register_nothing
+    test_closure_shim_fails_soft_when_hpw_cannot_be_asked
     test_dispatcher_error_trap_fires_on_unexpected_exit
     test_dispatcher_error_suppressed_when_handled
     test_dispatcher_error_suppressed_on_clean_exit

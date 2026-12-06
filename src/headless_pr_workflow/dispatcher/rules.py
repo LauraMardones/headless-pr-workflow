@@ -203,6 +203,11 @@ RULES: tuple[Rule, ...] = (
           "invoke resume",
           "test_dispatcher_notify.py test_dispatcher_po_blocker_notify.py test_dispatcher_invoke_notifications.sh "
           "test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py"),
+    _rule("closure_notify", "Whether a Feature closure confirmation or an Epic closure approval is due after a story finishes.",
+          NOTIFY, [(NOTIFY, "closure_decision")],
+          "invoke resume",
+          "test_dispatcher_notify.py test_dispatcher_invoke_notifications.sh test_dispatcher_orchestration_matrix.py "
+          "test_dispatcher_rule_guard.py"),
     _rule("conflict_round_owed", "A conflict round, or tried, blocked, unknown or ownerless, for a review-loop PR.",
           CONFLICT_ROUND,
           [(CONFLICT_ROUND, "decide_conflict_round"), (CONFLICT_ROUND, "decide_outcome")],

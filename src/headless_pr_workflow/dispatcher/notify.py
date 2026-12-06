@@ -1,4 +1,4 @@
-"""Whether a decision-blocker or PO-blocker notification is due, and which queued events are drained (issue #771).
+"""Whether a decision-blocker, PO-blocker or closure notification is due, and which queued events are drained (issues #771, #772).
 
 The one rule behind the Slack events ``decision_blocker`` and ``po_blocker`` (Epic #519 E1-E3, Feature #526). The Bash
 shims in ``scripts/dispatcher-invoke.sh`` read the story's comments, ask ``hpw dispatcher notify`` and send only what it
@@ -12,6 +12,10 @@ the returned comment body by ``scripts/lib/decision-blocker.sh``.
   The event state of ``dispatcher-notify-retry.sh`` de-duplicates a blocker already registered.
 - ``po_blocker``: the event for a blocker the dispatcher posted, keyed by its ``created_at``; it carries the declaration's
   next-step text without its label (``next_step.LABEL``).
+- ``closure``: after a story finishes, whether its Feature (``feature_closure_confirmation``) and that Feature's Epic
+  (``epic_closure_approval``) are complete. The board is read through the gateway when the rule is asked, so stories
+  finished earlier in the same pass count; the stories listed as finished count as Done whatever the board says. The
+  standing catch-all Feature and Epic (``catch_all.py``, issue #550) never get an event.
 - ``drain_due``: queued events are delivered before the script replaces itself with the next story's run, never under
   ``--dry-run``.
 
@@ -23,14 +27,18 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
+from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from ..next_step import LABEL as NEXT_STEP_LABEL
 from .facts import _Facts
+from .gateway import BoardCard, Gateway, GatewayError, mask_tokens
 from .session_blocker import decide_open_blocker
 from .write import Result
 
 BLOCK = "notify"
 DECISION_EVENT = "decision_blocker"
 PO_EVENT = "po_blocker"
+FEATURE_EVENT = "feature_closure_confirmation"
+EPIC_EVENT = "epic_closure_approval"
 MODES = ("scan", "open")
 
 _UNBLOCK_LINE = re.compile(r"^\s*/unblock\s*$")
@@ -124,3 +132,98 @@ def drain_due(dry_run: bool) -> Result:
     """``notify drain-due``: queued events are delivered before the next story's run, never under ``--dry-run``."""
 
     return Result("drain-due", "read", fields={"due": not dry_run}, block=BLOCK)
+
+
+# ── closure ───────────────────────────────────────────────────────────────────
+
+_FEATURE_GROUP_LINE = re.compile(r".*Feature group: #(\d+)")
+_PARENT_EPIC_LINE = re.compile(r".*Parent epic: #(\d+)")
+
+
+def _first_number(pattern: re.Pattern[str], body: str) -> int | None:
+    """The number of the first line of ``body`` that matches ``pattern`` (the last match on that line)."""
+
+    for line in body.splitlines():
+        match = pattern.match(line)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _names(body: str, label: str, number: int) -> bool:
+    """Whether a line of ``body`` names ``<label>: #<number>`` and not a longer number (``#100`` is not ``#10``)."""
+
+    return re.search(rf"{label}: #{number}(?![0-9])", body, re.MULTILINE) is not None
+
+
+def _stories_of(cards: list[BoardCard], feature: int) -> list[BoardCard]:
+    return [c for c in cards if c.number is not None and _names(c.body, "Feature group", feature)]
+
+
+def _done(card: BoardCard, finished: set[int]) -> bool:
+    return card.number in finished or card.status == "Done"
+
+
+def _title(gateway: Gateway, number: int, kind: str) -> str:
+    try:
+        return gateway.issue_title(number) or f"{kind} #{number}"
+    except GatewayError:
+        return f"{kind} #{number}"
+
+
+def _event(gateway: Gateway, repo: str, event: str, number: int, kind: str) -> dict[str, Any]:
+    context = {f"{kind.lower()}_title": _title(gateway, number, kind), "summary_url": f"https://github.com/{repo}/issues/{number}"}
+    return {"event": event, "issue": number, "context": context}
+
+
+def closure_decision(gateway: Gateway, repo: str, story: int, story_body: str, finished: set[int]) -> tuple[list[dict[str, Any]], list[str]]:
+    """The closure events due after ``story`` finished and the log lines; raises ``GatewayError`` when the board cannot be read."""
+
+    finished = finished | {story}
+    feature = _first_number(_FEATURE_GROUP_LINE, story_body)
+    if feature is None:
+        return [], []
+    cards = gateway.list_board_items().cards
+    stories = _stories_of(cards, feature)
+    if not stories or sum(_done(c, finished) for c in stories) < len(stories):
+        return [], []
+    events: list[dict[str, Any]] = []
+    log: list[str] = []
+    if feature == CATCH_ALL_FEATURE:
+        log.append(f"Feature #{feature} is the standing catch-all Feature: no {FEATURE_EVENT}.")
+    else:
+        log.append(f"Feature #{feature}: all {len(stories)} stories Done. Queuing Slack notification ({FEATURE_EVENT}).")
+        events.append(_event(gateway, repo, FEATURE_EVENT, feature, "Feature"))
+    try:
+        epic = _first_number(_PARENT_EPIC_LINE, gateway.issue_body(feature))
+    except GatewayError:
+        epic = None
+    if epic is None:
+        return events, log
+    if epic == CATCH_ALL_EPIC:
+        log.append(f"Epic #{epic} is the standing catch-all Epic: no {EPIC_EVENT}.")
+        return events, log
+    features = sorted({c.number for c in cards if c.number is not None and _names(c.body, "Parent epic", epic)})
+    if not features:
+        return events, log
+    for number in features:
+        group = _stories_of(cards, number)
+        if group and sum(_done(c, finished) for c in group) < len(group):
+            return events, log
+    log.append(f"Epic #{epic}: all features complete. Queuing Slack notification ({EPIC_EVENT}).")
+    events.append(_event(gateway, repo, EPIC_EVENT, epic, "Epic"))
+    return events, log
+
+
+def closure_result(gateway: Gateway, repo: str, story: int, story_body: str, finished: list[int], dry_run: bool) -> Result:
+    """``notify closure``: ``events`` (event, issue, context) due after ``story`` finished, and the ``log`` lines to print."""
+
+    if dry_run:
+        feature = _first_number(_FEATURE_GROUP_LINE, story_body)
+        log = [] if feature is None else [f"[DRY RUN] Would check feature #{feature} closure after #{story} Done"]
+        return Result("closure", "read", fields={"events": [], "log": log}, block=BLOCK)
+    try:
+        events, log = closure_decision(gateway, repo, story, story_body, set(finished))
+    except GatewayError as exc:
+        return Result("closure", "unreadable", error=mask_tokens(f"board: {exc}"), fields={"events": [], "log": []}, block=BLOCK)
+    return Result("closure", "read", fields={"events": events, "log": log}, block=BLOCK)
