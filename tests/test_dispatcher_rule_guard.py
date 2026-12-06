@@ -252,3 +252,25 @@ def test_685_evidence_retry_max_has_one_implementation_and_a_bash_copy_fails_the
     write(tmp_path, "scripts/dispatcher-invoke.sh", 'EVIDENCE_RETRY_MAX="${EVIDENCE_RETRY_MAX:-3}"\n')
     assert rule_guard.find_violations(tmp_path, [rule]) == [
         f"evidence_retry_max: new copy: scripts/dispatcher-invoke.sh defines 'EVIDENCE_RETRY_MAX' (owner {rule.owner})"]
+
+
+def test_773_the_stale_spec_gate_has_the_scheduler_as_its_one_owner() -> None:
+    rule = next(r for r in RULES if r.name == "stale_spec_gate")
+    assert rule.owner == "src/headless_pr_workflow/dispatcher/scheduler.py" and rule.duplicates == ()
+    assert [impl.marker for impl in rule.implementations] == ["choose_next", "spec_record_gate"]
+    gate = next(r for r in RULES if r.name == "resume_gate")
+    assert gate.owner == "src/headless_pr_workflow/dispatcher/in_flight.py" and gate.duplicates == ()
+    assert [impl.marker for impl in gate.implementations] == ["resume_gate"]
+    assert rule_guard.find_violations(ROOT, [rule, gate]) == []
+    invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    assert "read_resume_facts" not in invoke and "RESUME_FACTS_STATE" not in invoke and ".stale // false" not in invoke
+    assert '"$HPW_BIN" dispatcher in-flight gate' in invoke
+
+
+def test_773_a_bash_copy_of_the_stale_spec_gate_or_the_resume_gate_fails_the_guard(tmp_path: Path) -> None:
+    for name, marker in (("stale_spec_gate", "spec_record_gate"), ("resume_gate", "resume_gate")):
+        rule = next(r for r in RULES if r.name == name)
+        write(tmp_path, rule.owner, "".join(f"def {impl.marker}(x):\n    return x\n" for impl in rule.implementations))
+        write(tmp_path, "scripts/dispatcher-invoke.sh", f"{marker}() {{\n    return 0\n}}\n")
+        assert rule_guard.find_violations(tmp_path, [rule]) == [
+            f"{name}: new copy: scripts/dispatcher-invoke.sh defines '{marker}' (owner {rule.owner})"], name

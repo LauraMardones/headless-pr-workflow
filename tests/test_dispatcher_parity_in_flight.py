@@ -1347,3 +1347,67 @@ def test_745_the_gateway_reads_the_check_runs_of_a_head():
     gateway._run = lambda step, args, **kw: "[]"  # type: ignore[method-assign]
     with pytest.raises(GatewayError):
         gateway.check_runs(HEAD)
+
+
+# ── Issue #773: the scheduler and the resume pass skip the same stories ──────
+
+
+def _resume_pass_answer(tmp: Path, facts_text: str, rc: int) -> str:
+    """The real ``resume_session_allowed`` of ``dispatcher-invoke.sh`` with ``hpw dispatcher facts read`` faked."""
+
+    tmp.mkdir(parents=True, exist_ok=True)
+    (tmp / "facts.json").write_text(facts_text, encoding="utf-8")
+    hpw = tmp / "hpw"
+    hpw.write_text("#!/usr/bin/env bash\n"
+                   f'if [[ "$1 $2 $3" == "dispatcher facts read" ]]; then cat "{(tmp / "facts.json").as_posix()}"; exit {rc}; fi\n'
+                   f'PYTHONPATH="{(REPO_ROOT / "src").as_posix()}" exec "{Path(sys.executable).as_posix()}" '
+                   "-m headless_pr_workflow.cli \"$@\"\n", encoding="utf-8", newline="\n")  # fmt: skip
+    hpw.chmod(0o755)
+    script = "\n".join(["set -uo pipefail", f'HPW_BIN="{hpw.as_posix()}"', f'REPO="{REPO}"', 'LOG_PREFIX=""',
+                        "declare -A EXECUTOR_ROUTING=([claude-code-opus]=x)", 'RESUME_FACTS_JSON="" RESUME_FACTS_LOGGED=""',
+                        _function("ask_resume_gate"), _function("resume_session_allowed"),
+                        f"resume_session_allowed {STORY} && echo allow || echo skip"])  # fmt: skip
+    proc = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=windows_env(), timeout=120,
+                          check=False)  # fmt: skip
+    return proc.stdout.strip().splitlines()[-1]
+
+
+def _new_work_answer(facts_doc: dict[str, Any]) -> str:
+    """The scheduler for new work: ``allow`` when it starts /implement for the story, else ``skip``."""
+
+    from headless_pr_workflow.dispatcher.scheduler import next_action
+
+    result = next_action(None, REPO, in_implementation=[], facts=facts_doc,
+                         env={"WIP_LIMIT_IMPLEMENTATION": "2", "READY_BUFFER_MIN": "1", "READY_BUFFER_MAX": "4"})  # fmt: skip
+    action = result.fields.get("action") or {}
+    return "allow" if (action.get("kind"), action.get("issue")) == ("implement", STORY) else "skip"
+
+
+def _entry_facts(**story: Any) -> dict[str, Any]:
+    """A current Epic and Feature with story #500 ready; ``story`` overrides its entry (``stale``, ``reasons``).
+
+    ``ready`` stays true in every case, so only the stale-spec gate (``spec_record_gate``) tells the cases apart."""
+
+    from tests.test_dispatcher_scheduler import epic, facts as scheduler_facts, feature, issue
+
+    return scheduler_facts([epic(10)], [feature(20), {**issue(STORY, ready=True), **story}])
+
+
+GATE_ENTRY_CASES = {
+    "current record": (lambda: json.dumps(_entry_facts()), 0, "allow"),
+    "stale record": (lambda: json.dumps(_entry_facts(stale=True, record={"state": "stale", "commit": "d" * 40})), 0,
+                     "skip"),
+    "story facts unreadable": (lambda: json.dumps(_entry_facts(reasons=["unreadable: body"])), 0, "skip"),
+    "facts unreadable": (lambda: json.dumps({"ok": False, "block": "facts", "operation": "read",
+                                             "result": "unreadable", "error": "open issues: HTTP 502"}), 3, "skip"),
+}  # fmt: skip
+
+
+@needs_tools
+@pytest.mark.parametrize("case", list(GATE_ENTRY_CASES))
+def test_773_new_work_and_the_resume_pass_give_the_same_answer(case, tmp_path):
+    """AC 3: the same facts through the scheduler (new work) and the resume pass give the same allow-or-skip."""
+
+    text, rc, expected = GATE_ENTRY_CASES[case]
+    facts_text = text()
+    assert (_new_work_answer(json.loads(facts_text)), _resume_pass_answer(tmp_path, facts_text, rc)) == (expected, expected)

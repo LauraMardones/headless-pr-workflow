@@ -118,6 +118,18 @@ def _prefix_rank(prefix: Any) -> int:
     return int(found.group(1)) if found else _NO_RANK
 
 
+def spec_record_gate(entry: Mapping[str, Any]) -> str | None:
+    """Why no session may start for an issue of the facts (``stale_spec_gate``, #473 step 2), or ``None``.
+
+    The first ``unreadable: <step>`` reason when its facts could not be read, else ``stale-record`` when its spec
+    record is older than its Epic's current spec commit; such a story is refined, never implemented, until it is
+    re-refined. ``choose_next`` applies it to new work, ``in_flight.resume_gate`` to the resume pass (#773).
+    """
+
+    unreadable = next((str(r) for r in entry.get("reasons") or [] if str(r).startswith("unreadable:")), None)
+    return unreadable or ("stale-record" if entry.get("stale") else None)
+
+
 def _refine_gate(entry: dict[str, Any], spec: dict[str, Any]) -> str | None:
     """``unblocked`` for a resume, a skip reason, or ``None`` when the rule may refine the issue."""
 
@@ -255,9 +267,9 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
 
     for number, entry in sorted(issues.items()):
         kind = entry.get("type")
-        unreadable = next((r for r in entry.get("reasons") or [] if str(r).startswith("unreadable:")), None)
-        if unreadable:
-            skip(number, unreadable)
+        held = spec_record_gate(entry)
+        if held and held.startswith("unreadable:"):
+            skip(number, held)
             continue
         epic_number = entry.get("epic")
         epic = epics.get(epic_number) if isinstance(epic_number, int) else None
@@ -312,7 +324,7 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
                 add(entry, "refine", epic_number, 6, 1, exception or "not-refined", sort_key)
 
     # ── Implementation start: step 5 ─────────────────────────────────────────
-    starts = [s for s in stories if s.get("ready") and not s.get("stale") and s["number"] not in active]
+    starts = [s for s in stories if s.get("ready") and spec_record_gate(s) is None and s["number"] not in active]
     if starts and wip_reached(len(implementing), limits.wip):
         for entry in starts:
             skip(entry["number"], "wip-limit")
