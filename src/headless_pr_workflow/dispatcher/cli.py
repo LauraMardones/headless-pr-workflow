@@ -26,6 +26,7 @@ from .failure_stop import check as failure_stop_check
 from .failure_stop import record as failure_stop_record
 from .gateway import Gateway, GhGateway, decide_merge_gates, mask_tokens, parse_gate_line, read_merge_gates
 from .in_flight import fix_round as decide_fix_round_result
+from .in_flight import gate as decide_resume_gate
 from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
@@ -257,6 +258,10 @@ def build_parser() -> argparse.ArgumentParser:
     i_fix.add_argument("--dispatcher", default="")
     i_fix.add_argument("--bookkeeping", default="")
     i_fix.add_argument("--po-login", default=None)
+    i_gate = in_flight_ops.add_parser("gate", add_help=False)  # the resume gate (#773)
+    i_gate.add_argument("--input", default="-")  # {"labels", "native"} and/or {"facts"}; "-" reads stdin
+    i_gate.add_argument("--issue", type=_positive, required=True)
+    i_gate.add_argument("--executors", default="")  # the known executor: label suffixes, space-separated
     i_hand = in_flight_ops.add_parser("hand-off", add_help=False)  # the pending hand-off rule (#648)
     i_hand.add_argument("--input", default="-")  # {"pr", "story_comments"}; "-" reads stdin
     i_hand.add_argument("--dispatcher", default="")
@@ -545,7 +550,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher facts read ... "
             "| hpw dispatcher scheduler next ... "
             "| hpw dispatcher status read|sync ... "
-            "| hpw dispatcher in-flight plan|linked|fix-round|hand-off ... "
+            "| hpw dispatcher in-flight plan|linked|fix-round|hand-off|gate ... "
             "| hpw dispatcher session-blocker read|decide|open|outcome|declare ... "
             "| hpw dispatcher merge-gates decide|read ... "
             "| hpw dispatcher merge-step merge|confirmation ... "
@@ -585,7 +590,7 @@ def _validate(args: argparse.Namespace) -> None:
         if not args.marker.strip():
             raise InvalidArguments("--marker must not be empty")
         return  # decides over comments it is given: no repository
-    if args.block == "in-flight" and args.operation in ("fix-round", "hand-off"):
+    if args.block == "in-flight" and args.operation in ("fix-round", "hand-off", "gate"):
         return  # decides over facts it is given: no repository
     if args.block == "marker" and args.operation in ("merge-owner", "merge-owner-decide"):
         if (args.head or args.operation == "merge-owner-decide") and not _SHA.match(args.head):
@@ -873,6 +878,8 @@ def _run_in_flight(args: argparse.Namespace, settings: Settings) -> int:
         po_login = settings.po_login if args.po_login is None else args.po_login.strip()
         return _emit(decide_fix_round_result(rows, dispatcher=args.dispatcher, bookkeeping=args.bookkeeping,
                                              po=po_login))  # fmt: skip
+    if args.operation == "gate":
+        return _emit(decide_resume_gate(rows, args.issue, executors=args.executors.split()))
     if args.operation == "hand-off":
         po_login = settings.po_login if args.po_login is None else args.po_login.strip()
         return _emit(decide_hand_off_result(rows, dispatcher=args.dispatcher, po=po_login))
@@ -988,7 +995,7 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         except ValueError:
             facts = None  # unreadable: the rule reports it, and the shim fails closed
         return _emit(post_implement_outcome_result(facts))
-    if args.block == "in-flight" and args.operation in ("fix-round", "hand-off"):
+    if args.block == "in-flight" and args.operation in ("fix-round", "hand-off", "gate"):
         return _run_in_flight(args, settings or Settings.from_env())  # no gateway: no repository
     if args.block == "conflict-round":
         return _run_conflict_round(args, settings or Settings.from_env())  # decides over facts it is given
