@@ -209,30 +209,48 @@ def test_648_a_second_hand_off_pending_copy_fails_the_guard(tmp_path: Path) -> N
                         f"(owner {rule.owner})"]
 
 
-def test_682_usage_gate_has_one_implementation_and_only_the_stream_reading_allowlisted() -> None:
+def test_682_usage_gate_has_one_implementation_and_an_empty_allowlist() -> None:
     rule = next(r for r in RULES if r.name == "claude_allowance_usage_gate")
     assert rule.owner == "src/headless_pr_workflow/dispatcher/usage_gate.py"
     assert [impl.marker for impl in rule.implementations if impl.path == rule.owner] == [
-        "decide_allowance", "decide_usage_limit", "decide_pause"]
-    assert [(impl.path, impl.marker) for impl in rule.duplicates] == [("scripts/lib/claude-session.sh",
-                                                                       "claude_limit_stop")]
+        "decide_allowance", "decide_usage_limit", "decide_pause", "limit_stop"]
+    assert rule.duplicates == ()
     assert rule_guard.find_violations(ROOT, [rule]) == []
     invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
     assert '"$HPW_BIN" dispatcher usage-gate' in invoke
     for name in ("decide_allowance", "decide_usage_limit", "decide_pause"):
         assert f"{name}()" not in invoke, name
+    session = (ROOT / "scripts" / "lib" / "claude-session.sh").read_text(encoding="utf-8")
+    assert "usage-gate limit-stop" in session and "jq" not in session.split("claude_limit_stop() {")[1]
 
 
 def test_682_a_second_usage_gate_copy_fails_the_guard(tmp_path: Path) -> None:
     rule = next(r for r in RULES if r.name == "claude_allowance_usage_gate")
     write(tmp_path, rule.owner, "def decide_allowance(facts):\n    return {}\n\n"
                                 "def decide_usage_limit(facts):\n    return {}\n\n"
-                                "def decide_pause(facts):\n    return {}\n")
-    write(tmp_path, "scripts/lib/claude-session.sh", "claude_limit_stop() {\n    return 1\n}\n")
+                                "def decide_pause(facts):\n    return {}\n\n"
+                                "def limit_stop(text):\n    return None\n")
     write(tmp_path, "scripts/dispatcher-invoke.sh", "decide_usage_limit() {\n    return 0\n}\n")
     problems = rule_guard.find_violations(tmp_path, [rule])
     assert problems == [f"claude_allowance_usage_gate: new copy: scripts/dispatcher-invoke.sh defines "
                         f"'decide_usage_limit' (owner {rule.owner})"]
+
+
+def test_713_no_rule_has_a_duplicate() -> None:
+    """The allowlist is empty: every rule names one implementation file, and the guard passes on the repository."""
+    assert [(rule.name, rule.duplicates) for rule in RULES if rule.duplicates] == []
+    assert [rule.name for rule in RULES if {impl.path for impl in rule.implementations} != {rule.owner}] == []
+    assert rule_guard.find_violations(ROOT, RULES) == []
+
+
+def test_713_a_copy_added_to_any_rule_fails_the_guard(tmp_path: Path) -> None:
+    for rule in RULES:
+        root = tmp_path / rule.name
+        write(root, rule.owner, "".join(f"def {impl.marker}():\n    pass\n" for impl in rule.implementations))
+        assert rule_guard.find_violations(root, [rule]) == [], rule.name
+        write(root, "scripts/extra-copy.sh", f"{rule.implementations[0].marker}() {{ :; }}\n")
+        problems = rule_guard.find_violations(root, [rule])
+        assert any("scripts/extra-copy.sh" in problem for problem in problems), (rule.name, problems)
 
 
 def test_684_failed_step_blocker_has_one_implementation_and_an_empty_allowlist() -> None:

@@ -167,7 +167,7 @@ scripts/hpw dispatcher scheduler next --repo <owner/repo> --in-implementation <n
 
 ## Decision rules
 
-The rules that decide the dispatcher's next step, each with its implementations, the entry points that use it, its tests and any suspected disagreement between copies, are listed in [DISPATCHER-DECISIONS.md](DISPATCHER-DECISIONS.md#decision-rules) (issue #555). `src/headless_pr_workflow/dispatcher/rules.py` records the same rules as data.
+The rules that decide the dispatcher's next step, each with its implementations, the entry points that use it, its tests and any suspected disagreement between copies, are listed in [DISPATCHER-DECISIONS.md](DISPATCHER-DECISIONS.md#decision-rules) (issue #555). `src/headless_pr_workflow/dispatcher/rules.py` records the same rules as data. Every rule has one implementation: the duplicate-rule guard's allowlist is empty, and `tests/test_dispatcher_rule_guard.py` fails when a rule gets a second one (issue #713).
 
 Before a rule moves under Feature #526, the regression matrix of every dispatcher flow and the shell-size ceiling hold today's behaviour and the size of the dispatcher's shell code: see [DISPATCHER-DECISIONS.md → Orchestration matrix and shell size](DISPATCHER-DECISIONS.md#orchestration-matrix-and-shell-size) (issue #680).
 
@@ -916,7 +916,7 @@ An `[ALLOWANCE ERROR]` on every poll with work most likely means the undocumente
 
 A session stopped by the subscription's provider usage limit (issue #316, ADR-012) is not a failure and needs no PO action: the limit ends by itself at the reset.
 
-**Detection.** `claude_limit_stop` in `scripts/lib/claude-session.sh` decides it from the session's stream: a final `result` that is not a success (`is_error` true or `subtype` not `success`) and has `rate_limit` or `rate_limit_error` in `error`, `subtype`, `error_type` or `error_category`, or `api_error_status` 429; or a `rate_limit_event` with `rate_limit_info.status` `rejected` when the stream has no successful result. Everything else (non-zero exit without a limit signal, wall-clock bound, 401, `apiKeySource` not `none`, missing `result`) stays a session error with the mid-cycle blocker. `run_claude_code_session()` returns `75` for a limit stop and sets `CLAUDE_LIMIT_RESET_TS` to the reset time in Unix seconds (`rate_limit_info.resetsAt`, else the latest `unifiedWindows.*.resetsAt` at utilization 1 or more), or to an empty string. `invoke_executor_command()` passes the code through.
+**Detection.** `claude_limit_stop` in `scripts/lib/claude-session.sh` asks `hpw dispatcher usage-gate limit-stop`, whose rule (`limit_stop` in `usage_gate.py`) decides it from the session's stream: a final `result` that is not a success (`is_error` true or `subtype` not `success`) and has `rate_limit` or `rate_limit_error` in `error`, `subtype`, `error_type` or `error_category`, or `api_error_status` 429; or a `rate_limit_event` with `rate_limit_info.status` `rejected` when the stream has no successful result. Everything else (non-zero exit without a limit signal, wall-clock bound, 401, `apiKeySource` not `none`, missing `result`) stays a session error with the mid-cycle blocker. `run_claude_code_session()` returns `75` for a limit stop and sets `CLAUDE_LIMIT_RESET_TS` to the reset time in Unix seconds (`rate_limit_info.resetsAt`, else the latest `unifiedWindows.*.resetsAt` at utilization 1 or more), or to an empty string. `invoke_executor_command()` passes the code through.
 
 **Placement.** The run exits `0` and starts no other session.
 

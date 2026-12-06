@@ -315,3 +315,31 @@ def test_the_invoke_script_keeps_no_copy_of_the_rule():
                  "post_usage_limit_comment", "newest_own_comment_body"):
         assert f"{name}()" not in text, name
     assert text.count("usage_gate ") >= 3
+
+
+def _stream(*events: dict[str, Any]) -> str:
+    return "".join(json.dumps(event) + "\n" for event in events)
+
+
+@pytest.mark.parametrize("events,expected", [
+    ([{"type": "result", "subtype": "error", "is_error": True, "error": "rate_limit"}], ""),
+    ([{"type": "result", "subtype": "success", "is_error": True, "api_error_status": 429}], ""),
+    ([{"type": "result", "subtype": "success", "is_error": False, "error": "rate_limit"}], None),
+    ([{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1780000000.5}}],
+     "1780000000"),
+    ([{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1}},
+      {"type": "result", "subtype": "success", "is_error": False}], None),
+    ([{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "unifiedWindows": {
+        "a": {"utilization": 1, "resetsAt": 5}, "b": {"utilization": 1.2, "resetsAt": 9},
+        "c": {"utilization": 0.5, "resetsAt": 99}}}}], "9"),
+    ([{"type": "result", "subtype": "error", "is_error": True}], None),
+    ([], None),
+])
+def test_limit_stop_reads_the_stream(events: list[dict[str, Any]], expected: str | None) -> None:
+    assert usage_gate.limit_stop(_stream(*events)) == expected
+
+
+def test_limit_stop_treats_an_unreadable_stream_as_no_limit() -> None:
+    good = json.dumps({"type": "result", "subtype": "error", "is_error": True, "error": "rate_limit"})
+    assert usage_gate.limit_stop(good + "\nnot json\n") is None
+    assert usage_gate.limit_stop(good + "\n[1]\n") is None

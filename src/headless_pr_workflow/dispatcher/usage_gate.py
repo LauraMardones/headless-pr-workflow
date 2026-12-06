@@ -8,6 +8,8 @@ codes (ADR-014 §2). What follows is decided here, through ``hpw dispatcher usag
   refusal leaves.
 * ``usage-limit``: whether a session may start after the usage-limit script (``decide_usage_limit``), and the comment a
   refusal leaves.
+* ``limit-stop``: whether a finished session's stream shows a provider usage limit stop, and its reset time
+  (``limit_stop``); ``claude_limit_stop`` (``scripts/lib/claude-session.sh``) asks it.
 * ``pause``: what a session stopped at a provider usage limit leaves behind (``decide_pause``): whether a pushed fix-round
   head is handed off first, and the one ``## Paused at a provider usage limit`` comment.
 
@@ -345,3 +347,61 @@ __all__ = [
     "BLOCK", "allowance_comment", "decide_allowance", "decide_pause", "decide_usage_limit", "paused_comment",
     "read_allowance", "read_pause", "read_usage_limit", "usage_limit_comment",
 ]
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def limit_stop(events_text: str) -> str | None:
+    """Whether a finished session's stream-json was stopped by a provider usage limit (issue #316, moved by #713).
+
+    Returns ``None`` for everything else, and the reset time in Unix seconds (``""`` when the stream has none) for a
+    limit stop. A limit stop is a final ``result`` that is not a success and carries ``rate_limit`` or
+    ``rate_limit_error`` in ``error``, ``subtype``, ``error_type`` or ``error_category`` (or ``api_error_status`` 429),
+    or a ``rate_limit_event`` whose ``rate_limit_info.status`` is ``rejected`` when the stream has no successful
+    result. The reset time is ``rate_limit_info.resetsAt`` of the last rejected event, else the latest
+    ``unifiedWindows.*.resetsAt`` of a window at or above utilization 1. A line that is not JSON makes the stream
+    unreadable, which is no limit stop.
+    """
+
+    events: list[Any] = []
+    for line in events_text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            return None
+    if any(event is not None and not isinstance(event, dict) for event in events):
+        return None
+    objects = [event for event in events if event is not None]
+    results = [event for event in objects if event.get("type") == "result"]
+    res = results[-1] if results else None
+    rate_events = [event for event in objects if event.get("type") == "rate_limit_event"]
+
+    def info(event: Mapping[str, Any]) -> Mapping[str, Any]:
+        value = event.get("rate_limit_info")
+        return value if isinstance(value, dict) else {}
+
+    rejected = [event for event in rate_events if info(event).get("status") == "rejected"]
+    rej = rejected[-1] if rejected else None
+    failed = res is None or res.get("is_error") is True or res.get("subtype") != "success"
+    by_result = (res is not None and failed
+                 and (any(res.get(key) in ("rate_limit", "rate_limit_error")
+                          for key in ("error", "subtype", "error_type", "error_category"))
+                      or res.get("api_error_status") == 429))
+    by_event = rej is not None and failed
+    if not (by_result or by_event):
+        return None
+
+    reset: Any = None
+    if rej is not None and _is_number(info(rej).get("resetsAt")):
+        reset = info(rej)["resetsAt"]
+    else:
+        windows = info(rate_events[-1]).get("unifiedWindows") if rate_events else None
+        values = list(windows.values()) if isinstance(windows, dict) else windows if isinstance(windows, list) else []
+        resets = [w["resetsAt"] for w in values if isinstance(w, dict) and _is_number(w.get("utilization"))
+                  and w["utilization"] >= 1 and _is_number(w.get("resetsAt"))]
+        reset = max(resets) if resets else None
+    return "" if reset is None else str(int(reset))

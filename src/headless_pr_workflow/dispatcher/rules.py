@@ -252,7 +252,7 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_rule_guard.py"),
     _rule("draft_ready_signal", "A draft PR means implementing; a ready PR means review, merge or the review queue. A draft PR is continued after a failed session or a silent stop and holds no WIP place while no session works on it (#578).",
           IN_FLIGHT,
-          [(IN_FLIGHT, "plan_in_flight"), (CONFLICT_ROUND_SH, "not-open")],
+          [(IN_FLIGHT, "plan_in_flight")],
           "poll invoke resume codex-worker",
           "test_dispatcher_in_flight.py test_dispatcher_status.py test_codex_reserve.py "
           "test_dispatcher_parity_in_flight.py"),
@@ -311,7 +311,7 @@ RULES: tuple[Rule, ...] = (
           "and what a refusal and a pause at a provider usage limit leave on the story.",
           USAGE_GATE,
           [(USAGE_GATE, "decide_allowance"), (USAGE_GATE, "decide_usage_limit"), (USAGE_GATE, "decide_pause"),
-           (CLAUDE_SESSION_SH, "claude_limit_stop")],
+           (USAGE_GATE, "limit_stop")],
           "invoke resume",
           "test_dispatcher_usage_gate.py test_dispatcher_allowance_invoke.py test_dispatcher_usage_limit.py "
           "test_dispatcher_usage_limit_pause.py test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py"),

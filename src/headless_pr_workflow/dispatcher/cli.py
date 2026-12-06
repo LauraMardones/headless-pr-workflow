@@ -223,6 +223,7 @@ def build_parser() -> argparse.ArgumentParser:
     # The usage-limit pause and the subscription allowance gate (#682): the facts are one JSON object on stdin.
     gate_block = blocks.add_parser("usage-gate", add_help=False)
     gate_ops = gate_block.add_subparsers(dest="operation", parser_class=_Parser)
+    gate_ops.add_parser("limit-stop", add_help=False).add_argument("--events", required=True)  # no repository (#713)
     for gate_operation in ("allowance", "usage-limit", "pause"):
         gate_ops.add_parser(gate_operation, add_help=False).add_argument("--repo", required=True)
 
@@ -468,6 +469,19 @@ def _run_usage_gate(args: argparse.Namespace, gateway: Gateway) -> int:
     return _emit(usage_gate.read_pause(gateway, facts))
 
 
+def _run_limit_stop(args: argparse.Namespace) -> int:
+    """``usage-gate limit-stop``: prints ``limit:<reset seconds>`` or ``none``; exits 1 when the stream is unreadable."""
+
+    try:
+        text = Path(args.events).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        print("none")
+        return 1
+    reset = usage_gate.limit_stop(text)
+    print("none" if reset is None else f"limit:{reset}")
+    return 0
+
+
 def _run_admission(args: argparse.Namespace) -> int:
     """The admission rules of ``admission.py`` for Bash callers; no GitHub call, no repository."""
 
@@ -564,7 +578,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher admission limits|type|executor|stories|start ... "
             "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
     if args.block in ("catch-all", "admission", "conflict-round") or (args.block, args.operation) in (
-            ("session-blocker", "outcome"), ("session-blocker", "declare")) or (
+            ("session-blocker", "outcome"), ("session-blocker", "declare"), ("usage-gate", "limit-stop")) or (
             args.block == "notify" and args.operation != "closure"):
         return  # reads a constant or its input: no repository
     if args.block == "session-blocker" and args.operation in ("decide", "open"):
@@ -970,6 +984,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _run_catch_all_numbers()
     if args.block == "admission":
         return _run_admission(args)
+    if (args.block, args.operation) == ("usage-gate", "limit-stop"):
+        return _run_limit_stop(args)
     if args.block == "notify" and args.operation != "closure":
         return _run_notify(args)
     if args.block == "marker" and args.operation == "attempt":
