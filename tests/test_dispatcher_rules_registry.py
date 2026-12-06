@@ -105,3 +105,23 @@ def test_inventory_marks_exactly_the_suspected_disagreements() -> None:
     rows = {match.group(1): line for line in text.splitlines() if (match := ROW.match(line))}
     for rule in rules.RULES:
         assert ("**Suspected:**" in rows[rule.name]) == bool(rule.divergence), rule.name
+
+
+def test_713_every_rule_has_one_implementation_and_reads_single_copy() -> None:
+    text = section(INVENTORY.read_text(encoding="utf-8"))
+    rows = {match.group(1): line for line in text.splitlines() if (match := ROW.match(line))}
+    for rule in rules.RULES:
+        assert rule.duplicates == () and rule.divergence == "", rule.name
+        cells = [cell.strip() for cell in rows[rule.name].strip().strip("|").split(" | ")]
+        assert cells[-1].startswith("Single copy"), f"{rule.name}: the copies cell reads {cells[-1][:40]!r}"
+        owned = [line for line in cells[2].split("<br>") if "(owner)" in line]
+        assert len(cells[2].split("<br>")) == 1 and owned, f"{rule.name}: names more than one implementation file"
+
+
+def test_713_every_divergence_row_is_resolved() -> None:
+    lines = INVENTORY.read_text(encoding="utf-8").splitlines()
+    rows = [line for line in lines if re.match(r"^\| `[a-z][a-z0-9_]*` \| `[a-z0-9-]+` \|", line)]
+    assert rows
+    for row in rows:
+        resolution = row.strip().strip("|").split(" | ")[-1].strip()
+        assert resolution.startswith("Resolved by #") or "PO" in resolution[:80], row[:80]

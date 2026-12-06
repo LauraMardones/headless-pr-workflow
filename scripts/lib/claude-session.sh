@@ -63,30 +63,10 @@ claude_scrubbed_exec() {
 #       refinement sessions (#319) reuse it.
 
 claude_limit_stop() {
-    jq -rs '
-        (map(select(.type == "result")) | last) as $res
-        | (map(select(.type == "rate_limit_event")) ) as $events
-        | ($events | map(select(.rate_limit_info.status? == "rejected")) | last) as $rej
-        | (($res != null)
-           and ($res.is_error == true or $res.subtype != "success")
-           and (([$res.error, $res.subtype, $res.error_type, $res.error_category]
-                  | any(. == "rate_limit" or . == "rate_limit_error"))
-                or $res.api_error_status == 429)) as $by_result
-        | (($rej != null)
-           and (($res == null) or ($res.is_error == true or $res.subtype != "success"))) as $by_event
-        | if ($by_result or $by_event) then
-            ( ( [$rej.rate_limit_info.resetsAt?] | map(select(type == "number")) )
-              + ( ($events | last | .rate_limit_info.unifiedWindows? // {})
-                  | [.[]? | select(type == "object" and (.utilization | type) == "number" and .utilization >= 1)
-                          | .resetsAt | select(type == "number")] | (if length > 0 then [max] else [] end) )
-            ) as $r
-            | "limit:\($r | first // "")"
-          else "none" end' "$1" 2>/dev/null | {
-        local out
-        read -r out
-        case "$out" in
-            "limit:"*) printf '%s\n' "${out#limit:}" | sed 's/\.[0-9]*$//'; return 0 ;;
-            *) return 1 ;;
-        esac
-    }
+    local out
+    out=$("${HPW_BIN:-$(dirname "${BASH_SOURCE[0]}")/../hpw}" dispatcher usage-gate limit-stop --events "$1" 2>/dev/null) || return 1
+    case "$out" in
+        "limit:"*) printf '%s\n' "${out#limit:}"; return 0 ;;
+        *) return 1 ;;
+    esac
 }
