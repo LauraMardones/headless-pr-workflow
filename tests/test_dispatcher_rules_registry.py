@@ -111,7 +111,7 @@ def test_713_every_rule_has_one_implementation_and_reads_single_copy() -> None:
     text = section(INVENTORY.read_text(encoding="utf-8"))
     rows = {match.group(1): line for line in text.splitlines() if (match := ROW.match(line))}
     for rule in rules.RULES:
-        assert rule.duplicates == (), rule.name
+        assert rule.duplicates == () and rule.divergence == "", rule.name
         cells = [cell.strip() for cell in rows[rule.name].strip().strip("|").split(" | ")]
         assert cells[-1].startswith("Single copy"), f"{rule.name}: the copies cell reads {cells[-1][:40]!r}"
         owned = [line for line in cells[2].split("<br>") if "(owner)" in line]

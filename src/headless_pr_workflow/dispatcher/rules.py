@@ -136,8 +136,7 @@ RULES: tuple[Rule, ...] = (
     _rule("executor_label_routing", "Which executor label decides a story and whether the dispatcher starts it.",
           ADMISSION, [(ADMISSION, "executor_labels")],
           "poll invoke resume",
-          "test_dispatcher_invoke_non_executable.sh test_dispatcher_codex_pr_review.py test_dispatcher_admission.py",
-          "a story with two labels gets /implement and a hand-off but never a fix round."),
+          "test_dispatcher_invoke_non_executable.sh test_dispatcher_codex_pr_review.py test_dispatcher_admission.py"),
     _rule("review_path_routing", "A dispatcher /review session or the Codex review loop for a PR.", ADMISSION,
           [(ADMISSION, "review_path"), (ADMISSION, "REVIEW_EXECUTOR_ROUTING"), (ADMISSION, "CODEX_REVIEW_LOOP_ROUTING")],
           "poll invoke resume",
@@ -272,8 +271,7 @@ RULES: tuple[Rule, ...] = (
           [(SCHEDULER, "choose_next"), (SCHEDULER, "spec_record_gate")],
           "poll invoke resume",
           "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_dispatcher_scheduler.py "
-          "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py",
-          "the Codex worker `claim` starts /implement on board-status items with no stale-record check."),
+          "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py"),
     _rule("resume_gate", "Whether the resume pass may start a fix round, conflict round, /review or /merge for an "
           "in-flight story: not an executable story, no known executor label, unreadable facts, a stale spec record.",
           IN_FLIGHT,
