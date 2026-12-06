@@ -212,6 +212,8 @@ The last step of the `dispatch` and `board-status` jobs of `dispatcher.yml` and 
 
 `GhGateway._run` appends one line (`rest` or `graphql`; GraphQL when the arguments start with `api graphql`) to the file named by `HPW_API_CALL_LOG` for every `gh` call it starts, failed calls included; each job sets the variable to `/tmp/hpw-api-calls.log` (a job-level `env` cannot read `runner.temp`; the runner is a fresh machine per job). With the variable unset nothing is written. The `gh api rate_limit` call is not counted, and the step reads it once (it does not use the limit); when it cannot be read, or has no core figure, the line says `remaining=unknown resets=unknown`. A missing or empty call file gives `calls=0`. The step always exits `0`; it adds no wait, sleep or retry.
 
+A 304 answer of the conditional-read store (see Saved state → Conditional-read store) is one `calls` here, as every `gh` call is, but GitHub does not count it against the limit, so it does not lower `remaining`.
+
 What the line does not count: the `curl` reads of `scripts/dispatcher-poll.sh` and the calls a Claude or Codex session makes with its own tools. It counts the gateway's calls (facts, scheduler and board writer). `remaining` is a reading at the end of the job of a limit shared by all runs, not a per-run delta, so the gap between `calls` and the drop of `remaining` shows the uncounted calls. No exit code, flag or JSON field changes.
 
 ## Executor Secrets — `CLAUDE_CODE_OAUTH_TOKEN`
@@ -479,6 +481,12 @@ scripts/hpw dispatcher state read-pending --number <n> --item <item> [--expected
 **Workflow steps are scripts.** Every `run:` in `dispatcher.yml` is one command: `bash scripts/dispatcher-workflow-step.sh <step>`, or the pinned `npm install`. The step script holds the guard (`guard`), the state-writer rule (`scope`), the cache dates (`cache-date`, `cache-save-date`), `gh auth setup-git` (`git-auth`), the `--dry-run` and `--refine` choices (`poll`, `invoke`, `trigger-check`, `retry`, which scans the bookkeeping job's blockers before it delivers) and the usage-limit notification context (`usage-limit-notify`). The poll reports `next_issue`, `next_action`, `scheduler_result`, `evidence_pending` and `resumable` in its JSON; a failed read of the `evidence:pending` label counts as pending.
 
 **Change check.** `scripts/dispatcher-change-check.sh` has the check id `saved-state`: outside the shims above it flags a redirect, `cp`, `mv`, `rm`, `cat`, `read <` or `mkdir` on a path under `.dispatcher-state`, `.dispatcher-usage` or `.dispatcher-allowance`, or on a variable named `*STATE_DIR`, `*STATE_FILE`, `HOLD_FILE`, `SESSIONS_FILE` or `NOTIFIED_FILE`. On `dispatcher.yml` it flags an `actions/cache/save` key without `github.run_attempt`, a cache save whose `if:` has no `always()`, and a `run:` step that calls `gh` directly.
+
+### Conditional-read store (issue #801)
+
+With `HPW_READ_STORE_DIR` set, `GhGateway` keeps the answers of `list_comments`, `list_open_issues` and `list_open_prs` between commands and runs. The `dispatch` job of `dispatcher.yml` sets it to `.dispatcher-state/read-store` under the workspace, so the existing cache restore and save steps carry it; the `board-status` job does not set it, and with the variable unset every read works as before and no file is written.
+
+Each page of a list has one entry file (the request URL, the ETag, the next-page flag and the body, written through Block 3, `state.py`: temp file, rename, read-back). A read sends `If-None-Match` with the stored ETag; a 304 (`gh` exits `1` with status 304 on stdout) uses the stored body, a 200 replaces the entry. A page that holds 100 items is followed by a read of the next page, even when it answered 304. A missing, malformed, unreadable or other-URL entry is never used (the page is read without `If-None-Match`), and a store that cannot be written never fails a read. A failed read (not a 304) raises the same error as with the store off and changes no entry. An entry not used (a 200 or a 304) for 7 days is removed when the gateway writes the store. A 304 is one `calls` in `[API USAGE]` but does not lower GitHub's `remaining`.
 
 ## Slack Notifications
 
