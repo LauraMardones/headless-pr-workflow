@@ -10,7 +10,6 @@ import time
 from pathlib import Path
 
 import pytest
-import yaml
 
 from headless_pr_workflow.dispatcher import cli
 from headless_pr_workflow.dispatcher.gateway import GatewayError, GhGateway
@@ -221,13 +220,16 @@ def test_an_entry_used_by_a_304_survives_the_removal(fake, monkeypatch):
     assert path.exists()
 
 
+def _job_block(text, job):
+    match = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", text, re.S | re.M)
+    assert match, job
+    return match.group(1)
+
+
 def test_the_dispatch_job_sets_the_store_and_the_board_status_job_does_not():
-    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/dispatcher.yml").read_text(encoding="utf-8"))
-    dispatch_env = workflow["jobs"]["dispatch"]["env"]
-    assert re.search(r"/\.dispatcher-state/", dispatch_env["HPW_READ_STORE_DIR"])
-    assert "HPW_READ_STORE_DIR" not in (workflow["jobs"]["board-status"].get("env") or {})
-    for step in workflow["jobs"]["board-status"]["steps"]:
-        assert "HPW_READ_STORE_DIR" not in (step.get("env") or {})
+    text = (REPO_ROOT / ".github/workflows/dispatcher.yml").read_text(encoding="utf-8")
+    assert re.search(r"^      HPW_READ_STORE_DIR: .*/\.dispatcher-state/", _job_block(text, "dispatch"), re.M)
+    assert "HPW_READ_STORE_DIR" not in _job_block(text, "board-status")
 
 
 def test_facts_read_prints_the_same_with_the_store_off_empty_and_filled(fake, monkeypatch, capsys):
