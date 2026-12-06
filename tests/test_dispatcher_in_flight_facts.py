@@ -536,3 +536,20 @@ def test_773_the_facts_unreadable_line_is_printed_once_per_run(tmp_path):
     assert proc.stdout.split() == ["skip", "skip"], proc.stderr
     assert proc.stderr.count("[RESUME SKIP] facts unreadable: open issues: HTTP 502") == 1, proc.stderr
     assert (tmp_path / "calls").read_text(encoding="utf-8").split() == ["x"]  # read once per run
+
+
+def test_773_the_shim_skips_the_story_when_the_gate_cannot_decide(tmp_path):
+    """Fail closed: when ``hpw dispatcher in-flight gate`` exits non-zero with no JSON, no session starts."""
+
+    funcs = re.search(r"^ask_resume_gate\(\) \{\n.*?^\}\n", INVOKE.read_text(encoding="utf-8"),
+                      re.MULTILINE | re.DOTALL).group(0)  # fmt: skip
+    hpw = tmp_path / "hpw"
+    hpw.write_text("#!/usr/bin/env bash\necho 'Traceback' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+    hpw.chmod(0o755)
+    script = "\n".join(["set -uo pipefail", f'HPW_BIN="{hpw.as_posix()}"', 'LOG_PREFIX=""', 'STORY_SKIP_REASON=""',
+                        "declare -A EXECUTOR_ROUTING=([codex]=x)", 'RESUME_FACTS_JSON="" RESUME_FACTS_LOGGED=""', funcs,
+                        f"ask_resume_gate {STORY} '{{\"labels\": []}}' && echo allow || echo \"skip: $STORY_SKIP_REASON\""])  # fmt: skip
+    proc = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=windows_env(), timeout=120,
+                          check=False)  # fmt: skip
+    assert proc.stdout.strip() == "skip: the resume gate could not decide", proc.stderr
+    assert f"[RESUME SKIP] #{STORY}: the resume gate could not decide" in proc.stderr
