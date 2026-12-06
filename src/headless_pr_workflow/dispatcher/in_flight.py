@@ -27,6 +27,11 @@ issue #648): whether an earlier run left a hand-off on the PR to finish, matched
 head. ``plan_in_flight`` calls it for ``hand_off``; the resume pass's ``complete_pending_hand_off``
 calls the command.
 
+``hpw dispatcher in-flight gate`` is the resume gate (``resume_gate``, issue #773):
+whether the resume pass may start a fix round, conflict round, ``/review`` or
+``/merge`` for an in-flight story. The resume pass's ``load_story_context`` and
+``resume_session_allowed`` call it.
+
 Result words and exit codes: ``read`` (0), ``unreadable`` (3: the input file
 cannot be read or is not a list of rows).
 """
@@ -39,7 +44,9 @@ from typing import Any, Mapping, Sequence, cast
 
 from .facts import _Facts, linked_pr
 from .gateway import Gateway
+from .admission import classify_executable_type, executor_labels
 from .marker import decide_holds, dispatcher_marker
+from .scheduler import spec_record_gate
 from .session_blocker import open_session_finding
 from .status import other_blocker_open
 from .write import Result, _author, _by, _po_unblocked_after
@@ -388,6 +395,76 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
         flight.add(number)
         steps["review"].append(_entry(row))
     return {**steps, "in_implementation": sorted(implementing), "in_flight": sorted(flight - implementing)}
+
+
+def resume_gate(number: int, *, labels: Sequence[str] | None = None, native: str = "",
+                executors: Sequence[str] = (), facts: Mapping[str, Any] | None = None,
+                read_facts: bool = False) -> dict[str, Any]:  # fmt: skip
+    """Whether the resume pass may start a session for story ``number`` (issue #773). Pure.
+
+    Two parts, asked where the resume pass asks them today. The story part (``labels`` given, from
+    ``load_story_context``): the item must be an executable Story, Task or Bug (``classify_executable_type``)
+    whose first ``executor:`` label is one of ``executors`` (the dispatcher's ``EXECUTOR_ROUTING`` rows). The spec
+    part (``read_facts``, from ``resume_session_allowed`` before a fix round, conflict round, ``/review`` or
+    ``/merge``): ``facts`` is the output of ``hpw dispatcher facts read`` (#283), read once per run; when it is not
+    a ``read`` result no such session starts in this run. A story with no entry has no parent Epic or no merged
+    spec and is never stale; otherwise the scheduler's ``spec_record_gate`` decides, so new work and the resume
+    pass skip the same stories (F2.7). Finishing a merged PR asks only the story part, so it is never held back.
+
+    Fields: ``allowed``; ``reason`` (``not-executable``, ``no-executor``, ``facts-unreadable``, the entry's
+    ``unreadable: <step>`` or ``stale-record``; ``None`` when allowed); ``detail``, the skip in words; ``log``, the
+    ``[RESUME SKIP]`` line of the spec part (``None`` for the story part, whose callers log ``detail``); and
+    ``stderr``, whether that line goes to the error stream.
+    """
+
+    def skip(reason: str, detail: str, line: str | None = None, stderr: bool = True) -> dict[str, Any]:
+        return {"allowed": False, "reason": reason, "detail": detail, "log": line and f"[RESUME SKIP] {line}",
+                "stderr": stderr}  # fmt: skip
+
+    if labels is not None:
+        executable, detail = classify_executable_type(list(labels), native)
+        if not executable:
+            return skip("not-executable", f"not an executable Story, Task, or Bug ({detail})")
+        found = executor_labels(list(labels))
+        if not found or found[0] not in executors:
+            return skip("no-executor", "no known executor: label")
+    if read_facts:
+        if not isinstance(facts, Mapping) or facts.get("result") != "read":
+            error = str((facts or {}).get("error") or "") if isinstance(facts, Mapping) else ""
+            error = error or "hpw dispatcher facts read gave no read result"
+            return skip("facts-unreadable", f"facts unreadable: {error}",
+                        f"facts unreadable: {error}; no in-flight session in this run")  # fmt: skip
+        entry = next((i for i in facts.get("issues") or [] if isinstance(i, Mapping) and i.get("number") == number),
+                     None)  # fmt: skip
+        reason = spec_record_gate(entry) if entry is not None else None
+        if reason and reason.startswith("unreadable:"):
+            detail = reason.removeprefix("unreadable:").strip()
+            return skip(reason, f"facts unreadable ({detail})",
+                        f"#{number}: facts unreadable ({detail}); trying again on the next run")  # fmt: skip
+        if reason and entry is not None:
+            record = str((entry.get("record") or {}).get("commit") or "none")
+            epic = next((e for e in facts.get("epics") or []
+                         if isinstance(e, Mapping) and e.get("number") == (entry.get("epic") or 0)), {})  # fmt: skip
+            current = str((epic.get("spec") or {}).get("commit") or "unknown")
+            return skip(reason, "stale spec record",
+                        f"#{number}: stale spec record ({record[:7]} is older than the Epic's {current[:7]}); "
+                        "no fix round, conflict round, /review or /merge until it is re-refined", stderr=False)
+    return {"allowed": True, "reason": None, "detail": None, "log": None, "stderr": False}
+
+
+def gate(data: Any, number: int, *, executors: Sequence[str] = ()) -> Result:
+    """``resume_gate`` for the Bash callers. ``data``: ``{"labels", "native"}`` for the story part, and/or
+    ``{"facts": <facts read output or null>}`` for the spec part."""
+
+    operation = "gate"
+    if not isinstance(data, dict):
+        return Result(operation, "unreadable", error="input: not an object", block=BLOCK)
+    labels = data.get("labels")
+    if labels is not None and (not isinstance(labels, list) or not all(isinstance(x, str) for x in labels)):
+        return Result(operation, "unreadable", error="input: labels must be a list of names", block=BLOCK)
+    fields = resume_gate(number, labels=labels, native=str(data.get("native") or ""), executors=executors,
+                         facts=data.get("facts"), read_facts="facts" in data)  # fmt: skip
+    return Result(operation, "read", fields=fields, block=BLOCK)
 
 
 def plan(rows: Any, *, dispatcher: str, bookkeeping: str, po: str,
