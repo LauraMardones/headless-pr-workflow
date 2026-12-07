@@ -2501,178 +2501,111 @@ resume_finish_story() {
     finish_story
 }
 
-# A review-loop story with a fix round due (issue #475): the bookkeeping job recorded findings
-# on the PR's current head. The story already holds its place within the WIP
-# limit, so the WIP and file-overlap checks are not run against it again; the
-# allowance check inside invoke_executor_command() still applies.
-resume_fix_round() {
-    local issue_num="$1" item_id="$2"
-    local pr_json pr_number pr_draft pr_head round="" maximum="" over="" attempt_marker_text blocker_before fix_rc=0
-    load_story_context "$issue_num" "$item_id" || return 0
-    is_review_loop_story || return 0
-
-    pr_json=$(find_linked_pr_json "$issue_num")
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json")
-    pr_draft=$(jq -r '.draft // false' <<< "$pr_json")
-    pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
-    [[ -n "$pr_number" && -n "$pr_head" ]] || return 0
-
-    # The one fix-round rule (issue #652). Facts that cannot be read decide
-    # nothing this run: no fix round, no hand-off, no conflict round.
-    fix_round_facts "$issue_num" "$pr_number" "$pr_head" || fix_rc=$?
-    if [[ $fix_rc -ne 0 ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not read the fix-round facts on PR #$pr_number at head ${pr_head:0:7}; the next run decides again"
-        return 0
-    fi
-    if [[ "$(jq -r '.due' <<< "$FIX_ROUND_JSON")" != "true" ]]; then
-        # No fix round is due. If an earlier hand-off could not write
-        # "In review", finish it now; otherwise the bookkeeping job would
-        # never act on Codex's answer.
-        complete_pending_hand_off "$issue_num" "$item_id" "$pr_number" "$pr_draft"
-        [[ " $HAND_OFF_RESUMED_ISSUES " == *" $issue_num "* ]] && return 0
-        # Issue #449: the rule decides from the PR as it is now: an owed
-        # conflict round, or one blocker for a clean head with no merge owner.
-        check_review_loop_pr "$issue_num" "$item_id" "In implementation" "$pr_number" || true
-        return 0
-    fi
-
-    # The one fix-round-maximum rule (conflict_round.py, issue #683): one marker per head, the count is the round.
-    read -r round maximum over < <("$HPW_BIN" dispatcher conflict-round fix-round-max --max "${CODEX_FIX_ROUND_MAX:-}" \
-        <<< "$FIX_ROUND_JSON" | jq -r '"\(.round) \(.maximum) \(.over)"' 2>/dev/null) || true
-    [[ "$over" =~ ^(true|false)$ ]] || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not decide the fix-round maximum on PR #$pr_number; the next run decides again"; return 0; }
-    if [[ "$over" == "true" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: fix round $round on PR #$pr_number is above the maximum of $maximum; no session started"
-        post_blocker_once "$issue_num" "$TARGET_TITLE" "resource" \
-            "$(dispatcher_marker "action=fix-round-max pr=$pr_number")" \
-            "the findings on PR #$pr_number are fixed by hand, or CODEX_FIX_ROUND_MAX is raised and the PO posts /unblock" \
-            "PR #$pr_number has had $maximum automatic fix rounds and Codex still has findings on head ${pr_head:0:7}; branch and commits intact" \
-            "/implement" "$issue_num" "Claude Code or Codex" \
-            "the PO replies /unblock on #$issue_num and the dispatcher continues (or raises CODEX_FIX_ROUND_MAX first)"
-        return 0
-    fi
-
-    # Attempted: the attempt marker for this head holds (a later PO /unblock
-    # lifts it) and no newer findings marker for the head supersedes it (issue
-    # #357: after the post-waiver no-push round a new Blocker that Codex finds
-    # on the unchanged head must start a round).
-    attempt_marker_text=$(fix_round_attempt_marker "$pr_number" "$pr_head")
-    if [[ "$(jq -r '.attempted' <<< "$FIX_ROUND_JSON")" == "true" ]]; then
-        # A round that ended without a push (issue #357) records its attempt
-        # before the "In review" write; if that write failed, the pending
-        # hand-off is finished here, without a new /implement, or the story
-        # would stay "In implementation" for good. The one rule matches it by
-        # PR, not by head (issue #648, as #478).
-        complete_pending_hand_off "$issue_num" "$item_id" "$pr_number" "$pr_draft"
-        [[ " $HAND_OFF_RESUMED_ISSUES " == *" $issue_num "* ]] && return 0
-        # Issue #449: a completed fix round on this head does not hide an owed
-        # conflict round or a head left without a merge owner.
-        check_review_loop_pr "$issue_num" "$item_id" "In implementation" "$pr_number" && return 0
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the fix round was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line"
-        return 0
-    fi
-
-    resume_session_allowed "$issue_num" || return 0
-    echo ""
-    echo "${LOG_PREFIX}[RESUME] #$issue_num: fix round $round of $maximum, /implement on PR #$pr_number"
-    RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
-    LAST_ACTION="invoking /implement for #$issue_num (fix round $round)"
-    # The allowance check must not put this story back to "Ready for
-    # implementation": it is unfinished work that holds its place.
-    FIX_ROUND_SESSION=true
-    blocker_before=$(decision_blocker_created_at "$issue_num")
-    FIX_ROUND_START_HEAD="$pr_head"
-    FIX_ROUND_BLOCKER_BEFORE="$blocker_before"
-    local session_rc=0
-    invoke_executor_command "implement" "$issue_num" || session_rc=$?
-    [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "implement" "$issue_num" "$issue_num"
-    if [[ $session_rc -ne 0 ]]; then
-        notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
-        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker_text"
-        record_failed_session_owner "$issue_num" "$pr_head"
-        DISPATCH_HANDLED=true
-        exit 1
-    fi
-    FIX_ROUND_SESSION=false
-    echo "✓ /implement completed for #$issue_num"
-    notify_decision_blocker open "$issue_num" "$TARGET_TITLE"
-    record_merge_owner "$issue_num" "$pr_head" || exit 1
-    hand_off_to_codex_review_loop "$pr_head" "$blocker_before"
+# resume_pr_current <issue> <pr> <head> [draft] — 0 when the step's PR, read again, is still the story's open PR at
+# the plan's head (and a draft, when asked); else the skip line and 1, and the next run decides again (#775).
+RESUME_PR_DRAFT=false
+resume_pr_current() {
+    local pr_json
+    pr_json=$(find_linked_pr_json "$1") || pr_json=""
+    RESUME_PR_DRAFT=$(jq -r '.draft // false' <<< "${pr_json:-null}" 2>/dev/null) || RESUME_PR_DRAFT=false
+    [[ "$(jq -r '"\(.number // "")|\(.head.sha // "")"' <<< "${pr_json:-null}" 2>/dev/null)" == "$2|$3" \
+        && "${4:-$RESUME_PR_DRAFT}" == "$RESUME_PR_DRAFT" ]] && return 0
+    echo "${LOG_PREFIX}[RESUME SKIP] #$1: PR #$2 is no longer its open PR at head ${3:0:7}; the next run decides again"
+    return 1
 }
 
-# Continue step (issue #578, E10): a draft PR left by a failed /implement session (after the
-# PO's /unblock) or by a silent stop (a green pytest check older than CONTINUE_DRAFT_AFTER_MINUTES,
-# no hand-off) gets /implement again on its existing branch and PR. `hpw dispatcher in-flight plan`
-# decides which stories are listed; this step re-reads the PR, records one attempt marker per head
-# before the session, and ends a failed session as any failed /implement session ends.
-resume_continue_draft() {
-    local issue_num="$1" item_id="$2" entry reason minutes
-    local pr_json pr_number pr_draft pr_head attempt_marker_text blocker_before
+# The fix-round step: the branch and its arguments are the plan's (in_flight.py fix_round_branch, #775).
+resume_fix_round() {
+    local issue_num="$1" item_id="$2" branch="$3" pr_number="$4" pr_head="$5" round="${6:-}" maximum="${7:-}"
     load_story_context "$issue_num" "$item_id" || return 0
-    entry=$(jq -c --argjson n "$issue_num" '[.continue[]? | select(.number == $n)][0] // empty' <<< "$INFLIGHT_JSON")
-    reason=$(jq -r '.reason // empty' <<< "$entry")
-    minutes=$(jq -r '.minutes // empty' <<< "$entry")
-    if [[ "$STORY_EXECUTOR_LABEL_COUNT" -ne 1 || -z "${EXECUTOR_LABEL:-}" ]]; then
+    resume_pr_current "$issue_num" "$pr_number" "$pr_head" || return 0
+    case "$branch" in
+        over-max)
+            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: fix round $round on PR #$pr_number is above the maximum of $maximum; no session started"
+            post_blocker_once "$issue_num" "$TARGET_TITLE" "resource" \
+                "$(dispatcher_marker "action=fix-round-max pr=$pr_number")" \
+                "the findings on PR #$pr_number are fixed by hand, or CODEX_FIX_ROUND_MAX is raised and the PO posts /unblock" \
+                "PR #$pr_number has had $maximum automatic fix rounds and Codex still has findings on head ${pr_head:0:7}; branch and commits intact" \
+                "/implement" "$issue_num" "Claude Code or Codex" \
+                "the PO replies /unblock on #$issue_num and the dispatcher continues (or raises CODEX_FIX_ROUND_MAX first)" ;;
+        attempted)
+            complete_pending_hand_off "$issue_num" "$item_id" "$pr_number" "$RESUME_PR_DRAFT"
+            [[ " $HAND_OFF_RESUMED_ISSUES " == *" $issue_num "* ]] && return 0
+            check_review_loop_pr "$issue_num" "$item_id" "In implementation" "$pr_number" && return 0
+            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the fix round was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line" ;;
+        start)
+            resume_session_allowed "$issue_num" || return 0
+            resume_implement "$issue_num" "$pr_number" "$pr_head" "$(fix_round_attempt_marker "$pr_number" "$pr_head")" \
+                "fix round $round" "fix round $round of $maximum, /implement on PR #$pr_number" ;;
+    esac
+    return 0
+}
+
+# The continue-draft step: the branch and its arguments are the plan's (in_flight.py continue_branch, #775).
+resume_continue_draft() {
+    local issue_num="$1" item_id="$2" branch="$3" pr_number="$4" pr_head="$5" reason="${6:-}" minutes="${7:-}"
+    local why="failed session after /unblock"
+    load_story_context "$issue_num" "$item_id" || return 0
+    if [[ "$branch" != start ]]; then
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: the story has no single known executor label"
         return 0
     fi
-    pr_json=$(find_linked_pr_json "$issue_num")
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json")
-    pr_draft=$(jq -r '.draft // false' <<< "$pr_json")
-    pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
-    [[ -n "$pr_number" && -n "$pr_head" && "$pr_draft" == "true" ]] || {
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the linked PR is no longer an open draft; nothing to continue"
-        return 0; }
-
-    attempt_marker_text=$(continue_attempt_marker "$pr_number" "$pr_head")
-    if marker_holds "$issue_num" "$attempt_marker_text" 0; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /implement was already continued on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line"
-        return 0
-    fi
+    resume_pr_current "$issue_num" "$pr_number" "$pr_head" true || return 0
     resume_session_allowed "$issue_num" || return 0
     # An executor with no provider row is never started here (executor:codex stays with its own worker).
     if [[ -z "${EXECUTOR_PROVIDER[$EXECUTOR_LABEL]:-}" || -z "${EXECUTOR_MODEL[$EXECUTOR_LABEL]:-}" ]]; then
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: executor '$EXECUTOR_LABEL' has no provider entry"
         return 0
     fi
-    local why="failed session after /unblock"
     [[ "$reason" == "silent" ]] && why="silent stop after ${minutes:-$CONTINUE_DRAFT_AFTER_MINUTES} minutes"
+    resume_implement "$issue_num" "$pr_number" "$pr_head" "$(continue_attempt_marker "$pr_number" "$pr_head")" \
+        continue "continue /implement on PR #$pr_number ($why)"
+}
+
+# resume_implement <issue> <pr> <head> <attempt-marker> <what> <log> — the /implement session of the fix-round and
+# continue steps (in_flight.py fix_round_branch, continue_branch): unfinished work keeps its place, so the allowance
+# check must not reset it; a failed session ends as any failed /implement session ends.
+resume_implement() {
+    local issue_num="$1" pr_number="$2" pr_head="$3" marker="$4" what="$5" blocker_before session_rc=0 cont=false
+    [[ "$what" == continue ]] && cont=true
     echo ""
-    echo "${LOG_PREFIX}[RESUME] #$issue_num: continue /implement on PR #$pr_number ($why)"
+    echo "${LOG_PREFIX}[RESUME] #$issue_num: $6"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
-    LAST_ACTION="invoking /implement for #$issue_num (continue)"
-    # Like a fix round: unfinished work keeps its place, the allowance check must not reset it.
+    LAST_ACTION="invoking /implement for #$issue_num ($what)"
     FIX_ROUND_SESSION=true
     blocker_before=$(decision_blocker_created_at "$issue_num")
     FIX_ROUND_START_HEAD="$pr_head"
     FIX_ROUND_BLOCKER_BEFORE="$blocker_before"
-    local session_rc=0
     invoke_executor_command "implement" "$issue_num" || session_rc=$?
     # Issue #511: a stopped continue session's unpushed commits reach the remote first.
-    [[ $session_rc -ne 0 ]] && push_stopped_session_commits "$issue_num"
+    if $cont && [[ $session_rc -ne 0 ]]; then push_stopped_session_commits "$issue_num"; fi
     if [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]]; then
-        [[ "$SESSION_PUSH_PUSHED" -gt 0 ]] && record_failed_session_owner "$issue_num" "$pr_head"
+        if $cont && [[ "$SESSION_PUSH_PUSHED" -gt 0 ]]; then record_failed_session_owner "$issue_num" "$pr_head"; fi
         pause_at_usage_limit "implement" "$issue_num" "$issue_num"
     fi
     if [[ $session_rc -ne 0 ]]; then
         notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
-        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker_text" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
+        if $cont; then
+            post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$marker" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
+        else
+            post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$marker"
+        fi
         record_failed_session_owner "$issue_num" "$pr_head"
         DISPATCH_HANDLED=true
         exit 1
     fi
     FIX_ROUND_SESSION=false
-    echo "✓ /implement completed for #$issue_num (continue)"
-    # One attempt per head: the marker is written after a session that ran, never before the start, so a start
-    # refused by the usage limit or the allowance, or a pause at a provider limit, leaves the draft eligible.
-    # A session that ran and left the PR a draft is not continued again on this head.
-    if ! $DRY_RUN; then
-        post_comment "$issue_num" "$attempt_marker_text" 1 || echo "Warning: the continue attempt marker for PR #$pr_number could not be written." >&2
+    if $cont; then
+        echo "✓ /implement completed for #$issue_num (continue)"
+        # A session that ran and left the PR a draft is not continued again on this head.
+        $DRY_RUN || post_comment "$issue_num" "$marker" 1 || echo "Warning: the continue attempt marker for PR #$pr_number could not be written." >&2
+    else
+        echo "✓ /implement completed for #$issue_num"
     fi
     notify_decision_blocker open "$issue_num" "$TARGET_TITLE"
     record_merge_owner "$issue_num" "$pr_head" || exit 1
-    if [[ -n "$STORY_HAND_OFF_REVIEWER" ]]; then
-        hand_off_to_codex_review_loop "$pr_head" "$blocker_before"
-    fi
+    # A fix round is always a review-loop story's (in_flight.py plan_in_flight), so it always has a reviewer.
+    [[ -z "$STORY_HAND_OFF_REVIEWER" ]] || hand_off_to_codex_review_loop "$pr_head" "$blocker_before"
 }
 
 # ─── Conflict round (issue #409, issue #449) ─────────────────────────────────
