@@ -110,7 +110,7 @@ case "$result" in
         finish_without_session 0
         ;;
     *)
-        say "claim: $result${reason:+ ($reason)} (exit $claim_exit)"
+        say "claim: $result${reason:+ ($reason)} (exit $claim_exit); codex exec not started"
         exit 1
         ;;
 esac
