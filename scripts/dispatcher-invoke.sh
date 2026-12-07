@@ -16,11 +16,8 @@
 #     ADR-012; issue #315). A PR that Codex implemented outside the dispatcher
 #     is reviewed by a resume entry: /review under claude-code-opus, then the
 #     script-only /merge and /cleanup when its PR passes the merge gates.
-# Every run handles resumable work first, found from pull request facts and the dispatcher's markers, never
-# from a board status (issue #475): the merge step, then due fix rounds, then pending hand-offs, then the
-# review step, then new work: one scheduler decision, asked right then with fresh facts. See
-# docs/DISPATCHER-CONFIG.md → "Codex review loop hand-off and resume" and "Scheduler: new work from GitHub
-# facts".
+# Every run resumes work in flight first, in the in-flight plan's order (#475, #774), then asks the scheduler for
+# new work. See docs/DISPATCHER-CONFIG.md → "Codex review loop hand-off and resume" and "Scheduler: new work".
 # Implements: issue #171 (pre-flight gate), issue #172 (execution loop, Feature #162),
 #             issue #179 (Slack notification wiring — decision_blocker, dispatcher_error,
 #                         feature_closure_confirmation, epic_closure_approval)
@@ -1525,13 +1522,8 @@ invoke_executor_command() {
 # ─── Utility: linked PR facts for the hand-off and resume entries (#293) ─────
 # Thin shims (ADR-014 §2) over the one linked-PR rule, `hpw dispatcher
 # in-flight linked` (inflight_linked in scripts/lib/in-flight.sh, issue #556).
-# find_linked_pr_json prints the linked open PR as one JSON object (number,
-# draft, head.sha), or nothing; it reads every page of the open PRs.
-# find_merged_linked_pr <issue> [<open-linked-pr-json>] prints the number of the
-# merged PR that closes the issue, looking at the 100 most recently updated
-# closed PRs, only when `hpw dispatcher in-flight plan` puts the story in the
-# finish step (issue #708): a story with an open linked PR is not finished.
-# Both return 1 when a read or the rule fails.
+# find_linked_pr_json prints the linked open PR (number, draft, head.sha), or nothing; find_merged_linked_pr
+# <issue> [<open-pr-json>] the merged one, when the plan puts the story in the finish step (#708). 1: a read failed.
 
 find_linked_pr_json() {
     local issue_num="$1" prs links
@@ -2234,11 +2226,7 @@ fix_round_attempt_marker() {
     dispatcher_marker "action=fix-round-attempt pr=$1 head=$2"
 }
 
-# A pending hand-off is matched by PR, not by head. Since issue #478 no new
-# pending marker is posted (no status write can fail); one left by an earlier
-# run is cancelled by the "done" marker the resume pass posts, so it is
-# completed once. hand_off_pending_marker is the marker those runs wrote; the
-# one rule (in_flight.py hand_off_pending) matches it up to `head=`.
+# The pending marker runs before #478 wrote; the rule is in_flight.py hand_off_pending (matched by PR, not head).
 hand_off_pending_marker() {
     dispatcher_marker "action=hand-off-pending pr=$1 head=$2"
 }
@@ -2247,47 +2235,32 @@ hand_off_done_marker() {
     dispatcher_marker "action=hand-off-done pr=$1"
 }
 
-# hand_off_pending_facts <issue> <pr> — the one pending hand-off rule, `hpw
-# dispatcher in-flight hand-off` (in_flight.py hand_off_pending, issue #648),
-# for PR <pr> on story <issue>: the newest own pending marker for the PR, any
-# head, with no later done marker and no later PO /unblock. Sets HAND_OFF_JSON
-# to its fields (`pending`, `word`, `pending_at`). 0 when read; 3 when the
-# login or the story's comments cannot be read, and HAND_OFF_JSON is empty
-# (fail closed: the caller completes nothing).
+# hand_off_pending_facts <issue> <pr> — sets HAND_OFF_JSON from `hpw dispatcher in-flight hand-off` (in_flight.py
+# hand_off_pending, #648); 3 with HAND_OFF_JSON empty when the login or the comments cannot be read (fail closed).
 HAND_OFF_JSON=""
 
 hand_off_pending_facts() {
-    local issue_num="$1" pr_number="$2" story_comments out
+    local issue_num="$1" pr_number="$2" story_comments
     HAND_OFF_JSON=""
     resolve_dispatcher_login || return 3
     story_comments=$(gh api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" 2>/dev/null \
         | jq -s 'add // []') || return 3
     # The comment list goes through stdin, not the argument list, so a long thread fits.
-    out=$(jq -c --argjson pr "$pr_number" '{pr: {number: $pr}, story_comments: .}' <<< "$story_comments" \
+    HAND_OFF_JSON=$(jq -c --argjson pr "$pr_number" '{pr: {number: $pr}, story_comments: .}' <<< "$story_comments" \
         | "$HPW_BIN" dispatcher in-flight hand-off --dispatcher "${DISPATCHER_MARKER_LOGINS:-$DISPATCHER_LOGIN}" \
-            2>/dev/null) || return 3
-    HAND_OFF_JSON="$out"
+            2>/dev/null) || { HAND_OFF_JSON=""; return 3; }
 }
 
-# complete_pending_hand_off <issue> <item-id> <pr> <draft> — posts the "done"
-# marker for a story whose earlier hand-off is still pending (a marker left by
-# a run before issue #478, when the "In review" write failed). No board status
-# is written: the board writer shows the non-draft PR as "In review". Does
-# nothing when the PR is a draft, when the one rule (hand_off_pending_facts)
-# finds no pending hand-off, or when its facts cannot be read. A story it
-# handled is not started as new work in this run; when the marker cannot be
-# posted the story is also kept out of the next-story search.
+# complete_pending_hand_off <issue> <item-id> <pr> <draft> — posts the done marker when the rule, read again, still
+# finds the hand-off pending on a ready PR (in_flight.py hand_off_pending; DISPATCHER-DECISIONS.md → hand-off step).
 HAND_OFF_RESUMED_ISSUES=""
 
 complete_pending_hand_off() {
     local issue_num="$1" item_id="$2" pr_number="$3" pr_draft="$4"
     [[ "$pr_draft" != "true" ]] || return 0
-    if ! hand_off_pending_facts "$issue_num" "$pr_number"; then
-        echo "Warning: could not read the hand-off markers on #$issue_num; treating them as absent." >&2
-        return 0
-    fi
+    hand_off_pending_facts "$issue_num" "$pr_number" \
+        || { echo "Warning: could not read the hand-off markers on #$issue_num; treating them as absent." >&2; return 0; }
     [[ "$(jq -r '.pending' <<< "$HAND_OFF_JSON")" == "true" ]] || return 0
-
     echo "${LOG_PREFIX}[RESUME] #$issue_num: completing the hand-off on PR #$pr_number"
     HAND_OFF_RESUMED_ISSUES="${HAND_OFF_RESUMED_ISSUES:+$HAND_OFF_RESUMED_ISSUES }$issue_num"
     if post_comment "$issue_num" "## Recovery Comment
@@ -2427,14 +2400,8 @@ $(fix_round_attempt_marker "$pr_number" "$pr_head")" \
 }
 
 # ─── Resume pass (issue #293) ─────────────────────────────────────────────────
-# Runs once at the start of every run, before new work, and decides everything
-# from GitHub facts read now: the linked PR, its merge gates and comment
-# markers, through scripts/lib/in-flight.sh and `hpw dispatcher in-flight plan`
-# (issue #475). No board status chooses a story; moving a card starts nothing.
-# Order: the merge step (and the finish step), then due fix rounds, then
-# hand-offs that are still pending, then the review step, then conflict rounds
-# (issue #409). Whether a story's session may start is the resume gate
-# (ask_resume_gate, owned by in_flight.resume_gate, issue #773).
+# Runs once per run, before new work: each step and its order is the in-flight plan's (in_flight.py resume_rows,
+# #774), and whether a session may start is the resume gate (in_flight.resume_gate, #773).
 
 RESUME_SESSIONS=0
 STORY_SKIP_REASON=""
@@ -2487,55 +2454,31 @@ resume_in_merge_story() {
     local issue_num="$1" item_id="$2" pr_number="$3" pr_json pr_head
     load_story_context "$issue_num" "$item_id" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
     pr_json=$(find_linked_pr_json "$issue_num")
-    if [[ "$(jq -r '"\(.number // "")|\(.draft // false)"' <<< "$pr_json" 2>/dev/null)" != "$pr_number|false" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: PR #$pr_number is no longer its open ready PR; the next run decides again"
-        return 0
-    fi
+    [[ "$(jq -r '"\(.number // "")|\(.draft // false)"' <<< "$pr_json" 2>/dev/null)" == "$pr_number|false" ]] || {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: PR #$pr_number is no longer its open ready PR; the next run decides again"; return 0; }
     pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
     resume_session_allowed "$issue_num" || return 0
-    if [[ -n "$pr_head" ]] && marker_holds "$issue_num" "$(merge_attempt_marker "$pr_number" "$pr_head")" 0; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /merge was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line"
+    [[ -n "$pr_head" ]] && marker_holds "$issue_num" "$(merge_attempt_marker "$pr_number" "$pr_head")" 0 && {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /merge was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line"; return 0; }
+    # A conflicting PR gets no /merge (#409; a conflict round, #449); a failed read leaves it to the merge gate.
+    case "$(pr_mergeability "$pr_number")" in
+        unknown) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: GitHub has not computed mergeability for PR #$pr_number yet; trying again on the next run"
+                 return 0 ;;
+        conflicting) if is_review_loop_story; then check_review_loop_pr "$issue_num" "$item_id" "Mergeable" "$pr_number" || true
+                     else block_merge_conflict "$issue_num" "$pr_number" "$pr_head"; fi
+                     return 0 ;;
+    esac
+    ensure_merge_owner "$pr_number" "$pr_head" || {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the merge owner marker for PR #$pr_number at head ${pr_head:0:7} is still missing; /merge waits for the retry"; return 0; }
+    # A head with no merge-owner evidence was pushed outside a dispatcher session (#406): one blocker, no /merge;
+    # evidence that cannot be read runs no /merge either (#651).
+    local evidence_rc=0
+    [[ -z "$pr_head" ]] || head_merge_owner_evidence "$pr_number" "$pr_head" || evidence_rc=$?
+    if [[ $evidence_rc -eq 3 ]]; then
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not read the merge-owner evidence on PR #$pr_number at head ${pr_head:0:7}; the next run decides again"
         return 0
     fi
-    # Issue #409: a conflicting PR gets no /merge. A failed read keeps
-    # today's path: the merge gate reads the PR itself and decides.
-    local mergeability
-    if mergeability=$(pr_mergeability "$pr_number"); then
-        case "$mergeability" in
-            unknown)
-                echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: GitHub has not computed mergeability for PR #$pr_number yet; trying again on the next run"
-                return 0 ;;
-            conflicting)
-                if is_review_loop_story; then
-                    # No /merge for a conflicting PR; the rule decides
-                    # whether a conflict round is owed (issue #449).
-                    check_review_loop_pr "$issue_num" "$item_id" "Mergeable" "$pr_number" || true
-                else
-                    block_merge_conflict "$issue_num" "$pr_number" "$pr_head"
-                fi
-                return 0 ;;
-        esac
-    fi
-    if ! ensure_merge_owner "$pr_number" "$pr_head"; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the merge owner marker for PR #$pr_number at head ${pr_head:0:7} is still missing; /merge waits for the retry"
-        return 0
-    fi
-    # Issue #406: a head with no merge-owner evidence (after ensure_merge_owner
-    # posted a pending copy) was pushed outside a dispatcher session. The
-    # gate in dispatcher-merge.sh would refuse it: say so once, run no /merge.
-    # Evidence that cannot be read runs no /merge either (issue #651).
-    if [[ -n "$pr_head" ]]; then
-        local evidence_rc=0
-        head_merge_owner_evidence "$pr_number" "$pr_head" || evidence_rc=$?
-        if [[ $evidence_rc -eq 3 ]]; then
-            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not read the merge-owner evidence on PR #$pr_number at head ${pr_head:0:7}; the next run decides again"
-            return 0
-        fi
-        if [[ $evidence_rc -ne 0 ]]; then
-            block_ownerless_head "$issue_num" "$pr_number" "$pr_head" in-merge
-            return 0
-        fi
-    fi
+    [[ $evidence_rc -eq 0 ]] || { block_ownerless_head "$issue_num" "$pr_number" "$pr_head" in-merge; return 0; }
     echo ""
     echo "${LOG_PREFIX}[RESUME] #$issue_num: /merge PR #$pr_number"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
@@ -3140,8 +3083,7 @@ refresh_board_after_resumed_story() {
 run_resume_pass() {
     local rows row cmd args
     retry_pending_cleanup_summaries
-    # Every step finds its stories from pull request facts, whatever their board
-    # status (issue #475); a failed read starts no in-flight session.
+    # Steps come from pull request facts, never a board status (#475); a failed read starts no in-flight session.
     if ! inflight_prepare || ! inflight_compute; then
         echo "${LOG_PREFIX}[RESUME SKIP] the work in flight could not be read; no in-flight session in this run" >&2
         return 0
@@ -3154,13 +3096,11 @@ run_resume_pass() {
         resume_row_story "$cmd" "$(jq -r '.number' <<< "$row")" ${args[@]+"${args[@]}"}
         drain_actionable_events
     done
-    # Last: every /merge of this run is done, so each round starts from the
-    # newest main (issue #409).
+    # Last: every /merge of this run is done, so each round starts from the newest main (issue #409).
     run_conflict_rounds
 }
 
-# resume_row_story <function> <issue> [<arg>...] — runs a resume step for a story found
-# from the facts, with its board item for the status writes that stay until #461.
+# resume_row_story <function> <issue> [<arg>...] — runs a step with the story's board item (writes stay until #461).
 resume_row_story() {
     "$1" "$2" "$(board_item_id_of "$2")" "${@:3}"
 }
@@ -3174,9 +3114,7 @@ if ! $RESUME_PASS_DONE; then
     ISSUE_NUMBER="$REQUESTED_ISSUE"
     if [[ $RESUME_SESSIONS -gt 0 && $DRY_RUN == false ]]; then
         echo "Re-fetching board after the resume pass..."
-        BOARD_DATA=$(fetch_board_data) || {
-            echo "Error: Failed to fetch project board data." >&2; exit 1
-        }
+        BOARD_DATA=$(fetch_board_data) || { echo "Error: Failed to fetch project board data." >&2; exit 1; }
     fi
 fi
 
@@ -3201,8 +3139,7 @@ if $SCHEDULED; then
     ISSUE_NUMBER="$NEXT_ISSUE"
 fi
 
-# A story whose pending hand-off the resume pass just handled already has its
-# work on the PR. It is not started as new work in this run.
+# A story whose pending hand-off the resume pass just handled has its work on the PR: no new /implement.
 if [[ " $HAND_OFF_RESUMED_ISSUES " == *" $ISSUE_NUMBER "* ]]; then
     echo "#$ISSUE_NUMBER: its hand-off was handled by the resume pass; /implement is not started again. Dispatcher exiting cleanly."
     DISPATCH_HANDLED=true
