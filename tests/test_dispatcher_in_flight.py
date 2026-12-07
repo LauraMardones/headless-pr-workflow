@@ -14,9 +14,13 @@ from datetime import datetime, timezone
 import pytest
 
 from headless_pr_workflow.dispatcher import cli
+from headless_pr_workflow.dispatcher.conflict_round import DEFAULT_FIX_ROUND_MAX
 from headless_pr_workflow.dispatcher.in_flight import (
     RESUME_STEPS,
     continue_attempt_marker,
+    continue_branch,
+    fix_round_attempt_text,
+    fix_round_branch,
     hand_off_done_marker,
     hand_off_pending_prefix,
     plan_in_flight,
@@ -511,7 +515,8 @@ def test_774_resume_rows_run_each_step_in_todays_order_with_its_arguments():
     result = plan_in_flight(every_step_rows(), dispatcher=BOT, bookkeeping=BK, po=PO, now=RESUME_NOW)
     assert [(r["step"], r["number"], r["args"]) for r in result["resume"]] == [
         ("merge", 11, ["91"]), ("merge", 21, ["101"]), ("finish", 12, ["812"]), ("finish", 22, ["822"]),
-        ("fix_round", 13, []), ("continue", 16, []), ("hand_off", 14, ["90"]), ("review", 15, []),
+        ("fix_round", 13, ["start", "93", HEAD, "1", str(DEFAULT_FIX_ROUND_MAX)]),
+        ("continue", 16, ["start", "96", HEAD, "silent", "60"]), ("hand_off", 14, ["90"]), ("review", 15, []),
         ("review", 25, [])]
     assert all(COMMAND_STEP[r["command"]] == r["step"] for r in result["resume"])
     assert [step for step, _ in RESUME_STEPS] == ["merge", "finish", "fix_round", "continue", "hand_off", "review"]
@@ -627,3 +632,129 @@ resume_session_allowed() {{ echo GATE-ASKED; }}
 run_merge_or_block() {{ echo MERGED; }}
 """ + _function(INVOKE_TEXT, "resume_in_merge_story") + "resume_in_merge_story 11 item11 91\n")
         assert out.strip() == "[RESUME SKIP] #11: PR #91 is no longer its open ready PR; the next run decides again", fresh
+
+
+# ── #775: the fix-round and continue-draft branches come from the plan ──────
+
+ATTEMPT = comment(fix_round_attempt_text(93, HEAD), at="2026-10-13T11:00:00Z")
+
+
+def branch_rows() -> list[dict]:
+    """One row per branch of the two steps: start, attempted and over-max fix rounds; a started and an
+    unstartable continued draft."""
+    green = {"check_runs": [{"name": "pytest", "status": "completed", "conclusion": "success",
+                             "started_at": GREEN_AT, "completed_at": GREEN_AT}]}  # fmt: skip
+    over = [comment(bookkeeping_marker("move-in-implementation", h), login=BK) for h in ("b" * 40, "c" * 40, "d" * 40)]
+    return [row(31, pr=93, pr_comments=[FINDINGS]), row(32, pr=93, story=[ATTEMPT], pr_comments=[FINDINGS]),
+            row(33, pr=93, pr_comments=[FINDINGS, *over]),
+            {**row(34, pr=94, draft=True, review_loop=False), **green},
+            {**row(35, pr=95, draft=True, review_loop=False), **green, "executors": []}]  # fmt: skip
+
+
+BRANCHES = {31: ["start", "93", HEAD, "1", "3"], 32: ["attempted", "93", HEAD, "1", "3"],
+            33: ["over-max", "93", HEAD, "4", "3"], 34: ["start", "94", HEAD, "silent", "60"],
+            35: ["no-executor", "95", HEAD, "silent", "60"]}  # fmt: skip
+
+
+def test_775_the_plan_gives_each_fix_round_and_continue_row_its_branch_and_arguments():
+    """AC 1: the branch and its arguments are the plan's, in today's order (maximum, then attempt, then start)."""
+    result = plan_in_flight(branch_rows(), dispatcher=BOT, bookkeeping=BK, po=PO, now=RESUME_NOW, fix_round_max=3)
+    assert {r["number"]: r["args"] for r in result["resume"]} == BRANCHES
+    assert [(e["number"], e["branch"]) for e in result["fix_round"] + result["continue"]] == [
+        (n, BRANCHES[n][0]) for n in (31, 32, 33, 34, 35)]
+    # The maximum is checked before the attempt: a tried round above it still gets the blocker.
+    limit = {"round": 4, "maximum": 3, "over": True}
+    assert fix_round_branch({"pr": 9, "head": "e"}, {"attempted": True}, limit)["branch"] == "over-max"
+    assert continue_branch({"pr": 9, "head": "e", "executors": ["a", "b"]}, "failed", 5) == {
+        "branch": "no-executor", "args": ["no-executor", "9", "e", "failed", "5"]}
+
+
+def test_775_the_plan_command_returns_the_branches(tmp_path, capsys):
+    rows = tmp_path / "rows.json"
+    rows.write_text(json.dumps(branch_rows()), encoding="utf-8")
+    rc = cli.main(["in-flight", "plan", "--repo", "o/r", "--input", str(rows), "--dispatcher", BOT,
+                   "--bookkeeping", BK, "--fix-round-max", "3", "--now", RESUME_NOW.isoformat()])  # fmt: skip
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0 and out["result"] == "read"
+    assert {r["number"]: (r["command"], r["args"]) for r in out["resume"]} == {
+        n: ("resume_fix_round" if n < 34 else "resume_continue_draft", args) for n, args in BRANCHES.items()}
+
+
+def _poll_branches(plan_json: str) -> dict[int, str]:
+    """The poll's reading of the plan: the fix-round and continue entries of INFLIGHT_JSON, as scripts/lib/in-flight.sh
+    hands them to scripts/dispatcher-poll.sh."""
+    out = _bash(f"INFLIGHT_JSON='{plan_json}'\n"
+                + "jq -r '(.fix_round + .continue)[] | \"\\(.number) \\(.branch)\"' <<< \"$INFLIGHT_JSON\"\n")
+    return {int(n): branch for n, branch in (line.split() for line in out.splitlines())}
+
+
+@needs_tools
+def test_775_poll_and_resume_pass_give_each_fix_round_and_continue_row_the_same_branch():
+    """AC 3: the same in-flight facts through the poll and the resume pass give the same branch for each row."""
+    result = plan_in_flight(branch_rows(), dispatcher=BOT, bookkeeping=BK, po=PO, now=RESUME_NOW, fix_round_max=3)
+    plan_json = json.dumps(result, separators=(",", ":"))
+    resumed = {number: args[0] for _, number, args in _resume_pass_steps(plan_json)}
+    assert resumed == _poll_branches(plan_json) == {n: args[0] for n, args in BRANCHES.items()}
+
+
+@needs_tools
+def test_775_a_resume_entry_that_decides_differently_fails_the_equivalence():
+    result = plan_in_flight(branch_rows(), dispatcher=BOT, bookkeeping=BK, po=PO, now=RESUME_NOW, fix_round_max=3)
+    result["resume"] = [{**r, "args": ["start", *r["args"][1:]]} for r in result["resume"]]
+    plan_json = json.dumps(result, separators=(",", ":"))
+    assert {n: a[0] for _, n, a in _resume_pass_steps(plan_json)} != _poll_branches(plan_json)
+
+
+SHIM_STUBS = """
+LOG_PREFIX="" CONTINUE_DRAFT_AFTER_MINUTES=60 HAND_OFF_RESUMED_ISSUES="" EXECUTOR_LABEL=claude-code-sonnet
+declare -A EXECUTOR_PROVIDER=([claude-code-sonnet]=anthropic) EXECUTOR_MODEL=([claude-code-sonnet]=sonnet)
+load_story_context() { :; }
+find_linked_pr_json() { printf '%s' "$FRESH"; }
+resume_session_allowed() { echo "gate"; }
+dispatcher_marker() { echo "<marker $1>"; }
+fix_round_attempt_marker() { echo "<fix $1 $2>"; }
+continue_attempt_marker() { echo "<continue $1 $2>"; }
+post_blocker_once() { echo "blocker $3 $4"; }
+complete_pending_hand_off() { echo "hand-off $3 draft=$4"; }
+check_review_loop_pr() { echo "conflict-check $4"; return 1; }
+resume_implement() { echo "implement $1 $2 $3 $4 $5|$6"; }
+"""
+
+
+def _shim(call: str, fresh: str) -> list[str]:
+    return _bash(SHIM_STUBS + f"FRESH='{fresh}'\n" + _function(INVOKE_TEXT, "resume_pr_current")
+                 + _function(INVOKE_TEXT, "resume_fix_round") + _function(INVOKE_TEXT, "resume_continue_draft")
+                 + call + "\n").splitlines()
+
+
+@needs_tools
+def test_775_the_shims_run_the_plans_branch_and_choose_nothing():
+    """AC 1: each shim runs the branch the plan chose, with its arguments, after the PR is read again."""
+    ready, draft = (json.dumps({"number": 93, "draft": d, "head": {"sha": HEAD}}) for d in (False, True))
+    h = HEAD[:7]
+    assert _shim(f"resume_fix_round 31 item 'start' 93 {HEAD} 1 3", ready) == [
+        "gate", f"implement 31 93 {HEAD} <fix 93 {HEAD}> fix round 1|fix round 1 of 3, /implement on PR #93"]
+    assert _shim(f"resume_fix_round 32 item 'attempted' 93 {HEAD} 1 3", ready) == [
+        "hand-off 93 draft=false", "conflict-check 93",
+        f"[RESUME SKIP] #32: the fix round was already tried on PR #93 at head {h}; waiting for a new head or a PO /unblock line"]
+    out = _shim(f"resume_fix_round 33 item 'over-max' 93 {HEAD} 4 3", ready)
+    assert out[0] == "[RESUME SKIP] #33: fix round 4 on PR #93 is above the maximum of 3; no session started"
+    assert out[1] == "blocker resource <marker action=fix-round-max pr=93>" and "gate" not in out
+    assert _shim(f"resume_continue_draft 34 item start 94 {HEAD} silent 60", draft.replace("93", "94")) == [
+        "gate", f"implement 34 94 {HEAD} <continue 94 {HEAD}> continue|continue /implement on PR #94 (silent stop after 60 minutes)"]
+    assert _shim(f"resume_continue_draft 35 item no-executor 95 {HEAD} failed 60", "") == [
+        "[RESUME SKIP] #35: draft PR cannot be continued: the story has no single known executor label"]
+
+
+@needs_tools
+@pytest.mark.parametrize("fresh", ["", '{"number":93,"draft":false,"head":{"sha":"bbbbbbb"}}',
+                                   '{"number":92,"draft":true,"head":{"sha":"' + HEAD + '"}}'],
+                         ids=["no-pr", "new-head", "other-pr"])
+def test_775_a_pr_that_changed_since_the_plan_starts_nothing(fresh):
+    """Before any mutation the step reads the PR again; a changed PR or head is left to the next run."""
+    skip = f"[RESUME SKIP] #31: PR #93 is no longer its open PR at head {HEAD[:7]}; the next run decides again"
+    assert _shim(f"resume_fix_round 31 item start 93 {HEAD} 1 3", fresh) == [skip]
+    assert _shim(f"resume_continue_draft 31 item start 93 {HEAD} failed 60", fresh) == [skip]
+    # The continue step also needs the PR to be a draft still.
+    ready = json.dumps({"number": 93, "draft": False, "head": {"sha": HEAD}})
+    assert _shim(f"resume_continue_draft 31 item start 93 {HEAD} failed 60", ready) == [skip]

@@ -286,6 +286,14 @@ RULES: tuple[Rule, ...] = (
           "poll resume",
           "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_dispatcher_rule_guard.py "
           "test_dispatcher_invoke_resume.sh"),
+    _rule("resume_branch", "Which branch the fix-round and continue-draft resume steps run for an in-flight row, "
+          "and with which arguments (fix round: over the maximum, already tried, or start; continue: no single "
+          "executor label, or start).",
+          IN_FLIGHT,
+          [(IN_FLIGHT, "fix_round_branch"), (IN_FLIGHT, "continue_branch")],
+          "poll resume",
+          "test_dispatcher_in_flight.py test_dispatcher_rule_guard.py test_dispatcher_review_loop.py "
+          "test_dispatcher_continue_draft.py test_dispatcher_orchestration_matrix.py"),
     _rule("codex_claim_lease", "Whether the Codex worker's claim on a story is held, expired or retried.",
           CODEX_WORKER,
           [(CODEX_WORKER, "derive_state"), (CODEX_WORKER, "DEFAULT_LEASE_MINUTES"),
