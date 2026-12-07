@@ -647,8 +647,8 @@ def branch_rows() -> list[dict]:
     over = [comment(bookkeeping_marker("move-in-implementation", h), login=BK) for h in ("b" * 40, "c" * 40, "d" * 40)]
     return [row(31, pr=93, pr_comments=[FINDINGS]), row(32, pr=93, story=[ATTEMPT], pr_comments=[FINDINGS]),
             row(33, pr=93, pr_comments=[FINDINGS, *over]),
-            {**row(34, pr=94, draft=True, review_loop=False), **green},
-            {**row(35, pr=95, draft=True, review_loop=False), **green, "executors": []}]  # fmt: skip
+            {**row(34, pr=94, draft=True, review_loop=False), "check_runs": green},
+            {**row(35, pr=95, draft=True, review_loop=False), "check_runs": green, "executors": []}]  # fmt: skip
 
 
 BRANCHES = {31: ["start", "93", HEAD, "1", "3"], 32: ["attempted", "93", HEAD, "1", "3"],
@@ -706,7 +706,7 @@ def test_775_a_resume_entry_that_decides_differently_fails_the_equivalence():
 
 
 SHIM_STUBS = """
-LOG_PREFIX="" CONTINUE_DRAFT_AFTER_MINUTES=60 HAND_OFF_RESUMED_ISSUES="" EXECUTOR_LABEL=claude-code-sonnet
+LOG_PREFIX="" CONTINUE_DRAFT_AFTER_MINUTES=60 HAND_OFF_RESUMED_ISSUES="" EXECUTOR_LABEL=claude-code-sonnet TARGET_TITLE=Story
 declare -A EXECUTOR_PROVIDER=([claude-code-sonnet]=anthropic) EXECUTOR_MODEL=([claude-code-sonnet]=sonnet)
 load_story_context() { :; }
 find_linked_pr_json() { printf '%s' "$FRESH"; }
