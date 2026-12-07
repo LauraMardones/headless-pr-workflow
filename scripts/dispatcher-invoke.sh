@@ -2482,89 +2482,80 @@ resume_session_allowed() {
     ask_resume_gate "$1" "$(jq -c '{facts: .}' <<< "$RESUME_FACTS_JSON" 2>/dev/null || echo '{"facts": null}')"
 }
 
-# A story in the merge step (issue #475): an open, non-draft linked PR whose
-# merge gates pass on its current head, ignoring mergeability (in-flight.sh), or
-# a story whose linked PR is already merged (finish). The merge gates inside
-# /merge still decide whether the PR merges.
+# The merge step (resume_rows, #774): /merge on the plan's PR, re-read here; its gates decide the merge.
 resume_in_merge_story() {
-    local issue_num="$1" item_id="$2"
-    local pr_json pr_number pr_draft pr_head merged_pr
+    local issue_num="$1" item_id="$2" pr_number="$3" pr_json pr_head
     load_story_context "$issue_num" "$item_id" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
     pr_json=$(find_linked_pr_json "$issue_num")
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json")
-    pr_draft=$(jq -r '.draft // false' <<< "$pr_json")
+    if [[ "$(jq -r '"\(.number // "")|\(.draft // false)"' <<< "$pr_json" 2>/dev/null)" != "$pr_number|false" ]]; then
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: PR #$pr_number is no longer its open ready PR; the next run decides again"
+        return 0
+    fi
     pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
-
-    if [[ -n "$pr_number" && "$pr_draft" != "true" ]]; then
-        resume_session_allowed "$issue_num" || return 0
-        if [[ -n "$pr_head" ]] && marker_holds "$issue_num" "$(merge_attempt_marker "$pr_number" "$pr_head")" 0; then
-            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /merge was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line"
-            return 0
-        fi
-        # Issue #409: a conflicting PR gets no /merge. A failed read keeps
-        # today's path: the merge gate reads the PR itself and decides.
-        local mergeability
-        if mergeability=$(pr_mergeability "$pr_number"); then
-            case "$mergeability" in
-                unknown)
-                    echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: GitHub has not computed mergeability for PR #$pr_number yet; trying again on the next run"
-                    return 0 ;;
-                conflicting)
-                    if is_review_loop_story; then
-                        # No /merge for a conflicting PR; the rule decides
-                        # whether a conflict round is owed (issue #449).
-                        check_review_loop_pr "$issue_num" "$item_id" "Mergeable" "$pr_number" || true
-                    else
-                        block_merge_conflict "$issue_num" "$pr_number" "$pr_head"
-                    fi
-                    return 0 ;;
-            esac
-        fi
-        if ! ensure_merge_owner "$pr_number" "$pr_head"; then
-            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the merge owner marker for PR #$pr_number at head ${pr_head:0:7} is still missing; /merge waits for the retry"
-            return 0
-        fi
-        # Issue #406: a head with no merge-owner evidence (after ensure_merge_owner
-        # posted a pending copy) was pushed outside a dispatcher session. The
-        # gate in dispatcher-merge.sh would refuse it: say so once, run no /merge.
-        # Evidence that cannot be read runs no /merge either (issue #651).
-        if [[ -n "$pr_head" ]]; then
-            local evidence_rc=0
-            head_merge_owner_evidence "$pr_number" "$pr_head" || evidence_rc=$?
-            if [[ $evidence_rc -eq 3 ]]; then
-                echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not read the merge-owner evidence on PR #$pr_number at head ${pr_head:0:7}; the next run decides again"
-                return 0
-            fi
-            if [[ $evidence_rc -ne 0 ]]; then
-                block_ownerless_head "$issue_num" "$pr_number" "$pr_head" in-merge
-                return 0
-            fi
-        fi
-        echo ""
-        echo "${LOG_PREFIX}[RESUME] #$issue_num: /merge PR #$pr_number"
-        RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
-        run_merge_or_block "$pr_number" "$pr_head"
-        refresh_board_after_resumed_story
-        settle_merge_confirmation "$pr_number" || return 0
-        finish_story
+    resume_session_allowed "$issue_num" || return 0
+    if [[ -n "$pr_head" ]] && marker_holds "$issue_num" "$(merge_attempt_marker "$pr_number" "$pr_head")" 0; then
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /merge was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line"
         return 0
     fi
-
-    # The finish step is the in-flight plan's answer for the PR facts read again here (issue #708).
-    merged_pr=$(find_merged_linked_pr "$issue_num" "$pr_json")
-    if [[ -n "$merged_pr" ]]; then
-        echo ""
-        echo "${LOG_PREFIX}[RESUME] #$issue_num: PR #$merged_pr is already merged; Done and /cleanup"
-        RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
-        refresh_board_after_resumed_story
-        settle_merge_confirmation "$merged_pr" || return 0
-        finish_story
+    # Issue #409: a conflicting PR gets no /merge. A failed read keeps
+    # today's path: the merge gate reads the PR itself and decides.
+    local mergeability
+    if mergeability=$(pr_mergeability "$pr_number"); then
+        case "$mergeability" in
+            unknown)
+                echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: GitHub has not computed mergeability for PR #$pr_number yet; trying again on the next run"
+                return 0 ;;
+            conflicting)
+                if is_review_loop_story; then
+                    # No /merge for a conflicting PR; the rule decides
+                    # whether a conflict round is owed (issue #449).
+                    check_review_loop_pr "$issue_num" "$item_id" "Mergeable" "$pr_number" || true
+                else
+                    block_merge_conflict "$issue_num" "$pr_number" "$pr_head"
+                fi
+                return 0 ;;
+        esac
+    fi
+    if ! ensure_merge_owner "$pr_number" "$pr_head"; then
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the merge owner marker for PR #$pr_number at head ${pr_head:0:7} is still missing; /merge waits for the retry"
         return 0
     fi
+    # Issue #406: a head with no merge-owner evidence (after ensure_merge_owner
+    # posted a pending copy) was pushed outside a dispatcher session. The
+    # gate in dispatcher-merge.sh would refuse it: say so once, run no /merge.
+    # Evidence that cannot be read runs no /merge either (issue #651).
+    if [[ -n "$pr_head" ]]; then
+        local evidence_rc=0
+        head_merge_owner_evidence "$pr_number" "$pr_head" || evidence_rc=$?
+        if [[ $evidence_rc -eq 3 ]]; then
+            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not read the merge-owner evidence on PR #$pr_number at head ${pr_head:0:7}; the next run decides again"
+            return 0
+        fi
+        if [[ $evidence_rc -ne 0 ]]; then
+            block_ownerless_head "$issue_num" "$pr_number" "$pr_head" in-merge
+            return 0
+        fi
+    fi
+    echo ""
+    echo "${LOG_PREFIX}[RESUME] #$issue_num: /merge PR #$pr_number"
+    RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
+    run_merge_or_block "$pr_number" "$pr_head"
+    refresh_board_after_resumed_story
+    settle_merge_confirmation "$pr_number" || return 0
+    finish_story
+}
 
-    # No open non-draft PR and no merged PR: nothing is in the merge step. The
-    # retired in-merge-without-pr blocker reported a board status that no PR
-    # fact supports (issue #475).
+# The finish step (resume_rows, #774): the plan's merged linked PR; Done and /cleanup.
+resume_finish_story() {
+    local issue_num="$1" merged_pr="${3:-}"
+    load_story_context "$issue_num" "$2" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
+    [[ -n "$merged_pr" ]] || merged_pr=$(find_merged_linked_pr "$issue_num") && [[ -n "$merged_pr" ]] || return 0
+    echo ""
+    echo "${LOG_PREFIX}[RESUME] #$issue_num: PR #$merged_pr is already merged; Done and /cleanup"
+    RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
+    refresh_board_after_resumed_story
+    settle_merge_confirmation "$merged_pr" || return 0
+    finish_story
 }
 
 # A review-loop story with a fix round due (issue #475): the bookkeeping job recorded findings
@@ -3031,19 +3022,10 @@ run_conflict_rounds() {
     CONFLICT_ROUND_QUEUE=()
 }
 
-# A review-loop story whose hand-off is pending (the dispatcher's own
-# hand-off-pending marker without hand-off-done, issue #475): the status
-# writes of its run failed. It is completed here, before new work, so it is
-# not started a second time.
+# The hand-off step on the plan's ready PR (resume_rows, #774); complete_pending_hand_off reads the marker again.
 resume_pending_hand_off() {
-    local issue_num="$1" item_id="$2"
-    local pr_json pr_number
-    load_story_context "$issue_num" "$item_id" || return 0
-    is_review_loop_story || return 0
-    pr_json=$(find_linked_pr_json "$issue_num")
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json")
-    [[ -n "$pr_number" ]] || return 0
-    complete_pending_hand_off "$issue_num" "$item_id" "$pr_number" "$(jq -r '.draft // false' <<< "$pr_json")"
+    load_story_context "$1" "$2" && complete_pending_hand_off "$1" "$2" "$3" false
+    return 0
 }
 
 # A story in the review step (an open, non-draft linked PR outside the merge
@@ -3137,7 +3119,7 @@ $marker" || echo "Warning: could not record the /review attempt for PR #$pr_numb
     # (issue #475); the board status decides nothing.
     pr_head=$(jq -r '.head.sha // empty' <<< "$(find_linked_pr_json "$issue_num" 2>/dev/null || true)" 2>/dev/null || true)
     if [[ -n "$pr_head" ]] && inflight_gates_pass "$pr_number" "$pr_head"; then
-        resume_in_merge_story "$issue_num" "$item_id"
+        resume_in_merge_story "$issue_num" "$item_id" "$pr_number"
         return 0
     fi
     echo "${LOG_PREFIX}[RESUME] #$issue_num: /review left PR #$pr_number outside the merge step; no merge"
@@ -3156,7 +3138,7 @@ refresh_board_after_resumed_story() {
 # One delivery attempt after each item, so an alert queued by one story is not
 # held back by the next one (issue #349).
 run_resume_pass() {
-    local list count i
+    local rows row cmd args
     retry_pending_cleanup_summaries
     # Every step finds its stories from pull request facts, whatever their board
     # status (issue #475); a failed read starts no in-flight session.
@@ -3164,53 +3146,23 @@ run_resume_pass() {
         echo "${LOG_PREFIX}[RESUME SKIP] the work in flight could not be read; no in-flight session in this run" >&2
         return 0
     fi
-    local plan="$INFLIGHT_JSON"
-
-    # The merge step, then the finish step.
-    list=$(jq -c '.merge + .finish' <<< "$plan")
-    count=$(jq 'length' <<< "$list")
-    for ((i=0; i < count; i++)); do
-        resume_row_story resume_in_merge_story "$(jq -r ".[$i].number" <<< "$list")"
+    # One loop over the plan's rows in its order: merge, finish, fix rounds, continued drafts, hand-offs, review (#774).
+    mapfile -t rows < <(jq -c '.resume[]' <<< "$INFLIGHT_JSON")
+    for row in ${rows[@]+"${rows[@]}"}; do
+        cmd=$(jq -r '.command' <<< "$row") && mapfile -t args < <(jq -r '.args[]' <<< "$row")
+        [[ "$cmd" == resume_* ]] && declare -F "$cmd" >/dev/null || { echo "Warning: no resume step '$cmd'" >&2; continue; }
+        resume_row_story "$cmd" "$(jq -r '.number' <<< "$row")" ${args[@]+"${args[@]}"}
         drain_actionable_events
     done
-
-    list=$(jq -c '.fix_round' <<< "$plan")
-    count=$(jq 'length' <<< "$list")
-    for ((i=0; i < count; i++)); do
-        resume_row_story resume_fix_round "$(jq -r ".[$i].number" <<< "$list")"
-        drain_actionable_events
-    done
-
-    list=$(jq -c '.continue' <<< "$plan")
-    count=$(jq 'length' <<< "$list")
-    for ((i=0; i < count; i++)); do
-        resume_row_story resume_continue_draft "$(jq -r ".[$i].number" <<< "$list")"
-        drain_actionable_events
-    done
-
-    list=$(jq -c '.hand_off' <<< "$plan")
-    count=$(jq 'length' <<< "$list")
-    for ((i=0; i < count; i++)); do
-        resume_row_story resume_pending_hand_off "$(jq -r ".[$i].number" <<< "$list")"
-        drain_actionable_events
-    done
-
-    list=$(jq -c '.review' <<< "$plan")
-    count=$(jq 'length' <<< "$list")
-    for ((i=0; i < count; i++)); do
-        resume_row_story resume_review_story "$(jq -r ".[$i].number" <<< "$list")"
-        drain_actionable_events
-    done
-
     # Last: every /merge of this run is done, so each round starts from the
     # newest main (issue #409).
     run_conflict_rounds
 }
 
-# resume_row_story <function> <issue> — runs a resume step for a story found
+# resume_row_story <function> <issue> [<arg>...] — runs a resume step for a story found
 # from the facts, with its board item for the status writes that stay until #461.
 resume_row_story() {
-    "$1" "$2" "$(board_item_id_of "$2")"
+    "$1" "$2" "$(board_item_id_of "$2")" "${@:3}"
 }
 
 REQUESTED_ISSUE="$ISSUE_NUMBER"
