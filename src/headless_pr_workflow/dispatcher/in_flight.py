@@ -32,6 +32,10 @@ finish, fix round, continue draft, pending hand-off, review) with the resume ste
 arguments it needs. ``scripts/dispatcher-invoke.sh`` ``run_resume_pass`` is one loop that runs them, and
 the poll reads the same plan, so the two entries cannot pick different steps for a row.
 
+``fix_round_branch`` and ``continue_branch`` choose what the fix-round and continue-draft steps run for their
+row (issue #775): the plan's ``fix_round`` and ``continue`` entries carry the ``branch`` and the step's ``args``
+(the branch first), so ``resume_fix_round`` and ``resume_continue_draft`` only run the chosen branch.
+
 ``hpw dispatcher in-flight gate`` is the resume gate (``resume_gate``, issue #773):
 whether the resume pass may start a fix round, conflict round, ``/review`` or
 ``/merge`` for an in-flight story. The resume pass's ``load_story_context`` and
@@ -316,7 +320,41 @@ def _entry(row: Mapping[str, Any]) -> dict[str, Any]:
             "head": pr.get("head") or None}  # fmt: skip
 
 
+def fix_round_branch(entry: Mapping[str, Any], fields: Mapping[str, Any], limit: Mapping[str, Any]) -> dict[str, Any]:
+    """The branch of the fix-round step for a row with a fix round due (issue #775), in today's order.
+
+    ``over-max``: the round (one per head with findings, ``conflict_round.decide_fix_round_limit``, #683) is above
+    the maximum; no session, the ``Type: resource`` blocker is posted once. ``attempted``: the round was already
+    tried on this head (``decide_fix_round``, #357: a newer findings marker supersedes the attempt and a later PO
+    ``/unblock`` lifts it); the step completes a pending hand-off (#648; the round that ended without a push
+    records its attempt before the hand-off), else asks the conflict-round rule (#449: a tried round does not hide
+    an owed conflict round or a head left without a merge owner), else skips. ``start``: ``/implement`` on the PR.
+    The story already holds its WIP place, so no WIP or file-overlap check runs; the allowance check still does.
+    ``args``: the branch, the PR, its head, then the round and the maximum.
+    """
+
+    branch = "over-max" if limit["over"] else "attempted" if fields["attempted"] else "start"
+    return {"branch": branch, "args": [branch, str(entry["pr"]), str(entry["head"]), str(limit["round"]),
+                                       str(limit["maximum"])]}  # fmt: skip
+
+
+def continue_branch(entry: Mapping[str, Any], reason: str, minutes: int) -> dict[str, Any]:
+    """The branch of the continue-draft step for a draft PR ``continue_reason`` lists (issue #775).
+
+    ``no-executor``: the story has no single ``executor:`` label, so the draft cannot be continued. ``start``:
+    ``/implement`` again on the existing branch and PR (#578, E10); the step writes one ``continue-attempt``
+    marker per head after a session that ran, never before the start, so a start refused by the usage limit or
+    the allowance, or a pause at a provider limit, leaves the draft eligible. ``args``: the branch, the PR, its
+    head, the reason (``failed`` or ``silent``) and the minutes of ``CONTINUE_DRAFT_AFTER_MINUTES``.
+    """
+
+    branch = "start" if len(entry["executors"]) == 1 else "no-executor"
+    return {"branch": branch, "args": [branch, str(entry["pr"]), str(entry["head"]), reason, str(minutes)]}
+
+
 def _resume_args(step: str, entry: Mapping[str, Any]) -> list[str]:
+    if step in ("fix_round", "continue"):
+        return [str(a) for a in entry.get("args") or []]
     if step in ("merge", "hand_off"):
         return [str(entry["pr"])]
     if step == "finish" and entry.get("merged_pr") is not None:
@@ -328,7 +366,8 @@ def resume_rows(steps: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[dict[s
     """The resume pass's rows (issue #774): ``{step, command, number, args}`` in ``RESUME_STEPS`` order.
 
     The selection that ``resume_in_merge_story`` (merge or finish) and ``resume_pending_hand_off`` made
-    in Bash is this plan's: a row's step names the one command that runs for it, with its arguments.
+    in Bash is this plan's: a row's step names the one command that runs for it, with its arguments. The
+    fix-round and continue-draft rows pass the entry's ``args``, the chosen branch first (issue #775).
     """
 
     return [{"step": step, "command": command, "number": int(entry["number"]), "args": _resume_args(step, entry)}
@@ -360,7 +399,9 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
     the ``continue`` step lists it (issue #578). Every other draft PR is in ``in_flight``: no WIP place, no
     file-overlap place, never started as new work.
 
-    ``resume`` is ``resume_rows`` of the steps: the resume pass's one ordered list (issue #774).
+    ``resume`` is ``resume_rows`` of the steps: the resume pass's one ordered list (issue #774). A ``fix_round``
+    entry adds ``branch`` and ``args`` (``fix_round_branch``), a ``continue`` entry too (``continue_branch``):
+    the branch the step runs and its arguments (issue #775).
 
     The fix-round maximum (``CODEX_FIX_ROUND_MAX``, issue #683) is applied here with the one rule,
     ``conflict_round.decide_fix_round_limit`` (``fix_round_max`` ``None``: the default): a due round
@@ -409,8 +450,10 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
             fields = decide_fix_round(story_comments, pr_comments, pr=int(pr["number"]), head=head,
                                       dispatcher=dispatcher, bookkeeping=bookkeeping, po=po)  # fmt: skip
             if fields["due"]:
-                over = decide_fix_round_limit(fields["heads"], fix_round_max)["over"]
-                steps["fix_round"].append({**_entry(row), "over_max": over})
+                limit = decide_fix_round_limit(fields["heads"], fix_round_max)
+                entry = _entry(row)
+                steps["fix_round"].append({**entry, "over_max": limit["over"],
+                                           **fix_round_branch(entry, fields, limit)})  # fmt: skip
                 implementing.add(number)
                 continue
             if not draft and hand_off_pending(list(story_comments), int(pr["number"]), dispatcher, po):
@@ -421,7 +464,9 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
             reason = continue_reason(row, dispatcher=dispatcher, po=po, trust=trust,
                                      after_minutes=continue_after_minutes, now=now)
             if reason:
-                steps["continue"].append({**_entry(row), "reason": reason, "minutes": continue_after_minutes})
+                entry = _entry(row)
+                steps["continue"].append({**entry, "reason": reason, "minutes": continue_after_minutes,
+                                          **continue_branch(entry, reason, continue_after_minutes)})  # fmt: skip
                 implementing.add(number)
             else:
                 flight.add(number)  # no session at work: no WIP place, never started as new work (issue #578)

@@ -37,8 +37,8 @@
 #                CODEX_REVIEW_LOOP_ROUTING row) whose PR head has the
 #                bookkeeping job's findings marker (`due` of the one fix-round
 #                rule, in_flight.py decide_fix_round, issue #652); a tried
-#                round stays here; resume_fix_round then decides on an
-#                attempt already made, the round maximum and a pending hand-off
+#                round stays here; the entry's branch (in_flight.py
+#                fix_round_branch, #775) is over-max, attempted or start
 #   hand_off     review-loop story, non-draft linked PR, hand-off-pending marker
 #                without hand-off-done
 #   review       any other story with a non-draft linked PR (not in the merge step)
@@ -46,7 +46,7 @@
 #                `Type: external` blocker lifted by the PO's /unblock) or a silent stop
 #                (green `pytest` check older than CONTINUE_DRAFT_AFTER_MINUTES), no open
 #                blocker, no continue-attempt marker for the head (issue #578); the entry
-#                also has `reason` (failed|silent) and `minutes`
+#                also has `reason` (failed|silent), `minutes` and its branch (continue_branch, #775)
 #   in_implementation  numbers for `scheduler next --in-implementation`: a `continue`
 #                entry or a fix round due (a draft PR with no session at work is in_flight)
 #   in_flight    numbers for `scheduler next --in-flight`: every other story

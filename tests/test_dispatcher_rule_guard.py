@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from headless_pr_workflow.dispatcher import rule_guard
@@ -307,3 +308,22 @@ def test_774_the_resume_step_has_one_python_owner_and_a_bash_copy_fails_the_guar
         marker = copy.split("(")[0].split("=")[0]
         assert rule_guard.find_violations(tmp_path, [rule]) == [
             f"resume_step: new copy: scripts/dispatcher-invoke.sh defines '{marker}' (owner {rule.owner})"], copy
+
+
+def test_775_the_resume_branch_has_one_python_owner_and_a_bash_copy_fails_the_guard(tmp_path: Path) -> None:
+    rule = next(r for r in RULES if r.name == "resume_branch")
+    assert rule.owner == "src/headless_pr_workflow/dispatcher/in_flight.py" and rule.duplicates == ()
+    assert [impl.marker for impl in rule.implementations] == ["fix_round_branch", "continue_branch"]
+    assert rule_guard.find_violations(ROOT, [rule]) == []
+    invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    # The shims no longer read the facts they chose from: the fix-round rule, the maximum, the attempt marker.
+    for name in ("resume_fix_round", "resume_continue_draft"):
+        shim = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", invoke, re.MULTILINE | re.DOTALL).group(0)
+        for gone in ("fix_round_facts", "fix-round-max --max", "marker_holds", "INFLIGHT_JSON", "STORY_EXECUTOR_LABEL_COUNT"):
+            assert gone not in shim, (name, gone)
+    write(tmp_path, rule.owner, "def fix_round_branch(x):\n    return x\ndef continue_branch(x):\n    return x\n")
+    for copy in ("fix_round_branch() {\n    return 0\n}\n", "continue_branch() {\n    return 0\n}\n"):
+        write(tmp_path, "scripts/dispatcher-invoke.sh", copy)
+        marker = copy.split("(")[0]
+        assert rule_guard.find_violations(tmp_path, [rule]) == [
+            f"resume_branch: new copy: scripts/dispatcher-invoke.sh defines '{marker}' (owner {rule.owner})"], copy

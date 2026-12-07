@@ -955,7 +955,8 @@ def test_652_each_entry_calls_the_one_rule():
         assert not re.search(rf"\b{gone}\b", INVOKE_TEXT), gone
     resume = re.search(r"^resume_fix_round\(\) \{\n.*?^\}\n", INVOKE_TEXT, re.MULTILINE | re.DOTALL).group(0)
     hand_off = _function("hand_off_to_codex_review_loop")
-    assert "fix_round_facts " in resume and "fix_round_facts " in hand_off
+    # Since #775 the fix-round step's branch is the plan's (fix_round_branch): only the hand-off check reads the shim.
+    assert "fix_round_facts " not in resume and "fix_round_facts " in hand_off
     in_flight = (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "in_flight.py").read_text(encoding="utf-8")
     plan_source = in_flight.split("def plan_in_flight(", 1)[1].split("\ndef ", 1)[0]
     assert "decide_fix_round(" in plan_source and "findings_on_head" not in in_flight
@@ -1040,7 +1041,8 @@ def test_648_each_entry_calls_the_one_rule():
     complete = _function("complete_pending_hand_off")
     assert "hand_off_pending_facts " in complete and "marker_holds" not in complete
     resume = _function("resume_fix_round")
-    assert resume.count("complete_pending_hand_off ") == 2 and "hand_off_pending_marker" not in resume
+    # Since #775 a row is in the fix-round step only when a round is due: the tried branch completes the hand-off.
+    assert resume.count("complete_pending_hand_off ") == 1 and "hand_off_pending_marker" not in resume
     assert "complete_pending_hand_off " in _function("resume_pending_hand_off")
     assert not re.search(r"^hand_off_pending_prefix\(\)", INVOKE_TEXT, re.MULTILINE)
     assert not re.search(r"marker_holds [^\n]*hand_off_pending", INVOKE_TEXT)
