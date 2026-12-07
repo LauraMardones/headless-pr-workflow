@@ -84,8 +84,8 @@ def test_steps_10_and_16_text_still_present() -> None:
     assert "never rebase and never force-push" in step
 
 
-def test_agent_max_turns_unset_default_is_still_60() -> None:
+def test_agent_max_turns_default_is_still_60() -> None:
     script = (ROOT / "scripts/dispatcher-invoke.sh").read_text(encoding="utf-8")
 
-    assert re.search(r'^AGENT_MAX_TURNS="\$\{AGENT_MAX_TURNS-60\}"', script, re.M)
+    assert re.search(r'^AGENT_MAX_TURNS="\$\{AGENT_MAX_TURNS:-60\}"', script, re.M)
     assert "the limit is 60 and the hand-off 40" in step_14()
