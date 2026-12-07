@@ -368,15 +368,14 @@ def test_the_hook_runs_through_an_explicit_bash_command_as_the_docs_set_it_up():
     assert proc.returncode == 2 and proc.stdout == ""
     assert codex_worker.command_gate(command)("o/r", 1, "bogus") == (False, "eligibility-unreadable")
     docs = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
-    git_bash = '"C:/Program Files/Git/bin/bash.exe"'
-    assert f'CODEX_WORKER_ELIGIBILITY_COMMAND={git_bash} "C:/work/headless-pr-workflow/scripts/codex-eligibility.sh"' in docs
-    assert f"CODEX_ALLOWANCE_COMMAND={git_bash} " in docs
-    assert f"CLAUDE_ALLOWANCE_COMMAND={git_bash} " in docs
-    assert 'bash "C:/work' not in docs
+    # The WSL 2 setup (#788): Ubuntu's bash and an absolute WSL path, no Git Bash and no Windows paths.
+    clone = "/home/po/dev/headless-pr-workflow/scripts"
+    assert f'CODEX_WORKER_ELIGIBILITY_COMMAND="bash {clone}/codex-eligibility.sh"' in docs
+    assert f'CODEX_ALLOWANCE_COMMAND="bash {clone}/codex-allowance.sh print"' in docs
+    assert f'CLAUDE_ALLOWANCE_COMMAND="bash {clone}/dispatcher-allowance.sh"' in docs
+    assert "`~` and `$HOME` are not expanded" in docs
     assert "bash <repo>/scripts/codex-eligibility.sh" in docs
-    assert "A bare `bash` is WSL's `bash.exe`" in docs
-    assert "`allowance-unreadable`" in docs and "exited 127" in docs
-    assert "`/c/Users/...` as `C:\\c\\Users\\...`" in docs and "`C:/Users/...`" in docs
+    assert "Git/bin/bash.exe" not in docs and "C:/work" not in docs and "/c/Users" not in docs
 
 
 # ── the worker: the wait record carries the reason and the reset time; replays post it once ──

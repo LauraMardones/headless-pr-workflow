@@ -386,9 +386,16 @@ def _setup_section() -> str:
 
 @pytest.mark.parametrize("needle", [
     'extends = ":workspace"', "enabled = true", "api.github.com", "network_proxy = true", "default_permissions",
-    "cannot be combined with `sandbox_mode`", "ignore_default_excludes = true", "GH_TOKEN", "GH_CONFIG_DIR",
+    "cannot be combined with `sandbox_mode`", "ignore_default_excludes = true", "GH_TOKEN",
     "`repo`", "`project`", "`read:org`", "expiry", "ADR-016", "decision 4", '[windows] sandbox = "unelevated"',
     "0xC0000142",
+    # the WSL 2 setup (#788)
+    "WSLENV=GH_TOKEN/u:CLAUDE_CODE_OAUTH_TOKEN/u", "`~/.local`", "~/dev/hpw-venv", "pip install -e",
+    "!~/.local/bin/gh auth git-credential", "~/.codex/config.toml", 'exclude = ["CLAUDE_CODE_OAUTH_TOKEN"',
+    "`HPW Codex worker`", "conhost.exe", "--headless wsl.exe -d Ubuntu -- bash -lc ~/.hpw/codex-run.sh",
+    "every 30 minutes", "logged on", "do not start a new instance", "longer than 4 hours",
+    "Ubuntu 24.04", "Codex CLI 0.174.0", "HTTP 200", "`example.com` was blocked", "-1073741502", "`GIT_ASKPASS`",
+    "setup evidence only", "is still required",
 ])  # fmt: skip
 def test_the_setup_section_states_the_sandbox_profile_environment_and_token_rules(needle):
     assert needle in _setup_section()

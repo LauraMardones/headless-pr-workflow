@@ -949,15 +949,20 @@ Issue #511 (spec #160 → E11, F1.9). A dispatcher `/implement` session at Step 
 
 ## Local Codex worker
 
-`executor:codex` work runs on the PO's computer, not on the Actions runner (ADR-012 → Codex Plus amendment, issue #528). A scheduled task in the signed-in Codex app runs `scripts/codex-worker.sh`, which is `hpw dispatcher codex-worker` (code in `src/headless_pr_workflow/dispatcher/codex_worker.py`). The worker selects one queued item, claims it on GitHub and prints the invocation that the task's session follows. It never writes a board status or a label, never starts Claude, and keeps no local state: every fact it decides from is on GitHub, so any later run on any computer reads the same answer. The Actions dispatcher still skips `executor:codex` stories at `/implement` and reviews a Codex PR in `In review` as described under [Review of a Codex-implemented PR](#review-of-a-codex-implemented-pr).
+`executor:codex` work runs on the PO's computer, not on the Actions runner (ADR-012 → Codex Plus amendment, issue #528, and ADR-012 → WSL 2 amendment, issue #788). Windows Task Scheduler starts the launcher `scripts/codex-run.sh` in WSL 2 Ubuntu. Outside the Codex sandbox the launcher reads the Codex allowance and runs `scripts/codex-worker.sh claim`, which is `hpw dispatcher codex-worker` (code in `src/headless_pr_workflow/dispatcher/codex_worker.py`). The worker selects one queued item, claims it on GitHub and prints the invocation; only then does the launcher start one sandboxed `codex exec` session that follows it. It never writes a board status or a label, never starts Claude, and keeps no local state: every fact it decides from is on GitHub, so any later run on any computer reads the same answer. The Actions dispatcher still skips `executor:codex` stories at `/implement` and reviews a Codex PR in `In review` as described under [Review of a Codex-implemented PR](#review-of-a-codex-implemented-pr).
 
 ### Setup
 
 Prerequisites on the computer:
 
-- The Codex app, signed in with the PO's ChatGPT Plus account, running while tasks are due. The computer must be on and awake; when it is not, no task runs and the work waits (see [Recovery](#recovery)).
-- A clone of the repository on disk, opened as the task's project, with `bash` (Git Bash on Windows), Python 3.11 or later and `git` able to push to the repository.
-- `gh` 2.50 or later, signed in as the PO (`gh auth login`), with the `repo` scope (issues, comments, pull requests, branches, compare) and the `project` scope (the board read; the `/implement` contract of #523 also writes board statuses with it). The worker reads the board, issues, comments, branches (`git/matching-refs`), pull requests and comparisons, and writes only issue comments.
+- WSL 2 with Ubuntu (the PO's test used Ubuntu 24.04). The PO is logged on to Windows and the laptop is awake while runs are due; when it is not, or WSL cannot start, no run starts and the work waits (see [Recovery](#recovery)).
+- In Ubuntu, `gh` (2.50 or later), `codex` (Codex CLI, signed in with `codex login` to the PO's ChatGPT Plus account) and `claude` (Claude Code, for the Claude allowance probe) installed under `~/.local`, so `~/.local/bin` holds them. The launcher puts `~/.local/bin` on its `PATH`.
+- A clone of the repository in Ubuntu, for example `~/dev/headless-pr-workflow`, with `bash`, `jq`, Python 3.11 or later and `git`. A Python venv at `~/dev/hpw-venv` with the repository installed: `python3 -m venv ~/dev/hpw-venv` and `~/dev/hpw-venv/bin/pip install -e ~/dev/headless-pr-workflow`. The launcher puts the venv's `bin` first on its `PATH` (`HPW_VENV` names another venv).
+- `git` pushes through `gh`: `git config --global credential.https://github.com.helper '!~/.local/bin/gh auth git-credential'`, the `github.com` credential helper.
+- `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` are Windows user environment variables, passed to WSL by `WSLENV` (a third Windows user variable): `WSLENV=GH_TOKEN/u:CLAUDE_CODE_OAUTH_TOKEN/u` (spec 518 decision C). Their values are never written to a file in Ubuntu, a profile, the repository, a log or a comment. `gh` uses `GH_TOKEN`.
+- The link `~/.hpw/codex-run.sh` → the repository script, so the repository holds the single copy: `mkdir -p ~/.hpw && ln -sf ~/dev/headless-pr-workflow/scripts/codex-run.sh ~/.hpw/codex-run.sh`. The launcher follows the link to find the checkout and runs there.
+- The task variables below (`CODEX_WORKER_ID`, the hook commands) exported in `~/.profile`, which `bash -lc` reads. No token goes there.
+- `gh` signed in as the PO through `GH_TOKEN`, with the `repo` scope (issues, comments, pull requests, branches, compare) and the `project` scope (the board read; the `/implement` contract of #523 also writes board statuses with it). The worker reads the board, issues, comments, branches (`git/matching-refs`), pull requests and comparisons, and writes only issue comments.
 - No `OPENAI_API_KEY` or `CODEX_API_KEY` in the task's environment. `claim` refuses to start while either is set (`refused`, reason `api-key-set`), so no session can fall back to metered API billing.
 
 Environment of the task:
@@ -974,9 +979,9 @@ Leave the hook unset and the worker starts nothing, as ADR-012 requires when the
 
 #### Sandbox, network and GitHub token
 
-The task runs in the Codex sandbox. The default `workspace-write` sandbox has no network and cannot read `gh`'s configuration, so the first scheduled run fails without the settings below (issue #640). They were shown to work on one Windows laptop (Codex CLI 0.171.0, Codex app package `OpenAI.Codex` 26.1117); the PO's test of 2026-11-21 is recorded under [Result in the Codex desktop app](#result-in-the-codex-desktop-app-2026-11-21).
+The allowance read and the claim run outside the Codex sandbox; only the `codex exec` session runs inside it. The default `workspace-write` sandbox has no network, so the session cannot reach GitHub without the settings below (issues #640, #788). The PO's WSL test of 2026-12-05 is recorded under [Result in WSL 2](#result-in-wsl-2-2026-12-05).
 
-**Permissions profile.** In `config.toml`, a profile that extends the workspace profile and opens the network to the two GitHub hosts only, selected with `default_permissions` (the PO's test named it `ghnet`):
+**Permissions profile.** In `~/.codex/config.toml` in Ubuntu, a profile that extends the workspace profile and opens the network to the two GitHub hosts only, selected with `default_permissions` (the PO's test named it `ghnet`):
 
 ```toml
 default_permissions = "ghnet"
@@ -997,28 +1002,43 @@ A profile cannot be combined with `sandbox_mode`: set `default_permissions` and 
 **Environment of the task** (`[shell_environment_policy]` in `config.toml`):
 
 - `ignore_default_excludes = true`, so `GH_TOKEN` is passed on. The default removes every variable whose name contains `TOKEN`.
-- `GH_CONFIG_DIR` points at a folder the sandbox can read (the sandbox cannot read `AppData\Roaming`, so a folder under the user's home works where the default `gh` folder does not).
-- The hook that prints the allowance file (`CODEX_ALLOWANCE_COMMAND`, see [Eligibility command](#eligibility-command)) is set as described there.
-- `CLAUDE_CODE_OAUTH_TOKEN` is not in the Codex task's environment. `scripts/dispatcher-allowance.sh`, the default `CLAUDE_ALLOWANCE_COMMAND`, still needs the token in the task's environment (see [Eligibility command](#eligibility-command)), and without it the eligibility hook answers `allowance-unreadable` and no new work starts. The Claude reading stays as it is; the Codex reading has its own outside-the-sandbox file (see [Codex allowance file](#codex-allowance-file)). A task that must start new work either keeps the token out of this setup and accepts `allowance-unreadable`, or passes it on with the same `ignore_default_excludes` rule as `GH_TOKEN`, which puts a subscription token in the sandbox; the PO chooses. The task's network stays limited to `api.github.com` and `github.com`.
-- Do not add a Git credential helper through the environment: `GIT_CONFIG_COUNT` with `GIT_CONFIG_KEY_*` and `GIT_CONFIG_VALUE_*` entries in `[shell_environment_policy.set]` replace the app's own ten `GIT_CONFIG_KEY_*` entries for its `chatgpt.com` hosts (PO test, 2026-11-21), so they are not part of the setup.
+- `exclude = ["CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"]`, so those names are removed explicitly once the default excludes are off.
+- `CLAUDE_CODE_OAUTH_TOKEN` is not in the Codex task's environment. The launcher also unsets it, `OPENAI_API_KEY` and `CODEX_API_KEY` before `codex exec`. The token stays outside the sandbox, where the claim's Claude allowance probe (`scripts/dispatcher-allowance.sh`, the default `CLAUDE_ALLOWANCE_COMMAND`) needs it (see [Eligibility command](#eligibility-command)); without it the eligibility hook answers `allowance-unreadable` and no new work starts. The session's network stays limited to `api.github.com` and `github.com`.
+
+```toml
+[shell_environment_policy]
+ignore_default_excludes = true
+exclude = ["CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"]
+```
 
 **Token rules.**
 
-- The PO keeps the token as the `GH_TOKEN` environment variable of their own account on the computer, outside the repository and outside the Codex task's files. The task receives it through `shell_environment_policy`. It is never written to `config.toml`, to the repository, to a log or to a comment.
+- The PO keeps the token as the `GH_TOKEN` Windows user environment variable, passed to WSL by `WSLENV`, outside the repository and outside the Codex task's files. The session receives it through `shell_environment_policy`. It is never written to `config.toml`, to the repository, to a log or to a comment.
 - It is a classic personal access token with the scopes `repo`, `project` and `read:org`, and it has an expiry; renew it before then. A fine-grained token cannot read the user-owned board.
 - This is a stopgap (PO decision, issue #640). [ADR-016](decisions/ADR-016-github-app-for-the-automation.md) describes the GitHub App route; its decision 4 says board write for a user-owned project is not proven for an App. The classic token stays until that is proven.
 
-#### Result in the Codex desktop app (2026-11-21)
+#### Result in WSL 2 (2026-12-05)
 
-One observation on one Windows laptop and one app build, with `[windows] sandbox = "elevated"` in `config.toml`:
+The PO's test on one Windows laptop (spec 518 decision D), which replaces the desktop-app route:
 
-- **Works:** the app follows the profile. A GraphQL `viewer` query with `GH_TOKEN` returned the PO's login, so the limit to `api.github.com` and `github.com` and the token reach the app's commands. `gh auth status` shows the token and its three scopes.
-- **Fails: `git push`.** `git push --dry-run` fails with `could not read Username for 'https://github.com'`. Git starts every credential helper through `C:/Program Files/Git/usr/bin/sh.exe`, which exits `-1073741502` (`0xC0000142`) in the app's sandbox, so no `credential.helper` line can work there. The same helper line (`credential.helper = !gh auth git-credential`) worked in `codex sandbox` in a terminal. The sandbox mode is the probable cause; that is not shown.
-- Reports that the app ignores a custom profile in other setups (openai/codex#28281, #22553) are not tested here.
+- **WSL 2 works.** Ubuntu 24.04 with Codex CLI 0.174.0 ran Bash, Python 3 and jq in the sandbox. With the `ghnet` profile, `api.github.com` answered HTTP 200 and `example.com` was blocked.
+- **The claim ran.** A WSL `scripts/codex-worker.sh claim --dry-run` took about five minutes and returned `idle`. This is setup evidence only, not the live proof: the two-story proof of #543 is still required.
+- **The Windows app failed in both sandbox modes.** With `[windows] sandbox = "elevated"` and with `[windows] sandbox = "unelevated"`, Git Bash exited `-1073741502` (`0xC0000142`), the process exit code, in the app's sandbox, so Bash, the worker and the session contracts cannot run there.
+- **Push only.** In the app, `git push` worked with `GIT_ASKPASS` pointing to a `.cmd` script that returned `GH_TOKEN`. That restored push only and does not enable the worker, because Bash still fails.
 
-**Route to try for `git push` in the app (PO decision, 2026-11-28; untried).** Set `[windows] sandbox = "unelevated"` in `config.toml`. It is reversible. The Codex documentation calls this legacy mode weaker in network isolation, so the limit to `api.github.com` and `github.com` may not hold under it. The result is recorded here once the PO has tried it; this section states none yet.
+The Windows Codex app is not a route for the worker (spec 518 → Out). Refinement, implementation, fix rounds and their `git push` run in the WSL session.
 
-**What the setup allows unattended.** Refinement runs through `gh` and needs no `git push`. Implementation, fix rounds and merge need `git push` and run unattended only where it works; that is not yet shown in the app, so until a result is recorded they are not shown to run unattended there.
+#### Scheduled run
+
+Create one task in Windows Task Scheduler named `HPW Codex worker`:
+
+- Action: program `conhost.exe`, arguments `--headless wsl.exe -d Ubuntu -- bash -lc ~/.hpw/codex-run.sh`.
+- Trigger: every 30 minutes, indefinitely; run only when the PO is logged on (spec 518 decision A).
+- Settings: if the task is already running, do not start a new instance (skip overlapping runs); stop the task if it runs longer than 4 hours.
+
+The launcher bounds its own `codex exec` session at four hours too (`CODEX_RUN_TIMEOUT_SECONDS`, default `14400`). A session stopped by the bound exits `124`; the claim lease and the worker's recovery resume the item on a later run (see [Recovery](#recovery)). `scripts/codex-run.sh --dry-run` runs the claim's dry run, which writes nothing to GitHub, and starts no session.
+
+Each run prints one line per step, with no token or key value: the allowance read, the claim result (with its reason or the skipped items' reasons), and whether `codex exec` started. The exit code is `0` for an idle, waiting, refused or dry run and for a session that ended normally; non-zero when the allowance read, the claim command or `codex exec` fails, or the bound ends the session. A refused, unreadable or timed-out check starts no session and leaves the item in the worker's named wait; no work moves to Claude.
 
 #### Eligibility command
 
@@ -1033,25 +1053,24 @@ Checks run cheapest first, and a refusal stops the rest: variables, the Codex re
 | `CODEX_RESERVE_FIVE_HOUR_PERCENT` | Share of the Codex five-hour allowance that must be left. Whole number 0–100; empty is the default. | `10` |
 | `CODEX_RESERVE_WEEKLY_PERCENT` | The same for the weekly allowance. | `20` |
 | `CODEX_REVIEW_QUEUE_MAX` | New Codex work starts only when fewer Codex PRs than this wait for a Claude review. Whole number of 1 or more. | `1` |
-| `CODEX_ALLOWANCE_COMMAND` | Required. A command on the PO's computer that prints one JSON object, `{"five_hour": {"remaining_percent": <0-100>, "resets_at": "<iso>"}, "weekly": {...}}`, with exit `0`. Set it to `scripts/codex-allowance.sh print`, which prints the file the scheduled job keeps current (see [Codex allowance file](#codex-allowance-file)). It must not make a metered API call. Unset or any other result is `allowance-unreadable`. | unset: nothing starts |
+| `CODEX_ALLOWANCE_COMMAND` | Required. A command on the PO's computer that prints one JSON object, `{"five_hour": {"remaining_percent": <0-100>, "resets_at": "<iso>"}, "weekly": {...}}`, with exit `0`. Set it to `scripts/codex-allowance.sh print`, which prints the file the launcher's allowance read keeps current (see [Codex allowance file](#codex-allowance-file)). It must not make a metered API call. Unset or any other result is `allowance-unreadable`. | unset: nothing starts |
 | `CODEX_ALLOWANCE_FILE` | Path of the Codex allowance file, for `scripts/codex-allowance.sh read` and `print`. | `~/.hpw/codex-allowance.json` |
 | `CODEX_ALLOWANCE_MAX_AGE_SECONDS` | Longest age of the file's `read_at` that `print` accepts. Whole number of 60 or more, decimal digits only; empty is the default. | `900` |
 | `CODEX_ALLOWANCE_TIMEOUT` | Seconds the Codex reading may take. | `20` |
 | `CLAUDE_ALLOWANCE_COMMAND` | Test hook: replaces `scripts/dispatcher-allowance.sh`, which runs unchanged (exit `0` start, `1` refuse, anything else unreadable) with `RESERVE_FIVE_HOUR_PERCENT` and `RESERVE_WEEKLY_PERCENT`, so no second Claude reserve exists. | the allowance script |
 | `CODEX_CLAUDE_PROBE_TIMEOUT` | Seconds the Claude probe may take (it also gets `ALLOWANCE_PROBE_TIMEOUT` `25` unless set). | `35` |
 
-The worker gives the hook 60 seconds, so keep the two probe timeouts together below that. The Claude probe needs `CLAUDE_CODE_OAUTH_TOKEN` in the task's environment, as `scripts/dispatcher-allowance.sh` does. Setup on the PO's computer: set the three commands to explicit Bash commands with quoted, forward-slash full paths. On Windows name Git Bash by the full path of its `bash.exe` (use the path Git for Windows installed; the default is `C:/Program Files/Git/bin/bash.exe`):
+The worker gives the hook 60 seconds, so keep the two probe timeouts together below that. The Claude probe needs `CLAUDE_CODE_OAUTH_TOKEN` in the claim's environment, as `scripts/dispatcher-allowance.sh` does; the launcher's claim step has it, the sandboxed session never does. Setup in Ubuntu: export the three commands in `~/.profile` as `bash` with the absolute WSL path of the clone (replace `/home/po` with your home folder):
 
 ```text
-CODEX_WORKER_ELIGIBILITY_COMMAND="C:/Program Files/Git/bin/bash.exe" "C:/work/headless-pr-workflow/scripts/codex-eligibility.sh"
-CODEX_ALLOWANCE_COMMAND="C:/Program Files/Git/bin/bash.exe" "C:/work/headless-pr-workflow/scripts/codex-allowance.sh" print
-CLAUDE_ALLOWANCE_COMMAND="C:/Program Files/Git/bin/bash.exe" "C:/work/headless-pr-workflow/scripts/dispatcher-allowance.sh"
+export CODEX_WORKER_ELIGIBILITY_COMMAND="bash /home/po/dev/headless-pr-workflow/scripts/codex-eligibility.sh"
+export CODEX_ALLOWANCE_COMMAND="bash /home/po/dev/headless-pr-workflow/scripts/codex-allowance.sh print"
+export CLAUDE_ALLOWANCE_COMMAND="bash /home/po/dev/headless-pr-workflow/scripts/dispatcher-allowance.sh"
 ```
 
-On Linux the eligibility command is `bash /home/po/headless-pr-workflow/scripts/codex-eligibility.sh`. The worker runs the hook without a shell, so native Windows Python cannot execute a bare `.sh` path: always start the script through Bash and use forward slashes, because the command is split like a POSIX shell line and a backslash would be dropped.
+The worker runs the hook without a shell and splits the command like a POSIX shell line, so `~` and `$HOME` are not expanded: write the full path. The claim runs in Linux Python inside WSL, so `bash` is Ubuntu's Bash.
 
-- **A bare `bash` is WSL's `bash.exe` on a Windows computer with WSL.** Native Python resolves it to `C:\Windows\System32\bash.exe`, never Git Bash. The default Claude allowance probe argv is `bash <scripts>/dispatcher-allowance.sh`, so it fails with `allowance-unreadable` ("the Claude allowance probe exited 127") unless `CLAUDE_ALLOWANCE_COMMAND` names Git Bash by its full path as above.
-- **Write a hook path as `C:/Users/...`, never `/c/Users/...`.** Native Python reads `/c/Users/...` as `C:\c\Users\...` and the command exits 2. The Plus allowance reading may be undocumented; when its shape changes the command answers `allowance-unreadable`, never eligible, and ADR-012 requires a new PO decision if no readable form exists.
+- The Plus allowance reading may be undocumented; when its shape changes the command answers `allowance-unreadable`, never eligible, and ADR-012 requires a new PO decision if no readable form exists.
 
 Reasons (the `reason` word, also in the `codex-wait` marker):
 
@@ -1065,9 +1084,9 @@ Reasons (the `reason` word, also in the `codex-wait` marker):
 | `review-queue-unreadable` | The review queue or the story's branches could not be read from GitHub. |
 | `eligibility-unreadable` | The worker got an exit other than `0` or `1`, a timeout or a command that could not start. |
 
-The task: create one automation in the Codex app for the repository's project, running every 30 minutes, with this prompt:
+The session: `scripts/codex-run.sh` runs `scripts/codex-worker.sh claim --repo <HPW_REPO>` itself (default `LauraMardones/headless-pr-workflow`) and starts `codex exec` only for a `claimed` or `continued` result. The prompt carries the claim's `invocation` JSON and these rules:
 
-> Run `scripts/codex-worker.sh claim --repo LauraMardones/headless-pr-workflow`. If it exits non-zero, stop. Otherwise read `invocation` from its JSON line and follow `invocation.command_file` for `invocation.issue`. When `invocation.resume` is set, continue on that branch and PR from that head; never open a new branch or PR. After each push run the `invocation.progress` command with the branch, the full head SHA and the PR. At the end run the `invocation.finish` command: `--result done --head <full-sha>` (the full 40-character SHA, as `git rev-parse HEAD` prints it) after the hand-off, or `--result wait --reason <word>` (for example `usage-limit` with `--until <reset time>`) when the session cannot finish.
+> Do not run `claim` again. Follow `invocation.command_file` for `invocation.issue`. When `invocation.resume` is set, continue on that branch and PR from that head; never open a new branch or PR. After each push run the `invocation.progress` command with the branch, the full head SHA and the PR. At the end run the `invocation.finish` command: `--result done --head <full-sha>` (the full 40-character SHA, as `git rev-parse HEAD` prints it) after the hand-off, or `--result wait --reason <word>` (for example `usage-limit` with `--until <reset time>`) when the session cannot finish.
 
 Thirty minutes keeps at most one idle read of the board per half hour; the lease, not the interval, bounds how long a stopped session blocks its item.
 
@@ -1080,13 +1099,7 @@ Thirty minutes keeps at most one idle read of the board per half hour; the lease
 
 The file is `~/.hpw/codex-allowance.json` (or `CODEX_ALLOWANCE_FILE`), one object: `{"read_at": "<ISO 8601 UTC>", "five_hour": {"remaining_percent": <0-100>, "resets_at": "<iso>"}, "weekly": {...}}`. It lives under the user's home folder, which the Codex sandbox can read. Set `CODEX_ALLOWANCE_FILE` in both the job and the worker when they do not share one home folder.
 
-Windows scheduled job: in Task Scheduler create a task that runs every 5 minutes as your own user (the same user as the Codex app), with the full Git Bash path as the program and these arguments:
-
-```text
-"C:/work/headless-pr-workflow/scripts/codex-allowance.sh" read
-```
-
-The program is `C:/Program Files/Git/bin/bash.exe` (the path Git for Windows installed). `codex` must be on the job's `PATH`. See [Sandbox, network and GitHub token](#sandbox-network-and-github-token) for what the task can reach.
+The reading: `scripts/codex-run.sh` runs `scripts/codex-allowance.sh read` outside the sandbox at the start of every run, right before the claim, so no separate scheduled job is needed. `codex` must be on the launcher's `PATH` (`~/.local/bin`). When the read fails, the launcher still runs the claim: the old file ages out, the hook answers `allowance-unreadable`, no session starts, and the run exits non-zero. See [Sandbox, network and GitHub token](#sandbox-network-and-github-token) for what the session can reach.
 
 ### Queue and claim
 
@@ -1163,7 +1176,7 @@ A failed check posts one `codex-wait` with the reason and starts nothing; the PO
 
 The recovery sequence after each kind of stop:
 
-1. **Session interrupted** (app closed, computer asleep or off, crash): nothing is written until the next run after the lease. That run posts `codex-end … reason=interrupted by=<run>` for the old attempt, reads it back, and claims the next attempt from the recorded branch and the current remote head. The interrupted session can no longer record progress or an end (`not-owner`). A session that was only slow and records progress before the interruption lands keeps its attempt (`lease-held` for the other run).
+1. **Session interrupted** (WSL stopped, laptop asleep or off, the four-hour bound, crash): nothing is written until the next run after the lease. That run posts `codex-end … reason=interrupted by=<run>` for the old attempt, reads it back, and claims the next attempt from the recorded branch and the current remote head. The interrupted session can no longer record progress or an end (`not-owner`). A session that was only slow and records progress before the interruption lands keeps its attempt (`lease-held` for the other run).
 2. **Usage limit:** the session runs `finish --result wait --reason usage-limit --until <reset>`. Runs before the reset skip the item (`retry-later`); the first run after it claims the next attempt and resumes.
 3. **GitHub unreadable** (the board, the comments, the login, a branch or a PR): `unreadable`, exit `3`, nothing written and nothing started. The item keeps the state GitHub shows, and the next run decides again.
 4. **Not eligible** (the reserve, or no hook): one `codex-wait` per attempt and reason; the next run asks again.
