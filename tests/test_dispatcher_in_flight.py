@@ -15,12 +15,15 @@ import pytest
 
 from headless_pr_workflow.dispatcher import cli
 from headless_pr_workflow.dispatcher.in_flight import (
+    RESUME_STEPS,
     continue_attempt_marker,
     hand_off_done_marker,
     hand_off_pending_prefix,
     plan_in_flight,
+    resume_rows,
 )
-from tests.dispatcher_fakes import REPO_ROOT, bookkeeping_marker
+from tests.dispatcher_fakes import BASH, REPO_ROOT, bookkeeping_marker, needs_tools
+from tests.script_tools import windows_env
 
 BOT, BK, PO = "hpw-bot", "hpw-bk", "LauraMardones"
 HEAD = "a" * 40
@@ -479,3 +482,148 @@ def test_a_row_with_check_runs_continues_a_silent_stop_and_a_row_with_green_comp
     assert plan_at({**base, "check_runs": runs}, minutes=1000)["in_implementation"] == []
     assert plan_at({**base, "green_completed_at": "2026-11-26T08:10:00Z"})["in_implementation"] == [3]
     assert plan_at({**base, "green_completed_at": None, "check_runs": runs})["in_implementation"] == []
+
+
+# ── #774: the resume pass's one list ─────────────────────────────────────────
+
+INVOKE_TEXT = (REPO_ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+POLL_TEXT = (REPO_ROOT / "scripts" / "dispatcher-poll.sh").read_text(encoding="utf-8")
+# The step each resume command runs, written out here so a changed mapping in the plan fails.
+COMMAND_STEP = {"resume_in_merge_story": "merge", "resume_finish_story": "finish", "resume_fix_round": "fix_round",
+                "resume_continue_draft": "continue", "resume_pending_hand_off": "hand_off",
+                "resume_review_story": "review"}  # fmt: skip
+GREEN_AT = "2026-10-13T08:00:00Z"
+RESUME_NOW = datetime(2026, 10, 13, 12, tzinfo=timezone.utc)
+
+
+def every_step_rows() -> list[dict]:
+    """Two rows per step, numbered so that the number order differs from the step order."""
+    merged = {**row(12, merged=True), "merged_pr": 812}
+    green = {"check_runs": [{"name": "pytest", "status": "completed", "conclusion": "success",
+                             "started_at": GREEN_AT, "completed_at": GREEN_AT}]}  # fmt: skip
+    return [row(15, pr=95), row(11, pr=91, gates=True), merged, row(13, pr=93, pr_comments=[FINDINGS]),
+            row(14, pr=90, story=[PENDING]), {**row(16, pr=96, draft=True), "check_runs": green},
+            row(21, pr=101, gates=True), {**row(22, merged=True), "merged_pr": 822}, row(25, pr=105),
+            row(17)]  # fmt: skip
+
+
+def test_774_resume_rows_run_each_step_in_todays_order_with_its_arguments():
+    result = plan_in_flight(every_step_rows(), dispatcher=BOT, bookkeeping=BK, po=PO, now=RESUME_NOW)
+    assert [(r["step"], r["number"], r["args"]) for r in result["resume"]] == [
+        ("merge", 11, ["91"]), ("merge", 21, ["101"]), ("finish", 12, ["812"]), ("finish", 22, ["822"]),
+        ("fix_round", 13, []), ("continue", 16, []), ("hand_off", 14, ["90"]), ("review", 15, []),
+        ("review", 25, [])]
+    assert all(COMMAND_STEP[r["command"]] == r["step"] for r in result["resume"])
+    assert [step for step, _ in RESUME_STEPS] == ["merge", "finish", "fix_round", "continue", "hand_off", "review"]
+    # A finish entry without the merged PR's number (an older caller) gives the step no argument.
+    assert resume_rows({"finish": [{"number": 3}]}) == [
+        {"step": "finish", "command": "resume_finish_story", "number": 3, "args": []}]
+
+
+def test_774_the_plan_command_returns_the_resume_list(tmp_path, capsys):
+    rows = tmp_path / "rows.json"
+    rows.write_text(json.dumps([row(1, pr=91, gates=True), {**row(2, merged=True), "merged_pr": 92}]),
+                    encoding="utf-8")  # fmt: skip
+    rc = cli.main(["in-flight", "plan", "--repo", "o/r", "--input", str(rows), "--dispatcher", BOT,
+                   "--bookkeeping", BK])  # fmt: skip
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0 and out["result"] == "read"
+    assert [(r["command"], r["number"], r["args"]) for r in out["resume"]] == [
+        ("resume_in_merge_story", 1, ["91"]), ("resume_finish_story", 2, ["92"])]
+
+
+def _function(text: str, name: str) -> str:
+    match = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, re.MULTILINE | re.DOTALL)
+    assert match, f"{name} not found"
+    return match.group(0)
+
+
+def _bash(script: str) -> str:
+    import subprocess
+
+    proc = subprocess.run([BASH, "-c", "set -uo pipefail\n" + script], capture_output=True, text=True,
+                          env=windows_env(), timeout=120, check=False)  # fmt: skip
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout
+
+
+def _poll_steps(plan_json: str) -> dict[int, str]:
+    """The poll's reading of the plan: its in_merge, in_implementation and review lines, run as written."""
+    lines = [line for line in POLL_TEXT.splitlines() if line.startswith(("IN_MERGE=", "IN_IMPLEMENTATION="))]
+    assert len(lines) == 2
+    out = _bash(f"INFLIGHT_JSON='{plan_json}'\n" + "\n".join(lines) + "\n"
+                + "jq -r '.[].number' <<< \"$IN_MERGE\" | sed 's/$/ in_merge/'\n"
+                + "jq -r '.[].number' <<< \"$IN_IMPLEMENTATION\" | sed 's/$/ in_implementation/'\n"
+                + "jq -r '.review[].number' <<< \"$INFLIGHT_JSON\" | sed 's/$/ review/'\n")  # fmt: skip
+    return {int(n): place for n, place in (line.split() for line in out.splitlines())}
+
+
+def _resume_pass_steps(plan_json: str) -> list[tuple[str, int, list[str]]]:
+    """The resume pass's reading of the same plan: run_resume_pass as written, with each step recorded."""
+    stubs = "\n".join(f'{command}() {{ echo "{command} $*"; }}' for command in COMMAND_STEP)
+    out = _bash(stubs + "\n" + f"""
+retry_pending_cleanup_summaries() {{ :; }}
+inflight_prepare() {{ :; }}
+inflight_compute() {{ INFLIGHT_JSON='{plan_json}'; }}
+board_item_id_of() {{ echo "item$1"; }}
+drain_actionable_events() {{ :; }}
+run_conflict_rounds() {{ echo conflict-rounds; }}
+LOG_PREFIX=""
+""" + _function(INVOKE_TEXT, "run_resume_pass") + _function(INVOKE_TEXT, "resume_row_story") + "run_resume_pass\n")
+    lines = out.splitlines()
+    assert lines[-1] == "conflict-rounds"  # conflict rounds stay last (#409)
+    steps = []
+    for line in lines[:-1]:
+        command, number, item, *args = line.split()
+        assert item == f"item{number}"
+        steps.append((command, int(number), args))
+    return steps
+
+
+@needs_tools
+def test_774_poll_and_resume_pass_give_each_row_the_same_step():
+    """AC 3: the same in-flight facts through the poll and the resume pass give the same step for each row."""
+    result = plan_in_flight(every_step_rows(), dispatcher=BOT, bookkeeping=BK, po=PO, now=RESUME_NOW)
+    plan_json = json.dumps(result, separators=(",", ":"))
+    poll = _poll_steps(plan_json)
+    resumed = _resume_pass_steps(plan_json)
+    place = {"merge": "in_merge", "finish": "in_merge", "fix_round": "in_implementation",
+             "continue": "in_implementation", "hand_off": "in_implementation", "review": "review"}  # fmt: skip
+    assert {number: place[COMMAND_STEP[command]] for command, number, _ in resumed} == poll
+    # Each row once, in the plan's lists: the step the resume pass runs is the list the poll reads it from.
+    for command, number, args in resumed:
+        assert number in [e["number"] for e in result[COMMAND_STEP[command]]], (command, number)
+    assert [n for _, n, _ in resumed] == [11, 21, 12, 22, 13, 16, 14, 15, 25]
+    assert resumed[0] == ("resume_in_merge_story", 11, ["91"]) and resumed[2] == ("resume_finish_story", 12, ["812"])
+
+
+@needs_tools
+def test_774_a_resume_pass_that_decides_differently_fails_the_equivalence():
+    result = plan_in_flight(every_step_rows(), dispatcher=BOT, bookkeeping=BK, po=PO, now=RESUME_NOW)
+    result["resume"] = [{**r, "command": "resume_review_story"} if r["step"] == "hand_off" else r
+                        for r in result["resume"]]  # fmt: skip
+    plan_json = json.dumps(result, separators=(",", ":"))
+    place = {"merge": "in_merge", "finish": "in_merge", "fix_round": "in_implementation",
+             "continue": "in_implementation", "hand_off": "in_implementation", "review": "review"}  # fmt: skip
+    resumed = {number: place[COMMAND_STEP[command]] for command, number, _ in _resume_pass_steps(plan_json)}
+    assert resumed != _poll_steps(plan_json)
+
+
+@needs_tools
+def test_774_the_resume_loop_runs_no_command_outside_the_resume_steps():
+    plan_json = json.dumps({"resume": [{"step": "x", "command": "rm", "number": 1, "args": ["-rf", "/"]}]})
+    assert _resume_pass_steps(plan_json) == []
+
+
+@needs_tools
+def test_774_the_merge_step_reads_the_pr_again_and_skips_one_that_changed():
+    """The merge step re-reads the linked PR before any mutation; a PR that is no longer the open ready PR is skipped."""
+    for fresh in ('{"number":91,"draft":true,"head":{"sha":"abc"}}', "", '{"number":92,"draft":false}'):
+        out = _bash(f"""
+LOG_PREFIX=""
+load_story_context() {{ :; }}
+find_linked_pr_json() {{ printf '%s' '{fresh}'; }}
+resume_session_allowed() {{ echo GATE-ASKED; }}
+run_merge_or_block() {{ echo MERGED; }}
+""" + _function(INVOKE_TEXT, "resume_in_merge_story") + "resume_in_merge_story 11 item11 91\n")
+        assert out.strip() == "[RESUME SKIP] #11: PR #91 is no longer its open ready PR; the next run decides again", fresh

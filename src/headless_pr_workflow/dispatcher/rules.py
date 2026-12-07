@@ -279,6 +279,13 @@ RULES: tuple[Rule, ...] = (
           "resume",
           "test_dispatcher_in_flight_facts.py test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py "
           "test_dispatcher_invoke_resume.sh"),
+    _rule("resume_step", "Which resume step runs for an in-flight row, with which command and arguments, and in "
+          "which order the resume pass runs them (merge, finish, fix round, continue draft, hand-off, review).",
+          IN_FLIGHT,
+          [(IN_FLIGHT, "resume_rows"), (IN_FLIGHT, "RESUME_STEPS")],
+          "poll resume",
+          "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_dispatcher_rule_guard.py "
+          "test_dispatcher_invoke_resume.sh"),
     _rule("codex_claim_lease", "Whether the Codex worker's claim on a story is held, expired or retried.",
           CODEX_WORKER,
           [(CODEX_WORKER, "derive_state"), (CODEX_WORKER, "DEFAULT_LEASE_MINUTES"),

@@ -27,6 +27,11 @@ issue #648): whether an earlier run left a hand-off on the PR to finish, matched
 head. ``plan_in_flight`` calls it for ``hand_off``; the resume pass's ``complete_pending_hand_off``
 calls the command.
 
+``resume_rows`` is the resume pass's one list (issue #774): each in-flight row in today's order (merge,
+finish, fix round, continue draft, pending hand-off, review) with the resume step's command and the
+arguments it needs. ``scripts/dispatcher-invoke.sh`` ``run_resume_pass`` is one loop that runs them, and
+the poll reads the same plan, so the two entries cannot pick different steps for a row.
+
 ``hpw dispatcher in-flight gate`` is the resume gate (``resume_gate``, issue #773):
 whether the resume pass may start a fix round, conflict round, ``/review`` or
 ``/merge`` for an in-flight story. The resume pass's ``load_story_context`` and
@@ -57,6 +62,12 @@ OPERATION = "plan"
 # The marker the codex-review-bookkeeping job writes when it records findings (review_policy.py).
 FINDINGS_MARKER = "<!-- hpw:codex-review-bookkeeping action=move-in-implementation head="
 STEPS = ("merge", "finish", "fix_round", "hand_off", "review", "continue")
+# The resume pass's order and the command of each step (issue #774). The merge step runs /merge on the
+# plan's PR, re-read fresh; the finish step closes the plan's merged PR; the hand-off step posts the done
+# marker on the plan's ready PR once the marker, read again, is still pending.
+RESUME_STEPS = (("merge", "resume_in_merge_story"), ("finish", "resume_finish_story"),
+                ("fix_round", "resume_fix_round"), ("continue", "resume_continue_draft"),
+                ("hand_off", "resume_pending_hand_off"), ("review", "resume_review_story"))  # fmt: skip
 DEFAULT_CONTINUE_AFTER_MINUTES = 60  # CONTINUE_DRAFT_AFTER_MINUTES default (issue #578)
 _DECLARED_BY_DISPATCHER = re.compile(r"^[ \t]*Declared by:[ \t]*dispatcher[ \t]*$", re.M | re.I)
 _TYPE_EXTERNAL = re.compile(r"^[ \t]*Type:\s*external\b", re.M | re.I)
@@ -305,6 +316,25 @@ def _entry(row: Mapping[str, Any]) -> dict[str, Any]:
             "head": pr.get("head") or None}  # fmt: skip
 
 
+def _resume_args(step: str, entry: Mapping[str, Any]) -> list[str]:
+    if step in ("merge", "hand_off"):
+        return [str(entry["pr"])]
+    if step == "finish" and entry.get("merged_pr") is not None:
+        return [str(entry["merged_pr"])]
+    return []
+
+
+def resume_rows(steps: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[dict[str, Any]]:
+    """The resume pass's rows (issue #774): ``{step, command, number, args}`` in ``RESUME_STEPS`` order.
+
+    The selection that ``resume_in_merge_story`` (merge or finish) and ``resume_pending_hand_off`` made
+    in Bash is this plan's: a row's step names the one command that runs for it, with its arguments.
+    """
+
+    return [{"step": step, "command": command, "number": int(entry["number"]), "args": _resume_args(step, entry)}
+            for step, command in RESUME_STEPS for entry in steps.get(step) or []]  # fmt: skip
+
+
 def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookkeeping: str, po: str,
                    continue_after_minutes: int = DEFAULT_CONTINUE_AFTER_MINUTES,
                    now: datetime | None = None, fix_round_max: int | None = None) -> dict[str, Any]:
@@ -318,6 +348,7 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
     story's comments failed), and ``green_completed_at`` (the ``completed_at`` of the newest ``pytest``
     check run on the PR head when it succeeded, else ``None``) or, instead, ``check_runs`` (the head's
     check-runs document, from which ``green_completed_at()`` selects it). An empty login finds no marker of it.
+    ``merged_pr`` (optional) is the merged linked PR's number, the finish step's argument.
 
     The one source of the in-flight step, the merged-PR finish and the draft/ready signal (issue #708):
     the poll and the resume pass read it through ``scripts/lib/in-flight.sh`` and the
@@ -328,6 +359,8 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
     A draft PR is in ``in_implementation`` only when a session is about to work on it: a fix round is due, or
     the ``continue`` step lists it (issue #578). Every other draft PR is in ``in_flight``: no WIP place, no
     file-overlap place, never started as new work.
+
+    ``resume`` is ``resume_rows`` of the steps: the resume pass's one ordered list (issue #774).
 
     The fix-round maximum (``CODEX_FIX_ROUND_MAX``, issue #683) is applied here with the one rule,
     ``conflict_round.decide_fix_round_limit`` (``fix_round_max`` ``None``: the default): a due round
@@ -352,7 +385,8 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
         story_comments = row.get("story_comments")
         if not pr:
             if row.get("merged"):
-                steps["finish"].append(_entry(row))
+                merged = row.get("merged_pr")
+                steps["finish"].append({**_entry(row), "merged_pr": None if merged is None else int(merged)})
             elif row.get("comments_unreadable"):
                 flight.add(number)  # an unknown blocker: never started as new work this run (issue #708)
             elif story_comments is not None and other_blocker_open(trust, list(story_comments), po_unblock=True):
@@ -394,7 +428,8 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
             continue
         flight.add(number)
         steps["review"].append(_entry(row))
-    return {**steps, "in_implementation": sorted(implementing), "in_flight": sorted(flight - implementing)}
+    return {**steps, "resume": resume_rows(steps), "in_implementation": sorted(implementing),
+            "in_flight": sorted(flight - implementing)}
 
 
 def resume_gate(number: int, *, labels: Sequence[str] | None = None, native: str = "",

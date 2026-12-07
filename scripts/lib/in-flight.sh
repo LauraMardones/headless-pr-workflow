@@ -54,8 +54,10 @@
 #                dependency, external, conflict or resource blocker that no
 #                later PO /unblock line resolves, and every one with no PR whose
 #                comments could not be read (fail closed, issue #708)
+#   resume       the resume pass's rows in its order, {step, command, number, args}
+#                (in_flight.py resume_rows, issue #774)
 # Each step entry is {number, title, executors, pr, head} (pr and head are
-# null when there is no PR); the two number lists are plain arrays.
+# null when there is no PR; a finish entry adds merged_pr); the two number lists are plain arrays.
 #
 # inflight_compute decides no step itself (issue #708): it reads the facts, and
 # the step, the finish and the draft/ready signal are the plan's answer.
@@ -160,10 +162,10 @@ inflight_compute() {
         pr_number=$(jq -r '.number // empty' <<< "$pr_json" 2>/dev/null || true)
         pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json" 2>/dev/null || true)
         pr_draft=$(jq -r '.draft // false' <<< "$pr_json" 2>/dev/null || echo false)
-        merged=false gates=false story_comments=null pr_comments=null check_runs=null unreadable=false
+        merged=null gates=false story_comments=null pr_comments=null check_runs=null unreadable=false
 
         if [[ -z "$pr_number" ]]; then
-            merged=$(jq -r --arg n "$n" '.merged[$n] != null' <<< "$links") || merged=false
+            merged=$(jq -c --arg n "$n" '.merged[$n]' <<< "$links") || merged=null
             # A story with comments may carry an open blocker: it is in flight until /unblock.
             if [[ "$comments_count" -gt 0 ]]; then
                 story_comments=$(inflight_get_all "repos/$REPO/issues/$n/comments") || {
@@ -198,7 +200,7 @@ inflight_compute() {
             --argjson unreadable "$unreadable" '
             {number: $base.number, title: $base.title, executors: $base.executors, review_loop: $rl,
              pr: (if $pr == "" then null else {number: ($pr | tonumber), draft: $draft, head: $head} end),
-             merged: $merged, gates_pass: $gates, check_runs: $runs, story_comments: .[0], pr_comments: .[1],
+             merged: ($merged != null), merged_pr: $merged, gates_pass: $gates, check_runs: $runs, story_comments: .[0], pr_comments: .[1],
              comments_unreadable: $unreadable}' >> "$rows" \
             || { echo "[IN-FLIGHT] unreadable: the facts of #$n could not be put together" >&2; rm -rf "$tmp"; return 1; }
     done <<< "$stories"
@@ -212,7 +214,7 @@ inflight_compute() {
         echo "[IN-FLIGHT] unreadable: hpw dispatcher in-flight plan exited $rc ($(jq -r '.error // "no result"' <<< "$out" 2>/dev/null || echo "no result"))" >&2
         return 1
     fi
-    INFLIGHT_JSON=$(jq -c '{merge, finish, fix_round, hand_off, review, continue, in_implementation, in_flight}' <<< "$out") || return 1
+    INFLIGHT_JSON=$(jq -c '{merge, finish, fix_round, hand_off, review, continue, resume, in_implementation, in_flight}' <<< "$out") || return 1
 }
 
 # inflight_scheduler_lists — sets IN_IMPLEMENTATION_LIST and IN_FLIGHT_LIST (comma-separated

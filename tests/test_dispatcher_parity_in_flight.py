@@ -1049,35 +1049,24 @@ def poll_answer(tmp: Path, f: dict[str, Any]) -> str:
     return "startable"
 
 
-def _finish_segment() -> str:
-    """The finish step of ``resume_in_merge_story``, as it is written."""
-
-    match = re.search(r'^    merged_pr=\$\(find_merged_linked_pr [^\n]*\n.*?^    fi\n', _function("resume_in_merge_story"),
-                      re.MULTILINE | re.DOTALL)  # fmt: skip
-    assert match, "resume_in_merge_story no longer finishes through find_merged_linked_pr"
-    return match.group(0)
-
-
 def resume_answer(tmp: Path, f: dict[str, Any], swap: str = "") -> str:
     """The resume pass: the step ``run_resume_pass`` runs for the story, with the finish step of
-    ``resume_in_merge_story`` (the ``find_merged_linked_pr`` shim over PR facts read again); ``none``
-    when it runs no step for the story."""
+    ``resume_finish_story`` (the plan's merged PR, or the ``find_merged_linked_pr`` shim over PR facts read
+    again when the plan names none, #774); ``none`` when it runs no step for the story."""
 
     stubs = "".join(f"{name}() {{ :; }}\n" for name in (
         "retry_pending_cleanup_summaries", "inflight_prepare", "drain_actionable_events", "run_conflict_rounds",
-        "refresh_board_after_resumed_story", "settle_merge_confirmation"))  # fmt: skip
+        "refresh_board_after_resumed_story", "settle_merge_confirmation", "load_story_context"))  # fmt: skip
     # The shims read through the fake gh; inflight_compute keeps the in-flight readers.
     body = (_function("find_linked_pr_json") + _function("find_merged_linked_pr") + stubs
             + _function("run_resume_pass") + swap
-            + f'resume_row_story() {{ [[ "$2" == {STORY} ]] && "$1" "$2"; }}\n'
+            + f'resume_row_story() {{ [[ "$2" == {STORY} ]] && "$1" "$2" item "${{@:3}}"; }}\n'
             + "finish_story() { echo finish; }\n"
-            + "resume_in_merge_story() {\n    local issue_num=$1 pr_json merged_pr\n"
-            + '    pr_json=$(find_linked_pr_json "$issue_num")\n'
-            + '    if [[ -n "$pr_json" && "$(jq -r \'.draft\' <<< "$pr_json")" != "true" ]]; then echo merge; return 0; fi\n'
-            + _finish_segment() + "    echo none\n}\n"
+            + _function("resume_finish_story")
             + "".join(f"{fn}() {{ echo {word}; }}\n" for fn, word in (
-                ("resume_fix_round", "fix_round"), ("resume_continue_draft", "continue"),
-                ("resume_pending_hand_off", "hand_off"), ("resume_review_story", "review")))
+                ("resume_in_merge_story", "merge"), ("resume_fix_round", "fix_round"),
+                ("resume_continue_draft", "continue"), ("resume_pending_hand_off", "hand_off"),
+                ("resume_review_story", "review")))
             + 'RESUME_SESSIONS=0 LOG_PREFIX=""\nout=$(run_resume_pass | tail -n 1)\necho "${out:-none}"')  # fmt: skip
     rc, out = bash(tmp, f, body)
     assert rc == 0, out
@@ -1156,6 +1145,7 @@ def _planted_hpw(tmp: Path, finish: bool | None) -> str:
     plan = {name: [] for name in in_flight_mod.STEPS} | {"in_implementation": [], "in_flight": [], "result": "read"}
     if finish:
         plan["finish"] = [{"number": STORY, "title": "", "executors": [], "pr": None, "head": None}]
+    plan["resume"] = in_flight_mod.resume_rows(plan)  # the plan's resume list (#774)
     fake = tmp / "planted-hpw"
     answer = "exit 3" if finish is None else f"echo '{json.dumps(plan)}'"
     fake.write_text(f'#!/usr/bin/env bash\n[[ "$2 $3" == "in-flight plan" ]] && {{ cat > /dev/null; {answer}; exit; }}\n'

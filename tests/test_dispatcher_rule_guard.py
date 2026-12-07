@@ -292,3 +292,18 @@ def test_773_a_bash_copy_of_the_stale_spec_gate_or_the_resume_gate_fails_the_gua
         write(tmp_path, "scripts/dispatcher-invoke.sh", f"{marker}() {{\n    return 0\n}}\n")
         assert rule_guard.find_violations(tmp_path, [rule]) == [
             f"{name}: new copy: scripts/dispatcher-invoke.sh defines '{marker}' (owner {rule.owner})"], name
+
+
+def test_774_the_resume_step_has_one_python_owner_and_a_bash_copy_fails_the_guard(tmp_path: Path) -> None:
+    rule = next(r for r in RULES if r.name == "resume_step")
+    assert rule.owner == "src/headless_pr_workflow/dispatcher/in_flight.py" and rule.duplicates == ()
+    assert [impl.marker for impl in rule.implementations] == ["resume_rows", "RESUME_STEPS"]
+    assert rule_guard.find_violations(ROOT, [rule]) == []
+    invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    assert "jq -c '.resume[]'" in invoke and "jq -c '.merge + .finish'" not in invoke
+    write(tmp_path, rule.owner, "def resume_rows(x):\n    return x\nRESUME_STEPS = ()\n")
+    for copy in ("resume_rows() {\n    return 0\n}\n", 'RESUME_STEPS="merge finish"\n'):
+        write(tmp_path, "scripts/dispatcher-invoke.sh", copy)
+        marker = copy.split("(")[0].split("=")[0]
+        assert rule_guard.find_violations(tmp_path, [rule]) == [
+            f"resume_step: new copy: scripts/dispatcher-invoke.sh defines '{marker}' (owner {rule.owner})"], copy
