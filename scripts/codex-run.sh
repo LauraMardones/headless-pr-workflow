@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# scripts/codex-run.sh
+#
+# The scheduled WSL 2 launcher of the local Codex worker (issue #788, ADR-012 →
+# WSL 2 amendment, spec 518 decisions A–D). Windows Task Scheduler runs it every
+# 30 minutes as `bash -lc ~/.hpw/codex-run.sh`, where `~/.hpw/codex-run.sh` is a
+# link to this file. Outside the Codex sandbox it reads the Codex allowance and
+# claims one item; only a successful claim with an item starts one sandboxed
+# `codex exec` session, with the claim's invocation JSON in its prompt.
+#
+# Usage:
+#   scripts/codex-run.sh [--dry-run]
+#
+# Environment:
+#   HPW_REPO                    repository (default LauraMardones/headless-pr-workflow)
+#   CODEX_RUN_TIMEOUT_SECONDS   bound of the `codex exec` session (default 14400, four hours)
+#   CODEX_BIN                   the Codex CLI (default codex)
+#   HPW_VENV                    Python venv with the repository installed (default ~/dev/hpw-venv)
+#
+# Exit codes: 0 idle, waiting, refused, a dry run, or a session that ended
+# normally; non-zero when the allowance read, the claim command or `codex exec`
+# fails, or the time bound ends the session (124).
+#
+# No token or key value is printed. OPENAI_API_KEY and CODEX_API_KEY never reach
+# `codex exec`, and CLAUDE_CODE_OAUTH_TOKEN stays outside the sandbox: only the
+# claim (its Claude allowance probe) sees it. GH_TOKEN is the session's token.
+set -uo pipefail
+
+DEFAULT_REPO="LauraMardones/headless-pr-workflow"
+DEFAULT_TIMEOUT=14400
+
+say() { printf 'codex-run: %s\n' "$*"; }
+
+dry_run=0
+case "${1:-}" in
+    "") ;;
+    --dry-run) dry_run=1 ;;
+    *)
+        echo "usage: scripts/codex-run.sh [--dry-run]" >&2
+        exit 2
+        ;;
+esac
+
+# Resolve the link ~/.hpw/codex-run.sh to the repository checkout.
+SCRIPT_PATH=$(readlink -f -- "${BASH_SOURCE[0]}")
+SCRIPT_DIR=$(dirname -- "$SCRIPT_PATH")
+REPO_ROOT=$(dirname -- "$SCRIPT_DIR")
+REPO="${HPW_REPO:-$DEFAULT_REPO}"
+CODEX_BIN="${CODEX_BIN:-codex}"
+TIMEOUT="${CODEX_RUN_TIMEOUT_SECONDS:-$DEFAULT_TIMEOUT}"
+
+case "$TIMEOUT" in
+    ''|*[!0-9]*|0)
+        say "CODEX_RUN_TIMEOUT_SECONDS must be a whole number of 1 or more; codex exec not started"
+        exit 2
+        ;;
+esac
+
+# Tools installed under ~/.local and the repository's venv, whatever the login profile sets.
+PATH="${HPW_VENV:-$HOME/dev/hpw-venv}/bin:$HOME/.local/bin:$PATH"
+export PATH
+cd -- "$REPO_ROOT" || { say "cannot enter $REPO_ROOT; codex exec not started"; exit 1; }
+
+# 1. The Codex allowance, outside the sandbox. A failure leaves the old file, which ages out,
+#    so the claim's eligibility hook answers allowance-unreadable and nothing starts.
+allowance_failed=0
+if bash "$SCRIPT_DIR/codex-allowance.sh" read; then
+    say "allowance read: ok"
+else
+    allowance_failed=$?
+    say "allowance read: failed (exit $allowance_failed); the claim decides from the existing file"
+fi
+
+# 2. The claim, outside the sandbox. It runs the eligibility hook and writes the claim marker.
+claim_args=(claim --repo "$REPO")
+[ "$dry_run" -eq 1 ] && claim_args+=(--dry-run)
+claim_out=$(bash "$SCRIPT_DIR/codex-worker.sh" "${claim_args[@]}")
+claim_exit=$?
+claim_line=$(printf '%s\n' "$claim_out" | tail -n 1)
+
+if ! result=$(printf '%s' "$claim_line" | jq -er '.result' 2>/dev/null); then
+    say "claim: no readable result (exit $claim_exit); codex exec not started"
+    exit 1
+fi
+reason=$(printf '%s' "$claim_line" | jq -r '[.reason, .error, ((.skipped // [])[] | "#\(.issue) \(.reason)")]
+    | map(select(. != null and . != "")) | join("; ")' 2>/dev/null)
+issue=$(printf '%s' "$claim_line" | jq -r '.invocation.issue // .issue // empty' 2>/dev/null)
+
+finish_without_session() {
+    say "codex exec not started"
+    if [ "$allowance_failed" -ne 0 ]; then exit 1; fi
+    exit "$1"
+}
+
+case "$result" in
+    claimed|continued)
+        if [ "$claim_exit" -ne 0 ] || ! printf '%s' "$claim_line" | jq -e '.invocation | type == "object"' >/dev/null 2>&1; then
+            say "claim: $result without an invocation (exit $claim_exit); codex exec not started"
+            exit 1
+        fi
+        say "claim: $result #$issue"
+        ;;
+    dry-run)
+        say "claim: dry-run #$issue (nothing written to GitHub)"
+        finish_without_session 0
+        ;;
+    idle|waiting|refused|lost|ended|not-owner)
+        say "claim: $result${reason:+ ($reason)}"
+        finish_without_session 0
+        ;;
+    *)
+        say "claim: $result${reason:+ ($reason)} (exit $claim_exit)"
+        exit 1
+        ;;
+esac
+
+# 3. One sandboxed `codex exec` with the invocation in the prompt.
+invocation_json=$(printf '%s' "$claim_line" | jq -c '.invocation')
+prompt="You are the scheduled HPW Codex worker session for ${REPO}. The launcher already ran \`scripts/codex-worker.sh claim\` outside the sandbox and claimed this item; do not run \`claim\` again.
+
+Invocation (JSON): ${invocation_json}
+
+Follow \`invocation.command_file\` for \`invocation.issue\`. When \`invocation.resume\` is set, continue on that branch and PR from that head; never open a new branch or PR. When \`invocation.fix_round\` is set, follow the fix-round rules of the command file on that PR. After each push run the \`invocation.progress\` command with the branch, the full head SHA and the PR. At the end run the \`invocation.finish\` command: \`--result done --head <full-sha>\` (the full 40-character SHA, as \`git rev-parse HEAD\` prints it) after the hand-off, or \`--result wait --reason <word>\` (for example \`usage-limit\` with \`--until <reset time>\`) when the session cannot finish."
+
+say "codex exec: started for #$issue (at most ${TIMEOUT}s)"
+env -u OPENAI_API_KEY -u CODEX_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN \
+    timeout --kill-after=60 "$TIMEOUT" "$CODEX_BIN" exec "$prompt"
+codex_exit=$?
+
+if [ "$codex_exit" -eq 124 ] || [ "$codex_exit" -eq 137 ]; then
+    say "codex exec: stopped at the ${TIMEOUT}s bound; the claim lease and the worker's recovery resume #$issue"
+    exit 124
+fi
+if [ "$codex_exit" -ne 0 ]; then
+    say "codex exec: failed (exit $codex_exit); the claim lease and the worker's recovery resume #$issue"
+    exit "$codex_exit"
+fi
+say "codex exec: ended (exit 0)"
+exit 0
