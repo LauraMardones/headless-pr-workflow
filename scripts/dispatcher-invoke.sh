@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 # scripts/dispatcher-invoke.sh
 #
-# Dispatcher pre-flight gate and execution loop — executor routing, WIP check,
-# stale detection, comment-triggered decision-blocker resume, file-overlap
-# check, conflict blocker, and story-cycle invocation with board status
-# transitions. New work comes from the scheduler (`hpw dispatcher scheduler
-# next`, issue #473), never from a "Ready" board status (issue #474, ADR-010).
-# After each story completes or is handed off, the loop asks the scheduler
-# again and repeats the full pre-flight + cycle for its next story.
+# Dispatcher pre-flight gate and execution loop — executor routing, WIP check, stale detection, comment-
+# triggered decision-blocker resume, file-overlap check, conflict blocker, and story-cycle invocation with
+# board status transitions. New work comes from the scheduler (`hpw dispatcher scheduler next`, issue #473),
+# never from a "Ready" board status (issue #474, ADR-010). After each story completes or is handed off, the
+# loop asks the scheduler again and repeats the full pre-flight + cycle for its next story.
 #
 # The cycle depends on how the story is reviewed (issue #293, ADR-006):
 #   - Codex review loop (the Claude tiers): /implement, then the story is
@@ -18,12 +16,11 @@
 #     ADR-012; issue #315). A PR that Codex implemented outside the dispatcher
 #     is reviewed by a resume entry: /review under claude-code-opus, then the
 #     script-only /merge and /cleanup when its PR passes the merge gates.
-# Every run handles resumable work first, found from pull request facts and
-# the dispatcher's markers, never from a board status (issue #475): the merge
-# step, then due fix rounds, then pending hand-offs, then the review step,
-# then new work: one scheduler decision, asked right then with fresh facts. See
-# docs/DISPATCHER-CONFIG.md → "Codex review loop hand-off and resume" and
-# "Scheduler: new work from GitHub facts".
+# Every run handles resumable work first, found from pull request facts and the dispatcher's markers, never
+# from a board status (issue #475): the merge step, then due fix rounds, then pending hand-offs, then the
+# review step, then new work: one scheduler decision, asked right then with fresh facts. See
+# docs/DISPATCHER-CONFIG.md → "Codex review loop hand-off and resume" and "Scheduler: new work from GitHub
+# facts".
 # Implements: issue #171 (pre-flight gate), issue #172 (execution loop, Feature #162),
 #             issue #179 (Slack notification wiring — decision_blocker, dispatcher_error,
 #                         feature_closure_confirmation, epic_closure_approval)
@@ -425,8 +422,10 @@ exec {APP_TOKEN_ERR_FD}>&2  # the job log, also where a caller redirects stderr
 # AGENT_MAX_WALLCLOCK_SECONDS is the enforced safety bound: a Claude Code
 # session runs under a `timeout` of the time left, so the script fails closed
 # through its own normal exit path, comfortably before the 6h platform kill
-# could fire (see ADR-003). AGENT_MAX_TURNS is Claude Code's --max-turns.
-AGENT_MAX_TURNS="${AGENT_MAX_TURNS:-60}"          # turns before failing closed (Claude Code --max-turns)
+# could fire (see ADR-003). AGENT_MAX_TURNS (#808) is --max-turns: 60-150, else 60; /implement hands off at 2/3.
+AGENT_MAX_TURNS="${AGENT_MAX_TURNS:-60}"
+if ! [[ "$AGENT_MAX_TURNS" =~ ^[0-9]+$ ]] || (( 10#$AGENT_MAX_TURNS < 60 || 10#$AGENT_MAX_TURNS > 150 )); then echo "[SESSION BOUNDS] AGENT_MAX_TURNS '$(printf '%s' "$AGENT_MAX_TURNS" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-40)' is not a whole number from 60 to 150; using 60" >&2; AGENT_MAX_TURNS=60; fi
+AGENT_TURN_HANDOFF=$(( 10#$AGENT_MAX_TURNS * 2 / 3 ))
 AGENT_MAX_WALLCLOCK_SECONDS="${AGENT_MAX_WALLCLOCK_SECONDS:-10800}"  # 3h total budget per Actions job, shared job-wide via DISPATCH_JOB_START_TS — enforced, not incidental
 
 # A missing or invalid limit variable stops the run before anything is read or
@@ -1136,7 +1135,7 @@ _claude_code_session() {
     fi
 
     printf '%s' "$task_prompt" > "$work/prompt.md"
-    echo "Starting Claude Code ($alias) for $label; at most $AGENT_MAX_TURNS turns and ${remaining}s" >&2
+    echo "Starting Claude Code ($alias) for $label; at most $AGENT_MAX_TURNS turns (hand-off at $AGENT_TURN_HANDOFF) and ${remaining}s" >&2
     local session_rc=0
     # stdout and stderr go to files, not a pipe: a process the session leaves
     # running cannot hold the step open.
@@ -1498,6 +1497,7 @@ invoke_executor_command() {
 
     local task_prompt
     task_prompt=$(sed "s/\$ARGUMENTS/$target_arg/g" "$command_file")
+    [[ "$slash_command" != implement ]] || task_prompt+=$'\n\n'"Session turn limit: $AGENT_MAX_TURNS; stop starting new work at turn $AGENT_TURN_HANDOFF."
 
     if $DRY_RUN; then
         echo "[DRY RUN] Would start Claude Code ($model) on the subscription for /$slash_command $target_arg"

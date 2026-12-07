@@ -107,7 +107,7 @@ source "{(REPO_ROOT / 'scripts/lib/claude-session.sh').as_posix()}"
 eval "$(sed -n '/^CLAUDE_LIMIT_STOP_RC=/,/^_claude_code_session() {{/p' "{(REPO_ROOT / 'scripts/dispatcher-invoke.sh').as_posix()}" | sed '$d')"
 eval "$(sed -n '/^_claude_code_session() {{/,/^}}$/p' "{(REPO_ROOT / 'scripts/dispatcher-invoke.sh').as_posix()}")"
 CLAUDE_BIN="{claude.as_posix()}"; REPO_ROOT="{tmp_path.as_posix()}"
-DISPATCH_JOB_START_TS=$(date +%s); AGENT_MAX_WALLCLOCK_SECONDS=100; AGENT_MAX_TURNS=2
+DISPATCH_JOB_START_TS=$(date +%s); AGENT_MAX_WALLCLOCK_SECONDS=100; AGENT_MAX_TURNS=60; AGENT_TURN_HANDOFF=40
 rc=0; run_claude_code_session sonnet tok "prompt" implement 5 || rc=$?
 echo "rc=$rc reset=$CLAUDE_LIMIT_RESET_TS"
 """
