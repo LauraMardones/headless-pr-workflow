@@ -1003,7 +1003,7 @@ A profile cannot be combined with `sandbox_mode`: set `default_permissions` and 
 
 - `ignore_default_excludes = true`, so `GH_TOKEN` is passed on. The default removes every variable whose name contains `TOKEN`.
 - `exclude = ["CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY"]`, so those names are removed explicitly once the default excludes are off.
-- `CLAUDE_CODE_OAUTH_TOKEN` is not in the Codex task's environment. The launcher also unsets it, `OPENAI_API_KEY` and `CODEX_API_KEY` before `codex exec`. The token stays outside the sandbox, where the claim's Claude allowance probe (`scripts/dispatcher-allowance.sh`, the default `CLAUDE_ALLOWANCE_COMMAND`) needs it (see [Eligibility command](#eligibility-command)); without it the eligibility hook answers `allowance-unreadable` and no new work starts. The session's network stays limited to `api.github.com` and `github.com`.
+- `CLAUDE_CODE_OAUTH_TOKEN` is not in the Codex task's environment. The launcher also removes it and every variable whose name ends in `_API_KEY` (so `OPENAI_API_KEY` and `CODEX_API_KEY`) from the `codex exec` environment. The token stays outside the sandbox, where the claim's Claude allowance probe (`scripts/dispatcher-allowance.sh`, the default `CLAUDE_ALLOWANCE_COMMAND`) needs it (see [Eligibility command](#eligibility-command)); without it the eligibility hook answers `allowance-unreadable` and no new work starts. The session's network stays limited to `api.github.com` and `github.com`.
 
 ```toml
 [shell_environment_policy]

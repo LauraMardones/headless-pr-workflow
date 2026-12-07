@@ -21,9 +21,10 @@
 # normally; non-zero when the allowance read, the claim command or `codex exec`
 # fails, or the time bound ends the session (124).
 #
-# No token or key value is printed. OPENAI_API_KEY and CODEX_API_KEY never reach
-# `codex exec`, and CLAUDE_CODE_OAUTH_TOKEN stays outside the sandbox: only the
-# claim (its Claude allowance probe) sees it. GH_TOKEN is the session's token.
+# No token or key value is printed. No variable whose name ends in _API_KEY (the
+# OpenAI and Codex API keys among them) reaches `codex exec`, and
+# CLAUDE_CODE_OAUTH_TOKEN stays outside the sandbox: only the claim (its Claude
+# allowance probe) sees it. GH_TOKEN is the session's token.
 set -uo pipefail
 
 DEFAULT_REPO="LauraMardones/headless-pr-workflow"
@@ -122,9 +123,14 @@ Invocation (JSON): ${invocation_json}
 
 Follow \`invocation.command_file\` for \`invocation.issue\`. When \`invocation.resume\` is set, continue on that branch and PR from that head; never open a new branch or PR. When \`invocation.fix_round\` is set, follow the fix-round rules of the command file on that PR. After each push run the \`invocation.progress\` command with the branch, the full head SHA and the PR. At the end run the \`invocation.finish\` command: \`--result done --head <full-sha>\` (the full 40-character SHA, as \`git rev-parse HEAD\` prints it) after the hand-off, or \`--result wait --reason <word>\` (for example \`usage-limit\` with \`--until <reset time>\`) when the session cannot finish."
 
+# Subscription authentication only: every *_API_KEY variable and the Claude token stay out.
+unset_args=(-u CLAUDE_CODE_OAUTH_TOKEN)
+while IFS= read -r name; do
+    case "$name" in *_API_KEY) unset_args+=(-u "$name") ;; esac
+done < <(compgen -e)
+
 say "codex exec: started for #$issue (at most ${TIMEOUT}s)"
-env -u OPENAI_API_KEY -u CODEX_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN \
-    timeout --kill-after=60 "$TIMEOUT" "$CODEX_BIN" exec "$prompt"
+env "${unset_args[@]}" timeout --kill-after=60 "$TIMEOUT" "$CODEX_BIN" exec "$prompt"
 codex_exit=$?
 
 if [ "$codex_exit" -eq 124 ] || [ "$codex_exit" -eq 137 ]; then

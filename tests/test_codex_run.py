@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from script_tools import BASH, requires, run_tree, script_path, windows_env
+from tests.script_tools import BASH, requires, run_tree, script_path, windows_env
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "scripts" / "codex-run.sh"
@@ -28,9 +28,10 @@ TOKENS = {
     "CLAUDE_CODE_OAUTH_TOKEN": "claude-secret-value-788",
     "OPENAI_API_KEY": "openai-secret-value-788",
     "CODEX_API_KEY": "codex-secret-value-788",
+    "ANTHROPIC_API_KEY": "anthropic-secret-value-788",  # any *_API_KEY name stays out of the session
 }
 
-SEEN = ('for v in GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY CODEX_API_KEY; do '
+SEEN = ('for v in GH_TOKEN CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY CODEX_API_KEY ANTHROPIC_API_KEY; do '
         '[ -n "${!v:-}" ] && printf " has:%s" "$v"; done')
 
 FAKE_ALLOWANCE = f"""#!/usr/bin/env bash
@@ -131,7 +132,8 @@ def test_a_claimed_item_runs_the_allowance_read_then_the_claim_then_one_codex_ex
 def test_the_repository_defaults_to_the_hpw_repository(launcher):
     r = launcher(claim_line("idle", skipped=[]), HPW_REPO="")
     assert r.step("worker") == ["worker claim --repo LauraMardones/headless-pr-workflow has:GH_TOKEN "
-                                "has:CLAUDE_CODE_OAUTH_TOKEN has:OPENAI_API_KEY has:CODEX_API_KEY"]  # fmt: skip
+                                "has:CLAUDE_CODE_OAUTH_TOKEN has:OPENAI_API_KEY has:CODEX_API_KEY "
+                                "has:ANTHROPIC_API_KEY"]  # fmt: skip
 
 
 # ── AC 2: no codex exec for idle, a refusal, an unreadable or timed-out check, or a dry run ──
