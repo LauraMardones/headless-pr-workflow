@@ -1562,14 +1562,8 @@ bookkeeping_login() {
     echo "$CODEX_BOOKKEEPING_LOGIN"
 }
 
-# fix_round_facts <issue> <pr> <head> — the one fix-round rule, `hpw dispatcher
-# in-flight fix-round` (in_flight.py decide_fix_round, issue #652), for PR <pr>
-# at <head>. Sets FIX_ROUND_JSON to its fields: `due` (the bookkeeping job's
-# findings marker names the head), `attempted` (the dispatcher's fix-round
-# attempt marker for the head holds and no newer findings marker supersedes
-# it), `start` (due and not attempted) and `heads` (every head with findings).
-# 0 when read; 3 when a login, the story's or the PR's comments cannot be read,
-# and FIX_ROUND_JSON is empty (fail closed: the caller decides nothing).
+# fix_round_facts <issue> <pr> <head> — FIX_ROUND_JSON from the one fix-round rule, `hpw dispatcher in-flight
+# fix-round` (in_flight.py decide_fix_round, #652); 3 with it empty when a login or the comments cannot be read.
 FIX_ROUND_JSON=""
 
 fix_round_facts() {
@@ -2503,36 +2497,31 @@ resume_finish_story() {
 
 # resume_pr_current <issue> <pr> <head> [draft] — 0 when the step's PR, read again, is still the story's open PR at
 # the plan's head (and a draft, when asked); else the skip line and 1, and the next run decides again (#775).
-RESUME_PR_DRAFT=false
 resume_pr_current() {
     local pr_json
-    pr_json=$(find_linked_pr_json "$1") || pr_json=""
-    RESUME_PR_DRAFT=$(jq -r '.draft // false' <<< "${pr_json:-null}" 2>/dev/null) || RESUME_PR_DRAFT=false
-    [[ "$(jq -r '"\(.number // "")|\(.head.sha // "")"' <<< "${pr_json:-null}" 2>/dev/null)" == "$2|$3" \
-        && "${4:-$RESUME_PR_DRAFT}" == "$RESUME_PR_DRAFT" ]] && return 0
-    echo "${LOG_PREFIX}[RESUME SKIP] #$1: PR #$2 is no longer its open PR at head ${3:0:7}; the next run decides again"
-    return 1
+    pr_json=$(find_linked_pr_json "$1" 2>/dev/null) && [[ -n "$pr_json" ]] || pr_json=null
+    RESUME_PR_DRAFT=$(jq -r '.draft // false' <<< "$pr_json")
+    [[ "$(jq -r '"\(.number // "")|\(.head.sha // "")"' <<< "$pr_json")" == "$2|$3" && "${4:-$RESUME_PR_DRAFT}" == "$RESUME_PR_DRAFT" ]] \
+        || { echo "${LOG_PREFIX}[RESUME SKIP] #$1: PR #$2 is no longer its open PR at head ${3:0:7}; the next run decides again"; return 1; }
 }
 
 # The fix-round step: the branch and its arguments are the plan's (in_flight.py fix_round_branch, #775).
 resume_fix_round() {
     local issue_num="$1" item_id="$2" branch="$3" pr_number="$4" pr_head="$5" round="${6:-}" maximum="${7:-}"
-    load_story_context "$issue_num" "$item_id" || return 0
-    resume_pr_current "$issue_num" "$pr_number" "$pr_head" || return 0
+    load_story_context "$issue_num" "$item_id" && resume_pr_current "$issue_num" "$pr_number" "$pr_head" || return 0
     case "$branch" in
         over-max)
             echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: fix round $round on PR #$pr_number is above the maximum of $maximum; no session started"
-            post_blocker_once "$issue_num" "$TARGET_TITLE" "resource" \
-                "$(dispatcher_marker "action=fix-round-max pr=$pr_number")" \
+            post_blocker_once "$issue_num" "$TARGET_TITLE" "resource" "$(dispatcher_marker "action=fix-round-max pr=$pr_number")" \
                 "the findings on PR #$pr_number are fixed by hand, or CODEX_FIX_ROUND_MAX is raised and the PO posts /unblock" \
                 "PR #$pr_number has had $maximum automatic fix rounds and Codex still has findings on head ${pr_head:0:7}; branch and commits intact" \
                 "/implement" "$issue_num" "Claude Code or Codex" \
                 "the PO replies /unblock on #$issue_num and the dispatcher continues (or raises CODEX_FIX_ROUND_MAX first)" ;;
         attempted)
             complete_pending_hand_off "$issue_num" "$item_id" "$pr_number" "$RESUME_PR_DRAFT"
-            [[ " $HAND_OFF_RESUMED_ISSUES " == *" $issue_num "* ]] && return 0
-            check_review_loop_pr "$issue_num" "$item_id" "In implementation" "$pr_number" && return 0
-            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the fix round was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line" ;;
+            [[ " $HAND_OFF_RESUMED_ISSUES " != *" $issue_num "* ]] || return 0
+            check_review_loop_pr "$issue_num" "$item_id" "In implementation" "$pr_number" \
+                || echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the fix round was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line" ;;
         start)
             resume_session_allowed "$issue_num" || return 0
             resume_implement "$issue_num" "$pr_number" "$pr_head" "$(fix_round_attempt_marker "$pr_number" "$pr_head")" \
@@ -2546,28 +2535,23 @@ resume_continue_draft() {
     local issue_num="$1" item_id="$2" branch="$3" pr_number="$4" pr_head="$5" reason="${6:-}" minutes="${7:-}"
     local why="failed session after /unblock"
     load_story_context "$issue_num" "$item_id" || return 0
-    if [[ "$branch" != start ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: the story has no single known executor label"
-        return 0
-    fi
-    resume_pr_current "$issue_num" "$pr_number" "$pr_head" true || return 0
-    resume_session_allowed "$issue_num" || return 0
+    [[ "$branch" == start ]] || {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: the story has no single known executor label"; return 0; }
+    resume_pr_current "$issue_num" "$pr_number" "$pr_head" true && resume_session_allowed "$issue_num" || return 0
     # An executor with no provider row is never started here (executor:codex stays with its own worker).
-    if [[ -z "${EXECUTOR_PROVIDER[$EXECUTOR_LABEL]:-}" || -z "${EXECUTOR_MODEL[$EXECUTOR_LABEL]:-}" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: executor '$EXECUTOR_LABEL' has no provider entry"
-        return 0
-    fi
-    [[ "$reason" == "silent" ]] && why="silent stop after ${minutes:-$CONTINUE_DRAFT_AFTER_MINUTES} minutes"
+    [[ -n "${EXECUTOR_PROVIDER[$EXECUTOR_LABEL]:-}" && -n "${EXECUTOR_MODEL[$EXECUTOR_LABEL]:-}" ]] || {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: executor '$EXECUTOR_LABEL' has no provider entry"; return 0; }
+    [[ "$reason" != "silent" ]] || why="silent stop after ${minutes:-$CONTINUE_DRAFT_AFTER_MINUTES} minutes"
     resume_implement "$issue_num" "$pr_number" "$pr_head" "$(continue_attempt_marker "$pr_number" "$pr_head")" \
         continue "continue /implement on PR #$pr_number ($why)"
 }
 
-# resume_implement <issue> <pr> <head> <attempt-marker> <what> <log> — the /implement session of the fix-round and
-# continue steps (in_flight.py fix_round_branch, continue_branch): unfinished work keeps its place, so the allowance
-# check must not reset it; a failed session ends as any failed /implement session ends.
+# resume_implement <issue> <pr> <head> <attempt-marker> <what> <log> — the /implement of the fix-round and continue
+# steps: unfinished work keeps its place (the allowance check must not reset it), and a failed session ends as any
+# failed /implement session ends. A continue session writes its attempt marker after it ran (in_flight.py
+# continue_branch); a fix round is a review-loop story's, so it always has a hand-off reviewer.
 resume_implement() {
-    local issue_num="$1" pr_number="$2" pr_head="$3" marker="$4" what="$5" blocker_before session_rc=0 cont=false
-    [[ "$what" == continue ]] && cont=true
+    local issue_num="$1" pr_number="$2" pr_head="$3" marker="$4" what="$5" blocker_before session_rc=0 state=()
     echo ""
     echo "${LOG_PREFIX}[RESUME] #$issue_num: $6"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
@@ -2578,33 +2562,28 @@ resume_implement() {
     FIX_ROUND_BLOCKER_BEFORE="$blocker_before"
     invoke_executor_command "implement" "$issue_num" || session_rc=$?
     # Issue #511: a stopped continue session's unpushed commits reach the remote first.
-    if $cont && [[ $session_rc -ne 0 ]]; then push_stopped_session_commits "$issue_num"; fi
+    [[ $session_rc -eq 0 || "$what" != continue ]] || push_stopped_session_commits "$issue_num"
     if [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]]; then
-        if $cont && [[ "$SESSION_PUSH_PUSHED" -gt 0 ]]; then record_failed_session_owner "$issue_num" "$pr_head"; fi
+        [[ "$what" != continue || "$SESSION_PUSH_PUSHED" -le 0 ]] || record_failed_session_owner "$issue_num" "$pr_head"
         pause_at_usage_limit "implement" "$issue_num" "$issue_num"
     fi
     if [[ $session_rc -ne 0 ]]; then
         notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
-        if $cont; then
-            post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$marker" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
-        else
-            post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$marker"
-        fi
+        [[ "$what" != continue ]] || state=("" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE")
+        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$marker" ${state[@]+"${state[@]}"}
         record_failed_session_owner "$issue_num" "$pr_head"
         DISPATCH_HANDLED=true
         exit 1
     fi
     FIX_ROUND_SESSION=false
-    if $cont; then
+    if [[ "$what" == continue ]]; then
         echo "✓ /implement completed for #$issue_num (continue)"
-        # A session that ran and left the PR a draft is not continued again on this head.
         $DRY_RUN || post_comment "$issue_num" "$marker" 1 || echo "Warning: the continue attempt marker for PR #$pr_number could not be written." >&2
     else
         echo "✓ /implement completed for #$issue_num"
     fi
     notify_decision_blocker open "$issue_num" "$TARGET_TITLE"
     record_merge_owner "$issue_num" "$pr_head" || exit 1
-    # A fix round is always a review-loop story's (in_flight.py plan_in_flight), so it always has a reviewer.
     [[ -z "$STORY_HAND_OFF_REVIEWER" ]] || hand_off_to_codex_review_loop "$pr_head" "$blocker_before"
 }
 
