@@ -1,9 +1,9 @@
-"""Local Codex worker: ``hpw dispatcher codex-worker`` (issue #528, ADR-012 → Codex Plus amendment, ADR-014).
+"""Local Codex worker: ``hpw dispatcher codex-worker`` (#528, ADR-012 → Codex Plus and WSL 2 amendments, ADR-014).
 
-A scheduled task in the signed-in Codex app on the PO's computer runs
-``scripts/codex-worker.sh claim``. The worker reads the ``executor:codex`` queue
+The scheduled WSL 2 launcher ``scripts/codex-run.sh`` (#788) on the PO's computer runs
+``scripts/codex-worker.sh claim`` outside the Codex sandbox. The worker reads the ``executor:codex`` queue
 from the board, claims one item with a marker comment (Block 2, written through
-Block 1) and prints the invocation the task's session follows (#523). The
+Block 1) and prints the invocation the launcher's ``codex exec`` session follows (#523). The
 session records its pushed branch and head with ``progress`` and ends its
 attempt with ``finish``. GitHub holds every fact; the worker keeps no local
 state, so any later run on any computer reads the same answer.

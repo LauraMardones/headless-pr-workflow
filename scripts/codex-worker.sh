@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # scripts/codex-worker.sh
 #
-# Entry point of the scheduled task in the signed-in Codex app on the PO's
-# computer (issue #528, ADR-012 → Codex Plus amendment). It runs the local
+# Entry point of the local Codex worker (issue #528, ADR-012 → Codex Plus and
+# WSL 2 amendments). The scheduled WSL 2 launcher scripts/codex-run.sh (#788)
+# calls `claim` outside the Codex sandbox; its session calls `progress` and
+# `finish`. It runs the local
 # Codex worker, `hpw dispatcher codex-worker`, and passes its JSON line and
 # exit code through unchanged. Setup, markers and recovery:
 # docs/DISPATCHER-CONFIG.md → "Local Codex worker".

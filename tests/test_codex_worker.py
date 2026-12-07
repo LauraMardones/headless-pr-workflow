@@ -1,7 +1,7 @@
 """Local Codex worker: ``hpw dispatcher codex-worker`` and ``scripts/codex-worker.sh`` (issue #528).
 
 Every path runs against an in-memory GitHub (the Block 1 fake plus the board, branches and pull
-requests) and a fake eligibility hook: no network, no real ``gh``, no Codex app.
+requests) and a fake eligibility hook: no network, no real ``gh`` or ``codex``.
 """
 
 from __future__ import annotations

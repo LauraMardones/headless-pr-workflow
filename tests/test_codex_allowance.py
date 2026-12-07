@@ -353,14 +353,14 @@ def test_bad_arguments_exit_2_with_a_usage_line(capsys):
 # ── AC 6: docs ────────────────────────────────────────────────────────────────
 
 
-def test_the_docs_name_the_hook_the_variables_and_the_scheduled_job():
+def test_the_docs_name_the_hook_the_variables_and_the_launchers_read():
     docs = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
-    git_bash = '"C:/Program Files/Git/bin/bash.exe"'
-    assert f'CODEX_ALLOWANCE_COMMAND={git_bash} "C:/work/headless-pr-workflow/scripts/codex-allowance.sh" print' in docs
+    assert 'CODEX_ALLOWANCE_COMMAND="bash /home/po/dev/headless-pr-workflow/scripts/codex-allowance.sh print"' in docs
     assert "`CODEX_ALLOWANCE_FILE`" in docs and "`~/.hpw/codex-allowance.json`" in docs
     assert "`CODEX_ALLOWANCE_MAX_AGE_SECONDS`" in docs and "| `900` |" in docs
-    assert '"C:/work/headless-pr-workflow/scripts/codex-allowance.sh" read' in docs
-    assert "every 5 minutes" in docs
+    # The WSL launcher reads the allowance before each claim; the 5-minute Windows job is gone (#788).
+    assert "`scripts/codex-run.sh` runs `scripts/codex-allowance.sh read` outside the sandbox" in docs
+    assert "every 5 minutes" not in docs and "Git/bin/bash.exe" not in docs
     assert "codex-allowance-reader" not in docs
 
 
