@@ -33,13 +33,15 @@ def test_checkpoint_push_rule() -> None:
     assert "no rebase and no force-push" in step
 
 
-def test_turn_budget_and_stop_at_forty() -> None:
+def test_turn_budget_follows_the_prompt_line() -> None:
     step = step_14()
 
-    assert "limit is 60 turns" in step
-    assert "`AGENT_MAX_TURNS`" in step
-    assert "about 40 turns" in step
-    assert "stop starting new work" in step
+    assert "`Session turn limit: <limit>; stop starting new work at turn <handoff>.`" in step
+    assert "without the line" in step
+    assert "the limit is 60 and the hand-off 40" in step
+    assert "`turn limit <limit>, hand-off at <handoff>`" in step
+    assert "waits for the PO's `/unblock`" in step
+    assert "about 40 turns" not in step
 
 
 def test_early_stop_pushes_keeps_draft_and_hands_off_for_implementation() -> None:
@@ -82,8 +84,8 @@ def test_steps_10_and_16_text_still_present() -> None:
     assert "never rebase and never force-push" in step
 
 
-def test_agent_max_turns_default_is_still_60() -> None:
+def test_agent_max_turns_unset_default_is_still_60() -> None:
     script = (ROOT / "scripts/dispatcher-invoke.sh").read_text(encoding="utf-8")
 
-    assert re.search(r'^AGENT_MAX_TURNS="\$\{AGENT_MAX_TURNS:-60\}"', script, re.M)
-    assert "limit is 60 turns" in step_14()
+    assert re.search(r'^AGENT_MAX_TURNS="\$\{AGENT_MAX_TURNS-60\}"', script, re.M)
+    assert "the limit is 60 and the hand-off 40" in step_14()

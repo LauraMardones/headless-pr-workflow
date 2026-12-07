@@ -426,7 +426,21 @@ exec {APP_TOKEN_ERR_FD}>&2  # the job log, also where a caller redirects stderr
 # session runs under a `timeout` of the time left, so the script fails closed
 # through its own normal exit path, comfortably before the 6h platform kill
 # could fire (see ADR-003). AGENT_MAX_TURNS is Claude Code's --max-turns.
-AGENT_MAX_TURNS="${AGENT_MAX_TURNS:-60}"          # turns before failing closed (Claude Code --max-turns)
+# The PO sets AGENT_MAX_TURNS as a repository variable (#808, spec #160 E13):
+# a whole number from 60 to 150; unset, empty or anything else gives 60. The
+# /implement hand-off point is two thirds of the limit, rounded down.
+AGENT_MAX_TURNS="${AGENT_MAX_TURNS-60}"           # turns before failing closed (Claude Code --max-turns)
+if [[ -z "$AGENT_MAX_TURNS" ]]; then
+    AGENT_MAX_TURNS=60
+elif ! [[ "$AGENT_MAX_TURNS" =~ ^[0-9]+$ ]] || (( 10#$AGENT_MAX_TURNS < 60 || 10#$AGENT_MAX_TURNS > 150 )); then
+    _bad_turns=$(printf '%s' "$AGENT_MAX_TURNS" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-40)
+    echo "[SESSION BOUNDS] AGENT_MAX_TURNS '$_bad_turns' is not a whole number from 60 to 150; using 60" >&2
+    unset _bad_turns
+    AGENT_MAX_TURNS=60
+else
+    AGENT_MAX_TURNS=$((10#$AGENT_MAX_TURNS))
+fi
+AGENT_TURN_HANDOFF=$(( AGENT_MAX_TURNS * 2 / 3 ))  # /implement stops starting new work here
 AGENT_MAX_WALLCLOCK_SECONDS="${AGENT_MAX_WALLCLOCK_SECONDS:-10800}"  # 3h total budget per Actions job, shared job-wide via DISPATCH_JOB_START_TS — enforced, not incidental
 
 # A missing or invalid limit variable stops the run before anything is read or
@@ -1136,7 +1150,7 @@ _claude_code_session() {
     fi
 
     printf '%s' "$task_prompt" > "$work/prompt.md"
-    echo "Starting Claude Code ($alias) for $label; at most $AGENT_MAX_TURNS turns and ${remaining}s" >&2
+    echo "Starting Claude Code ($alias) for $label; at most $AGENT_MAX_TURNS turns (hand-off at $AGENT_TURN_HANDOFF) and ${remaining}s" >&2
     local session_rc=0
     # stdout and stderr go to files, not a pipe: a process the session leaves
     # running cannot hold the step open.
@@ -1498,6 +1512,9 @@ invoke_executor_command() {
 
     local task_prompt
     task_prompt=$(sed "s/\$ARGUMENTS/$target_arg/g" "$command_file")
+    if [[ "$slash_command" == "implement" ]]; then
+        task_prompt+=$'\n\n'"Session turn limit: $AGENT_MAX_TURNS; stop starting new work at turn $AGENT_TURN_HANDOFF."
+    fi
 
     if $DRY_RUN; then
         echo "[DRY RUN] Would start Claude Code ($model) on the subscription for /$slash_command $target_arg"

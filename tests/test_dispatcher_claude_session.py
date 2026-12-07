@@ -41,7 +41,7 @@ def tool_use(name, tool_input):
 def expected_argv(alias: str) -> list[str]:
     return ["-p", "--output-format", "stream-json", "--verbose",
             "--permission-mode", "bypassPermissions", "--strict-mcp-config",
-            "--model", alias, "--max-turns", "3"]  # AGENT_MAX_TURNS=3 in the fakes
+            "--model", alias, "--max-turns", "61"]  # AGENT_MAX_TURNS=61 in the fakes
 
 
 @pytest.fixture
@@ -90,7 +90,10 @@ def test_prompt_on_stdin_is_the_substituted_command_file(d):
     raw = (REPO_ROOT / ".claude" / "commands" / "implement.md").read_bytes().decode("utf-8")
     raw = raw.replace("\r\n", "\n")  # a CRLF checkout on Windows
     # What `$(sed "s/\$ARGUMENTS/<n>/g" file)` gives: trailing newlines removed.
-    assert d.claude_calls[0]["stdin"] == raw.replace("$ARGUMENTS", str(STORY)).rstrip("\n")
+    # /implement ends with the turn-limit line (#808); AGENT_MAX_TURNS=61 in the fakes.
+    assert d.claude_calls[0]["stdin"] == (
+        raw.replace("$ARGUMENTS", str(STORY)).rstrip("\n")
+        + "\n\nSession turn limit: 61; stop starting new work at turn 40.")
 
 
 def test_review_of_a_codex_story_runs_on_opus(tmp_path):
@@ -279,6 +282,61 @@ def test_rate_limit_is_a_pause_with_its_own_line(d):
     assert f"[SESSION RATE LIMIT] /implement #{STORY} stopped at a provider usage limit; resets unknown" in proc.stderr
     assert "#316" not in proc.stderr
     assert d.posted(STORY)[0].startswith("## Paused at a provider usage limit")
+
+
+# ── Configurable turn limit (#808) ──────────────────────────────────────────
+
+BOUNDS_LINE = "[SESSION BOUNDS] AGENT_MAX_TURNS '{}' is not a whole number from 60 to 150; using 60"
+
+
+@pytest.mark.parametrize("value,limit,handoff", [
+    ("110", 110, 73), ("150", 150, 100), ("60", 60, 40), ("", 60, 40)])
+def test_808_valid_or_empty_limit_reaches_max_turns_prompt_and_start_line(d, value, limit, handoff):
+    proc = d.run_issue(STORY, env={"AGENT_MAX_TURNS": value})
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    call = d.claude_calls[0]
+    assert call["argv"][-2:] == ["--max-turns", str(limit)]
+    assert f"at most {limit} turns (hand-off at {handoff}) and " in proc.stderr
+    assert call["stdin"].endswith(
+        f"Session turn limit: {limit}; stop starting new work at turn {handoff}.")
+    assert "[SESSION BOUNDS]" not in proc.stderr
+
+
+@pytest.mark.parametrize("value", ["151", "59", "abc", "60.5", "-1"])
+def test_808_invalid_limit_falls_back_to_60_with_one_log_line(d, value):
+    proc = d.run_issue(STORY, env={"AGENT_MAX_TURNS": value})
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert d.claude_calls[0]["argv"][-2:] == ["--max-turns", "60"]
+    assert proc.stderr.count("[SESSION BOUNDS]") == 1
+    assert BOUNDS_LINE.format(value) in proc.stderr
+    assert "at most 60 turns (hand-off at 40) and " in proc.stderr
+
+
+def test_808_logged_value_is_cut_to_40_characters_without_control_characters(d):
+    proc = d.run_issue(STORY, env={"AGENT_MAX_TURNS": "x\x1b[31m" + "y" * 60})
+
+    assert BOUNDS_LINE.format("x[31m" + "y" * 35) in proc.stderr
+    assert "\x1b" not in proc.stderr
+
+
+def test_808_review_prompt_carries_no_turn_limit_line(tmp_path):
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "In review", executor="codex")
+    d.add_pr(PR, STORY)
+
+    proc = d.resume()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "Session turn limit" not in d.claude_calls[0]["stdin"]
+
+
+def test_808_workflow_passes_the_repository_variable_to_the_invoke_step():
+    text = (REPO_ROOT / ".github" / "workflows" / "dispatcher.yml").read_text(encoding="utf-8")
+    step = text.split("- name: Run dispatcher invoke", 1)[1].split("\n      - name:", 1)[0]
+
+    assert "AGENT_MAX_TURNS: ${{ vars.AGENT_MAX_TURNS }}" in step
 
 
 # ── Wall clock (AC5) ────────────────────────────────────────────────────────

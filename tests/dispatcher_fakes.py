@@ -797,7 +797,7 @@ class Dispatcher:
             "USAGE_LIMIT_SESSIONS_PER_DAY": "1000",
             "FAILED_SESSIONS_STOP_THRESHOLD": "1000",  # the failure stop (#503) needs a set value; high enough to never stop
             "WIP_LIMIT_IMPLEMENTATION": "2", "READY_BUFFER_MIN": "3", "READY_BUFFER_MAX": "5",
-            "AGENT_MAX_TURNS": "3", "AGENT_MAX_WALLCLOCK_SECONDS": "600",
+            "AGENT_MAX_TURNS": "61", "AGENT_MAX_WALLCLOCK_SECONDS": "600",
             "ALLOWANCE_SCRIPT": (self.bin / "allowance.sh").as_posix(),
             "ALLOWANCE_SEQ": seq,
             "MERGE_SCRIPT": (self.bin / "merge.sh").as_posix(),
