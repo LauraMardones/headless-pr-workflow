@@ -630,7 +630,7 @@ load_story_context() {{ :; }}
 find_linked_pr_json() {{ printf '%s' '{fresh}'; }}
 resume_session_allowed() {{ echo GATE-ASKED; }}
 run_merge_or_block() {{ echo MERGED; }}
-""" + _function(INVOKE_TEXT, "resume_in_merge_story") + "resume_in_merge_story 11 item11 91\n")
+""" + _function(INVOKE_TEXT, "resume_in_merge_story") + "resume_in_merge_story 11 91\n")
         assert out.strip() == "[RESUME SKIP] #11: PR #91 is no longer its open ready PR; the next run decides again", fresh
 
 
@@ -715,8 +715,8 @@ dispatcher_marker() { echo "<marker $1>"; }
 fix_round_attempt_marker() { echo "<fix $1 $2>"; }
 continue_attempt_marker() { echo "<continue $1 $2>"; }
 post_blocker_once() { echo "blocker $3 $4"; }
-complete_pending_hand_off() { echo "hand-off $3 draft=$4"; }
-check_review_loop_pr() { echo "conflict-check $4"; return 1; }
+complete_pending_hand_off() { echo "hand-off $2 draft=$3"; }
+check_review_loop_pr() { echo "conflict-check $3"; return 1; }
 resume_implement() { echo "implement $1 $2 $3 $4 $5|$6"; }
 """
 
@@ -834,7 +834,7 @@ REVIEW_STUBS = """
 LOG_PREFIX="" TARGET_TITLE=Story DRY_RUN=false CLAUDE_LIMIT_STOP_RC=75 RESUME_SESSIONS=0
 load_story_context() { :; }
 find_linked_pr_json() { printf '%s' "$FRESH"; }
-check_review_loop_pr() { echo "conflict-check $1|$3|$4"; return 1; }
+check_review_loop_pr() { echo "conflict-check $1|$2|$3"; return 1; }
 review_attempt_marker() { echo "<review $1 $2>"; }
 marker_holds() { [[ "$HELD" == yes ]]; }
 resume_session_allowed() { echo gate; }
@@ -843,9 +843,8 @@ pause_at_usage_limit() { echo pause; exit 0; }
 notify_decision_blocker() { :; }
 post_failed_session_blocker() { echo "failed-blocker $3 $4 $8 $9"; }
 post_comment() { echo "recorded $(tail -n 1 <<< "$2")"; }
-refresh_board_after_resumed_story() { :; }
 inflight_gates_pass() { [[ "$GATES" == pass ]]; }
-resume_in_merge_story() { echo "merge $1 $3"; }
+resume_in_merge_story() { echo "merge $1 $2"; }
 """
 
 

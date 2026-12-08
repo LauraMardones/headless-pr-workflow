@@ -369,7 +369,7 @@ def poll_hand_off(f: dict[str, Any]) -> str:
 def resume_hand_off(tmp: Path, f: dict[str, Any]) -> str:
     """The resume path (``complete_pending_hand_off``, from ``resume_pending_hand_off`` and ``resume_fix_round``)."""
 
-    _, out = bash(tmp, f, f"complete_pending_hand_off {STORY} item {PR} false")
+    _, out = bash(tmp, f, f"complete_pending_hand_off {STORY} {PR} false")
     return "pending" if "posted" in out else "none"
 
 

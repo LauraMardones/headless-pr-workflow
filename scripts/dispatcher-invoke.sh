@@ -2540,8 +2540,8 @@ resume_review_story() {
     local issue_num="$1" branch="$2" pr_number="$3" pr_head="$4" marker session_rc=0
     load_story_context "$issue_num" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
     case "$branch" in
-        no-single-executor) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: \"In review\" needs exactly one executor: label to pick a reviewer; it has $6"; return 0 ;;
-        no-reviewer) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: no review path for executor:$6 in REVIEW_EXECUTOR_ROUTING or CODEX_REVIEW_LOOP_ROUTING"; return 0 ;;
+        no-single-executor) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: \"In review\" needs exactly one executor: label to pick a reviewer; it has $5"; return 0 ;;
+        no-reviewer) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: no review path for executor:$5 in REVIEW_EXECUTOR_ROUTING or CODEX_REVIEW_LOOP_ROUTING"; return 0 ;;
     esac
     resume_pr_current "$issue_num" "$pr_number" "$pr_head" false || return 0
     [[ "$branch" != loop ]] || { check_review_loop_pr "$issue_num" "In review" "$pr_number" || true; return 0; }
@@ -2550,10 +2550,10 @@ resume_review_story() {
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /review was already tried on PR #$pr_number head ${pr_head:0:7}; waiting for a new head or /unblock"; return 0; }
     resume_session_allowed "$issue_num" || return 0
     echo ""
-    echo "${LOG_PREFIX}[RESUME] #$issue_num: /review on PR #$pr_number under $6"
+    echo "${LOG_PREFIX}[RESUME] #$issue_num: /review on PR #$pr_number under $5"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
     LAST_ACTION="invoking /review for #$issue_num"
-    invoke_executor_command "review" "$pr_number" "$6" || session_rc=$?
+    invoke_executor_command "review" "$pr_number" "$5" || session_rc=$?
     [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "review" "$pr_number" "$issue_num"
     if [[ $session_rc -ne 0 ]]; then
         notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
