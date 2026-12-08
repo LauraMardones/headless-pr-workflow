@@ -2753,16 +2753,6 @@ block_ownerless_head() {
     echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: PR #$pr_number head ${pr_head:0:7} has no merge-owner evidence; blocker posted"
 }
 
-# A review-loop story in the review step: the Codex review loop answers it,
-# so no /review session starts. The rule may still owe a conflict round or find an
-# ownerless head.
-check_review_loop_story_in_review() {
-    local issue_num="$1" item_id="$2" pr_number
-    pr_number=$(jq -r '.number // empty' <<< "$(find_linked_pr_json "$issue_num")")
-    [[ -n "$pr_number" ]] || return 0
-    check_review_loop_pr "$issue_num" "$item_id" "In review" "$pr_number" || true
-}
-
 # block_merge_conflict <issue> <pr> <head> — a story in the merge step with no
 # conflict round: one blocker per head that names the conflict (AC 8).
 block_merge_conflict() {
@@ -2883,95 +2873,45 @@ resume_pending_hand_off() {
     return 0
 }
 
-# A story in the review step (an open, non-draft linked PR outside the merge
-# step, issue #475) whose executor has a REVIEW_EXECUTOR_ROUTING row (issue
-# #315, F308.9): its PR was implemented outside the dispatcher, so no Codex
-# review loop answers it. /review runs on the PR under the executor the table
-# names, through invoke_executor_command(), so the usage limit and the
-# allowance check apply. When the PR's merge gates then put it in the merge
-# step, the merge and cleanup scripts run as for any story in the merge step.
-# Otherwise the entry ends: fixes are made outside the dispatcher.
-# One /review attempt per PR head: a failed /review records the head in its
-# blocker, and a later run skips that head until the PR has a new head or the
-# PO posts /unblock (same rule as "one merge attempt per head").
 review_attempt_marker() {
     build_attempt_marker review "$1" "$2"
 }
 
+# The review step: the branch and its arguments are the plan's (in_flight.py review_branch, #776).
 resume_review_story() {
-    local issue_num="$1" item_id="$2"
-    local review_label pr_json pr_number pr_draft pr_head marker
+    local issue_num="$1" item_id="$2" branch="$3" pr_number="$4" pr_head="$5" marker session_rc=0
     load_story_context "$issue_num" "$item_id" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
-    # A story that uses the Codex review loop waits for Codex Cloud: no
-    # /review session. Its PR may conflict with main after another merge (a
-    # conflict round, issue #409), or a stopped session may have left its head
-    # without a merge owner (one blocker, issue #449).
-    if is_review_loop_story; then
-        check_review_loop_story_in_review "$issue_num" "$item_id"
-        return 0
-    fi
-    if [[ "$STORY_EXECUTOR_LABEL_COUNT" -ne 1 ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: \"In review\" needs exactly one executor: label to pick a reviewer; it has $STORY_EXECUTOR_LABEL_COUNT"
-        return 0
-    fi
-    review_label="$STORY_REVIEW_EXECUTOR"
-    if [[ -z "$review_label" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: no review path for executor:$EXECUTOR_LABEL in REVIEW_EXECUTOR_ROUTING or CODEX_REVIEW_LOOP_ROUTING"
-        return 0
-    fi
-
-    pr_json=$(find_linked_pr_json "$issue_num")
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json")
-    pr_draft=$(jq -r '.draft // false' <<< "$pr_json")
-    pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
-    if [[ -z "$pr_number" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: no linked open PR"
-        return 0
-    fi
-    if [[ "$pr_draft" == "true" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: PR #$pr_number is a draft"
-        return 0
-    fi
-    marker=""
-    if [[ -n "$pr_head" ]]; then
-        marker=$(review_attempt_marker "$pr_number" "$pr_head")
-        if marker_holds "$issue_num" "$marker" 0; then
-            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /review was already tried on PR #$pr_number head ${pr_head:0:7}; waiting for a new head or /unblock"
-            return 0
-        fi
-    fi
-
+    case "$branch" in
+        no-single-executor) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: \"In review\" needs exactly one executor: label to pick a reviewer; it has $6"; return 0 ;;
+        no-reviewer) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: no review path for executor:$6 in REVIEW_EXECUTOR_ROUTING or CODEX_REVIEW_LOOP_ROUTING"; return 0 ;;
+    esac
+    resume_pr_current "$issue_num" "$pr_number" "$pr_head" false || return 0
+    [[ "$branch" != loop ]] || { check_review_loop_pr "$issue_num" "$item_id" "In review" "$pr_number" || true; return 0; }
+    marker=$(review_attempt_marker "$pr_number" "$pr_head")
+    ! marker_holds "$issue_num" "$marker" 0 || {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /review was already tried on PR #$pr_number head ${pr_head:0:7}; waiting for a new head or /unblock"; return 0; }
     resume_session_allowed "$issue_num" || return 0
     echo ""
-    echo "${LOG_PREFIX}[RESUME] #$issue_num: /review on PR #$pr_number under $review_label"
+    echo "${LOG_PREFIX}[RESUME] #$issue_num: /review on PR #$pr_number under $6"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
     LAST_ACTION="invoking /review for #$issue_num"
-    local session_rc=0
-    invoke_executor_command "review" "$pr_number" "$review_label" || session_rc=$?
+    invoke_executor_command "review" "$pr_number" "$6" || session_rc=$?
     [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "review" "$pr_number" "$issue_num"
     if [[ $session_rc -ne 0 ]]; then
         notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
-        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "review" "$marker" "" "" "" \
-            "/review" "$pr_number"
+        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "review" "$marker" "" "" "" "/review" "$pr_number"
         DISPATCH_HANDLED=true
         exit 1
     fi
     $DRY_RUN && return 0
     echo "✓ /review completed for PR #$pr_number"
     notify_decision_blocker open "$issue_num" "$TARGET_TITLE"
-
-    # Record the head as reviewed before anything else: when /review leaves the
-    # story "In review" (a failed board write, a finding awaiting PO waiver), the
-    # next poll must not review the same head again.
-    if [[ -n "$marker" ]]; then
-        post_comment "$issue_num" "Dispatcher: /review completed on PR #$pr_number at head ${pr_head:0:7}; no further /review runs on this head until the PR has a new head or the PO posts /unblock.
+    # The head is recorded as reviewed first, so a /review that leaves the PR outside the merge step is not repeated.
+    post_comment "$issue_num" "Dispatcher: /review completed on PR #$pr_number at head ${pr_head:0:7}; no further /review runs on this head until the PR has a new head or the PO posts /unblock.
 
 $marker" || echo "Warning: could not record the /review attempt for PR #$pr_number head ${pr_head:0:7}; the next run may review it again." >&2
-    fi
-
     refresh_board_after_resumed_story
-    # The merge runs only when the PR's gate facts put it in the merge step
-    # (issue #475); the board status decides nothing.
+    # The merge runs only when the PR's gate facts, read again, put it in the merge step (#475).
     pr_head=$(jq -r '.head.sha // empty' <<< "$(find_linked_pr_json "$issue_num" 2>/dev/null || true)" 2>/dev/null || true)
     if [[ -n "$pr_head" ]] && inflight_gates_pass "$pr_number" "$pr_head"; then
         resume_in_merge_story "$issue_num" "$item_id" "$pr_number"

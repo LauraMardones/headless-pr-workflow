@@ -35,6 +35,7 @@ the poll reads the same plan, so the two entries cannot pick different steps for
 ``fix_round_branch`` and ``continue_branch`` choose what the fix-round and continue-draft steps run for their
 row (issue #775): the plan's ``fix_round`` and ``continue`` entries carry the ``branch`` and the step's ``args``
 (the branch first), so ``resume_fix_round`` and ``resume_continue_draft`` only run the chosen branch.
+``review_branch`` does the same for the review step (issue #776): ``resume_review_story`` runs the branch it chose.
 
 ``hpw dispatcher in-flight gate`` is the resume gate (``resume_gate``, issue #773):
 whether the resume pass may start a fix round, conflict round, ``/review`` or
@@ -53,7 +54,7 @@ from typing import Any, Mapping, Sequence, cast
 
 from .facts import _Facts, linked_pr
 from .gateway import Gateway
-from .admission import classify_executable_type, executor_labels
+from .admission import classify_executable_type, executor_labels, review_path
 from .marker import decide_holds, dispatcher_marker
 from .scheduler import spec_record_gate
 from .session_blocker import open_session_finding
@@ -352,8 +353,33 @@ def continue_branch(entry: Mapping[str, Any], reason: str, minutes: int) -> dict
     return {"branch": branch, "args": [branch, str(entry["pr"]), str(entry["head"]), reason, str(minutes)]}
 
 
+def review_branch(entry: Mapping[str, Any]) -> dict[str, Any]:
+    """The branch of the review step for a non-draft PR outside the merge step (issue #776), in today's order.
+
+    The path is the one review-routing rule (``admission.review_path``, #709). ``loop``: a review-loop story waits
+    for Codex Cloud, so no ``/review`` session starts; the step asks the conflict-round rule (#409: a conflict
+    round may be owed after another merge; #449: a stopped session may have left the head without a merge owner).
+    ``no-single-executor``: the story has not exactly one ``executor:`` label, so no reviewer can be picked.
+    ``no-reviewer``: the one label has no ``REVIEW_EXECUTOR_ROUTING`` or ``CODEX_REVIEW_LOOP_ROUTING`` row.
+    ``start``: ``/review`` on the PR under ``REVIEW_EXECUTOR_ROUTING``'s executor (#315: the PR was implemented
+    outside the dispatcher, so no review loop answers it); one attempt per head (the step's ``review-attempt``
+    marker, read again before the session), and the merge step follows when the PR's gates then pass (#475).
+    ``args``: the branch, the PR, its head, then the reviewer (``start``), the first label (``no-reviewer``) or
+    the label count (``no-single-executor``).
+    """
+
+    executors = list(entry["executors"])
+    route = review_path(executors)
+    branch = ("loop" if route["path"] == "loop" else "no-single-executor" if len(executors) != 1
+              else "start" if route["path"] == "session" else "no-reviewer")  # fmt: skip
+    extra = {"start": route["review_executor"], "no-reviewer": executors[0] if executors else "",
+             "no-single-executor": str(len(executors))}.get(branch)  # fmt: skip
+    return {"branch": branch, "args": [branch, str(entry["pr"]), str(entry["head"]),
+                                       *([] if extra is None else [extra])]}  # fmt: skip
+
+
 def _resume_args(step: str, entry: Mapping[str, Any]) -> list[str]:
-    if step in ("fix_round", "continue"):
+    if step in ("fix_round", "continue", "review"):
         return [str(a) for a in entry.get("args") or []]
     if step in ("merge", "hand_off"):
         return [str(entry["pr"])]
@@ -367,7 +393,7 @@ def resume_rows(steps: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[dict[s
 
     The selection that ``resume_in_merge_story`` (merge or finish) and ``resume_pending_hand_off`` made
     in Bash is this plan's: a row's step names the one command that runs for it, with its arguments. The
-    fix-round and continue-draft rows pass the entry's ``args``, the chosen branch first (issue #775).
+    fix-round, continue-draft and review rows pass the entry's ``args``, the chosen branch first (#775, #776).
     """
 
     return [{"step": step, "command": command, "number": int(entry["number"]), "args": _resume_args(step, entry)}
@@ -401,7 +427,7 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
 
     ``resume`` is ``resume_rows`` of the steps: the resume pass's one ordered list (issue #774). A ``fix_round``
     entry adds ``branch`` and ``args`` (``fix_round_branch``), a ``continue`` entry too (``continue_branch``):
-    the branch the step runs and its arguments (issue #775).
+    the branch the step runs and its arguments (issue #775), and a ``review`` entry (``review_branch``, #776).
 
     The fix-round maximum (``CODEX_FIX_ROUND_MAX``, issue #683) is applied here with the one rule,
     ``conflict_round.decide_fix_round_limit`` (``fix_round_max`` ``None``: the default): a due round
@@ -472,7 +498,8 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
                 flight.add(number)  # no session at work: no WIP place, never started as new work (issue #578)
             continue
         flight.add(number)
-        steps["review"].append(_entry(row))
+        entry = _entry(row)
+        steps["review"].append({**entry, **review_branch(entry)})
     return {**steps, "resume": resume_rows(steps), "in_implementation": sorted(implementing),
             "in_flight": sorted(flight - implementing)}
 
