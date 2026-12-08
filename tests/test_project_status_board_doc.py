@@ -109,3 +109,16 @@ def test_the_executor_label_is_set_in_refinement_and_no_executor_pulls_from_a_st
     assert "The `executor:` label is set in refinement" in routing
     assert "no executor pulls from a status" in routing
     assert 'Executors pull only from "Ready for implementation"' not in routing
+
+
+def test_a_stale_issue_with_an_open_pr_shows_the_pr_status_in_both_docs() -> None:
+    project = read("docs/PROJECT-STATUS.md")
+    command = read("docs/commands/dispatcher-status.md")
+
+    assert "A stale issue shows Not refined even with an open linked PR" not in project
+    assert "shows Not refined even with an open PR" not in project
+    assert "Also with an open PR" not in command
+    assert "shows the PR's status (Mergeable, In review or In implementation), not Not refined" in project
+    assert "no implementation session starts for it until it is re-refined" in project
+    assert "A stale issue with an open PR shows the PR's status" in command
+    assert "Stale spec record" in project and "Stale spec record" in command

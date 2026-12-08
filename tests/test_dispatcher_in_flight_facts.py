@@ -553,3 +553,17 @@ def test_773_the_shim_skips_the_story_when_the_gate_cannot_decide(tmp_path):
                           check=False)  # fmt: skip
     assert proc.stdout.strip() == "skip: the resume gate could not decide", proc.stderr
     assert f"[RESUME SKIP] #{STORY}: the resume gate could not decide" in proc.stderr
+
+
+def test_698_a_stale_story_with_an_open_pr_shows_the_pr_status_while_the_gate_starts_no_session(d):
+    from headless_pr_workflow.dispatcher.status import derive_status
+
+    review_due(d)
+    d.set_facts(STALE)
+
+    proc = d.resume()
+    board = derive_status({"type": "story", "state": "open", "refined": False, "stale": True, "parent_open_epic": True,
+                           "spec_merged": True, "prs": [{"number": PR, "draft": False, "gates_pass": False}]})
+
+    assert board[0] == "In review" and f"PR #{PR}" in board[1]
+    assert d.sessions == [] and d.phases == [] and STALE_LINE in proc.stdout

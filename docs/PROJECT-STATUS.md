@@ -44,7 +44,7 @@ The statuses are listed in the order of `STATUSES` in `status.py`. Each one name
 
 **Applies to:** all.
 
-**Fact:** the issue has no refinement for the current spec commit: it was never refined, it is a Feature not yet broken down, or it is stale after a scope change. This is the refinement queue, the issues the scheduler may refine next. A stale issue shows Not refined even with an open linked PR (see Precedence).
+**Fact:** the issue has no refinement for the current spec commit: it was never refined, it is a Feature not yet broken down, or it is stale after a scope change. This is the refinement queue, the issues the scheduler may refine next. A stale issue with an open linked PR shows the PR's status instead (see Precedence); no implementation session starts for it until it is re-refined (`docs/DISPATCHER-CONFIG.md` → Stale spec record).
 
 ### Blocked
 
@@ -109,7 +109,7 @@ The status of an issue is the first match in this order. A later step is not rea
 3. **In specification**: an open PR adds or changes the Epic's spec (see the status above for which issues it applies to).
 4. **No spec**: the issue is not refined and has no open linked PR, and it has no open parent Epic, or its Epic has no merged spec and no open spec PR.
 5. **Refinement failed**: the latest refinement for the current spec failed, with no `/unblock` after it.
-6. **Not refined**: the issue is not refined for the current spec and has no open linked PR.
+6. **Not refined**: the issue is not refined for the current spec and has no open linked PR. A story, task or bug under an open Epic with a merged spec whose refinement is stale and that has an open linked PR is not Not refined: it shows the PR's status (step 8).
 7. For an Epic or Feature that is refined: **In progress**.
 8. For a story, task or bug with an open linked PR: **Mergeable** if a non-draft PR passes its merge gates on the current head; otherwise **In review** if a PR is not draft; otherwise **In implementation** (an open draft PR).
 9. **Ready to implement**: refined for the current spec, every hard dependency closed, no open linked PR.
@@ -119,7 +119,7 @@ Notes on the order:
 
 - An issue outside any open Epic that has an open linked PR shows the PR's status, not No spec.
 - A refined story under an Epic with no merged spec keeps its implementation statuses, because it can still be implemented.
-- An issue with a stale spec record shows Not refined even with an open PR, because no further implementation session starts for it (#460).
+- An issue with a stale spec record and an open linked PR shows the PR's status (Mergeable, In review or In implementation), not Not refined, and no implementation session starts for it until it is re-refined (#460, #698; `docs/DISPATCHER-CONFIG.md` → Stale spec record). Without an open PR it stays Not refined.
 
 ### Hand-off to review
 

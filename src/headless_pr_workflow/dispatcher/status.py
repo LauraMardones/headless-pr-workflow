@@ -46,7 +46,7 @@ def derive_status(facts: Mapping[str, Any]) -> tuple[str, str]:
 
     Keys of ``facts``: ``type`` (``epic``, ``feature``, ``story``, ``task``, ``bug`` or ``None``), ``state``
     (``open`` or ``closed``), ``unreadable`` (a reason, or ``None``), ``blocked``, ``refined``, ``ready``,
-    ``parent_open_epic`` (the item has an open parent Epic; always true for an Epic), ``spec_merged`` and
+    ``stale`` (the facts' stale spec record flag), ``parent_open_epic`` (the item has an open parent Epic; always true for an Epic), ``spec_merged`` and
     ``spec_pr`` (for the item's Epic: spec merged on main; an open PR adds or changes the spec), ``refinement_failed``
     (the scheduler's ``last-refinement-failed`` fact, #476), and ``prs`` (open linked PRs, each
     ``{"number", "draft", "gates_pass"}``).
@@ -72,6 +72,10 @@ def derive_status(facts: Mapping[str, Any]) -> tuple[str, str]:
     parented = bool(facts.get("parent_open_epic"))
     # An issue outside any open Epic has no spec to wait for; an open PR still shows its own status (gap 2).
     own_pr = not parented and bool(prs)
+    # A stale spec record (the facts' ``stale`` flag, the one the in-flight gate reads) keeps the open PR's status on
+    # the board while no session starts until re-refinement (spec 530 E8, #698).
+    stale_pr = parented and spec_merged and not refined and bool(facts.get("stale")) and bool(prs)
+    own_pr = own_pr or stale_pr
 
     if facts.get("spec_pr") and (kind == "epic" or (not refined and not spec_merged)):
         return _decided("In specification", "an open PR adds or changes the Epic's spec")
@@ -90,11 +94,12 @@ def derive_status(facts: Mapping[str, Any]) -> tuple[str, str]:
         return _decided("In progress", "refined and not closed")
     if prs:
         number, step = prs[0]["number"], _pr_step(prs[0])
+        note = "; the spec record is stale, so no session starts until it is re-refined" if stale_pr else ""
         if step == "merge":
-            return _decided("Mergeable", f"the merge gates pass on the current head of PR #{number}")
+            return _decided("Mergeable", f"the merge gates pass on the current head of PR #{number}{note}")
         if step == "review":
-            return _decided("In review", f"PR #{number} is not draft and its merge gates do not all pass")
-        return _decided("In implementation", f"PR #{number} is open in draft")
+            return _decided("In review", f"PR #{number} is not draft and its merge gates do not all pass{note}")
+        return _decided("In implementation", f"PR #{number} is open in draft{note}")
     if facts.get("ready"):
         return _decided("Ready to implement", "refined, every hard dependency closed, no open linked PR")
     return _decided("Refined", "refined and a hard dependency is open, unresolved or unreadable")
@@ -275,7 +280,7 @@ def _read(gateway: Gateway, only_epic: int | None, env: Mapping[str, str]) -> Re
         items.append(_item(number, kind, {
             "type": kind, "state": "open", "unreadable": unreadable, "blocked": blocked,
             "refined": bool(entry["refined"]), "ready": bool(entry["ready"]), "parent_open_epic": in_epic,
-            "spec_merged": in_epic and epics[parent]["spec"]["state"] == "merged",
+            "stale": bool(entry.get("stale")), "spec_merged": in_epic and epics[parent]["spec"]["state"] == "merged",
             "spec_pr": bool(in_epic and spec_pr[parent]), "prs": linked(number) if unreadable is None else [],
             "refinement_failed": in_epic and _refinement_failed(entry, epics[parent]["spec"])}))  # fmt: skip
 
