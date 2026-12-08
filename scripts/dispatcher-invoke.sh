@@ -1316,34 +1316,6 @@ record_session_start() {
     }
 }
 
-# ─── Utility: the normal-flow trial record (issue #811) ──────────────────────
-# record_trial_start <issue> — a thin shim over `hpw dispatcher trial record`
-# (docs/NORMAL-FLOW-TRIAL.md): one record on #160 for this /implement start,
-# eligible or excluded with each check's evidence, before the session starts.
-# It records the start and never changes which story starts. A record that
-# cannot be written returns 1 with the cause in the log, and no session starts.
-# The round: conflict (a conflict round), resume (a fix or continue round of the
-# resume pass), first (Step E1). The dispatch step runs only behind the guard
-# step's DISPATCHER_ENABLED == true, so an unset variable here means true.
-TRIAL_JSON=""
-
-record_trial_start() {
-    local issue="$1" round=first rc=0 run_id="${GITHUB_RUN_ID:-local}"
-    if $CONFLICT_ROUND_SESSION; then round=conflict; elif $FIX_ROUND_SESSION; then round=resume; fi
-    TRIAL_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" \
-        DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" \
-        DISPATCHER_ENABLED="${DISPATCHER_ENABLED:-true}" \
-        "$HPW_BIN" dispatcher trial record --repo "$REPO" --story "$issue" --round "$round" \
-            --run "$run_id" --run-url "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-$REPO}/actions/runs/$run_id" \
-            --turns "$AGENT_MAX_TURNS" --wallclock "$AGENT_MAX_WALLCLOCK_SECONDS" \
-            --allowance "$(jq -r '.action // empty' <<< "${USAGE_GATE_JSON:-}" 2>/dev/null || true)") || rc=$?
-    if (( rc != 0 )); then
-        echo "[TRIAL RECORD ERROR] the normal-flow trial record for /implement #$issue could not be written ($(jq -r '"result \(.result // "unknown"): \(.error // "no error text")"' <<< "$TRIAL_JSON" 2>/dev/null || echo "hpw exit code $rc and no JSON result")) — starting no session" >&2
-        return 1
-    fi
-    echo "[TRIAL RECORD] /implement #$issue: $(jq -r '"\(.result) trial \(.trial) sequence \(.seq) \(if .eligible == false then "excluded" elif .eligible then "eligible" else "" end) \(.url // "")"' <<< "$TRIAL_JSON" 2>/dev/null || true)"
-}
-
 # ─── Utility: push a stopped /implement session's commits (issue #511) ───────
 # A dispatcher /implement session (Step E1 or the continue step, never a fix or
 # conflict round) that stops with an error or at a usage limit may leave commits
@@ -1540,14 +1512,12 @@ invoke_executor_command() {
         return 0
     fi
 
-    # Fail closed (issue #666): with no valid App token no session starts and
-    # the run stops red; a later run starts it once the token can be renewed.
+    # Fail closed (issue #666): with no valid App token no session starts and the run stops red; a later run starts it once the token can be renewed.
     app_token_require "/$slash_command #$target_arg" || exit 1
 
-    # Fail closed: a session that cannot be counted does not start.
+    # Fail closed: a session that cannot be counted, or an /implement start with no normal-flow trial record on #160 (issue #811, docs/NORMAL-FLOW-TRIAL.md), does not start.
     record_session_start || return 1
-    # Fail closed (issue #811): an /implement start with no trial record does not start.
-    [[ "$slash_command" != implement ]] || record_trial_start "$target_arg" || return 1
+    [[ "$slash_command" != implement ]] || "$HPW_BIN" dispatcher trial record --repo "$REPO" --story "$target_arg" --round "$($CONFLICT_ROUND_SESSION && echo conflict || { $FIX_ROUND_SESSION && echo resume || echo first; })" --turns "$AGENT_MAX_TURNS" --wallclock "$AGENT_MAX_WALLCLOCK_SECONDS" --allowance "$(jq -r '.action // empty' <<< "${USAGE_GATE_JSON:-}" 2>/dev/null)" >&2 || { echo "[TRIAL RECORD ERROR] the normal-flow trial record for /implement #$target_arg could not be written (the JSON result above names the cause) — starting no session" >&2; return 1; }
 
     case "$provider" in
         claude-code)

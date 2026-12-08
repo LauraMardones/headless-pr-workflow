@@ -273,6 +273,26 @@ def test_cli_prints_one_json_line_and_exits_one_on_a_failed_write(capsys: pytest
     assert rc == 1 and out["block"] == "trial" and out["result"] == "failed" and out["error"]
 
 
+def test_cli_takes_the_run_and_its_url_from_the_actions_environment(capsys: pytest.CaptureFixture[str],
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    gw = FakeGateway()
+    monkeypatch.setattr(trial, "run_size_gate", _passing)
+    for key, value in {**ENV, "GITHUB_RUN_ID": "42", "GITHUB_SERVER_URL": "https://github.com",
+                       "GITHUB_REPOSITORY": REPO}.items():
+        monkeypatch.setenv(key, value)
+    rc = cli.main(["trial", "record", "--repo", REPO, "--story", str(STORY), "--round", "first", "--turns", "60",
+                   "--wallclock", "10800", "--allowance", "start"], gateway_factory=lambda _r: gw, settings=_settings())  # fmt: skip
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0 and out["run"] == "42" and RUN_URL in gw.posts[-1][1]
+
+
+def test_an_unset_dispatcher_enabled_passes_behind_the_guard_step() -> None:
+    gw = FakeGateway()
+    env = {k: v for k, v in ENV.items() if k != "DISPATCHER_ENABLED"}
+    result = _record(gw, env=env)
+    assert result.result == "written" and result.fields["eligible"] is True
+
+
 def test_cli_rejects_an_unknown_round(capsys: pytest.CaptureFixture[str]) -> None:
     rc = cli.main(["trial", "record", "--repo", REPO, "--story", "1", "--round", "later", "--run", "1",
                    "--run-url", RUN_URL, "--turns", "60", "--wallclock", "1"])  # fmt: skip
@@ -288,7 +308,8 @@ def _function(text: str, name: str) -> str:
     return match.group(0)
 
 
-def _run_start(tmp_path: Path, hpw_rc: int, command: str = "implement") -> tuple[int, str, str]:
+def _run_start(tmp_path: Path, hpw_rc: int, command: str = "implement", fix: str = "false",
+               conflict: str = "false") -> tuple[int, str, str]:
     source = (REPO_ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
     (tmp_path / "commands").mkdir()
     (tmp_path / "commands" / f"{command}.md").write_text("task $ARGUMENTS\n", encoding="utf-8")
@@ -303,11 +324,10 @@ def _run_start(tmp_path: Path, hpw_rc: int, command: str = "implement") -> tuple
         "declare -A EXECUTOR_PROVIDER=([x]=claude-code) EXECUTOR_MODEL=([x]=opus) EXECUTOR_ROUTING=([x]=sub:TOKEN)",
         f"EXECUTOR_LABEL=x TOKEN=t DRY_RUN=false REPO={REPO} HPW_BIN='{hpw.as_posix()}' COMMANDS_DIR='{(tmp_path / 'commands').as_posix()}'",
         "AGENT_MAX_TURNS=60 AGENT_TURN_HANDOFF=40 AGENT_MAX_WALLCLOCK_SECONDS=10800 GITHUB_RUN_ID=42",
-        "FIX_ROUND_SESSION=false CONFLICT_ROUND_SESSION=false USAGE_GATE_JSON='{\"action\": \"start\"}'",
+        f"FIX_ROUND_SESSION={fix} CONFLICT_ROUND_SESSION={conflict} USAGE_GATE_JSON='{{\"action\": \"start\"}}'",
         "check_failure_stop() { :; }; check_usage_limit() { :; }; check_subscription_allowance() { :; }",
         "claude_clean_token() { printf '%s' \"$1\"; }; app_token_require() { :; }; record_session_start() { :; }",
         f"run_claude_code_session() {{ echo \"session $4\" >> '{log.as_posix()}'; }}",
-        _function(source, "record_trial_start"),
         _function(source, "invoke_executor_command"),
         f"invoke_executor_command {command} {STORY}; echo \"rc=$?\"",
     ])
@@ -322,9 +342,17 @@ def test_dispatcher_writes_the_trial_record_before_the_implement_session(tmp_pat
     rc, events, _err = _run_start(tmp_path, 0)
     lines = events.splitlines()
     assert rc == 0 and len(lines) == 2
-    assert lines[0].startswith("record dispatcher trial record --repo owner/repo --story 811 --round first --run 42")
-    assert "--turns 60 --wallclock 10800 --allowance start" in lines[0]
+    assert lines[0] == ("record dispatcher trial record --repo owner/repo --story 811 --round first "
+                        "--turns 60 --wallclock 10800 --allowance start")
     assert lines[1] == "session implement"
+
+
+@needs_tools
+@pytest.mark.parametrize(("fix", "conflict", "round_"), [("true", "false", "resume"), ("true", "true", "conflict")])
+def test_a_fix_or_conflict_round_is_recorded_with_its_round(tmp_path: Path, fix: str, conflict: str,
+                                                             round_: str) -> None:
+    rc, events, _err = _run_start(tmp_path, 0, fix=fix, conflict=conflict)
+    assert rc == 0 and f"--round {round_} " in events.splitlines()[0]
 
 
 @needs_tools

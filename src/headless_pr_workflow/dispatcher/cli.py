@@ -464,8 +464,8 @@ def build_parser() -> argparse.ArgumentParser:
     common(t_record)
     t_record.add_argument("--story", type=_positive, required=True)
     t_record.add_argument("--round", choices=trial.ROUNDS, required=True)
-    t_record.add_argument("--run", required=True)
-    t_record.add_argument("--run-url", required=True)
+    t_record.add_argument("--run", default="")  # default: GITHUB_RUN_ID, or "local" outside Actions
+    t_record.add_argument("--run-url", default="")  # default: the Actions run URL built from GITHUB_SERVER_URL and GITHUB_REPOSITORY
     t_record.add_argument("--turns", type=_positive, required=True)
     t_record.add_argument("--wallclock", type=_positive, required=True)
     t_record.add_argument("--allowance", default="")
@@ -641,6 +641,9 @@ def _validate(args: argparse.Namespace) -> None:
     if not repo_free and not _REPO.match(args.repo or ""):
         raise InvalidArguments("--repo must be <owner/repo>")
     if args.block == "trial":
+        args.run = args.run or os.environ.get("GITHUB_RUN_ID") or "local"
+        args.run_url = args.run_url or (f"{os.environ.get('GITHUB_SERVER_URL') or 'https://github.com'}/"
+                                        f"{os.environ.get('GITHUB_REPOSITORY') or args.repo}/actions/runs/{args.run}")
         if not _ITEM.match(args.run):
             raise InvalidArguments("--run must be a word such as the run id")
         if not args.run_url.strip() or any(c.isspace() for c in args.run_url):

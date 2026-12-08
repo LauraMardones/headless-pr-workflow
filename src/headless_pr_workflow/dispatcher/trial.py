@@ -198,8 +198,9 @@ def evaluate(gateway: Gateway, repo: str, story: int, round_: str, body: str, co
 
     checks.append(_check("allowance", allowance == "start", f"usage gate action: {allowance or '-'}"))
 
-    enabled = (env.get("DISPATCHER_ENABLED") or "").strip()
-    checks.append(_check("dispatcher-enabled", enabled == "true", f"DISPATCHER_ENABLED={enabled or '-'}"))
+    # The dispatch step runs only behind the guard step's DISPATCHER_ENABLED == true, so unset there means true.
+    enabled = (env.get("DISPATCHER_ENABLED") or "true").strip()
+    checks.append(_check("dispatcher-enabled", enabled == "true", f"DISPATCHER_ENABLED={enabled}"))
 
     blocker = decide_open_blocker(_Facts(gateway, env), comments)
     planned = bool(_DECISION_DOC.search(_section(body, "Decisions")))

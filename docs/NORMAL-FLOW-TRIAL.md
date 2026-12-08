@@ -1,6 +1,6 @@
 # Normal-flow trial
 
-This document publishes the rules of the normal-flow trial of Epic #160 (spec #160 → Normal-flow trial, criterion E1) and how each dispatcher `/implement` start is recorded (issue #811). The recorder is `hpw dispatcher trial record` (`src/headless_pr_workflow/dispatcher/trial.py`); `scripts/dispatcher-invoke.sh` calls it through `record_trial_start` right before every `/implement` session starts.
+This document publishes the rules of the normal-flow trial of Epic #160 (spec #160 → Normal-flow trial, criterion E1) and how each dispatcher `/implement` start is recorded (issue #811). The recorder is `hpw dispatcher trial record` (`src/headless_pr_workflow/dispatcher/trial.py`); `scripts/dispatcher-invoke.sh` calls it in `invoke_executor_command` right before every `/implement` session starts.
 
 The recorder only records the dispatcher's choice. It never changes which story starts, and it never skips a story: a story that fails a check still starts, and its start is recorded as an exclusion.
 
@@ -15,7 +15,7 @@ A start is **eligible** when every check passes. Otherwise it is **excluded**, a
 | `size-gate` | `scripts/refine-check` passes for the story (the refinement size rules) | The `refine-check` exit code and its failing check ids |
 | `session-fit` | The story has a `Session fit: <reason>` line in its body, or in its latest refine Session Summary | The reason, or `no session-fit reason` |
 | `allowance` | The GitHub and subscription allowance and reserve check (the usage gate) let the start go ahead | The usage gate's action |
-| `dispatcher-enabled` | `DISPATCHER_ENABLED` is `true` | The value |
+| `dispatcher-enabled` | `DISPATCHER_ENABLED` is `true` | The value; the dispatch step runs only behind the guard step's `DISPATCHER_ENABLED == true`, so unset there reads as `true` |
 | `no-po-action-pending` | The story has no open Blocked Declaration and its `## Decisions` plan no PO decision-document merge (`Decision-document PR: PO merge`) | The open blocker, the planned merge, or that there is none |
 
 A fact that cannot be read fails its check, with the cause as its evidence. The refine commands for a story, a task and a bug ask for the `Session fit:` line.
