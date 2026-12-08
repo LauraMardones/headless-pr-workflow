@@ -295,7 +295,8 @@ def _shim_attempt_markers(pr: int, head: str) -> dict[str, str]:
     """What ``merge_attempt_marker`` and ``review_attempt_marker`` in ``dispatcher-invoke.sh`` print (the shims)."""
 
     text = (REPO_ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
-    functions = "".join(re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", text, re.M | re.S).group(0)  # type: ignore[union-attr]
+    # A function body spans lines, or sits on one line (``name() { ...; }``, #778).
+    functions = "".join(re.search(rf"^{name}\(\) \{{(?: [^\n]*\}}\n|\n.*?^\}}\n)", text, re.M | re.S).group(0)  # type: ignore[union-attr]
                         for name in ("build_attempt_marker", "merge_attempt_marker", "review_attempt_marker"))
     real = (f'PYTHONPATH="{(REPO_ROOT / "src").as_posix()}" "{Path(sys.executable).as_posix()}" '
             "-c 'import sys; from headless_pr_workflow.cli import main; sys.exit(main())'")

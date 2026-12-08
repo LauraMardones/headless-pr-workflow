@@ -225,6 +225,14 @@ RULES: tuple[Rule, ...] = (
           "resume",
           "test_dispatcher_merge_step.py test_dispatcher_invoke_merge_cleanup_scripts.py "
           "test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py"),
+    _rule("merge_step_blocker", "What the dispatcher posts and logs for each merge outcome, each confirmation outcome "
+          "and a merge-owner record that cannot be written.", MERGE_STEP,
+          [(MERGE_STEP, "merge_post"), (MERGE_STEP, "decision_files_text"), (MERGE_STEP, "confirmation_post"),
+           (MERGE_STEP, "owner_unwritten_post")],
+          "invoke resume",
+          "test_dispatcher_merge_step.py test_dispatcher_invoke_merge_cleanup_scripts.py "
+          "test_dispatcher_in_merge_owner_missing.py test_dispatcher_orchestration_matrix.py "
+          "test_dispatcher_rule_guard.py"),
     _rule("cleanup_outcome", "What follows a failed cleanup (the closing summary is on the story, only its pending copy "
           "is and the label leads a later run back, or nothing is and the failure is counted), and which labelled "
           "stories' pending summaries are retried and when the label comes off.", CLEANUP_RETRY,

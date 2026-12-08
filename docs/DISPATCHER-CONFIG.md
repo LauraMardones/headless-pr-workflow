@@ -959,7 +959,7 @@ Prerequisites on the computer:
 
 - WSL 2 with Ubuntu (the PO's test used Ubuntu 24.04). The PO is logged on to Windows and the laptop is awake while runs are due; when it is not, or WSL cannot start, no run starts and the work waits (see [Recovery](#recovery)).
 - In Ubuntu, `gh` (2.50 or later), `codex` (Codex CLI, signed in with `codex login` to the PO's ChatGPT Plus account) and `claude` (Claude Code, for the Claude allowance probe) installed under `~/.local`, so `~/.local/bin` holds them. The launcher puts `~/.local/bin` on its `PATH`.
-- A clone of the repository in Ubuntu, dedicated to the launcher (it switches the clone to `main` at every run, see [Update and log](#update-and-log)), for example `~/dev/headless-pr-workflow`, with `bash`, `jq`, Python 3.11 or later and `git`. A Python venv at `~/dev/hpw-venv` with the repository installed: `python3 -m venv ~/dev/hpw-venv` and `~/dev/hpw-venv/bin/pip install -e ~/dev/headless-pr-workflow`. The launcher puts the venv's `bin` first on its `PATH` (`HPW_VENV` names another venv).
+- A clone of the repository in Ubuntu, dedicated to the launcher (it switches the clone to `main` at every run, see [Update and log](#update-and-log)), for example `~/dev/headless-pr-workflow`, with `bash`, `jq`, Python 3.11 or later and `git`. A Python venv at `~/dev/hpw-venv` with the repository installed: `python3 -m venv ~/dev/hpw-venv` and `~/dev/hpw-venv/bin/pip install -e "$HOME/dev/headless-pr-workflow[dev]"` (quoted with `$HOME`, because the shell does not expand `~` inside quotes); the `dev` extra brings `pytest` and `pytest-xdist`, so the session runs the focused tests offline (issue #828). On a laptop set up before that fix, run the install line again once. The launcher puts the venv's `bin` first on its `PATH` (`HPW_VENV` names another venv).
 - `git` pushes through `gh`: `git config --global credential.https://github.com.helper '!~/.local/bin/gh auth git-credential'`, the `github.com` credential helper.
 - `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` are Windows user environment variables, passed to WSL by `WSLENV` (a third Windows user variable): `WSLENV=GH_TOKEN/u:CLAUDE_CODE_OAUTH_TOKEN/u` (spec 518 decision C). Their values are never written to a file in Ubuntu, a profile, the repository, a log or a comment. `gh` uses `GH_TOKEN`.
 - The link `~/.hpw/codex-run.sh` → the repository script, so the repository holds the single copy: `mkdir -p ~/.hpw && ln -sf ~/dev/headless-pr-workflow/scripts/codex-run.sh ~/.hpw/codex-run.sh`. The launcher follows the link to find the checkout and runs there.
@@ -995,11 +995,22 @@ extends = ":workspace"
 enabled = true
 domains = ["api.github.com", "github.com"]
 
+[permissions.ghnet.filesystem.":workspace_roots"]
+"." = "write"
+".git" = "write"
+
 [features]
 network_proxy = true
 ```
 
 A profile cannot be combined with `sandbox_mode`: set `default_permissions` and leave `sandbox_mode` out.
+
+**Git directory and approvals (issue #828).** The sandbox keeps `.git` read-only, so a session that has to `git fetch`, `commit`, `worktree add` and `push` would ask for an approval that no person can give, and `codex exec` rejects it. Two settings make the git directory writable:
+
+- The launcher starts `codex exec` with `--add-dir <git directory>`, the clone's common git directory that `git rev-parse --git-common-dir` names (so linked worktrees work too), and with `-c 'approval_policy="never"'`. With `never` a command the sandbox denies fails at once and the session sees the error. The launcher derives the path, so `config.toml` holds no per-clone path.
+- The profile's `filesystem` table gives the workspace root's `.git` write access (`".git" = "write"` above). Extending `:workspace` keeps `.git` read-only "unless you explicitly override those rules", and an entry for the same path with `write` takes precedence over `read` ([Codex permissions](https://learn.chatgpt.com/docs/permissions)). The Codex docs do not say whether `--add-dir` alone lifts the `.git` rule, so the profile entry is required. The entry is relative to the workspace root, so it names no per-clone path either. A laptop set up before this fix adds the three `filesystem` lines once.
+
+`approval_policy` is the Codex configuration key for approvals, and `-c` overrides a configuration key for one run ([Codex configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference), [advanced configuration](https://learn.chatgpt.com/docs/config-file/config-advanced)). The session still reaches only `api.github.com` and `github.com`, `GH_TOKEN` is still its only token, and the launcher passes no `danger-full-access` and no bypass flag. A writable git directory lets the session rewrite local refs and hooks of the clone; the network limit, the token and the merge gates bound what reaches GitHub.
 
 **Environment of the task** (`[shell_environment_policy]` in `config.toml`):
 

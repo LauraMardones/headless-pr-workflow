@@ -194,18 +194,30 @@ def build_parser() -> argparse.ArgumentParser:
         sb_rule.add_argument("--refine-pass-at", default="")
         sb_rule.add_argument("--dry-run", action="store_true")  # accepted: the command never writes
 
-    # The merge-step outcome (#681): what follows the merge script's exit code.
+    # The merge-step outcome (#681): what follows the merge script's exit code, and what is posted for it (#778).
     merge_step_block = blocks.add_parser("merge-step", add_help=False)
     merge_step_ops = merge_step_block.add_subparsers(dest="operation", parser_class=_Parser)
     ms_merge = merge_step_ops.add_parser("merge", add_help=False)
     ms_merge.add_argument("--repo", required=True)
     ms_merge.add_argument("--pr", type=_positive, required=True)
     ms_merge.add_argument("--merge-rc", type=int, required=True)
+    ms_merge.add_argument("--issue", type=int, default=0)
+    ms_merge.add_argument("--head", default="")
+    ms_merge.add_argument("--files-from", default="")
+    ms_merge.add_argument("--log-prefix", default="")
     ms_confirm = merge_step_ops.add_parser("confirmation", add_help=False)
     ms_confirm.add_argument("--repo", required=True)
     ms_confirm.add_argument("--pr", type=_positive, required=True)
     ms_confirm.add_argument("--issue", type=_positive, required=True)
     ms_confirm.add_argument("--retry-rc", type=int, required=True)
+    ms_confirm.add_argument("--log-prefix", default="")
+    ms_owner = merge_step_ops.add_parser("owner", add_help=False)
+    ms_owner.add_argument("--repo", required=True)
+    ms_owner.add_argument("--issue", type=_positive, required=True)
+    ms_owner.add_argument("--pr", type=_positive, required=True)
+    ms_owner.add_argument("--head", required=True)
+    ms_owner.add_argument("--cause", default="")
+    ms_owner.add_argument("--log-prefix", default="")
 
     # The cleanup outcome and the cleanup retry (#754).
     cleanup_block = blocks.add_parser("cleanup-retry", add_help=False)
@@ -578,7 +590,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher in-flight plan|linked|fix-round|hand-off|gate ... "
             "| hpw dispatcher session-blocker read|decide|open|outcome|declare ... "
             "| hpw dispatcher merge-gates decide|read ... "
-            "| hpw dispatcher merge-step merge|confirmation ... "
+            "| hpw dispatcher merge-step merge|confirmation|owner ... "
             "| hpw dispatcher cleanup-retry outcome|list|retry ... "
             "| hpw dispatcher usage-gate allowance|usage-limit|pause ... "
             "| hpw dispatcher conflict-round decide|outcome|pytest|fix-round-max ... "
@@ -1046,8 +1058,12 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
 
     if args.block == "merge-step":
         if args.operation == "merge":
-            return _emit(merge_step.read_merge(gateway, args.pr, args.merge_rc))
-        return _emit(merge_step.read_confirmation(gateway, args.pr, args.issue, args.retry_rc, settings=settings))
+            return _emit(merge_step.read_merge(gateway, args.pr, args.merge_rc, issue=args.issue, head=args.head,
+                                               files=merge_step.files_line(args.files_from), log_prefix=args.log_prefix))  # fmt: skip
+        if args.operation == "owner":
+            return _emit(merge_step.read_owner(args.issue, args.pr, args.head, args.cause))
+        return _emit(merge_step.read_confirmation(gateway, args.pr, args.issue, args.retry_rc, settings=settings,
+                                                  log_prefix=args.log_prefix))  # fmt: skip
     if args.block == "usage-gate":
         return _run_usage_gate(args, gateway)
     if args.block == "cleanup-retry":
