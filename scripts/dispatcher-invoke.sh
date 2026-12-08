@@ -523,6 +523,9 @@ post_comment() {
     if [[ $rc -ne 0 ]]; then
         LAST_POST_CAUSE=$(write_failure_cause "$rc")
         echo "Warning: the comment on #$issue_num was not written ($LAST_POST_CAUSE)." >&2
+        # Issue #812: a quota rejection names the comment it could not write (target and first body line).
+        github_quota_report "comment write" "$LAST_POST_CAUSE" "" \
+            "could not write the comment on #$issue_num: $(printf '%s' "$body" | head -n 1 | cut -c1-120)" || true
         return 1
     fi
     LAST_POSTED_AT=$(write_field created_at)
@@ -1110,7 +1113,17 @@ CLAUDE_LIMIT_RESET_TS=""
 CLAUDE_SESSION_ARGS=(-p --output-format stream-json --verbose
                      --permission-mode bypassPermissions --strict-mcp-config)
 
-run_claude_code_session() {
+run# session_quota_report <label> <work-dir> <result-text> — one `[RATE LIMIT]` line when the session's own
+# error text (its result, its stderr, or a failed tool result) names the GitHub rate limit. Provider usage
+# limits were told apart before (claude_limit_stop) and name `rate_limit`, not `rate limit`.
+session_quota_report() {
+    local label="$1" work="$2" text="$3" tool_errors
+    tool_errors=$(jq -r 'select(.type == "user") | .message.content[]? | select(type == "object" and .type == "tool_result" and .is_error == true) | .content | tostring' \
+        "$work/events.jsonl" 2>/dev/null || true)
+    github_quota_report "$label" "$text"$'\n'"$(cat "$work/stderr.txt" 2>/dev/null)"$'\n'"$tool_errors" || true
+}
+
+_claude_code_session() {
     CLAUDE_LIMIT_RESET_TS=""
     local alias="$1" token="$2" task_prompt="$3" slash_command="$4" target_arg="$5"
     local work rc=0
@@ -1197,15 +1210,21 @@ _claude_code_session() {
     fi
 
     if [[ $session_rc -ne 0 ]]; then
+        # Issue #812: a session that stops on a used-up GitHub quota names that cause; the failure count (E8) is unchanged.
+        session_quota_report "$label" "$work" "$result_text"
         echo "[SESSION ERROR] $label: Claude Code exited with code $session_rc" >&2
         tail -n 5 "$work/stderr.txt" | jq -rR --arg tok "$token" 'split($tok) | join("[redacted]")' >&2 2>/dev/null || true
         return 1
     fi
     if [[ -z "$result" ]]; then
+        # Issue #812: a session that stops on a used-up GitHub quota names that cause; the failure count (E8) is unchanged.
+        session_quota_report "$label" "$work" "$result_text"
         echo "[SESSION ERROR] $label: the stream has no result message" >&2
         return 1
     fi
     if ! jq -e '.subtype == "success" and .is_error == false' <<< "$result" >/dev/null 2>&1; then
+        # Issue #812: a session that stops on a used-up GitHub quota names that cause; the failure count (E8) is unchanged.
+        session_quota_report "$label" "$work" "$result_text"
         echo "[SESSION ERROR] $label: result $(jq -r '"subtype \(.subtype // "missing"), is_error \(.is_error)"' <<< "$result"); not treating as success" >&2
         return 1
     fi
@@ -1572,9 +1591,9 @@ fix_round_facts() {
     resolve_dispatcher_login || return 3
     login=$(bookkeeping_login)
     [[ -n "$login" ]] || return 3
-    story_comments=$(gh api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" 2>/dev/null \
+    story_comments=$(github_quota_read "read fix-round facts" api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" \
         | jq -s 'add // []') || return 3
-    pr_comments=$(gh api --paginate "repos/$REPO/issues/$pr_number/comments?per_page=100" 2>/dev/null \
+    pr_comments=$(github_quota_read "read fix-round facts" api --paginate "repos/$REPO/issues/$pr_number/comments?per_page=100" \
         | jq -s 'add // []') || return 3
     # Comment lists go through stdin, not the argument list, so a long thread fits.
     out=$(printf '%s\n%s\n' "$story_comments" "$pr_comments" \
@@ -1852,19 +1871,33 @@ board_item_id_of() {
 # The readers scripts/lib/in-flight.sh calls, and its inputs (issue #475).
 MERGE_GATE_SCRIPT="${MERGE_GATE_SCRIPT:-$SCRIPT_DIR/merge-gate-summary}"
 
+# Issue #812: the error text of the last failed in-flight read, for the quota report of scripts/lib/in-flight.sh.
+INFLIGHT_ERR_FILE=$(mktemp)
+
 inflight_get_all() {
-    local path="$1" sep='?'
+    local path="$1" sep='?' out
     [[ "$path" == *"?"* ]] && sep='&'
-    gh api --paginate "${path}${sep}per_page=100" | jq -s 'add // []'
+    out=$(gh api --paginate "${path}${sep}per_page=100" 2>"$INFLIGHT_ERR_FILE") || { cat "$INFLIGHT_ERR_FILE" >&2; return 1; }
+    jq -s 'add // []' <<< "$out"
 }
 
 inflight_get_page() {
-    gh api "$1"
+    gh api "$1" 2>"$INFLIGHT_ERR_FILE" || { cat "$INFLIGHT_ERR_FILE" >&2; return 1; }
+}
+
+# GET /rate_limit does not count against the quota; the HTTP status of a read is the first line of `gh api -i`.
+inflight_get_rate_limit() {
+    gh api rate_limit
+}
+
+inflight_get_status() {
+    gh api -i "$1" 2>/dev/null | awk 'NR == 1 { print $2; exit }'
 }
 
 # The check runs of a commit (issue #578): the silent stop of a draft PR reads its newest green `pytest` check.
 inflight_get_check_runs() {
-    gh api "repos/$REPO/commits/$1/check-runs?check_name=pytest&per_page=100"
+    gh api "repos/$REPO/commits/$1/check-runs?check_name=pytest&per_page=100" 2>"$INFLIGHT_ERR_FILE" \
+        || { cat "$INFLIGHT_ERR_FILE" >&2; return 1; }
 }
 
 # inflight_prepare — the accounts the markers are read under, as the poll reads
@@ -2215,7 +2248,7 @@ hand_off_pending_facts() {
     local issue_num="$1" pr_number="$2" story_comments
     HAND_OFF_JSON=""
     resolve_dispatcher_login || return 3
-    story_comments=$(gh api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" 2>/dev/null \
+    story_comments=$(github_quota_read "read comment facts" api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" \
         | jq -s 'add // []') || return 3
     # The comment list goes through stdin, not the argument list, so a long thread fits.
     HAND_OFF_JSON=$(jq -c --argjson pr "$pr_number" '{pr: {number: $pr}, story_comments: .}' <<< "$story_comments" \
@@ -2256,7 +2289,7 @@ no_push_round_facts() {
     if [[ "$(jq -r '.unblocked == true' <<< "${blocker:-null}" 2>/dev/null)" == "true" ]] \
             && [[ -n "$(bookkeeping_login)" && -n "$pr_number" ]]; then
         markers=$(marker_list_json "$pr_number" "$BOOKKEEPING_FIX_MARKER" bookkeeping) || markers=null
-        comments=$(gh api --paginate "repos/$REPO/issues/$pr_number/comments?per_page=100" 2>/dev/null \
+        comments=$(github_quota_read "read comment facts" api --paginate "repos/$REPO/issues/$pr_number/comments?per_page=100" \
             | jq -cs 'add // []') || comments=null
     fi
     # printf, not jq --argjson: the comment list stays out of the argument list, so a long thread fits.
@@ -2561,10 +2594,10 @@ conflict_round_state() {
     resolve_dispatcher_login || return 1
     login=$(bookkeeping_login)
     [[ -n "$login" ]] || return 1
-    detail=$(gh api "repos/$REPO/pulls/$pr_number" 2>/dev/null) || return 1
-    story_comments=$(gh api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" 2>/dev/null \
+    detail=$(github_quota_read "read conflict-round facts" api "repos/$REPO/pulls/$pr_number") || return 1
+    story_comments=$(github_quota_read "read comment facts" api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" \
         | jq -s 'add // []') || return 1
-    pr_comments=$(gh api --paginate "repos/$REPO/issues/$pr_number/comments?per_page=100" 2>/dev/null \
+    pr_comments=$(github_quota_read "read comment facts" api --paginate "repos/$REPO/issues/$pr_number/comments?per_page=100" \
         | jq -s 'add // []') || return 1
     word=$(printf '%s\n%s\n%s\n' "$detail" "$story_comments" "$pr_comments" \
         | conflict_round_rule "${DISPATCHER_MARKER_LOGINS:-$DISPATCHER_LOGIN}" "$login" "$DECISION_BLOCKER_PO_LOGIN") || return 1
@@ -2930,7 +2963,7 @@ skip_story_and_continue() {
 
 LAST_ACTION="fetching target story #$ISSUE_NUMBER"
 echo "Fetching target story #$ISSUE_NUMBER..."
-TARGET=$(gh api "repos/$REPO/issues/$ISSUE_NUMBER") || {
+TARGET=$(github_quota_read "read the target story" api "repos/$REPO/issues/$ISSUE_NUMBER") || {
     echo "Error: Could not fetch issue #$ISSUE_NUMBER from $REPO." >&2; exit 1
 }
 
@@ -3009,7 +3042,7 @@ if ! inflight_prepare || ! inflight_compute; then
 fi
 IN_IMPL_ITEMS="[]"
 for active_num in $(jq -r --argjson target "$ISSUE_NUMBER" '.in_implementation[] | select(. != $target)' <<< "$INFLIGHT_JSON"); do
-    active_issue=$(gh api "repos/$REPO/issues/$active_num") || {
+    active_issue=$(github_quota_read "read #$active_num for the WIP pre-flight" api "repos/$REPO/issues/$active_num") || {
         echo "Error: could not read #$active_num for the WIP pre-flight of #$ISSUE_NUMBER; /implement not started." >&2
         exit 1
     }

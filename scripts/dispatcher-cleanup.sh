@@ -39,19 +39,30 @@ done
 [[ -z "$PR" || "$PR" =~ ^[0-9]+$ ]] || { echo "Error: --pr must be a PR number." >&2; exit 2; }
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Error: --repo must be owner/name." >&2; exit 2; }
 
-fail() { echo "/cleanup stopped for #$ISSUE: $*" >&2; exit 1; }
+# Issue #812: the shared quota reporter (scripts/lib/in-flight.sh) names a used-up GitHub quota in the log.
+# shellcheck source=lib/in-flight.sh
+source "$SCRIPT_DIR/lib/in-flight.sh"
+
+fail() {
+    github_quota_report "cleanup" "$*" || true
+    echo "/cleanup stopped for #$ISSUE: $*" >&2
+    exit 1
+}
 
 # Step 1: GitHub says the PR is merged, before anything local is touched.
 if [[ -z "$PR" ]]; then
-    PR=$(gh api "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100" 2>/dev/null \
+    PR_ERR=$(mktemp); trap 'rm -f "$PR_ERR"' EXIT
+    PR=$(gh api "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100" 2>"$PR_ERR" \
         | jq -r --argjson n "$ISSUE" '
             map(select(.merged_at != null and
                 ((.body // "") | ascii_downcase | test("(closes|fixes|resolves)[[:space:]]+#\($n)\\b"))))
             | first | .number // empty') || PR=""
 fi
-[[ -n "$PR" ]] || fail "no merged PR that closes #$ISSUE was found on GitHub; nothing was changed."
-merged=$(gh api "repos/$REPO/pulls/$PR" --jq '(.merged_at != null)|tostring' 2>/dev/null) || merged=""
-[[ "$merged" == "true" ]] || fail "GitHub does not report PR #$PR as merged; nothing was changed."
+[[ -n "$PR" ]] || fail "no merged PR that closes #$ISSUE was found on GitHub; nothing was changed.$([[ -s "${PR_ERR:-}" ]] && printf ' GitHub said: %s' "$(tr '\n' ' ' < "$PR_ERR")")"
+MERGED_ERR=$(mktemp)
+merged=$(gh api "repos/$REPO/pulls/$PR" --jq '(.merged_at != null)|tostring' 2>"$MERGED_ERR") || merged=""
+[[ "$merged" == "true" ]] || fail "GitHub does not report PR #$PR as merged; nothing was changed.$([[ -s "$MERGED_ERR" ]] && printf ' GitHub said: %s' "$(tr '\n' ' ' < "$MERGED_ERR")")"
+rm -f "$MERGED_ERR"
 echo "PR #$PR is merged on GitHub; cleaning up for #$ISSUE."
 
 # One line, at most 300 characters: a failing step's error text goes into the
@@ -110,7 +121,7 @@ echo "── /cleanup report for #$ISSUE (PR #$PR) ──"
 echo "Done:";   [[ ${#did[@]} -gt 0 ]]    && printf '  - %s\n' "${did[@]}"    || echo "  - nothing"
 echo "Kept:";   [[ ${#kept[@]} -gt 0 ]]   && printf '  - %s\n' "${kept[@]}"   || echo "  - nothing"
 echo "Manual follow-up:"; [[ ${#manual[@]} -gt 0 ]] && printf '  %s\n' "${manual[@]}" || echo "  none"
-[[ ${#failed[@]} -gt 0 ]] && { echo "Failed:"; printf '  - %s\n' "${failed[@]}"; }
+[[ ${#failed[@]} -gt 0 ]] && { echo "Failed:"; printf '  - %s\n' "${failed[@]}"; github_quota_report "cleanup" "${failed[*]}" || true; }
 
 # Closing comment on the issue.
 if [[ ${#failed[@]} -gt 0 ]]; then blockers="${failed[*]}"; else blockers="none"; fi

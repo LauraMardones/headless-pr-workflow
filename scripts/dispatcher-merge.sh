@@ -41,7 +41,15 @@ done
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Error: --repo must be owner/name." >&2; exit 2; }
 case "$METHOD" in squash|merge|rebase) ;; *) echo "Error: invalid --method: $METHOD" >&2; exit 2 ;; esac
 
-block() { echo "/merge blocked for PR #$PR: $*" >&2; exit 1; }
+# Issue #812: the shared quota reporter (scripts/lib/in-flight.sh) names a used-up GitHub quota in the log.
+# shellcheck source=lib/in-flight.sh
+source "$SCRIPT_DIR/lib/in-flight.sh"
+
+block() {
+    github_quota_report "merge" "$*" || true
+    echo "/merge blocked for PR #$PR: $*" >&2
+    exit 1
+}
 
 # hpw's stderr is kept for the block message, never dropped (issue #374).
 hpw_err=$(mktemp) || { echo "Error: could not create a temporary file." >&2; exit 1; }
@@ -77,13 +85,13 @@ blocking_reasons() {
 if ! command -v gh >/dev/null 2>&1; then
     block "merging requires GraphQL-capable gh (2.50 or later) to run the merge gate; gh was not found. GitHub Actions or a local session provides it. No GitHub mutation was made."
 fi
-if ! gh api graphql -f query='{ viewer { login } }' >/dev/null 2>&1; then
-    block "merging requires GraphQL-capable gh (2.50 or later) to run the merge gate; the GraphQL call failed (for example HTTP 403). GitHub Actions or a local session provides it. No GitHub mutation was made."
+if ! gh api graphql -f query='{ viewer { login } }' >/dev/null 2>"$hpw_err"; then
+    block "merging requires GraphQL-capable gh (2.50 or later) to run the merge gate; the GraphQL call failed (for example HTTP 403: $(bounded < "$hpw_err")). GitHub Actions or a local session provides it. No GitHub mutation was made."
 fi
 
 # Decision documents (ADR-011): the PO merges these personally.
-if ! files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename' 2>/dev/null); then
-    block "the changed files of the PR could not be read, so the decision-document rule cannot be checked."
+if ! files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename' 2>"$hpw_err"); then
+    block "the changed files of the PR could not be read, so the decision-document rule cannot be checked: $(bounded < "$hpw_err")"
 fi
 decision_files=$(grep -E '^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$)' <<< "$files" || true)
 if [[ -n "$decision_files" ]]; then
@@ -92,9 +100,9 @@ if [[ -n "$decision_files" ]]; then
 fi
 
 # Fresh refresh: state, draft flag and head, read immediately before the gate.
-if ! info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, (.draft|tostring), ((.merged_at != null)|tostring), .head.sha, .head.ref] | @tsv' 2>/dev/null) \
+if ! info=$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, (.draft|tostring), ((.merged_at != null)|tostring), .head.sha, .head.ref] | @tsv' 2>"$hpw_err") \
         || [[ -z "$info" ]]; then
-    block "the PR could not be read from GitHub."
+    block "the PR could not be read from GitHub: $(bounded < "$hpw_err")"
 fi
 IFS=$'\t' read -r state draft merged head_sha head_ref <<< "$info"
 if [[ "$merged" == "true" ]]; then

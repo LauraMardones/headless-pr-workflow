@@ -107,23 +107,65 @@ inflight_check_runs() {
     inflight_get_check_runs "$1"
 }
 
-# inflight_report_rate_limit <step> <path> — after a failed read, prints one `[RATE LIMIT]` line when the
-# failure is a used-up GitHub rate limit (issue #660); nothing otherwise. Needs the poll's
-# `inflight_get_rate_limit` (GET /rate_limit, which does not count against the limit) and
-# `inflight_get_status` (the HTTP status of a read); a caller without them prints nothing.
-# `resets unknown` when /rate_limit cannot be read but the failed read answered 403 or 429.
-inflight_report_rate_limit() {
-    local step="$1" path="$2" doc remaining reset status
-    declare -F inflight_get_rate_limit >/dev/null || return 0
-    if doc=$(inflight_get_rate_limit 2>/dev/null) && remaining=$(jq -r '.resources.core.remaining' <<< "$doc" 2>/dev/null); then
-        [[ "$remaining" == "0" ]] || return 0
-        reset=$(jq -r '.resources.core.reset | todate' <<< "$doc" 2>/dev/null) || reset=unknown
-    else
-        status=$(inflight_get_status "$path" 2>/dev/null || true)
-        [[ "$status" == "403" || "$status" == "429" ]] || return 0
-        reset=unknown
+# The one next step every `[RATE LIMIT]` line carries (issue #812): the retry is the same for every step.
+GITHUB_QUOTA_NEXT="next: the first poll after the reset retries; no PO action needed"
+
+# github_quota_report <step> <error-text> [<status-path>] [<detail>] — prints one `[RATE LIMIT]` line and
+# returns 0 when a failed GitHub call was a used-up quota (issue #812); prints nothing and returns 1
+# otherwise. The detection rule (the poll's and the board sync's, #660): the error text names the rate limit
+# (primary or secondary), or the call answered HTTP 403 or 429 and `GET /rate_limit` (free) shows `remaining`
+# 0. The reset time is read from `inflight_get_rate_limit` when the caller defines it, else `gh api
+# rate_limit`; `resets unknown` when it cannot be read. <status-path> is a path whose HTTP status
+# `inflight_get_status` can read (the poll has no error text); <detail> is inserted before the next step.
+github_quota_report() {
+    local step="$1" text="${2:-}" path="${3:-}" detail="${4:-}" doc="" remaining="" reset="" status="" hit=false
+    if declare -F inflight_get_rate_limit >/dev/null; then
+        doc=$(inflight_get_rate_limit 2>/dev/null) || doc=""
+    elif command -v gh >/dev/null 2>&1; then
+        doc=$(gh api rate_limit 2>/dev/null) || doc=""
     fi
-    echo "[RATE LIMIT] $step: GitHub API rate limit used up; resets ${reset:-unknown}" >&2
+    remaining=$(jq -r '.resources.core.remaining // empty' <<< "$doc" 2>/dev/null || true)
+    if grep -qiE 'rate limit' <<< "$text"; then
+        hit=true
+    elif [[ "$remaining" == "0" ]]; then
+        if [[ -n "$path" ]] && declare -F inflight_get_status >/dev/null; then
+            status=$(inflight_get_status "$path" 2>/dev/null || true)
+        elif grep -qE 'HTTP (403|429)' <<< "$text"; then
+            status=403
+        fi
+        [[ "$status" == "403" || "$status" == "429" ]] && hit=true
+    elif [[ -z "$remaining" && -n "$path" ]] && declare -F inflight_get_status >/dev/null; then
+        status=$(inflight_get_status "$path" 2>/dev/null || true)
+        [[ "$status" == "403" || "$status" == "429" ]] && hit=true
+    fi
+    $hit || return 1
+    reset=$(jq -r '.resources.core.reset | todate' <<< "$doc" 2>/dev/null || true)
+    echo "[RATE LIMIT] $step: GitHub API rate limit used up; resets ${reset:-unknown}${detail:+; $detail}; $GITHUB_QUOTA_NEXT" >&2
+}
+
+# github_quota_read <step> <gh args...> — runs `gh`, prints its output and its error text, and after a
+# failure prints the `[RATE LIMIT]` line when the failure was the quota. Same exit code as `gh`. No retry.
+github_quota_read() {
+    local step="$1" err out rc=0
+    shift
+    err=$(mktemp) || return 1
+    out=$(gh "$@" 2>"$err") || rc=$?
+    [[ -s "$err" ]] && cat "$err" >&2
+    [[ $rc -eq 0 ]] || github_quota_report "$step" "$(cat "$err")" || true
+    rm -f "$err"
+    [[ -z "$out" ]] || printf '%s\n' "$out"
+    return "$rc"
+}
+
+# inflight_report_rate_limit <step> <path> — after a failed read, prints one `[RATE LIMIT]` line when the
+# failure is a used-up GitHub rate limit (issue #660); nothing otherwise. Needs the caller's
+# `inflight_get_rate_limit` and `inflight_get_status`; a caller without them prints nothing. A caller that
+# keeps the failed read's error text in INFLIGHT_ERR_FILE adds the error-text half of the rule.
+inflight_report_rate_limit() {
+    local text=""
+    declare -F inflight_get_rate_limit >/dev/null || return 0
+    [[ -n "${INFLIGHT_ERR_FILE:-}" && -r "$INFLIGHT_ERR_FILE" ]] && text=$(cat "$INFLIGHT_ERR_FILE")
+    github_quota_report "$1" "$text" "$2" || true
 }
 
 inflight_compute() {
