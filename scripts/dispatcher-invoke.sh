@@ -481,8 +481,7 @@ write_field() {
 # current UTC time under --dry-run, or when the response carries none), so a
 # caller can key an actionable event on it (issue #359). Returns non-zero when
 # the block could not write and verify the comment.
-# post_comment <issue> <body> [<attempts>] — attempts defaults to 3; a caller
-# with its own retry loop (record_merge_owner, B2 until #433) passes 1.
+# post_comment <issue> <body> [<attempts>] — attempts defaults to 3 (write.py retries).
 
 LAST_POSTED_AT=""
 LAST_POST_CAUSE=""
@@ -1042,15 +1041,27 @@ label_pending_cleanup() {
     dispatcher_write label --number "$1" --add "$EVIDENCE_PENDING_LABEL"
 }
 
-# merge_step <operation> [args...] — the merge-step outcome (merge_step.py,
-# issue #681). MERGE_STEP_JSON holds the answer and MERGE_STEP_OUTCOME its
-# outcome, empty when the call failed.
+# merge_step <operation> [args...] — the merge-step rule (merge_step.py, #681, #778): MERGE_STEP_JSON is the answer,
+# MERGE_STEP_OUTCOME its outcome, empty when the call failed.
 merge_step() {
-    MERGE_STEP_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" \
-        CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}" \
-        DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" \
-        "$HPW_BIN" dispatcher merge-step "$@" 2>/dev/null) || true
-    MERGE_STEP_OUTCOME=$(jq -r '.outcome // empty' <<< "$MERGE_STEP_JSON" 2>/dev/null) || MERGE_STEP_OUTCOME=""
+    MERGE_STEP_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}" \
+        DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" "$HPW_BIN" dispatcher merge-step "$@" --log-prefix "$LOG_PREFIX" 2>/dev/null) || true
+    MERGE_STEP_OUTCOME=$(jq -r 'select(.ok == true and (.post | type) == "object") | .outcome // empty' <<< "$MERGE_STEP_JSON" 2>/dev/null) \
+        || MERGE_STEP_OUTCOME=""
+}
+
+# merge_step_post <issue> [<step>] — what the last merge_step answer says to post (#778): its log lines, its blocker (a
+# typed one once, through post_blocker_once; 3 when that post fails) and its failure count. Returns the answer's rc.
+merge_step_post() {
+    local post rc b
+    post=$(jq -c '.post' <<< "$MERGE_STEP_JSON") && rc=$(jq -r '.rc' <<< "$post")
+    jq -r '.log[]' <<< "$post"; jq -r '.error[]' <<< "$post" >&2
+    mapfile -t b < <(jq -r '.blocker // empty | .type, .marker, .reason, .unblocked_when, .state, .next[]' <<< "$post")
+    if [[ -n "${b[0]:-}" ]]; then post_blocker_once "$1" "$TARGET_TITLE" "${b[0]}" "${b[1]}" "${b[@]:3}" || return 3
+    elif (( ${#b[@]} )); then post_mid_cycle_blocker "$1" "$TARGET_TITLE" "$2" "${b[@]:1}" || true; fi
+    mapfile -t b < <(jq -r '.count_failure // empty | .item, .ref, .what, .target, .since, .kind' <<< "$post")
+    (( ${#b[@]} == 0 )) || evidence_record_failure "$1" "$TARGET_TITLE" "${b[@]}" || rc=$?
+    return "$rc"
 }
 
 # cleanup_retry <operation> [args...] — the cleanup outcome and retry rule (cleanup_retry.py,
@@ -1942,12 +1953,6 @@ next_new_work() {
 }
 
 # ─── Utility: /merge and /cleanup, shared by Steps E3/E4 and the resume pass ─
-# One merge attempt per PR head (issue #293): when /merge fails, the mid-cycle
-# blocker records the head it was tried on. The story stays in the merge step,
-# and the resume pass skips it until the PR has a new head or the PO posts a
-# standalone `/unblock` line after the blocker. Without this a blocked merge
-# would start a model session on every poll.
-
 # /merge and /cleanup start no model session (issue #264): the scripts decide
 # from GitHub and git facts alone, so there is no allowance check, no executor
 # budget increment and no executor tier. Their step-by-step parity with
@@ -1965,183 +1970,63 @@ run_phase_script() {
     bash "$script" "$@" --repo "$REPO"
 }
 
-# Merge ownership evidence (docs/MERGE-POLICY.md, issue #264): right after the
-# dispatcher's own /implement session, the PR carries a marker naming the head
-# that session produced. scripts/dispatcher-merge.sh merges only a head with
-# this marker on a comment of the dispatcher's own account, so a head pushed by
-# anyone else (a manual /implement, a human) is never merged by the dispatcher.
-merge_owner_marker() {
-    dispatcher_marker "action=merge-owner pr=$1 head=$2"
-}
+# The merge-owner marker (docs/MERGE-POLICY.md, #264): the only head scripts/dispatcher-merge.sh merges (merge_step.py → owner).
+merge_owner_marker() { dispatcher_marker "action=merge-owner pr=$1 head=$2"; }
 
+# Owner of what is posted when neither the marker nor its pending copy (#348) is written: merge_step.py owner_unwritten_post.
 record_merge_owner() {
-    local issue_num="$1" head_before="${2:-}" pr_json pr_number head_sha
+    local issue_num="$1" head_before="${2:-}" pr_json pr_number head_sha marker
     pr_json=$(find_linked_pr_json "$issue_num" 2>/dev/null) || pr_json=""
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json" 2>/dev/null)
-    head_sha=$(jq -r '.head.sha // empty' <<< "$pr_json" 2>/dev/null)
-    if [[ -z "$pr_number" || -z "$head_sha" ]]; then
-        echo "Warning: no linked PR head for #$issue_num; merge ownership not recorded (the merge will block)." >&2
-        return 0
-    fi
-    if [[ -n "$head_before" && "$head_sha" == "$head_before" ]]; then
-        echo "Note: /implement pushed no new head on PR #$pr_number; merge ownership not recorded for $head_sha." >&2
-        return 0
-    fi
-    local marker attempt
+    pr_number=$(jq -r '.number // empty' <<< "$pr_json" 2>/dev/null) head_sha=$(jq -r '.head.sha // empty' <<< "$pr_json" 2>/dev/null)
+    [[ -n "$pr_number" && -n "$head_sha" ]] || { echo "Warning: no linked PR head for #$issue_num; merge ownership not recorded (the merge will block)." >&2; return 0; }
+    [[ "$head_sha" != "$head_before" ]] || { echo "Note: /implement pushed no new head on PR #$pr_number; merge ownership not recorded for $head_sha." >&2; return 0; }
     marker=$(merge_owner_marker "$pr_number" "$head_sha")
-    for attempt in 1 2 3; do
-        post_comment "$pr_number" "$marker" 1 && return 0  # this loop is the retry
-        sleep "${COMMENT_RETRY_DELAY:-2}"
-    done
-    # Issue #348: leave the marker as an evidence-pending comment, so a later run
-    # posts it for exactly this head before the merge (ensure_merge_owner).
+    post_comment "$pr_number" "$marker" && return 0
     echo "Warning: could not record merge ownership on PR #$pr_number; recording it as pending for head ${head_sha:0:7}." >&2
-    local pending
-    pending=$(evidence_pending_comment "merge-owner" "$head_sha" "$marker")
-    for attempt in 1 2 3; do
-        post_comment "$pr_number" "$pending" 1 && return 0
-        sleep "${COMMENT_RETRY_DELAY:-2}"
-    done
-    # Neither form is on GitHub, so no later run could tell that this head is
-    # the session's own. Fail the run (an unexpected exit, so the dispatcher
-    # sends its dispatcher_error) instead of advancing without ownership.
-    echo "Error: could not record merge ownership or its pending copy on PR #$pr_number; stopping before the hand-off so the story does not advance without it." >&2
-    # Issue #540: say the true reason on the story now, with the marker the next run
-    # reads, so it does not post a neutral blocker that cannot know the cause.
-    local cause="${LAST_POST_CAUSE:-unknown}"
-    post_blocker_once "$issue_num" "${TARGET_TITLE:-}" "resource" \
-        "$(merge_owner_missing_marker "$pr_number" "$head_sha")" \
-        "the PO merges PR #$pr_number by hand with /merge $pr_number and then runs /cleanup $pr_number (docs/TAKEOVER-RULES.md → Merge Takeover)" \
-        "the merge-owner record could not be written for head ${head_sha:0:7} on PR #$pr_number (the dispatcher's own session pushed it, but the comment write failed after 6 attempts); cause: $cause; the dispatcher does not merge it" \
-        "/merge" "$pr_number" "Claude Code or Codex" \
-        "the PO runs /cleanup $pr_number (Merge Takeover)" \
-        || echo "Warning: could not post the merge-owner blocker on #$issue_num (${LAST_POST_CAUSE:-unknown})." >&2
+    post_comment "$pr_number" "$(evidence_pending_comment "merge-owner" "$head_sha" "$marker")" && return 0
+    merge_step owner --repo "$REPO" --issue "$issue_num" --pr "$pr_number" --head "$head_sha" --cause "${LAST_POST_CAUSE:-unknown}"
+    [[ -n "$MERGE_STEP_OUTCOME" ]] || { echo "Error: could not record merge ownership on PR #$pr_number; hpw could not compose its blocker." >&2; return 1; }
+    merge_step_post "$issue_num" || [[ $? -ne 3 ]] || echo "Warning: could not post the merge-owner blocker on #$issue_num (${LAST_POST_CAUSE:-unknown})." >&2
     return 1
 }
 
-# record_failed_session_owner <issue> <head-before> — issue #578 (E10, third case): a
-# dispatcher /implement session that exits non-zero may still have pushed a head. That head
-# is the dispatcher's own work, so it gets the merge-owner marker (or its evidence-pending
-# copy) after the failed-session blocker, and a continued session that pushes nothing still
-# reaches the merge. No new head: no marker. A write that fails never changes the failing
-# exit code of the run.
-record_failed_session_owner() {
-    record_merge_owner "$1" "${2:-}" || echo "Warning: the merge owner of the failed session's head on #$1 could not be recorded." >&2
-    return 0
-}
+# record_failed_session_owner <issue> <head-before> — #578: a failed /implement's own head gets the merge-owner record; never fails.
+record_failed_session_owner() { record_merge_owner "$1" "${2:-}" || echo "Warning: the merge owner of the failed session's head on #$1 could not be recorded." >&2; }
 
-# ensure_merge_owner <pr> <head> — before a merge: posts a pending owner marker
-# for exactly this head (issue #348). 0: go on to the merge script, which still
-# decides; 1: the marker is still missing, do not merge in this run.
+# ensure_merge_owner <pr> <head> — posts a pending owner marker for this head (#348); non-zero: still missing, no merge now.
 ensure_merge_owner() {
-    local pr_number="$1" head_sha="$2"
-    [[ -n "$head_sha" ]] || return 0
-    evidence_retry "$pr_number" "merge-owner" "pr$pr_number-${head_sha:0:7}" "$ISSUE_NUMBER" "$TARGET_TITLE" "$head_sha"
-    [[ $? -eq 0 ]]
+    [[ -z "$2" ]] || evidence_retry "$1" "merge-owner" "pr$1-${2:0:7}" "$ISSUE_NUMBER" "$TARGET_TITLE" "$2"
 }
 
-# settle_merge_confirmation <pr> — after a completed merge: posts a pending
-# confirmation once, then follows the confirmation rule (merge_step.py
-# decide_confirmation, issues #348, #505, #681). 0: cleanup may follow; 1: the
-# confirmation is still missing and the story stays in the merge step (the next
-# run retries it); 2: retrying stopped, waiting for the PO's /unblock.
+# Owner: merge_step.py decide_confirmation and confirmation_post (#681, #778). 0: cleanup may follow; 1: the confirmation
+# is still missing (the next run retries it); 2: retrying stopped, waiting for the PO's /unblock.
 settle_merge_confirmation() {
-    local pr_number="$1" rc=0 note
+    local pr_number="$1" rc=0
     evidence_retry "$pr_number" "merge-confirmation" "pr$pr_number" "$ISSUE_NUMBER" "$TARGET_TITLE" || rc=$?
     merge_step confirmation --repo "$REPO" --pr "$pr_number" --issue "$ISSUE_NUMBER" --retry-rc "$rc"
-    while IFS= read -r note; do
-        [[ -z "$note" ]] || echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: $note" >&2
-    done < <(jq -r '.notes[]?' <<< "$MERGE_STEP_JSON" 2>/dev/null || true)
     case "$MERGE_STEP_OUTCOME" in
-        retry) return "$(jq -r '.rc // 1' <<< "$MERGE_STEP_JSON")" ;;
-        confirmed) return 0 ;;
-        po_merged)
-            echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: PR #$pr_number changes decision documents and the PO merged it; no merge confirmation from the dispatcher is expected"
-            return 0 ;;
-        waived)
-            echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: the missing merge confirmation on PR #$pr_number was waived with /unblock"
-            return 0 ;;
-        gave_up)
-            echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: PR #$pr_number is merged but carries no merge confirmation from the dispatcher; retrying stopped, waiting for a PO /unblock line"
-            return 2 ;;
-        missing) ;;
-        *)
-            echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: the merge confirmation on PR #$pr_number could not be decided; cleanup waits for the next run" >&2
+        "") echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: the merge confirmation on PR #$pr_number could not be decided; cleanup waits for the next run" >&2
             return $(( rc == 0 ? 1 : rc )) ;;
+        *) merge_step_post "$ISSUE_NUMBER" ;;
     esac
-    echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: PR #$pr_number is merged but carries no merge confirmation from the dispatcher; cleanup waits" >&2
-    rc=0
-    evidence_record_failure "$ISSUE_NUMBER" "$TARGET_TITLE" "merge-confirmation-missing" "pr$pr_number" \
-        "the merge confirmation on PR #$pr_number (no confirmation and no pending text exist)" \
-        "$pr_number" "$(pr_merged_at "$pr_number")" merge-gate || rc=$?
-    return $(( rc == 0 ? 1 : rc ))
 }
 
-merge_attempt_marker() {
-    build_attempt_marker merge "$1" "$2"
-}
+merge_attempt_marker() { build_attempt_marker merge "$1" "$2"; }
 
-# decision_files_text <space-separated files> — the first 5 files, then
-# "and <k> more", so the Slack text cap never cuts the PR number or the
-# instruction (issue #502).
-decision_files_text() {
-    local -a list
-    read -r -a list <<< "$1"
-    local n=${#list[@]} shown
-    if (( n > 5 )); then
-        shown="${list[*]:0:5}"
-        shown="${shown// /, }, and $((n - 5)) more"
-    else
-        shown="${list[*]}"
-        shown="${shown// /, }"
-    fi
-    printf '%s' "$shown"
-}
-
+# Owner: merge_step.py decide_merge and merge_post (#681, #778): the outcome after the merge script and what is posted.
 run_merge_or_block() {
-    local pr_number="$1" head_sha="$2" marker=""
-    [[ -n "$head_sha" ]] && marker=$(merge_attempt_marker "$pr_number" "$head_sha")
+    local pr_number="$1" head_sha="$2" merge_err merge_rc=0
     LAST_ACTION="running the merge script for PR #$pr_number"
-    # The script's stderr is kept for the decision-document blocker (issue #502)
-    # and passed on unchanged.
-    local merge_err merge_rc=0
-    merge_err=$(mktemp) || merge_err=/dev/null
-    run_phase_script "$MERGE_SCRIPT" "/merge" --pr "$pr_number" 2>"$merge_err" || merge_rc=$?
-    [[ "$merge_err" == /dev/null ]] || cat "$merge_err" >&2
-    # What follows the exit code is the merge-step rule (merge_step.py decide_merge, issue #681).
-    # Exit 0 is a completed merge even when the rule cannot be asked (AC 4):
-    # the merge is on GitHub, and the confirmation step reads it next.
-    merge_step merge --repo "$REPO" --pr "$pr_number" --merge-rc "$merge_rc"
-    if [[ -z "$MERGE_STEP_OUTCOME" && $merge_rc -eq 0 ]]; then
-        echo "Warning: the merge-step rule could not be read for PR #$pr_number; the merge script exited 0, so the merge is complete." >&2
-        MERGE_STEP_OUTCOME=merged
-    fi
-    case "$MERGE_STEP_OUTCOME" in
-        merged)
-            [[ "$merge_err" == /dev/null ]] || rm -f "$merge_err"
-            echo "✓ /merge completed for PR #$pr_number"
-            return 0 ;;
-        confirmation_retry)
-            [[ "$merge_err" == /dev/null ]] || rm -f "$merge_err"
-            echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: PR #$pr_number is merged but its confirmation comment was not posted; retried on a later run"
-            return 0 ;;
-        decision_documents)
-            local files cause
-            files=$(sed -n 's/^.*Files: //p' "$merge_err" | head -n 1)
-            files=$(decision_files_text "$files")
-            cause="PR #$pr_number changes decision documents (ADR-011): ${files:-(files not reported)}. The PO reviews and merges it personally in GitHub. This is a planned step, not a failure."
-            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "merge" "$marker" "$cause" \
-                "The PO has reviewed and merged PR #$pr_number in GitHub, then replies with a line that is exactly /unblock." \
-                "waiting for the PO to review and merge PR #$pr_number; the story stays in the merge step" \
-                "/unblock" "$ISSUE_NUMBER" "a reply on GitHub" \
-                "the dispatcher continues after the PO has reviewed and merged PR #$pr_number in GitHub" ;;
-        *)
-            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "merge" "$marker" "" "" "" \
-                "/merge" "$pr_number" ;;
-    esac
+    merge_err=$(mktemp) || merge_err=/dev/null  # its Files: line names the decision documents (#502); passed on unchanged
+    run_phase_script "$MERGE_SCRIPT" "/merge" --pr "$pr_number" 2>"$merge_err" || merge_rc=$?; cat "$merge_err" >&2
+    merge_step merge --repo "$REPO" --pr "$pr_number" --merge-rc "$merge_rc" --issue "$ISSUE_NUMBER" --head "$head_sha" --files-from "$merge_err"
     [[ "$merge_err" == /dev/null ]] || rm -f "$merge_err"
-    DISPATCH_HANDLED=true
-    exit 1
+    if [[ -z "$MERGE_STEP_OUTCOME" ]]; then  # the rule cannot be asked: exit 0 is still a completed merge, else the merge blocker
+        (( merge_rc != 0 )) || { echo "Warning: the merge-step rule could not be read for PR #$pr_number; the merge script exited 0, so the merge is complete." >&2
+                                 echo "✓ /merge completed for PR #$pr_number"; return 0; }
+        post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" merge "$([[ -z "$head_sha" ]] || merge_attempt_marker "$pr_number" "$head_sha")" "" "" "" "/merge" "$pr_number" || true
+    elif merge_step_post "$ISSUE_NUMBER" merge; then return 0; fi
+    DISPATCH_HANDLED=true; exit 1
 }
 
 # cleanup_evidence_recorded <issue> — 0 when the closing summary is on the story, or its pending

@@ -166,7 +166,8 @@ def _invoke_readers() -> str:
 
 
 def _function(name: str) -> str:
-    match = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", INVOKE_TEXT, re.MULTILINE | re.DOTALL)
+    # A function body spans lines, or sits on one line (``name() { ...; }``, #778).
+    match = re.search(rf"^{name}\(\) \{{(?: [^\n]*\}}\n|\n.*?^\}}\n)", INVOKE_TEXT, re.MULTILINE | re.DOTALL)
     assert match, f"{name} not found in scripts/dispatcher-invoke.sh"
     return match.group(0)
 

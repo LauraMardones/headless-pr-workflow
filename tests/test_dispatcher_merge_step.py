@@ -298,3 +298,171 @@ def test_681_a_bash_or_python_copy_of_the_merge_step_rule_fails_the_guard(tmp_pa
     copy.write_text(text, encoding="utf-8")
     problems = rule_guard.find_violations(tmp_path, [rule])
     assert len(problems) == 1 and problems[0].startswith(f"merge_step_outcome: new copy: {path} defines ")
+
+
+# ── Issue #778: what the dispatcher posts for each outcome ────────────────────
+
+HEAD = "abcdef1234567890"
+ATTEMPT = f"<!-- hpw:dispatcher action=merge-attempt pr={PR} head={HEAD} -->"
+
+
+def merge_facts(**extra) -> dict:
+    return {"pr": PR, "issue": STORY, "head": HEAD, "files": "", "log_prefix": "", **extra}
+
+
+def test_778_merged_and_confirmation_retry_log_a_line_and_return_0():
+    assert merge_step.merge_post("merged", merge_facts()) == {
+        "log": [f"✓ /merge completed for PR #{PR}"], "error": [], "rc": 0, "blocker": None, "count_failure": None}
+    post = merge_step.merge_post("confirmation_retry", merge_facts(log_prefix="[DRY RUN] "))
+    assert post["log"] == [f"[DRY RUN] [RESUME] #{STORY}: PR #{PR} is merged but its confirmation comment was not "
+                           "posted; retried on a later run"] and post["rc"] == 0 and post["blocker"] is None
+
+
+def test_778_decision_documents_post_the_planned_po_merge_blocker():
+    post = merge_step.merge_post("decision_documents", merge_facts(files="docs/decisions/ADR-020.md specs/9-x/spec.md"))
+    assert post["rc"] == 1 and post["log"] == [] and post["count_failure"] is None
+    assert post["blocker"] == {
+        "type": "", "marker": ATTEMPT,
+        "reason": f"PR #{PR} changes decision documents (ADR-011): docs/decisions/ADR-020.md, specs/9-x/spec.md. The PO "
+                  "reviews and merges it personally in GitHub. This is a planned step, not a failure.",
+        "unblocked_when": f"The PO has reviewed and merged PR #{PR} in GitHub, then replies with a line that is exactly "
+                          "/unblock.",
+        "state": f"waiting for the PO to review and merge PR #{PR}; the story stays in the merge step",
+        "next": ["/unblock", str(STORY), "a reply on GitHub",
+                 f"the dispatcher continues after the PO has reviewed and merged PR #{PR} in GitHub"]}
+    unreported = merge_step.merge_post("decision_documents", merge_facts())
+    assert "(ADR-011): (files not reported). The PO" in unreported["blocker"]["reason"]
+
+
+@pytest.mark.parametrize("head, marker", [(HEAD, ATTEMPT), ("", "")])
+def test_778_any_other_merge_outcome_posts_the_merge_blocker(head, marker):
+    for outcome in ("merge_blocker", "anything-else"):
+        post = merge_step.merge_post(outcome, merge_facts(head=head))
+        assert post["rc"] == 1 and post["blocker"] == {
+            "type": "", "marker": marker, "reason": "", "unblocked_when": "", "state": "",
+            "next": ["/merge", str(PR), "", ""]}
+
+
+@pytest.mark.parametrize("files, text", [
+    ("", ""),
+    ("a.md", "a.md"),
+    ("a b c d e", "a, b, c, d, e"),
+    ("a b c d e f g", "a, b, c, d, e, and 2 more"),
+])
+def test_778_decision_files_text_shows_five_files_then_the_rest_as_a_count(files, text):
+    assert merge_step.decision_files_text(files) == text
+
+
+def test_778_files_line_reads_the_first_files_line_of_the_merge_scripts_stderr(tmp_path):
+    err = tmp_path / "err"
+    err.write_text("noise\nBlocked: decision documents. Files: specs/1-a/spec.md docs/decisions/ADR-1.md\n"
+                   "Files: later.md\n", encoding="utf-8")
+    assert merge_step.files_line(str(err)) == "specs/1-a/spec.md docs/decisions/ADR-1.md"
+    assert merge_step.files_line(str(tmp_path / "missing")) == "" and merge_step.files_line("") == ""
+
+
+def confirmation(outcome, **facts):
+    base = {"pr": PR, "issue": STORY, "retry_rc": 0, "notes": [], "merged_at": "2026-10-13T09:30:00Z",
+            "log_prefix": ""}
+    return merge_step.confirmation_post(outcome, {**base, **facts}, {"outcome": outcome, **facts.pop("fields", {})})
+
+
+@pytest.mark.parametrize("outcome, rc, log, error", [
+    ("confirmed", 0, [], []),
+    ("po_merged", 0, [f"[RESUME] #{STORY}: PR #{PR} changes decision documents and the PO merged it; no merge "
+                      "confirmation from the dispatcher is expected"], []),
+    ("waived", 0, [f"[RESUME] #{STORY}: the missing merge confirmation on PR #{PR} was waived with /unblock"], []),
+    ("gave_up", 2, [f"[RESUME SKIP] #{STORY}: PR #{PR} is merged but carries no merge confirmation from the "
+                    "dispatcher; retrying stopped, waiting for a PO /unblock line"], []),
+    (None, 1, [], [f"[RESUME SKIP] #{STORY}: the merge confirmation on PR #{PR} could not be decided; cleanup waits "
+                   "for the next run"]),
+])
+def test_778_each_confirmation_outcome_posts_its_line_and_return_code(outcome, rc, log, error):
+    post = confirmation(outcome)
+    assert (post["rc"], post["log"], post["error"], post["blocker"], post["count_failure"]) == (rc, log, error, None, None)
+
+
+def test_778_a_failed_retry_keeps_its_code_and_an_undecided_one_keeps_it_too():
+    assert merge_step.confirmation_post("retry", {"pr": PR, "issue": STORY}, {"outcome": "retry", "rc": 2})["rc"] == 2
+    assert confirmation("unreadable", retry_rc=2)["rc"] == 2
+
+
+def test_778_a_missing_confirmation_is_counted_with_the_merge_time():
+    post = confirmation("missing", notes=["merged_by of PR #900 is not readable; handled as an unconfirmed merge"])
+    assert post["rc"] == 1 and post["log"] == [] and post["blocker"] is None
+    assert post["error"] == [
+        f"[RESUME] #{STORY}: merged_by of PR #900 is not readable; handled as an unconfirmed merge",
+        f"[RESUME SKIP] #{STORY}: PR #{PR} is merged but carries no merge confirmation from the dispatcher; cleanup waits"]
+    assert post["count_failure"] == {
+        "item": "merge-confirmation-missing", "ref": f"pr{PR}",
+        "what": f"the merge confirmation on PR #{PR} (no confirmation and no pending text exist)",
+        "target": str(PR), "since": "2026-10-13T09:30:00Z", "kind": "merge-gate"}
+
+
+def test_778_the_confirmation_answer_carries_the_post_and_the_merge_time(settings, capsys):
+    gw = Gateway(pr=merged_pr(merger="someone-else"), files=[])
+    rc, out = run(gw, settings, capsys, "confirmation", "--repo", "o/r", "--pr", str(PR), "--issue", str(STORY),
+                  "--retry-rc", "0", "--log-prefix", "[DRY RUN] ")
+    assert rc == 0 and out["outcome"] == "missing"
+    assert out["post"]["count_failure"]["since"] == "2026-10-13T09:30:00Z"
+    assert out["post"]["error"][-1].startswith(f"[DRY RUN] [RESUME SKIP] #{STORY}: PR #{PR} is merged")
+
+
+def test_778_the_merge_answer_reads_the_files_line_and_names_the_head(settings, capsys, tmp_path):
+    err = tmp_path / "err"
+    err.write_text("Files: docs/decisions/ADR-9.md\n", encoding="utf-8")
+    rc, out = run(Gateway(pr={"number": PR, "merged_at": None}), settings, capsys, "merge", "--repo", "o/r",
+                  "--pr", str(PR), "--merge-rc", "3", "--issue", str(STORY), "--head", HEAD, "--files-from", str(err))
+    assert rc == 0 and out["outcome"] == "decision_documents"
+    assert out["post"]["blocker"]["marker"] == ATTEMPT
+    assert "(ADR-011): docs/decisions/ADR-9.md." in out["post"]["blocker"]["reason"]
+
+
+def test_778_a_merge_owner_record_that_cannot_be_written_posts_the_resource_blocker(settings, capsys):
+    rc, out = run(Gateway(), settings, capsys, "owner", "--repo", "o/r", "--issue", str(STORY), "--pr", str(PR),
+                  "--head", HEAD, "--cause", "hpw exit code 7 and no output on stdout")
+    assert rc == 0 and out["ok"] is True and out["outcome"] == "unwritten"
+    assert out["post"] == merge_step.owner_unwritten_post(STORY, PR, HEAD, "hpw exit code 7 and no output on stdout")
+    post = out["post"]
+    assert post["rc"] == 1 and post["log"] == [] and post["error"] == [
+        f"Error: could not record merge ownership or its pending copy on PR #{PR}; stopping before the hand-off so the "
+        "story does not advance without it."]
+    assert post["blocker"] == {
+        "type": "resource", "marker": f"<!-- hpw:dispatcher action=merge-owner-missing pr={PR} head={HEAD} -->",
+        "reason": "",
+        "unblocked_when": f"the PO merges PR #{PR} by hand with /merge {PR} and then runs /cleanup {PR} "
+                          "(docs/TAKEOVER-RULES.md → Merge Takeover)",
+        "state": f"the merge-owner record could not be written for head {HEAD[:7]} on PR #{PR} (the dispatcher's own "
+                 "session pushed it, but the comment write failed after 6 attempts); cause: hpw exit code 7 and no "
+                 "output on stdout; the dispatcher does not merge it",
+        "next": ["/merge", str(PR), "Claude Code or Codex", f"the PO runs /cleanup {PR} (Merge Takeover)"]}
+    assert gw_calls_free(Gateway(), settings, capsys)
+
+
+def gw_calls_free(gw, settings, capsys) -> bool:
+    """``merge-step owner`` reads nothing from GitHub."""
+    run(gw, settings, capsys, "owner", "--repo", "o/r", "--issue", str(STORY), "--pr", str(PR), "--head", HEAD)
+    return gw.calls == []
+
+
+def test_778_the_blocker_rule_has_one_python_owner_and_a_bash_copy_fails_the_guard(tmp_path):
+    rule = next(r for r in RULES if r.name == "merge_step_blocker")
+    assert rule.owner == "src/headless_pr_workflow/dispatcher/merge_step.py" and rule.duplicates == ()
+    assert [impl.marker for impl in rule.implementations] == [
+        "merge_post", "decision_files_text", "confirmation_post", "owner_unwritten_post"]
+    assert rule_guard.find_violations(ROOT, [rule]) == []
+    invoke = (ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    assert "decision_files_text" not in invoke and "the merge-owner record could not be written" not in invoke
+    assert "changes decision documents (ADR-011)" not in invoke and "merge_step owner --repo" in invoke
+    owner = tmp_path / rule.owner
+    owner.parent.mkdir(parents=True)
+    owner.write_text((ROOT / rule.owner).read_text(encoding="utf-8"), encoding="utf-8")
+    for marker in ("decision_files_text", "merge_post", "owner_unwritten_post"):
+        copy = tmp_path / "scripts" / "dispatcher-invoke.sh"
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text(f"{marker}() {{\n    printf '%s' \"$1\"\n}}\n", encoding="utf-8")
+        assert rule_guard.find_violations(tmp_path, [rule]) == [
+            f"merge_step_blocker: new copy: scripts/dispatcher-invoke.sh defines '{marker}' (owner {rule.owner})"]
+    inventory = (ROOT / "docs" / "DISPATCHER-DECISIONS.md").read_text(encoding="utf-8")
+    row = next(line for line in inventory.splitlines() if line.startswith("| `merge_step_blocker` |"))
+    assert "`src/headless_pr_workflow/dispatcher/merge_step.py` (owner)" in row
