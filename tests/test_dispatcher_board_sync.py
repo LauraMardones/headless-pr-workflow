@@ -618,7 +618,7 @@ def test_a_rate_limited_read_names_the_limit_and_its_reset_and_writes_nothing(ca
     err = capsys.readouterr().err
     assert (result.result, result.exit_code) == ("unreadable", 3)
     assert err.count("[RATE LIMIT]") == 1
-    assert "[RATE LIMIT] read open issues: GitHub API rate limit used up; resets 2026-12-25T12:00:00Z" in err
+    assert "[RATE LIMIT] read open issues: GitHub API rate limit used up; resets 2026-12-25T12:00:00Z; next: the first poll after the reset retries; no PO action needed" in err
     assert "[SYNC] unreadable: " in err
     assert not gw.writes and not gw.body_writes
 

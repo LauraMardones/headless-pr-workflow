@@ -78,7 +78,7 @@ check() {  # <name> <condition-exit-code>
 
 run_poll limit
 check "rate limit: one [RATE LIMIT] line with the reset time" \
-    "$([[ "$(grep -c '^\[RATE LIMIT\]' <<< "$ERR")" == 1 ]] && grep -qF '[RATE LIMIT] read open pull requests: GitHub API rate limit used up; resets 2026-12-25T12:00:00Z' <<< "$ERR"; echo $?)"
+    "$([[ "$(grep -c '^\[RATE LIMIT\]' <<< "$ERR")" == 1 ]] && grep -qF '[RATE LIMIT] read open pull requests: GitHub API rate limit used up; resets 2026-12-25T12:00:00Z; next: the first poll after the reset retries; no PO action needed' <<< "$ERR"; echo $?)"
 check "rate limit: exit 1, nothing chosen or started" \
     "$([[ "$RC" == 1 && -z "$(jq -r '.next_issue // empty' <<< "$OUT" 2>/dev/null || true)" ]] && ! grep '^hpw called' "$CALL_LOG" | grep -qv 'marker whoami'; echo $?)"
 check "rate limit: the existing unreadable lines stay" \
@@ -86,7 +86,7 @@ check "rate limit: the existing unreadable lines stay" \
 
 run_poll limit-down
 check "rate limit with /rate_limit down: resets unknown" \
-    "$(grep -qF 'GitHub API rate limit used up; resets unknown' <<< "$ERR"; echo $?)"
+    "$(grep -qF 'GitHub API rate limit used up; resets unknown; next: the first poll after the reset retries; no PO action needed' <<< "$ERR"; echo $?)"
 check "rate limit with /rate_limit down: exit 1" "$([[ "$RC" == 1 ]]; echo $?)"
 
 run_poll bad-gateway

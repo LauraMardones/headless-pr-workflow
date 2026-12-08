@@ -118,6 +118,10 @@ def sync_board(gateway: Gateway, repo: str, *, epic: int | None = None, attempts
         return _result("unreadable", [], [], [], dry_run, str(exc))
 
 
+# The one next step every ``[RATE LIMIT]`` line carries (issue #812); scripts/lib/in-flight.sh GITHUB_QUOTA_NEXT says the same.
+QUOTA_NEXT_STEP = "next: the first poll after the reset retries; no PO action needed"
+
+
 def _log_rate_limit(gateway: Gateway, exc: GatewayError) -> None:
     """One ``[RATE LIMIT]`` line when a read failed because the rate limit is used up (issue #660)."""
 
@@ -133,7 +137,7 @@ def _log_rate_limit(gateway: Gateway, exc: GatewayError) -> None:
                 reset = datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         except Exception:  # the reset time is a courtesy: a failed read must not hide the rate limit
             pass
-    log(f"[RATE LIMIT] {step.group(0) if step else exc.step}: GitHub API rate limit used up; resets {reset}")
+    log(f"[RATE LIMIT] {step.group(0) if step else exc.step}: GitHub API rate limit used up; resets {reset}; {QUOTA_NEXT_STEP}")
 
 
 def _result(result: str, corrections: list, skipped: list, progress: list, dry_run: bool, error: str | None) -> Result:

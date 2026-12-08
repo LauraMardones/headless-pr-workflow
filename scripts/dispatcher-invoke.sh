@@ -1113,7 +1113,7 @@ CLAUDE_LIMIT_RESET_TS=""
 CLAUDE_SESSION_ARGS=(-p --output-format stream-json --verbose
                      --permission-mode bypassPermissions --strict-mcp-config)
 
-run# session_quota_report <label> <work-dir> <result-text> — one `[RATE LIMIT]` line when the session's own
+# session_quota_report <label> <work-dir> <result-text> — one `[RATE LIMIT]` line when the session's own
 # error text (its result, its stderr, or a failed tool result) names the GitHub rate limit. Provider usage
 # limits were told apart before (claude_limit_stop) and name `rate_limit`, not `rate limit`.
 session_quota_report() {
@@ -1123,7 +1123,7 @@ session_quota_report() {
     github_quota_report "$label" "$text"$'\n'"$(cat "$work/stderr.txt" 2>/dev/null)"$'\n'"$tool_errors" || true
 }
 
-_claude_code_session() {
+run_claude_code_session() {
     CLAUDE_LIMIT_RESET_TS=""
     local alias="$1" token="$2" task_prompt="$3" slash_command="$4" target_arg="$5"
     local work rc=0
