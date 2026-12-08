@@ -1057,11 +1057,10 @@ def resume_answer(tmp: Path, f: dict[str, Any], swap: str = "") -> str:
 
     stubs = "".join(f"{name}() {{ :; }}\n" for name in (
         "retry_pending_cleanup_summaries", "inflight_prepare", "drain_actionable_events", "run_conflict_rounds",
-        "refresh_board_after_resumed_story", "settle_merge_confirmation", "load_story_context"))  # fmt: skip
+        "settle_merge_confirmation", "load_story_context"))  # fmt: skip
     # The shims read through the fake gh; inflight_compute keeps the in-flight readers.
     body = (_function("find_linked_pr_json") + _function("find_merged_linked_pr") + stubs
             + _function("run_resume_pass") + swap
-            + f'resume_row_story() {{ [[ "$2" == {STORY} ]] && "$1" "$2" item "${{@:3}}"; }}\n'
             + "finish_story() { echo finish; }\n"
             + _function("resume_finish_story")
             + "".join(f"{fn}() {{ echo {word}; }}\n" for fn, word in (

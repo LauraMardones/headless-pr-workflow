@@ -1596,125 +1596,6 @@ fix_round_facts() {
     FIX_ROUND_JSON="$out"
 }
 
-# ─── Utility: paginated project board fetch (D1 fix) ──────────────────────────
-# Walks every page of project items via cursor pagination (capped at 50 pages /
-# 5000 items as a runaway-loop safety valve) instead of the previous hard cap
-# of the first 100 items. Returns a BOARD_DATA-shaped JSON object:
-#   {data:{repository:{projectsV2:{nodes:[{id, fields:{nodes:[...]}, items:{nodes:[...]}}]}}}}
-# Project id and field definitions are captured from the first page only
-# (they do not vary per page).
-
-fetch_board_data() {
-    local cursor="" page_count=0 max_pages=50
-    local project_id="" page has_next
-    # Items accumulate on disk, not in a shell variable passed via --argjson:
-    # past ~100 project items (each carrying a full issue body) the growing
-    # JSON blob exceeds the OS argument-length limit ("Argument list too
-    # long"). jq reads file contents directly, which has no such limit.
-    local tmp_dir items_file fields_file page_file
-    tmp_dir="$(mktemp -d)"
-    items_file="$tmp_dir/items.json"
-    fields_file="$tmp_dir/fields.json"
-    echo '[]' > "$items_file"
-    echo '[]' > "$fields_file"
-
-    while :; do
-        page_count=$(( page_count + 1 ))
-        if [[ "$page_count" -gt "$max_pages" ]]; then
-            echo "Warning: hit ${max_pages}-page pagination cap ($((max_pages * 100)) items); board results may be incomplete." >&2
-            break
-        fi
-
-        if [[ -z "$cursor" ]]; then
-            page=$(board_gh api graphql -f query='
-            query($owner: String!, $repo: String!) {
-              repository(owner: $owner, name: $repo) {
-                projectsV2(first: 1) {
-                  nodes {
-                    id
-                    fields(first: 30) {
-                      nodes {
-                        ... on ProjectV2SingleSelectField { id name options { id name } }
-                      }
-                    }
-                    items(first: 100) {
-                      pageInfo { hasNextPage endCursor }
-                      nodes {
-                        id
-                        updatedAt
-                        content { ... on Issue { number title body updatedAt } }
-                        fieldValues(first: 20) {
-                          nodes {
-                            ... on ProjectV2ItemFieldSingleSelectValue {
-                              name
-                              field { ... on ProjectV2SingleSelectField { name } }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            ' -f owner="$OWNER" -f repo="$REPO_NAME") || { rm -rf "$tmp_dir"; return 1; }
-        else
-            page=$(board_gh api graphql -f query='
-            query($owner: String!, $repo: String!, $after: String) {
-              repository(owner: $owner, name: $repo) {
-                projectsV2(first: 1) {
-                  nodes {
-                    id
-                    fields(first: 30) {
-                      nodes {
-                        ... on ProjectV2SingleSelectField { id name options { id name } }
-                      }
-                    }
-                    items(first: 100, after: $after) {
-                      pageInfo { hasNextPage endCursor }
-                      nodes {
-                        id
-                        updatedAt
-                        content { ... on Issue { number title body updatedAt } }
-                        fieldValues(first: 20) {
-                          nodes {
-                            ... on ProjectV2ItemFieldSingleSelectValue {
-                              name
-                              field { ... on ProjectV2SingleSelectField { name } }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            ' -f owner="$OWNER" -f repo="$REPO_NAME" -f after="$cursor") || { rm -rf "$tmp_dir"; return 1; }
-        fi
-
-        if [[ "$page_count" -eq 1 ]]; then
-            project_id=$(echo "$page" | jq -r '.data.repository.projectsV2.nodes[0].id // empty')
-            echo "$page" | jq -c '.data.repository.projectsV2.nodes[0].fields.nodes' > "$fields_file"
-        fi
-
-        page_file="$tmp_dir/page_${page_count}.json"
-        echo "$page" | jq '.data.repository.projectsV2.nodes[0].items.nodes' > "$page_file"
-        jq -s 'add' "$items_file" "$page_file" > "$tmp_dir/items_new.json"
-        mv "$tmp_dir/items_new.json" "$items_file"
-        rm -f "$page_file"
-
-        has_next=$(echo "$page" | jq -r '.data.repository.projectsV2.nodes[0].items.pageInfo.hasNextPage')
-        cursor=$(echo "$page" | jq -r '.data.repository.projectsV2.nodes[0].items.pageInfo.endCursor')
-
-        [[ "$has_next" == "true" ]] || break
-    done
-
-    jq -n --arg pid "$project_id" --slurpfile fields "$fields_file" --slurpfile items "$items_file" \
-        '{data:{repository:{projectsV2:{nodes:[{id:$pid, fields:{nodes:$fields[0]}, items:{nodes:$items[0]}}]}}}}'
-    rm -rf "$tmp_dir"
-}
-
 # ─── Refinement session (issue #319, F2.5) ───────────────────────────────────
 # --refine <n> starts one /refine session and ends the run. It reuses
 # invoke_executor_command(), so the usage limit, the allowance check, the token
@@ -1774,19 +1655,15 @@ if [[ -n "$REFINE_ISSUE" ]]; then
     run_refine
 fi
 
-# ─── Fetch project board data (paginated) ──────────────────────────────────────
-
-LAST_ACTION="fetching project board"
+# ─── Start check: the board exists and can be read (issue #779) ───────────────
+LAST_ACTION="checking project board"
 echo "Fetching project board..."
-BOARD_DATA=$(fetch_board_data) || {
-    echo "Error: Failed to fetch project board data." >&2; exit 1
-}
-
-PROJECT_ID=$(echo "$BOARD_DATA" | jq -r '.data.repository.projectsV2.nodes[0].id // empty')
-[[ -n "$PROJECT_ID" ]] || { echo "Error: No GitHub Projects (v2) board found on $REPO." >&2; exit 1; }
-
-# Issue #478: no Status option is required here. The dispatcher writes no
-# board status, and the board writer reports a missing option per item.
+"$HPW_BIN" dispatcher board check --repo "$REPO" >/dev/null || board_rc=$?
+case "${board_rc:-0}" in
+    0) ;;
+    1) echo "Error: No GitHub Projects (v2) board found on $REPO." >&2; exit 1 ;;
+    *) echo "Error: Failed to fetch project board data." >&2; exit 1 ;;
+esac
 
 # ─── Executable issue types (issue #256) ──────────────────────────────────────
 # Used by the resume pass below and by Step 1b.
@@ -1835,17 +1712,6 @@ admission_executor() {
     STORY_REVIEW_PATH=$(jq -r '.review_path // "none"' <<< "$out")
     STORY_REVIEW_EXECUTOR=$(jq -r '.review_executor // empty' <<< "$out")
     STORY_HAND_OFF_REVIEWER=$(jq -r '.hand_off // empty' <<< "$out")
-}
-
-# ─── Utility: board facts from the current $BOARD_DATA snapshot ──────────────
-
-# board_item_id_of <issue> — the board item of the issue, for the status writes
-# that stay until #461. No status is read: the item is looked up by number.
-board_item_id_of() {
-    local issue_num="$1"
-    echo "$BOARD_DATA" | jq -r --argjson n "$issue_num" '
-        [.data.repository.projectsV2.nodes[0].items.nodes[]
-         | select((.content | type) == "object" and .content.number == $n) | .id][0] // empty'
 }
 
 # ─── New work from the scheduler (issue #474, ADR-010) ───────────────────────
@@ -2108,12 +1974,12 @@ hand_off_pending_facts() {
             2>/dev/null) || { HAND_OFF_JSON=""; return 3; }
 }
 
-# complete_pending_hand_off <issue> <item-id> <pr> <draft> — posts the done marker when the rule, read again, still
+# complete_pending_hand_off <issue> <pr> <draft> — posts the done marker when the rule, read again, still
 # finds the hand-off pending on a ready PR (in_flight.py hand_off_pending; DISPATCHER-DECISIONS.md → hand-off step).
 HAND_OFF_RESUMED_ISSUES=""
 
 complete_pending_hand_off() {
-    local issue_num="$1" item_id="$2" pr_number="$3" pr_draft="$4"
+    local issue_num="$1" pr_number="$2" pr_draft="$3"
     [[ "$pr_draft" != "true" ]] || return 0
     hand_off_pending_facts "$issue_num" "$pr_number" \
         || { echo "Warning: could not read the hand-off markers on #$issue_num; treating them as absent." >&2; return 0; }
@@ -2200,9 +2066,9 @@ STORY_HAND_OFF_REVIEWER=""
 LOG_PREFIX=""
 $DRY_RUN && LOG_PREFIX="[DRY RUN] "
 
-# load_story_context <issue> <item> sets ISSUE_NUMBER, TARGET_* and EXECUTOR_LABEL; 1 when the resume gate skips it.
+# load_story_context <issue> sets ISSUE_NUMBER, TARGET_* and EXECUTOR_LABEL; 1 when the resume gate skips it.
 load_story_context() {
-    local issue_num="$1" item_id="$2"
+    local issue_num="$1"
     STORY_SKIP_REASON=""
     TARGET=$(gh api "repos/$REPO/issues/$issue_num") || {
         STORY_SKIP_REASON="the issue could not be read"; return 1
@@ -2239,8 +2105,8 @@ resume_session_allowed() {
 
 # The merge step (resume_rows, #774): /merge on the plan's PR, re-read here; its gates decide the merge.
 resume_in_merge_story() {
-    local issue_num="$1" item_id="$2" pr_number="$3" pr_json pr_head
-    load_story_context "$issue_num" "$item_id" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
+    local issue_num="$1" pr_number="$2" pr_json pr_head
+    load_story_context "$issue_num" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
     pr_json=$(find_linked_pr_json "$issue_num")
     [[ "$(jq -r '"\(.number // "")|\(.draft // false)"' <<< "$pr_json" 2>/dev/null)" == "$pr_number|false" ]] || {
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: PR #$pr_number is no longer its open ready PR; the next run decides again"; return 0; }
@@ -2252,7 +2118,7 @@ resume_in_merge_story() {
     case "$(pr_mergeability "$pr_number")" in
         unknown) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: GitHub has not computed mergeability for PR #$pr_number yet; trying again on the next run"
                  return 0 ;;
-        conflicting) if is_review_loop_story; then check_review_loop_pr "$issue_num" "$item_id" "Mergeable" "$pr_number" || true
+        conflicting) if is_review_loop_story; then check_review_loop_pr "$issue_num" "Mergeable" "$pr_number" || true
                      else block_merge_conflict "$issue_num" "$pr_number" "$pr_head"; fi
                      return 0 ;;
     esac
@@ -2271,20 +2137,18 @@ resume_in_merge_story() {
     echo "${LOG_PREFIX}[RESUME] #$issue_num: /merge PR #$pr_number"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
     run_merge_or_block "$pr_number" "$pr_head"
-    refresh_board_after_resumed_story
     settle_merge_confirmation "$pr_number" || return 0
     finish_story
 }
 
 # The finish step (resume_rows, #774): the plan's merged linked PR; Done and /cleanup.
 resume_finish_story() {
-    local issue_num="$1" merged_pr="${3:-}"
-    load_story_context "$issue_num" "$2" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
+    local issue_num="$1" merged_pr="${2:-}"
+    load_story_context "$issue_num" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
     [[ -n "$merged_pr" ]] || merged_pr=$(find_merged_linked_pr "$issue_num") && [[ -n "$merged_pr" ]] || return 0
     echo ""
     echo "${LOG_PREFIX}[RESUME] #$issue_num: PR #$merged_pr is already merged; Done and /cleanup"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
-    refresh_board_after_resumed_story
     settle_merge_confirmation "$merged_pr" || return 0
     finish_story
 }
@@ -2301,8 +2165,8 @@ resume_pr_current() {
 
 # The fix-round step: the branch and its arguments are the plan's (in_flight.py fix_round_branch, #775).
 resume_fix_round() {
-    local issue_num="$1" item_id="$2" branch="$3" pr_number="$4" pr_head="$5" round="${6:-}" maximum="${7:-}"
-    load_story_context "$issue_num" "$item_id" && resume_pr_current "$issue_num" "$pr_number" "$pr_head" || return 0
+    local issue_num="$1" branch="$2" pr_number="$3" pr_head="$4" round="${5:-}" maximum="${6:-}"
+    load_story_context "$issue_num" && resume_pr_current "$issue_num" "$pr_number" "$pr_head" || return 0
     case "$branch" in
         over-max)
             echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: fix round $round on PR #$pr_number is above the maximum of $maximum; no session started"
@@ -2312,9 +2176,9 @@ resume_fix_round() {
                 "/implement" "$issue_num" "Claude Code or Codex" \
                 "the PO replies /unblock on #$issue_num and the dispatcher continues (or raises CODEX_FIX_ROUND_MAX first)" ;;
         attempted)
-            complete_pending_hand_off "$issue_num" "$item_id" "$pr_number" "$RESUME_PR_DRAFT"
+            complete_pending_hand_off "$issue_num" "$pr_number" "$RESUME_PR_DRAFT"
             [[ " $HAND_OFF_RESUMED_ISSUES " != *" $issue_num "* ]] || return 0
-            check_review_loop_pr "$issue_num" "$item_id" "In implementation" "$pr_number" \
+            check_review_loop_pr "$issue_num" "In implementation" "$pr_number" \
                 || echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the fix round was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line" ;;
         start)
             resume_session_allowed "$issue_num" || return 0
@@ -2326,9 +2190,9 @@ resume_fix_round() {
 
 # The continue-draft step: the branch and its arguments are the plan's (in_flight.py continue_branch, #775).
 resume_continue_draft() {
-    local issue_num="$1" item_id="$2" branch="$3" pr_number="$4" pr_head="$5" reason="${6:-}" minutes="${7:-}"
+    local issue_num="$1" branch="$2" pr_number="$3" pr_head="$4" reason="${5:-}" minutes="${6:-}"
     local why="failed session after /unblock"
-    load_story_context "$issue_num" "$item_id" || return 0
+    load_story_context "$issue_num" || return 0
     [[ "$branch" == start ]] || {
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: the story has no single known executor label"; return 0; }
     resume_pr_current "$issue_num" "$pr_number" "$pr_head" true && resume_session_allowed "$issue_num" || return 0
@@ -2461,13 +2325,13 @@ CONFLICT_ROUND_QUEUE=()
 CONFLICT_ROUND_ISSUES=""
 
 queue_conflict_round() {
-    local issue_num="$1" item_id="$2" from_status="$3"
+    local issue_num="$1" from_status="$2"
     [[ " $CONFLICT_ROUND_ISSUES " == *" $issue_num "* ]] && return 0
     CONFLICT_ROUND_ISSUES="${CONFLICT_ROUND_ISSUES:+$CONFLICT_ROUND_ISSUES }$issue_num"
-    CONFLICT_ROUND_QUEUE+=("$issue_num|$item_id|$from_status")
+    CONFLICT_ROUND_QUEUE+=("$issue_num|$from_status")
 }
 
-# check_review_loop_pr <issue> <item> <status> <pr> — the resume pass applies
+# check_review_loop_pr <issue> <status> <pr> — the resume pass applies
 # the rule to a review-loop story's linked PR. It queues an owed conflict
 # round, and for a story "In implementation" or "In review" it posts the
 # blocker for a clean head without merge-owner evidence. Returns 0 when the
@@ -2475,7 +2339,7 @@ queue_conflict_round() {
 # the PR in this run), 1 when the PR needs nothing from this rule or cannot be
 # read.
 check_review_loop_pr() {
-    local issue_num="$1" item_id="$2" status="$3" pr_number="$4" result state head
+    local issue_num="$1" status="$2" pr_number="$3" result state head
     if ! result=$(conflict_round_state "$issue_num" "$pr_number"); then
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not read PR #$pr_number or the comments; the next run decides again" >&2
         return 1
@@ -2485,7 +2349,7 @@ check_review_loop_pr() {
     case "$state" in
         owed)
             echo "${LOG_PREFIX}[RESUME] #$issue_num: PR #$pr_number conflicts with main; the conflict round starts after this run's merges"
-            queue_conflict_round "$issue_num" "$item_id" "$status" ;;
+            queue_conflict_round "$issue_num" "$status" ;;
         tried)
             echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the conflict round was already tried on PR #$pr_number at head ${head:0:7}; waiting for a new head or a PO /unblock line" ;;
         blocked)
@@ -2601,9 +2465,9 @@ conflict_round_blocker() {
 }
 
 run_conflict_round() {
-    local issue_num="$1" item_id="$2" from_status="$3"
+    local issue_num="$1" from_status="$2"
     local pr_json pr_number pr_head blocker_before after_head
-    load_story_context "$issue_num" "$item_id" || return 0
+    load_story_context "$issue_num" || return 0
     is_review_loop_story || return 0
     pr_json=$(find_linked_pr_json "$issue_num")
     pr_number=$(jq -r '.number // empty' <<< "$pr_json")
@@ -2652,10 +2516,10 @@ run_conflict_round() {
 }
 
 run_conflict_rounds() {
-    local entry n id from
+    local entry n from
     for entry in ${CONFLICT_ROUND_QUEUE[@]+"${CONFLICT_ROUND_QUEUE[@]}"}; do
-        IFS='|' read -r n id from <<< "$entry"
-        run_conflict_round "$n" "$id" "$from"
+        IFS='|' read -r n from <<< "$entry"
+        run_conflict_round "$n" "$from"
         drain_actionable_events
     done
     CONFLICT_ROUND_QUEUE=()
@@ -2663,7 +2527,7 @@ run_conflict_rounds() {
 
 # The hand-off step on the plan's ready PR (resume_rows, #774); complete_pending_hand_off reads the marker again.
 resume_pending_hand_off() {
-    load_story_context "$1" "$2" && complete_pending_hand_off "$1" "$2" "$3" false
+    load_story_context "$1" && complete_pending_hand_off "$1" "$2" false
     return 0
 }
 
@@ -2673,14 +2537,14 @@ review_attempt_marker() {
 
 # The review step: the branch and its arguments are the plan's (in_flight.py review_branch, #776).
 resume_review_story() {
-    local issue_num="$1" item_id="$2" branch="$3" pr_number="$4" pr_head="$5" marker session_rc=0
-    load_story_context "$issue_num" "$item_id" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
+    local issue_num="$1" branch="$2" pr_number="$3" pr_head="$4" marker session_rc=0
+    load_story_context "$issue_num" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
     case "$branch" in
         no-single-executor) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: \"In review\" needs exactly one executor: label to pick a reviewer; it has $6"; return 0 ;;
         no-reviewer) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: no review path for executor:$6 in REVIEW_EXECUTOR_ROUTING or CODEX_REVIEW_LOOP_ROUTING"; return 0 ;;
     esac
     resume_pr_current "$issue_num" "$pr_number" "$pr_head" false || return 0
-    [[ "$branch" != loop ]] || { check_review_loop_pr "$issue_num" "$item_id" "In review" "$pr_number" || true; return 0; }
+    [[ "$branch" != loop ]] || { check_review_loop_pr "$issue_num" "In review" "$pr_number" || true; return 0; }
     marker=$(review_attempt_marker "$pr_number" "$pr_head")
     ! marker_holds "$issue_num" "$marker" 0 || {
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /review was already tried on PR #$pr_number head ${pr_head:0:7}; waiting for a new head or /unblock"; return 0; }
@@ -2704,24 +2568,13 @@ resume_review_story() {
     post_comment "$issue_num" "Dispatcher: /review completed on PR #$pr_number at head ${pr_head:0:7}; no further /review runs on this head until the PR has a new head or the PO posts /unblock.
 
 $marker" || echo "Warning: could not record the /review attempt for PR #$pr_number head ${pr_head:0:7}; the next run may review it again." >&2
-    refresh_board_after_resumed_story
     # The merge runs only when the PR's gate facts, read again, put it in the merge step (#475).
     pr_head=$(jq -r '.head.sha // empty' <<< "$(find_linked_pr_json "$issue_num" 2>/dev/null || true)" 2>/dev/null || true)
     if [[ -n "$pr_head" ]] && inflight_gates_pass "$pr_number" "$pr_head"; then
-        resume_in_merge_story "$issue_num" "$item_id" "$pr_number"
+        resume_in_merge_story "$issue_num" "$pr_number"
         return 0
     fi
     echo "${LOG_PREFIX}[RESUME] #$issue_num: /review left PR #$pr_number outside the merge step; no merge"
-}
-
-# Re-read $BOARD_DATA after every story the resume pass finishes, so the board
-# facts read later in this pass are current. The closure rule reads the board
-# itself (notify.py, #772); #779 removes this snapshot.
-refresh_board_after_resumed_story() {
-    $DRY_RUN && return 0
-    BOARD_DATA=$(fetch_board_data) || {
-        echo "Error: Failed to fetch project board data." >&2; exit 1
-    }
 }
 
 # One delivery attempt after each item, so an alert queued by one story is not
@@ -2739,16 +2592,11 @@ run_resume_pass() {
     for row in ${rows[@]+"${rows[@]}"}; do
         cmd=$(jq -r '.command' <<< "$row") && mapfile -t args < <(jq -r '.args[]' <<< "$row")
         [[ "$cmd" == resume_* ]] && declare -F "$cmd" >/dev/null || { echo "Warning: no resume step '$cmd'" >&2; continue; }
-        resume_row_story "$cmd" "$(jq -r '.number' <<< "$row")" ${args[@]+"${args[@]}"}
+        "$cmd" "$(jq -r '.number' <<< "$row")" ${args[@]+"${args[@]}"}
         drain_actionable_events
     done
     # Last: every /merge of this run is done, so each round starts from the newest main (issue #409).
     run_conflict_rounds
-}
-
-# resume_row_story <function> <issue> [<arg>...] — runs a step with the story's board item (writes stay until #461).
-resume_row_story() {
-    "$1" "$2" "$(board_item_id_of "$2")" "${@:3}"
 }
 
 REQUESTED_ISSUE="$ISSUE_NUMBER"
@@ -2758,10 +2606,6 @@ if ! $RESUME_PASS_DONE; then
     run_resume_pass
     RESUME_PASS_DONE=true
     ISSUE_NUMBER="$REQUESTED_ISSUE"
-    if [[ $RESUME_SESSIONS -gt 0 && $DRY_RUN == false ]]; then
-        echo "Re-fetching board after the resume pass..."
-        BOARD_DATA=$(fetch_board_data) || { echo "Error: Failed to fetch project board data." >&2; exit 1; }
-    fi
 fi
 
 if $RESUME_ONLY; then
@@ -2771,12 +2615,7 @@ if $RESUME_ONLY; then
 fi
 
 # ─── Steps 3 and 4: no stale rollback (issue #478) ───────────────────────────
-# The stale recovery wrote "In implementation" back to an earlier status, and
-# the decision-blocker resume wrote the status after a PO `/unblock`. Both were
-# board writes only: since issue #475 the scheduler and the resume pass decide
-# from pull request facts and comments, never from a board status, so the
-# writes changed no session. The board writer shows each story's status from
-# the same facts.
+# The stale recovery and the decision-blocker resume wrote board statuses only; both are gone.
 
 # The scheduled run (issue #474): one scheduler decision for new work, after
 # the work in flight above.

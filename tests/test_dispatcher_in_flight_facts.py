@@ -60,7 +60,7 @@ def _code(text: str) -> str:
     return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
 
 
-RESUME_FUNCTIONS = ("run_resume_pass", "resume_row_story", "resume_in_merge_story", "resume_fix_round",
+RESUME_FUNCTIONS = ("run_resume_pass", "resume_in_merge_story", "resume_fix_round",
                     "resume_pending_hand_off", "resume_review_story", "inflight_prepare", "ask_scheduler")
 STATUS_NAMES = ("Mergeable", "In implementation", "In review", "Ready to implement")
 

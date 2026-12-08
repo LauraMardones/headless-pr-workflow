@@ -572,17 +572,15 @@ def _resume_pass_steps(plan_json: str) -> list[tuple[str, int, list[str]]]:
 retry_pending_cleanup_summaries() {{ :; }}
 inflight_prepare() {{ :; }}
 inflight_compute() {{ INFLIGHT_JSON='{plan_json}'; }}
-board_item_id_of() {{ echo "item$1"; }}
 drain_actionable_events() {{ :; }}
 run_conflict_rounds() {{ echo conflict-rounds; }}
 LOG_PREFIX=""
-""" + _function(INVOKE_TEXT, "run_resume_pass") + _function(INVOKE_TEXT, "resume_row_story") + "run_resume_pass\n")
+""" + _function(INVOKE_TEXT, "run_resume_pass") + "run_resume_pass\n")
     lines = out.splitlines()
     assert lines[-1] == "conflict-rounds"  # conflict rounds stay last (#409)
     steps = []
     for line in lines[:-1]:
-        command, number, item, *args = line.split()
-        assert item == f"item{number}"
+        command, number, *args = line.split()
         steps.append((command, int(number), args))
     return steps
 
@@ -734,17 +732,17 @@ def test_775_the_shims_run_the_plans_branch_and_choose_nothing():
     """AC 1: each shim runs the branch the plan chose, with its arguments, after the PR is read again."""
     ready, draft = (json.dumps({"number": 93, "draft": d, "head": {"sha": HEAD}}) for d in (False, True))
     h = HEAD[:7]
-    assert _shim(f"resume_fix_round 31 item 'start' 93 {HEAD} 1 3", ready) == [
+    assert _shim(f"resume_fix_round 31 'start' 93 {HEAD} 1 3", ready) == [
         "gate", f"implement 31 93 {HEAD} <fix 93 {HEAD}> fix round 1|fix round 1 of 3, /implement on PR #93"]
-    assert _shim(f"resume_fix_round 32 item 'attempted' 93 {HEAD} 1 3", ready) == [
+    assert _shim(f"resume_fix_round 32 'attempted' 93 {HEAD} 1 3", ready) == [
         "hand-off 93 draft=false", "conflict-check 93",
         f"[RESUME SKIP] #32: the fix round was already tried on PR #93 at head {h}; waiting for a new head or a PO /unblock line"]
-    out = _shim(f"resume_fix_round 33 item 'over-max' 93 {HEAD} 4 3", ready)
+    out = _shim(f"resume_fix_round 33 'over-max' 93 {HEAD} 4 3", ready)
     assert out[0] == "[RESUME SKIP] #33: fix round 4 on PR #93 is above the maximum of 3; no session started"
     assert out[1] == "blocker resource <marker action=fix-round-max pr=93>" and "gate" not in out
-    assert _shim(f"resume_continue_draft 34 item start 94 {HEAD} silent 60", draft.replace("93", "94")) == [
+    assert _shim(f"resume_continue_draft 34 start 94 {HEAD} silent 60", draft.replace("93", "94")) == [
         "gate", f"implement 34 94 {HEAD} <continue 94 {HEAD}> continue|continue /implement on PR #94 (silent stop after 60 minutes)"]
-    assert _shim(f"resume_continue_draft 35 item no-executor 95 {HEAD} failed 60", "") == [
+    assert _shim(f"resume_continue_draft 35 no-executor 95 {HEAD} failed 60", "") == [
         "[RESUME SKIP] #35: draft PR cannot be continued: the story has no single known executor label"]
 
 
@@ -755,11 +753,11 @@ def test_775_the_shims_run_the_plans_branch_and_choose_nothing():
 def test_775_a_pr_that_changed_since_the_plan_starts_nothing(fresh):
     """Before any mutation the step reads the PR again; a changed PR or head is left to the next run."""
     skip = f"[RESUME SKIP] #31: PR #93 is no longer its open PR at head {HEAD[:7]}; the next run decides again"
-    assert _shim(f"resume_fix_round 31 item start 93 {HEAD} 1 3", fresh) == [skip]
-    assert _shim(f"resume_continue_draft 31 item start 93 {HEAD} failed 60", fresh) == [skip]
+    assert _shim(f"resume_fix_round 31 start 93 {HEAD} 1 3", fresh) == [skip]
+    assert _shim(f"resume_continue_draft 31 start 93 {HEAD} failed 60", fresh) == [skip]
     # The continue step also needs the PR to be a draft still.
     ready = json.dumps({"number": 93, "draft": False, "head": {"sha": HEAD}})
-    assert _shim(f"resume_continue_draft 31 item start 93 {HEAD} failed 60", ready) == [skip]
+    assert _shim(f"resume_continue_draft 31 start 93 {HEAD} failed 60", ready) == [skip]
 
 
 # ── #776: the review step's branch comes from the plan ──────────────────────
@@ -867,7 +865,7 @@ READY = json.dumps({"number": 142, "draft": False, "head": {"sha": HEAD}})
 @needs_tools
 def test_776_the_review_shim_runs_the_plans_branch_and_chooses_nothing():
     """AC 1: the shim runs the branch the plan chose, with its arguments, after the PR is read again."""
-    start = f"resume_review_story 42 item start 142 {HEAD} claude-code-opus"
+    start = f"resume_review_story 42 start 142 {HEAD} claude-code-opus"
     assert _review_shim(start, READY) == [
         "gate", "", "[RESUME] #42: /review on PR #142 under claude-code-opus", "invoke review 142 claude-code-opus",
         "✓ /review completed for PR #142", f"recorded <review 142 {HEAD}>",
@@ -878,10 +876,10 @@ def test_776_the_review_shim_runs_the_plans_branch_and_chooses_nothing():
         "rc=0"]
     assert _review_shim(start, READY, rc=1)[-2:] == [f"failed-blocker review <review 142 {HEAD}> /review 142", "rc=1"]
     loop = READY.replace("142", "141")
-    assert _review_shim(f"resume_review_story 41 item loop 141 {HEAD}", loop) == ["conflict-check 41|In review|141", "rc=0"]
-    assert _review_shim(f"resume_review_story 43 item no-single-executor 143 {HEAD} 2") == [
+    assert _review_shim(f"resume_review_story 41 loop 141 {HEAD}", loop) == ["conflict-check 41|In review|141", "rc=0"]
+    assert _review_shim(f"resume_review_story 43 no-single-executor 143 {HEAD} 2") == [
         '[RESUME SKIP] #43: "In review" needs exactly one executor: label to pick a reviewer; it has 2', "rc=0"]
-    assert _review_shim(f"resume_review_story 45 item no-reviewer 145 {HEAD} unknown") == [
+    assert _review_shim(f"resume_review_story 45 no-reviewer 145 {HEAD} unknown") == [
         "[RESUME SKIP] #45: no review path for executor:unknown in REVIEW_EXECUTOR_ROUTING or "
         "CODEX_REVIEW_LOOP_ROUTING", "rc=0"]
 
@@ -893,6 +891,6 @@ def test_776_the_review_shim_runs_the_plans_branch_and_chooses_nothing():
 @pytest.mark.parametrize("branch", ["start", "loop"])
 def test_776_a_review_pr_that_changed_since_the_plan_starts_nothing(fresh, branch):
     """Before any mutation the step reads the PR again; a changed PR, head or draft state is left to the next run."""
-    out = _review_shim(f"resume_review_story 42 item {branch} 142 {HEAD} claude-code-opus", fresh)
+    out = _review_shim(f"resume_review_story 42 {branch} 142 {HEAD} claude-code-opus", fresh)
     assert out == [f"[RESUME SKIP] #42: PR #142 is no longer its open PR at head {HEAD[:7]}; the next run decides again",
                    "rc=0"]

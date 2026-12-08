@@ -101,6 +101,14 @@ class GatewayError(Exception):
         self.not_found = not_found
 
 
+class BoardMissingError(GatewayError):
+    """The repository has no Projects v2 board the token can see."""
+
+
+class BoardPageCapError(GatewayError):
+    """The board has more pages of items than ``BOARD_ITEMS_MAX_PAGES``."""
+
+
 def mask_tokens(text: str, env: dict[str, str] | None = None) -> str:
     """Replace every token value of the environment in ``text`` with ``***``."""
 
@@ -577,7 +585,7 @@ class GhGateway:
             repository = (payload.get("data") or {}).get("repository") or {}
             projects = ((repository.get("projectsV2") or {}).get("nodes")) or []
             if not projects or not isinstance(projects[0], dict) or not projects[0].get("id"):
-                raise GatewayError(step, f"no Projects v2 board is visible on {self.repo}; the token needs the 'project' scope")
+                raise BoardMissingError(step, f"no Projects v2 board is visible on {self.repo}; the token needs the 'project' scope")
             project = projects[0]
             status_field = next((f for f in ((project.get("fields") or {}).get("nodes") or [])
                                  if isinstance(f, dict) and f.get("name") == "Status"), None)  # fmt: skip
@@ -607,7 +615,7 @@ class GhGateway:
             cursor = info.get("endCursor")
             if not cursor:
                 raise GatewayError(step, "GitHub returned a board page without a cursor")
-        raise GatewayError(step, f"the board has more than {BOARD_ITEMS_MAX_PAGES} pages of items")
+        raise BoardPageCapError(step, f"the board has more than {BOARD_ITEMS_MAX_PAGES} pages of items")
 
     def issue_body(self, number: int) -> str:
         step = f"read body of #{number}"

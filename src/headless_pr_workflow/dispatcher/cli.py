@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from .admission import check_start, classify_executable_type, executable_stories, executor_labels, review_path
+from . import board as board_check
 from .board_sync import sync_board
 from .facts import _Facts, read_facts
 from .failure_stop import InvalidRecord, validate_record
@@ -62,7 +63,7 @@ _SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 # The worker compares heads with GitHub's own: only a full SHA is accepted, and it is kept in lower case (#528).
 _FULL_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9_./-]+$")
-_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "conflict-round", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note", "notify")
+_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "conflict-round", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note", "notify", "board")
 
 
 class InvalidArguments(Exception):
@@ -294,6 +295,10 @@ def build_parser() -> argparse.ArgumentParser:
     c_max.add_argument("--max", default="")  # CODEX_FIX_ROUND_MAX; empty: the default
     for c_rule in (c_decide, c_outcome, c_pytest, c_max):
         c_rule.add_argument("--input", default="-")  # the facts as JSON; "-" reads stdin
+
+    board_block = blocks.add_parser("board", add_help=False)  # the start-of-run board check (#779)
+    board_ops = board_block.add_subparsers(dest="operation", parser_class=_Parser)
+    board_ops.add_parser("check", add_help=False).add_argument("--repo", required=True)
 
     status = blocks.add_parser("status", add_help=False)
     status_ops = status.add_subparsers(dest="operation", parser_class=_Parser)
@@ -587,6 +592,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher catch-all numbers "
             "| hpw dispatcher failure-stop check|record ... "
             "| hpw dispatcher notify decision-blocker|latest-blocker|po-blocker|closure|drain-due ... "
+            "| hpw dispatcher board check ... "
             "| hpw dispatcher admission limits|type|executor|stories|start ... "
             "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
     if args.block in ("catch-all", "admission", "conflict-round") or (args.block, args.operation) in (
@@ -1062,6 +1068,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _run_notify_closure(args, gateway)
     if args.block == "state":
         return _run_state(args, gateway)
+    if args.block == "board":
+        return _emit(board_check.check(gateway, args.repo))
     if args.block == "facts":
         return _emit(read_facts(gateway, args.repo, epic=args.epic))
     if args.block == "scheduler":
