@@ -561,7 +561,7 @@ _dispatcher_exit_hook() {
     if [[ -s "${DISPATCH_REGISTER_FAILURES_FILE:-}" ]]; then
         lost="$(cat "$DISPATCH_REGISTER_FAILURES_FILE")"
     fi
-    rm -f "${DISPATCH_REGISTER_FAILURES_FILE:-}" 2>/dev/null || true
+    rm -f "${DISPATCH_REGISTER_FAILURES_FILE:-}" "${INFLIGHT_ERR_FILE:-}" 2>/dev/null || true
     if [[ -n "${DISPATCH_HPW_PIN_DIR:-}" ]]; then rm -rf "$DISPATCH_HPW_PIN_DIR" 2>/dev/null || true; fi
     if [[ -n "$lost" ]]; then
         while IFS= read -r line; do
