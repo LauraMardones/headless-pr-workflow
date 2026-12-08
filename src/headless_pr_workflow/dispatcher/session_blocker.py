@@ -291,7 +291,7 @@ def _post_for(outcome: str, facts: Mapping[str, Any], fields: Mapping[str, Any])
     """What the dispatcher posts for ``outcome`` (issue #777): ``log`` (stdout lines), ``error`` (a stderr line),
     ``note`` (a story comment recording the fix-round attempt, or ``null``) and ``blocker`` (``null``, or the parts of
     the blocker to post: ``failed``, ``marker``, ``reason``, ``unblocked_when``, ``state``, ``next`` = command, number,
-    where, then). A blocker means the shim exits 1; the ``Next step:`` line is rendered by ``blocker_declaration``."""
+    where, then). A blocker means the shim exits 1; ``blocker_declaration`` renders the next-step line."""
 
     issue = facts.get("issue")
     pr = facts.get("pr") if isinstance(facts.get("pr"), Mapping) else {}
