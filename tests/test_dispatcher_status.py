@@ -195,6 +195,36 @@ def test_a_closed_issue_counts_as_closed_whatever_its_reason():
     assert count_progress(items)["epics"][10]["issues_closed"] == 1
 
 
+# ── a stale spec record keeps the open PR's status (#698, spec 530 E8) ─────────────────────────────────────
+
+
+@pytest.mark.parametrize("kind", ["story", "task", "bug"])
+@pytest.mark.parametrize("pr, expected", [(GREEN, "Mergeable"), (REVIEW, "In review"), (DRAFT, "In implementation")])
+def test_a_stale_issue_with_an_open_pr_shows_the_pr_status_and_names_the_pr_and_the_record(kind, pr, expected):
+    status_, fact = derive_status(facts(type=kind, refined=False, ready=False, stale=True, prs=[pr]))
+    assert status_ == expected
+    assert f"PR #{pr['number']}" in fact and "spec record is stale" in fact
+
+
+@pytest.mark.parametrize("over, expected", [
+    ({"stale": False, "prs": [DRAFT]}, "Not refined"),  # not stale and not refined: never refined
+    ({"stale": True, "prs": []}, "Not refined"),  # stale with no open PR
+    ({"stale": True, "prs": [DRAFT], "blocked": True}, "Blocked"),
+    ({"stale": True, "prs": [DRAFT], "refinement_failed": True}, "Refinement failed"),
+])  # fmt: skip
+def test_the_stale_exception_keeps_every_other_case(over, expected):
+    assert of(refined=False, ready=False, **over) == expected
+
+
+@pytest.mark.parametrize("kind", ["epic", "feature"])
+def test_a_stale_epic_or_feature_never_gets_a_pr_status(kind):
+    assert of(type=kind, refined=False, stale=True, prs=[GREEN]) == "Not refined"
+
+
+def test_a_stale_open_pr_status_needs_a_merged_spec_and_an_open_epic():
+    assert of(refined=False, stale=True, prs=[DRAFT], spec_merged=False) == "No spec"
+
+
 # ── the reader ───────────────────────────────────────────────────────────────
 
 
@@ -621,3 +651,16 @@ def test_a_blocker_beats_a_failed_refinement(gw):
     gw.comment(30, summary("fail: x"))
     gw.comment(30, BLOCKER)
     assert by_number(read_status(gw, "o/r"))[30]["status"] == "Blocked"
+
+
+def test_reader_gives_a_stale_story_with_an_open_pr_the_pr_status_and_logs_it(gw, capsys):
+    gw.compares[RECORD_OK[:7]] = "behind"
+    gw.add_issue(30, ["type:story"], story_body())
+    gw.comment(30, summary())
+    gw.add_issue(31, ["type:story"], story_body())
+    gw.comment(31, summary())
+    gw.add_pr(60, "Closes #30", draft=True)
+    items = by_number(read_status(gw, "o/r", env={"DECISION_BLOCKER_PO_LOGIN": PO}))
+    assert items[30]["status"] == "In implementation" and "PR #60" in items[30]["fact"]
+    assert "spec record is stale" in items[30]["fact"]
+    assert items[31]["status"] == "Not refined"  # stale with no open PR

@@ -44,7 +44,7 @@ Precedence, first match wins: Done, Blocked, In specification, No spec, Refineme
 | In specification | Epic; other types by gap rule 1 | An open PR adds or changes `specs/<epic>-*/spec.md`. For a Feature, story, task or bug: its Epic has such a PR, has no merged spec, and the issue is not refined. |
 | No spec | all | Not refined and the Epic has no merged spec and no open spec PR; or the issue has no open parent Epic (gap rule 2). |
 | Refinement failed | all | The scheduler's `last-refinement-failed` fact: the issue's latest refine Session Summary, created after the current spec commit, reports `refine-check` fail or unreadable, and no `/unblock` follows it. `status.py` calls the scheduler's rule (`_refine_gate`); a parity test guards it. |
-| Not refined | all | Not refined with the Epic's spec merged: never refined, or stale after a scope change. Also with an open PR. |
+| Not refined | all | Not refined with the Epic's spec merged: never refined, or stale after a scope change with no open PR. A stale issue with an open PR shows the PR's status; see [Stale spec record](../DISPATCHER-CONFIG.md) for the session gate. |
 | Mergeable | story, task, bug | An open, non-draft linked PR whose merge gates pass on its current head. |
 | In review | story, task, bug | An open, non-draft linked PR whose gates do not all pass, or cannot be read. |
 | In implementation | story, task, bug | An open linked PR in draft. |
