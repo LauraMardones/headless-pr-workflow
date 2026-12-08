@@ -2,7 +2,7 @@
 
 Prints exactly one JSON object on one line to stdout, on success and on
 failure. Exit codes: ``0`` yes, ``1`` no, ``2`` invalid arguments, ``3``
-(``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``usage-gate``, ``conflict-round``, ``codex-worker``, ``failure-stop`` and ``notify``) unreadable, ``4`` (``write retry-pending`` and ``record-failure`` only) retrying
+(``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``usage-gate``, ``conflict-round``, ``codex-worker``, ``failure-stop`` and ``notify``) unreadable, ``1`` for ``trial record`` a record that could not be written, ``4`` (``write retry-pending`` and ``record-failure`` only) retrying
 stopped until the PO's ``/unblock``.
 """
 
@@ -32,7 +32,7 @@ from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
 from . import no_feature_note, notify
-from . import cleanup_retry, conflict_round, merge_step, usage_gate
+from . import cleanup_retry, conflict_round, merge_step, trial, usage_gate
 from .marker import (ATTEMPT_KINDS, AUTHORS, DEFAULT_AUTHOR, InvalidMarker, attempt_marker, decide_marker, decide_merge_owner_result, list_markers,
                      marker_holds, marker_text, merge_owner_evidence, whoami, write_marker)
 from .scheduler import InvalidLimits, load_limits, next_action
@@ -63,7 +63,11 @@ _SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 # The worker compares heads with GitHub's own: only a full SHA is accepted, and it is kept in lower case (#528).
 _FULL_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9_./-]+$")
+<<<<<<< ours
 _BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "conflict-round", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note", "notify", "board")
+=======
+_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "conflict-round", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note", "notify", "trial")
+>>>>>>> theirs
 
 
 class InvalidArguments(Exception):
@@ -463,6 +467,17 @@ def build_parser() -> argparse.ArgumentParser:
     a_executor.add_argument("--labels", default="")
     admission_ops.add_parser("stories", add_help=False)  # reads the open issues (a JSON list) from stdin
     admission_ops.add_parser("start", add_help=False)  # reads {"target_body", "active", "limit"} from stdin
+    trial_block = blocks.add_parser("trial", add_help=False)  # the normal-flow trial record (#811)
+    trial_ops = trial_block.add_subparsers(dest="operation", parser_class=_Parser)
+    t_record = trial_ops.add_parser("record", add_help=False)
+    common(t_record)
+    t_record.add_argument("--story", type=_positive, required=True)
+    t_record.add_argument("--round", choices=trial.ROUNDS, required=True)
+    t_record.add_argument("--run", default="")  # default: GITHUB_RUN_ID, or "local" outside Actions
+    t_record.add_argument("--run-url", default="")  # default: the Actions run URL built from GITHUB_SERVER_URL and GITHUB_REPOSITORY
+    t_record.add_argument("--turns", type=_positive, required=True)
+    t_record.add_argument("--wallclock", type=_positive, required=True)
+    t_record.add_argument("--allowance", default="")
     return parser
 
 
@@ -594,6 +609,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher notify decision-blocker|latest-blocker|po-blocker|closure|drain-due ... "
             "| hpw dispatcher board check ... "
             "| hpw dispatcher admission limits|type|executor|stories|start ... "
+            "| hpw dispatcher trial record ... "
             "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
     if args.block in ("catch-all", "admission", "conflict-round") or (args.block, args.operation) in (
             ("session-blocker", "outcome"), ("session-blocker", "declare"), ("usage-gate", "limit-stop")) or (
@@ -634,6 +650,15 @@ def _validate(args: argparse.Namespace) -> None:
         "usage-sessions", "usage-notified", "allowance-hold") and not args.repo
     if not repo_free and not _REPO.match(args.repo or ""):
         raise InvalidArguments("--repo must be <owner/repo>")
+    if args.block == "trial":
+        args.run = args.run or os.environ.get("GITHUB_RUN_ID") or "local"
+        args.run_url = args.run_url or (f"{os.environ.get('GITHUB_SERVER_URL') or 'https://github.com'}/"
+                                        f"{os.environ.get('GITHUB_REPOSITORY') or args.repo}/actions/runs/{args.run}")
+        if not _ITEM.match(args.run):
+            raise InvalidArguments("--run must be a word such as the run id")
+        if not args.run_url.strip() or any(c.isspace() for c in args.run_url):
+            raise InvalidArguments("--run-url must be one URL")
+        return
     if args.block == "state":
         if args.operation in ("read", "write") and args.name not in FILE_NAMES:
             raise InvalidArguments(f"--name must be one of {', '.join(FILE_NAMES)}")
@@ -1062,6 +1087,10 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _emit(cleanup_retry.read_retry(args.retry_rc))
     if args.block == "marker":
         return _run_marker(args, gateway, settings)
+    if args.block == "trial":
+        return _emit(trial.record_start(gateway, args.repo, args.story, args.round, args.run, args.run_url,
+                                        turns=args.turns, wallclock=args.wallclock, allowance=args.allowance,
+                                        dry_run=args.dry_run, attempts=args.attempts, settings=settings))  # fmt: skip
     if args.block == "no-feature-note":
         return _run_no_feature_note(args, gateway, settings)
     if args.block == "notify":

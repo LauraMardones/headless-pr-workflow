@@ -220,6 +220,10 @@ if [[ "${1:-} ${2:-}" == "dispatcher failure-stop" ]]; then  # issue #503: no fa
     fi
     exit 0
 fi
+if [[ "${1:-} ${2:-} ${3:-}" == "dispatcher trial record" ]]; then  # issue #811: the start is recorded
+    echo '{"ok":true,"block":"trial","operation":"record","result":"written","trial":"t","seq":1,"eligible":true}'
+    exit 0
+fi
 if [[ "${1:-} ${2:-} ${3:-}" == "dispatcher scheduler next" ]]; then  # issue #474
     n=$(( $(cat "$MOCK_DIR/scheduler.count" 2>/dev/null || echo 0) + 1 ))
     echo "$n" > "$MOCK_DIR/scheduler.count"

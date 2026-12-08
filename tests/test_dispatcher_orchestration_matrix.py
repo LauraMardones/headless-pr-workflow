@@ -133,7 +133,9 @@ class Snapshot:
 
     def observe(self, d: Dispatcher, proc: subprocess.CompletedProcess) -> dict[str, Any]:
         steps = [line.removeprefix("session ") for line in d.sequence[self.seq:] if line not in ("scheduler", "slack")]
-        posted = _comments(d)[self.comments:]
+        # The normal-flow trial records on #160 before each /implement start (#811) are checked in
+        # tests/test_dispatcher_trial_record.py; the matrix records the flow's own writes.
+        posted = [c for c in _comments(d)[self.comments:] if "action=trial-" not in c[2]]
         blockers = [m.group(1) for _, _, body in posted
                     for m in [re.search(r"^## Blocked Declaration\nType: (\S+)", body, re.MULTILINE)] if m]
         gates = _lines(d.mock / "gate_lines.log")[self.gates:]
