@@ -73,7 +73,7 @@ def derive_status(facts: Mapping[str, Any]) -> tuple[str, str]:
     # An issue outside any open Epic has no spec to wait for; an open PR still shows its own status (gap 2).
     own_pr = not parented and bool(prs)
     # A stale spec record (the facts' ``stale`` flag, the one the in-flight gate reads) keeps the open PR's status on
-    # the board while no session starts until re-refinement (spec 530 E8, #698).
+    # the board while no session starts until re-refinement (E8, #698).
     stale_pr = parented and spec_merged and not refined and bool(facts.get("stale")) and bool(prs)
     own_pr = own_pr or stale_pr
 
