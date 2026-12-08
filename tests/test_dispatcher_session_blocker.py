@@ -597,3 +597,106 @@ def test_684_declare_runs_through_the_cli(capsys):
     out = json.loads(capsys.readouterr().out)
     assert code == 0 and out["ok"] is True and out["block"] == "session-blocker" and out["operation"] == "declare"
     assert "Blocks: #7 — -T" in out["body"]
+
+
+# ── what is posted after /implement (issue #777) ─────────────────────────────
+
+HEAD = "abcdef1234567890"
+PR = {"number": 9, "draft": False, "head": HEAD}
+MARKER = f"<!-- hpw:dispatcher action=fix-round-attempt pr=9 head={HEAD} -->"
+SESSION = {"outcome": "open_blocker", "type": "decision", "declared_by": "claude", "url": "https://x/c"}
+
+
+def posted(monkeypatch: pytest.MonkeyPatch | None = None, rule: dict[str, Any] | None = None, **facts: Any) -> dict[str, Any]:
+    from headless_pr_workflow.dispatcher import session_blocker as sb
+
+    if rule is not None:
+        assert monkeypatch is not None
+        monkeypatch.setattr(sb, "no_push_round_expected", lambda *a: rule)
+    out = sb.post_implement_outcome({"issue": 7, "reviewer": "codex", "pr": None, "head_before": "", "session": None,
+                                     "conflicts": False, "due": False, "no_push": None, **facts})
+    return {"outcome": out["outcome"], **out["post"]}
+
+
+def test_777_open_blocker_and_finding_post_only_a_log_line() -> None:
+    out = posted(session=SESSION)
+    assert out["outcome"] == "open_blocker" and out["blocker"] is None and out["note"] is None and out["error"] is None
+    assert out["log"] == ["[HANDOFF] #7: /implement ended without a PR; open Blocked Declaration (Type: decision) from claude: "
+                          "https://x/c; no dispatcher blocker"]
+    out = posted(session={"outcome": "finding", "url": "https://x/f"})
+    assert out["outcome"] == "finding" and out["blocker"] is None and "finding recorded in https://x/f" in out["log"][0]
+
+
+@pytest.mark.parametrize("session", [None, {"outcome": "none"}, "garbage"])
+def test_777_no_pr_and_an_unreadable_session_post_the_failed_session_blocker(session: Any) -> None:
+    out = posted(session=session)
+    assert out["outcome"] == "no_pr" and out["error"] == "Error: No linked open PR found for #7 after /implement."
+    assert out["blocker"]["failed"] is True and out["blocker"]["marker"] == "" and out["blocker"]["next"] == ["", "", "", ""]
+
+
+def test_777_draft_pr_posts_the_generic_blocker_and_a_conflict_the_conflict_blocker() -> None:
+    out = posted(pr={**PR, "draft": True})
+    assert out["outcome"] == "draft" and out["error"] == "Error: PR #9 for #7 is still a draft after /implement."
+    assert out["blocker"]["failed"] is False and out["blocker"]["reason"] == "" and out["blocker"]["next"] == ["", "", "", ""]
+    out = posted(pr={**PR, "draft": True}, conflicts=True)
+    blocker = out["blocker"]
+    assert out["outcome"] == "draft_conflict" and "conflicts with main" in out["error"]
+    assert "merge conflict with main" in blocker["reason"] and blocker["failed"] is False
+    assert blocker["unblocked_when"] == "the PR branch is merged with main and the conflict resolved"
+    assert blocker["next"][:3] == ["/implement", "7", "Claude Code or Codex"] and "/unblock on #7" in blocker["next"][3]
+
+
+def test_777_a_new_head_hands_off_without_a_note_or_blocker() -> None:
+    out = posted(pr=PR, head_before="0123456", due=True)
+    assert out["outcome"] == "hand_off" and out["note"] is None and out["blocker"] is None
+    assert out["log"] == ["#7: findings are already recorded for the new head abcdef1; the next run starts the fix round.",
+                          "[HANDOFF] #7: handed to the Codex review loop (codex) on PR #9; no /review session started"]
+    assert posted(pr=PR)["log"] == [out["log"][1]]
+
+
+def test_777_a_round_that_waits_for_the_po_records_the_attempt_and_hands_off_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    rule = {"expected": True, "missing_request": False, "reason": "waiting for the PO's decision"}
+    out = posted(monkeypatch, rule, pr=PR, head_before=HEAD, due=True)
+    assert out["outcome"] == "waits_for_po" and out["blocker"] is None
+    assert out["note"].startswith("Dispatcher: /implement completed on PR #9 at head abcdef1 without a new commit "
+                                  "(waiting for the PO's decision); no further fix round starts on this head")
+    assert out["note"].endswith("\n\n" + MARKER)
+    assert out["log"][1] == "[HANDOFF] #7: waiting for the PO on PR #9; no review request, no status change"
+
+
+def test_777_the_post_waiver_round_records_the_attempt_then_hands_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    rule = {"expected": True, "missing_request": False, "reason": "post-waiver round: the PO's /unblock follows the decision blocker"}
+    out = posted(monkeypatch, rule, pr=PR, head_before=HEAD, due=True)
+    assert out["outcome"] == "hand_off" and out["blocker"] is None and out["note"].endswith(MARKER)
+    assert out["log"] == ["[HANDOFF] #7: handed to the Codex review loop (codex) on PR #9; no /review session started"]
+
+
+def test_777_a_post_waiver_round_without_a_request_posts_the_missing_request_blocker(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = posted(monkeypatch, {"expected": False, "missing_request": True, "reason": ""}, pr=PR, head_before=HEAD, due=True)
+    blocker = out["blocker"]
+    assert out["outcome"] == "missing_request" and out["note"] is None and "posted no review request on PR #9" in out["error"]
+    assert blocker["marker"] == MARKER and blocker["failed"] is False
+    assert blocker["unblocked_when"] == "a review request for head abcdef1 is posted on PR #9 and the PO posts /unblock"
+    assert blocker["next"][:3] == ["/implement", "7", "Claude Code or Codex"]
+    assert blocker["next"][3].startswith("the review request for head abcdef1 is posted on PR #9; the PO then replies /unblock on #7")
+
+
+def test_777_a_round_that_pushed_nothing_posts_the_marker_blocker(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = posted(monkeypatch, {"expected": False, "missing_request": False, "reason": ""}, pr=PR, head_before=HEAD, due=True)
+    assert out["outcome"] == "pushed_nothing" and out["note"] is None
+    assert out["error"] == "Error: /implement for #7 pushed no new commit to PR #9; the findings recorded for head abcdef1 are still open."
+    assert out["blocker"] == {"failed": False, "marker": MARKER, "reason": "", "unblocked_when": "", "state": "",
+                              "next": ["", "", "", ""]}
+
+
+def test_777_the_cli_returns_the_post_object_and_fails_closed_on_a_non_object(capsys: pytest.CaptureFixture[str],
+                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"issue": 7, "pr": None, "session": None})))
+    code = dispatcher_main(["session-blocker", "outcome"])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["outcome"] == "no_pr" and out["post"]["blocker"]["failed"] is True
+    monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
+    code = dispatcher_main(["session-blocker", "outcome"])
+    assert code == 3 and json.loads(capsys.readouterr().out)["ok"] is False

@@ -177,7 +177,7 @@ RULES: tuple[Rule, ...] = (
           "poll resume",
           "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_dispatcher_review_loop.py "
           "test_dispatcher_parity_review_loop.py test_dispatcher_rule_guard.py"),
-    _rule("post_implement_outcome", "After /implement: no PR, a draft PR, a round that pushed nothing, or a hand-off.",
+    _rule("post_implement_outcome", "After /implement: no PR, a draft PR, a round that pushed nothing, or a hand-off, and what is posted for it (nothing, a fix-round attempt note, or a blocker).",
           SESSION_BLOCKER,
           [(SESSION_BLOCKER, "post_implement_outcome")],
           "invoke resume",

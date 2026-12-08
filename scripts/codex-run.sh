@@ -16,10 +16,17 @@
 #   CODEX_RUN_TIMEOUT_SECONDS   bound of the `codex exec` session (default 14400, four hours)
 #   CODEX_BIN                   the Codex CLI (default codex)
 #   HPW_VENV                    Python venv with the repository installed (default ~/dev/hpw-venv)
+#   HPW_LOG_DIR                 folder of the daily log codex-run-YYYYMMDD.log (default ~/.hpw/logs)
+#
+# Before the allowance read the launcher brings its clone to the current origin/main (issue #825):
+# fetch origin main, refuse a dirty tree, checkout main, merge --ff-only origin/main. Any failure
+# prints one `codex-run: update: refused` line and exits 1 before the allowance read, claim or codex
+# exec. When the update rewrote this script, it re-executes itself once. Every run appends its
+# output to the daily log file.
 #
 # Exit codes: 0 idle, waiting, refused, a dry run, or a session that ended
-# normally; non-zero when the allowance read, the claim command or `codex exec`
-# fails, or the time bound ends the session (124).
+# normally; 1 when the update is refused; non-zero when the allowance read, the
+# claim command or `codex exec` fails, or the time bound ends the session (124).
 #
 # No token or key value is printed. No variable whose name ends in _API_KEY (the
 # OpenAI and Codex API keys among them) reaches `codex exec`, and
@@ -50,6 +57,15 @@ REPO="${HPW_REPO:-$DEFAULT_REPO}"
 CODEX_BIN="${CODEX_BIN:-codex}"
 TIMEOUT="${CODEX_RUN_TIMEOUT_SECONDS:-$DEFAULT_TIMEOUT}"
 
+# Append everything this run prints to one log file per day. The re-executed copy (guard variable set)
+# inherits the redirection. A log that cannot be opened does not stop the run.
+if [ -z "${HPW_CODEX_RUN_REEXEC:-}" ]; then
+    LOG_DIR="${HPW_LOG_DIR:-$HOME/.hpw/logs}"
+    if mkdir -p -- "$LOG_DIR" 2>/dev/null && : >> "$LOG_DIR/codex-run-$(date +%Y%m%d).log" 2>/dev/null; then
+        exec > >(tee -a "$LOG_DIR/codex-run-$(date +%Y%m%d).log") 2>&1
+    fi
+fi
+
 case "$TIMEOUT" in
     ''|*[!0-9]*|0)
         say "CODEX_RUN_TIMEOUT_SECONDS must be a whole number of 1 or more; codex exec not started"
@@ -61,6 +77,24 @@ esac
 PATH="${HPW_VENV:-$HOME/dev/hpw-venv}/bin:$HOME/.local/bin:$PATH"
 export PATH
 cd -- "$REPO_ROOT" || { say "cannot enter $REPO_ROOT; codex exec not started"; exit 1; }
+
+# 0. Bring the clone to the current origin/main, so the claim, the command files and the worker are
+#    current. Fail closed: a stale or half-updated checkout is the defect. Never stash, reset or clean.
+update_refused() {
+    say "update: refused ($1); codex exec not started"
+    exit 1
+}
+script_sum_before=$(cksum < "$SCRIPT_PATH")
+step_err=$(git fetch --quiet origin main 2>&1) || update_refused "fetch: ${step_err:-git fetch failed}"
+dirty=$(git status --porcelain --untracked-files=no 2>&1) || update_refused "status: $dirty"
+[ -z "$dirty" ] || update_refused "dirty tree: uncommitted changes; commit or discard them in $REPO_ROOT"
+step_err=$(git checkout --quiet main 2>&1) || update_refused "checkout: ${step_err:-git checkout main failed}"
+step_err=$(git merge --quiet --ff-only origin/main 2>&1) || update_refused "fast-forward: ${step_err:-main cannot fast-forward to origin/main}"
+say "update: ok (main at $(git rev-parse --short HEAD))"
+if [ "$script_sum_before" != "$(cksum < "$SCRIPT_PATH")" ] && [ -z "${HPW_CODEX_RUN_REEXEC:-}" ]; then
+    say "update: codex-run.sh changed; restarting once"
+    HPW_CODEX_RUN_REEXEC=1 exec bash "$SCRIPT_PATH" "$@"
+fi
 
 # 1. The Codex allowance, outside the sandbox. A failure leaves the old file, which ages out,
 #    so the claim's eligibility hook answers allowance-unreadable and nothing starts.

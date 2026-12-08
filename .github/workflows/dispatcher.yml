@@ -93,6 +93,11 @@
 # DISPATCHER_LOGIN is the App's bot login and CODEX_BOOKKEEPING_LOGIN the
 # PROJECT_TOKEN account. The board-status job keeps PROJECT_TOKEN.
 #
+# 2026-12-08 (issue #732): the step "Set the git commit identity" sets git's
+# global user name and email to the hpw-automation App's identity before the
+# invoke step, so a session's first commit carries it with no git config call.
+# The push token is unchanged.
+#
 # Prototype divergences:
 # D1: dispatcher-poll.sh does not yet exist on main (story #170 is in review).
 #     This workflow references the script by path; the run step will fail gracefully
@@ -268,6 +273,11 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: bash scripts/dispatcher-workflow-step.sh git-auth
+
+      # Issue #732: one commit identity for every session this job starts.
+      - name: Set the git commit identity
+        if: steps.guard.outputs.enabled == 'true' && (steps.poll.outputs.issue_number != '' || steps.poll.outputs.resumable == 'true' || inputs.refine_issue != '')
+        run: bash scripts/dispatcher-workflow-step.sh git-identity
 
       - name: Run dispatcher invoke
         if: steps.guard.outputs.enabled == 'true' && (steps.poll.outputs.issue_number != '' || steps.poll.outputs.resumable == 'true' || inputs.refine_issue != '')

@@ -274,10 +274,98 @@ def no_push_round_expected(blocker: Mapping[str, Any] | None, blocker_before: st
     return out
 
 
+def _pr_marker(pr: Mapping[str, Any]) -> str:
+    """The fix-round attempt marker of the PR's head (``dispatcher_marker "action=fix-round-attempt pr=<n> head=<sha>"``)."""
+    return f"<!-- hpw:dispatcher action=fix-round-attempt pr={pr.get('number')} head={pr.get('head') or ''} -->"
+
+
+def _blocker_post(*, failed: bool = False, marker: str = "", reason: str = "", unblocked_when: str = "",
+                  next_step: tuple[str, str, str, str] | None = None) -> dict[str, Any]:
+    """A blocker to post: the arguments of ``post_mid_cycle_blocker`` (``failed`` adds the failure-stop markers)."""
+    command, number, where, then = next_step or ("", "", "", "")
+    return {"failed": failed, "marker": marker, "reason": reason, "unblocked_when": unblocked_when, "state": "",
+            "next": [command, number, where, then]}
+
+
+def _post_for(outcome: str, facts: Mapping[str, Any], fields: Mapping[str, Any]) -> dict[str, Any]:
+    """What the dispatcher posts for ``outcome`` (issue #777): ``log`` (stdout lines), ``error`` (a stderr line),
+    ``note`` (a story comment recording the fix-round attempt, or ``null``) and ``blocker`` (``null``, or the parts of
+    the blocker to post: ``failed``, ``marker``, ``reason``, ``unblocked_when``, ``state``, ``next`` = command, number,
+    where, then). A blocker means the shim exits 1; ``blocker_declaration`` renders the next-step line."""
+
+    issue = facts.get("issue")
+    pr = facts.get("pr") if isinstance(facts.get("pr"), Mapping) else {}
+    n, head = pr.get("number"), str(pr.get("head") or "")
+    short = head[:7]
+    session = facts.get("session") if isinstance(facts.get("session"), Mapping) else {}
+    post: dict[str, Any] = {"log": [], "error": None, "note": None, "blocker": None}
+    if outcome == "open_blocker":
+        post["log"] = [f"[HANDOFF] #{issue}: /implement ended without a PR; open Blocked Declaration (Type: {session.get('type')}) "
+                       f"from {session.get('declared_by')}: {session.get('url')}; no dispatcher blocker"]
+    elif outcome == "finding":
+        post["log"] = [f"[HANDOFF] #{issue}: /implement ended without a PR; finding recorded in {session.get('url')}; "
+                       "no dispatcher blocker, ready to read and close"]
+    elif outcome == "no_pr":
+        post["error"] = f"Error: No linked open PR found for #{issue} after /implement."
+        post["blocker"] = _blocker_post(failed=True)
+    elif outcome == "draft_conflict":
+        post["error"] = (f"Error: PR #{n} for #{issue} is still a draft after /implement: it conflicts with main, "
+                         "so no CI run can start.")
+        post["blocker"] = _blocker_post(
+            reason=f"PR #{n} conflicts with main (merge conflict with main); GitHub starts no CI run for a conflicting PR, "
+                   "so the required pytest check cannot run until it is resolved",
+            unblocked_when="the PR branch is merged with main and the conflict resolved",
+            next_step=("/implement", str(issue), CLAUDE_OR_CODEX,
+                       f"the PR conflict with main is resolved on the PR branch; the PO then replies /unblock on #{issue} "
+                       "and the dispatcher resumes the story"))
+    elif outcome == "draft":
+        post["error"] = f"Error: PR #{n} for #{issue} is still a draft after /implement."
+        post["blocker"] = _blocker_post()
+    elif outcome in ("waits_for_po", "hand_off"):
+        # A round with only Out of scope findings (the session declared a decision blocker) or the post-waiver round (the
+        # PO's /unblock follows the blocker) pushes nothing by design (issue #357): record the attempt so the round does
+        # not start again on this head.
+        if outcome == "waits_for_po" or fields.get("attempt") is True:
+            post["note"] = (f"Dispatcher: /implement completed on PR #{n} at head {short} without a new commit "
+                            f"({fields.get('reason')}); no further fix round starts on this head until the PR has a new "
+                            f"head or the PO posts /unblock.\n\n{_pr_marker(pr)}")
+        if outcome == "waits_for_po":
+            post["log"] = [f"#{issue}: the round pushed nothing and waits for the PO's decision.",
+                           f"[HANDOFF] #{issue}: waiting for the PO on PR #{n}; no review request, no status change"]
+        else:
+            if fields.get("due") is True:
+                post["log"].append(f"#{issue}: findings are already recorded for the new head {short}; the next run starts the fix round.")
+            post["log"].append(f"[HANDOFF] #{issue}: handed to the Codex review loop ({facts.get('reviewer')}) on PR #{n}; "
+                               "no /review session started")
+    elif outcome == "missing_request":
+        post["error"] = (f"Error: the post-waiver /implement for #{issue} pushed nothing and posted no review request on PR "
+                         f"#{n} after the PO's /unblock.")
+        post["blocker"] = _blocker_post(
+            marker=_pr_marker(pr),
+            reason=f"the post-waiver /implement pushed no commit and posted no review request on PR #{n} after the PO's "
+                   f"/unblock; the latest Codex result on head {short} is still the waived findings",
+            unblocked_when=f"a review request for head {short} is posted on PR #{n} and the PO posts /unblock",
+            next_step=("/implement", str(issue), CLAUDE_OR_CODEX,
+                       f"the review request for head {short} is posted on PR #{n}; the PO then replies /unblock on #{issue} "
+                       "and the dispatcher resumes the story"))
+    elif outcome == "pushed_nothing":
+        post["error"] = (f"Error: /implement for #{issue} pushed no new commit to PR #{n}; the findings recorded for head "
+                         f"{short} are still open.")
+        post["blocker"] = _blocker_post(marker=_pr_marker(pr))
+    return post
+
+
 def post_implement_outcome(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """The outcome of ``_outcome`` with what the dispatcher posts for it, under ``post`` (issue #777)."""
+
+    fields = _outcome(facts)
+    return {**fields, "post": _post_for(fields["outcome"], facts, fields)}
+
+
+def _outcome(facts: Mapping[str, Any]) -> dict[str, Any]:
     """What the end of an /implement session leads to, for a story handed to the Codex review loop (issue #709).
 
-    ``facts``: ``pr`` (the linked open PR ``{number, draft, head}``, or ``null``), ``head_before`` (its head before
+    ``facts``: ``issue`` and ``reviewer`` (named in the log lines of ``post``), ``pr`` (the linked open PR ``{number, draft, head}``, or ``null``), ``head_before`` (its head before
     the session, or empty), ``session`` (``session-blocker read`` output, ``null`` when unreadable), ``conflicts``
     (the draft PR conflicts with main), ``due`` (a fix round is due on the head) and ``no_push`` (the inputs of
     ``no_push_round_expected``, or ``null``). ``outcome`` is one of ``OUTCOMES``:

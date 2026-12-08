@@ -4,8 +4,7 @@
 # The decisions of the steps of .github/workflows/dispatcher.yml (issue #434,
 # ADR-014 → Block 3, #368 → F6). Every `run:` of the workflow is one call to a
 # script; this is the script for the steps that used to hold shell logic, so
-# pytest reaches it. Step names, order, `if:` conditions and cache keys stay in
-# the workflow.
+# pytest reaches it. Step names, order, `if:` conditions and cache keys stay in the workflow.
 #
 # Usage: bash scripts/dispatcher-workflow-step.sh <step>
 #
@@ -24,6 +23,7 @@
 #                       HPW_APP_TOKEN_SOCKET to $GITHUB_ENV; fails when no token can be had
 #   git-auth            gh auth setup-git, so a session's plain git push authenticates;
 #                       under the broker git asks the gh shim, so the token is fresh
+#   git-identity        git config --global user.name/email: the App's identity (issue #732)
 #   poll                dispatcher-poll.sh (--dry-run unless STATE_WRITER=true); outputs
 #                       issue_number (the poll's next_issue: the scheduler's choice,
 #                       issue #474) and resumable
@@ -49,7 +49,6 @@
 # (<owner/repo>, the steps pass github.repository), STATE_WRITER, REFINE_ISSUE,
 # and the variables named per step above. Output goes to those files and to
 # stderr; stdout stays empty.
-#
 # The App token (issue #666): git-auth, poll, invoke, trigger-check and retry
 # call GitHub through the gh shim with a token from the broker the app-token
 # step started (HPW_APP_TOKEN_SOCKET), renewed when it is 50 minutes old. With
@@ -288,7 +287,7 @@ step_api_usage() {
     return 0
 }
 
-[[ $# -eq 1 ]] || die "usage: $0 guard|scope|debounce|cache-date|cache-save-date|app-token|git-auth|poll|invoke|status-sync|trigger-check|retry|api-usage|usage-limit-notify"
+[[ $# -eq 1 ]] || die "usage: $0 guard|scope|debounce|cache-date|cache-save-date|app-token|git-auth|git-identity|poll|invoke|status-sync|trigger-check|retry|api-usage|usage-limit-notify"
 case "$1" in
     guard)              step_guard ;;
     scope)              step_scope ;;
@@ -297,6 +296,7 @@ case "$1" in
     cache-save-date)    step_cache_save_date ;;
     app-token)          step_app_token ;;
     git-auth)           step_git_auth ;;
+    git-identity)       git config --global user.name 'hpw-automation[bot]' && git config --global user.email '359569321+hpw-automation[bot]@users.noreply.github.com' ;;
     poll)               step_poll ;;
     invoke)             step_invoke ;;
     status-sync)        step_status_sync ;;
