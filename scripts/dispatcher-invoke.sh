@@ -2272,7 +2272,7 @@ hand_off_to_codex_review_loop() {
     LAST_ACTION="hand-off to the Codex review loop for #$ISSUE_NUMBER"
     pr_json=$(find_linked_pr_json "$ISSUE_NUMBER")
     pr_number=$(jq -r '.number // empty' <<< "$pr_json") pr_draft=$(jq -r '.draft // false' <<< "$pr_json") pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
-    $DRY_RUN && { echo "[DRY RUN] Would hand #$ISSUE_NUMBER to the Codex review loop ($reviewer) on ${pr_number:+PR #$pr_number}${pr_number:-the PR /implement opens}: no /review session and no board status write"; return 0; }
+    $DRY_RUN && { echo "[DRY RUN] Would hand #$ISSUE_NUMBER to the Codex review loop ($reviewer) on ${pr_number:+PR #$pr_number}$([[ -n "$pr_number" ]] || echo 'the PR /implement opens'): no /review session and no board status write"; return 0; }
     if [[ -z "$pr_number" ]]; then
         session=$(DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" \
             "$HPW_BIN" dispatcher session-blocker read --repo "$REPO" --issue "$ISSUE_NUMBER" 2>/dev/null) || session=null
