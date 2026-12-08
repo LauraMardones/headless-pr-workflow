@@ -129,8 +129,19 @@ while IFS= read -r name; do
     case "$name" in *_API_KEY) unset_args+=(-u "$name") ;; esac
 done < <(compgen -e)
 
-say "codex exec: started for #$issue (at most ${TIMEOUT}s)"
-env "${unset_args[@]}" timeout --kill-after=60 "$TIMEOUT" "$CODEX_BIN" exec "$prompt"
+# The sandbox keeps .git read-only, so `git fetch`, `commit`, `worktree add` and `push` would ask for an
+# approval that no person can give (issue #828). Make the clone's common git directory writable, which
+# also covers linked worktrees, and never ask: a denied command then fails at once. The sandbox, its
+# network limit and the token boundary stay.
+git_dir=$(git -C "$REPO_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+if [ -z "$git_dir" ] || [ ! -d "$git_dir" ]; then
+    say "cannot find the git directory of $REPO_ROOT; codex exec not started"
+    exit 1
+fi
+
+say "codex exec: started for #$issue (at most ${TIMEOUT}s, git directory $git_dir writable, approval never)"
+env "${unset_args[@]}" timeout --kill-after=60 "$TIMEOUT" "$CODEX_BIN" exec \
+    --add-dir "$git_dir" -c 'approval_policy="never"' "$prompt"
 codex_exit=$?
 
 if [ "$codex_exit" -eq 124 ] || [ "$codex_exit" -eq 137 ]; then

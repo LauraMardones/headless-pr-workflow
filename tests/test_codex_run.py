@@ -47,7 +47,8 @@ exit "${{FAKE_CLAIM_EXIT:-0}}"
 
 FAKE_CODEX = f"""#!/usr/bin/env bash
 {{ printf 'codex %s' "$1"; {SEEN}; printf '\\n'; }} >> "$FAKE_LOG"
-printf '%s' "$2" > "$FAKE_PROMPT"
+printf '%s' "${{!#}}" > "$FAKE_PROMPT"
+printf '%s\\n' "$@" > "$FAKE_ARGS"
 if [ -n "${{FAKE_CODEX_SLEEP:-}}" ]; then exec sleep "$FAKE_CODEX_SLEEP"; fi
 exit "${{FAKE_CODEX_EXIT:-0}}"
 """
@@ -87,13 +88,15 @@ def launcher(tmp_path):
     _write(fake_bin / "codex", FAKE_CODEX, executable=True)
     home = tmp_path / "home"
     home.mkdir()
-    log, prompt = tmp_path / "steps.log", tmp_path / "prompt.txt"
+    subprocess.run(["git", "init", "-q", str(tmp_path / "checkout")], check=True)
+    log, prompt, args_file = tmp_path / "steps.log", tmp_path / "prompt.txt", tmp_path / "args.txt"
 
     class Run:
         def __init__(self, proc: subprocess.CompletedProcess, seconds: float):
             self.code, self.out, self.err, self.seconds = proc.returncode, proc.stdout, proc.stderr, seconds
             self.steps = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
             self.prompt = prompt.read_text(encoding="utf-8") if prompt.exists() else None
+            self.args = args_file.read_text(encoding="utf-8").splitlines()[:-1] if args_file.exists() else None
 
         def step(self, name: str) -> list[str]:
             return [s for s in self.steps if s.startswith(name + " ")]
@@ -101,6 +104,7 @@ def launcher(tmp_path):
     def run(line: str, *args: str, claim_exit: int = 0, script: Path | None = None, **env) -> Run:
         full_env = {**windows_env(), **TOKENS, "PATH": script_path(str(fake_bin)), "HOME": home.as_posix(),
                     "HPW_REPO": REPO, "FAKE_LOG": log.as_posix(), "FAKE_PROMPT": prompt.as_posix(),
+                    "FAKE_ARGS": args_file.as_posix(),
                     "FAKE_CLAIM_LINE": line, "FAKE_CLAIM_EXIT": str(claim_exit), **env}  # fmt: skip
         start = time.monotonic()
         proc = run_tree([BASH, str(script or scripts / "codex-run.sh"), *args], timeout=120,
@@ -197,6 +201,50 @@ def test_the_invocation_json_reaches_the_prompt_once(launcher):
 def test_a_failing_session_exits_with_its_code(launcher):
     r = launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION), FAKE_CODEX_EXIT="7")
     assert r.code == 7 and "codex exec: failed (exit 7)" in r.out
+
+
+# ── issue #828: git write in the sandbox, approval never, no wider sandbox ──
+
+
+def test_codex_exec_gets_the_git_directory_writable_and_approval_never(launcher):
+    r = launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION))
+    git_dir = (launcher.checkout / ".git").resolve().as_posix()
+    assert r.args[0] == "exec"
+    assert r.args[r.args.index("--add-dir") + 1] == git_dir
+    assert 'approval_policy="never"' in r.args and r.args[r.args.index("-c") + 1] == 'approval_policy="never"'
+    assert f"git directory {git_dir} writable, approval never" in r.out
+
+
+def test_the_writable_directory_is_the_common_git_directory_of_a_linked_worktree(launcher, tmp_path):
+    main = tmp_path / "main-clone"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "init", "-q", str(main)], check=True)
+    subprocess.run([*git, "-C", str(main), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    subprocess.run([*git, "-C", str(main), "worktree", "add", "-q", str(launcher.checkout / "wt")], check=True)
+    # the launcher's own checkout stays a repository of its own; run it from inside the worktree
+    scripts = launcher.checkout / "wt" / "scripts"
+    scripts.mkdir()
+    for name in ("codex-run.sh", "codex-allowance.sh", "codex-worker.sh"):
+        shutil.copy(launcher.checkout / "scripts" / name, scripts / name)
+    r = launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION), script=scripts / "codex-run.sh")
+    assert r.args[r.args.index("--add-dir") + 1] == (main / ".git").resolve().as_posix()
+
+
+def test_the_launcher_widens_neither_the_sandbox_nor_the_network(launcher):
+    r = launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION))
+    joined = " ".join(r.args)
+    for banned in ("danger-full-access", "--dangerously-bypass-approvals-and-sandbox", "--sandbox", "-s ",
+                   "--full-auto", "network", "http", ".com"):
+        assert banned not in joined, banned
+    text = SCRIPT.read_text(encoding="utf-8")
+    for banned in ("danger-full-access", "dangerously-bypass", "codeload", "pypi.org"):
+        assert banned not in text.replace("`danger-full-access`", ""), banned
+
+
+def test_no_git_directory_means_no_session(launcher):
+    shutil.rmtree(launcher.checkout / ".git")
+    r = launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION), GIT_CEILING_DIRECTORIES=launcher.checkout.parent.as_posix())
+    assert r.code == 1 and r.step("codex") == [] and "cannot find the git directory" in r.out
 
 
 # ── AC 4 and AC 5: API keys and the Claude token never reach codex exec; GH_TOKEN does ──

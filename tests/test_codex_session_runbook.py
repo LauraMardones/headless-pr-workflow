@@ -396,6 +396,9 @@ def _setup_section() -> str:
     "every 30 minutes", "logged on", "do not start a new instance", "longer than 4 hours",
     "Ubuntu 24.04", "Codex CLI 0.174.0", "HTTP 200", "`example.com` was blocked", "-1073741502", "`GIT_ASKPASS`",
     "setup evidence only", "is still required",
+    # the git write and approval policy (#828)
+    "[dev]", "`--add-dir <git directory>`", "approval_policy=\"never\"", "git rev-parse --git-common-dir",
+    "issue #828", "no `danger-full-access`",
 ])  # fmt: skip
 def test_the_setup_section_states_the_sandbox_profile_environment_and_token_rules(needle):
     assert needle in _setup_section()
