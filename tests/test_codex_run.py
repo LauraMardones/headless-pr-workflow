@@ -73,6 +73,12 @@ def _write(path: Path, text: str, executable: bool = False) -> None:
         path.chmod(0o755)
 
 
+def git(cwd: Path, *args: str) -> str:
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@t"}  # fmt: skip
+    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+
 @pytest.fixture
 def launcher(tmp_path):
     """A checkout with the real launcher and fake neighbours; ``run`` starts it and returns the outcome."""
@@ -82,6 +88,13 @@ def launcher(tmp_path):
     shutil.copy(SCRIPT, scripts / "codex-run.sh")
     _write(scripts / "codex-allowance.sh", FAKE_ALLOWANCE)
     _write(scripts / "codex-worker.sh", FAKE_WORKER)
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    git(tmp_path / "checkout", "init", "-b", "main")
+    git(tmp_path / "checkout", "add", "-A")
+    git(tmp_path / "checkout", "commit", "-m", "base")
+    git(tmp_path / "checkout", "remote", "add", "origin", str(origin))
+    git(tmp_path / "checkout", "push", "origin", "main")
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     _write(fake_bin / "codex", FAKE_CODEX, executable=True)
@@ -108,6 +121,21 @@ def launcher(tmp_path):
         return Run(proc, time.monotonic() - start)
 
     run.checkout = tmp_path / "checkout"
+    run.origin = origin
+    run.log_dir = home / ".hpw" / "logs"
+
+    def advance_origin(path: str = "NEWS.txt", text: str = "new\n") -> str:
+        """Push one more commit to origin/main from a second clone; return its full SHA."""
+        other = tmp_path / "other"
+        if not other.exists():
+            git(tmp_path, "clone", str(origin), str(other))
+        (other / path).write_text(text, encoding="utf-8")
+        git(other, "add", "-A")
+        git(other, "commit", "-m", f"change {path}")
+        git(other, "push", "origin", "main")
+        return git(other, "rev-parse", "HEAD")
+
+    run.advance_origin = advance_origin
     run.home = home
     return run
 
@@ -260,3 +288,124 @@ def test_the_script_is_executable_with_lf_endings():
     mode = subprocess.run(["git", "ls-files", "-s", "scripts/codex-run.sh"], cwd=REPO_ROOT, capture_output=True,
                           text=True, check=True).stdout.split(" ")[0]  # fmt: skip
     assert mode == "100755"
+
+
+# ── issue #825: the update of main before the allowance read, and the daily log ──
+
+
+def head(checkout: Path) -> str:
+    return git(checkout, "rev-parse", "HEAD")
+
+
+def test_a_stale_main_is_brought_to_origin_main_before_the_allowance_read(launcher):
+    new = launcher.advance_origin()
+    r = launcher(claim_line("idle", skipped=[]))
+    assert r.code == 0, r.out + r.err
+    assert head(launcher.checkout) == new and git(launcher.checkout, "branch", "--show-current") == "main"
+    assert f"codex-run: update: ok (main at {new[:7]})" in r.out
+    assert [s.split(" ")[0] for s in r.steps] == ["allowance", "worker"]
+
+
+def test_a_story_branch_left_checked_out_is_switched_to_main(launcher):
+    git(launcher.checkout, "checkout", "-b", "codex/issue-1-old")
+    new = launcher.advance_origin()
+    r = launcher(claim_line("idle", skipped=[]))
+    assert r.code == 0, r.out + r.err
+    assert git(launcher.checkout, "branch", "--show-current") == "main" and head(launcher.checkout) == new
+
+
+def test_a_dry_run_updates_too(launcher):
+    new = launcher.advance_origin()
+    r = launcher(claim_line("dry-run", issue=5, attempt=1, invocation=INVOCATION), "--dry-run")
+    assert r.code == 0 and head(launcher.checkout) == new
+
+
+def refused(r, step: str) -> None:
+    assert r.code == 1, r.out + r.err
+    assert f"codex-run: update: refused ({step}" in r.out and "codex exec not started" in r.out
+    assert r.steps == [] and r.prompt is None
+
+
+def test_a_dirty_tree_is_refused_and_untouched(launcher):
+    launcher.advance_origin()
+    mine = launcher.checkout / "scripts" / "codex-allowance.sh"
+    mine.write_text(mine.read_text(encoding="utf-8") + "# mine\n", encoding="utf-8")
+    r = launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION))
+    refused(r, "dirty tree")
+    assert "# mine" in mine.read_text(encoding="utf-8")
+
+
+def test_a_failed_fetch_is_refused(launcher):
+    shutil.rmtree(launcher.origin)
+    refused(launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION)), "fetch")
+
+
+def test_a_failed_checkout_is_refused(launcher, tmp_path):
+    real_git = shutil.which("git")
+    wrapper = tmp_path / "bin" / "git"  # fails `git checkout` only, as a locked index would
+    _write(wrapper, f'#!/usr/bin/env bash\n[ "$1" = checkout ] && {{ echo "error: unable to lock index" >&2; exit 1; }}\n'
+           f'exec "{Path(real_git).as_posix()}" "$@"\n', executable=True)  # fmt: skip
+    refused(launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION)), "checkout")
+
+
+def test_a_diverged_main_is_refused(launcher):
+    launcher.advance_origin()
+    (launcher.checkout / "LOCAL.txt").write_text("local\n", encoding="utf-8")
+    git(launcher.checkout, "add", "-A")
+    git(launcher.checkout, "commit", "-m", "local")
+    before = head(launcher.checkout)
+    refused(launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION)), "fast-forward")
+    assert head(launcher.checkout) == before
+
+
+def test_a_rewritten_launcher_restarts_once_and_does_not_loop(launcher):
+    launcher.advance_origin("scripts/codex-run.sh", SCRIPT.read_text(encoding="utf-8") + "\n# newer copy\n")
+    r = launcher(claim_line("idle", skipped=[]))
+    assert r.code == 0, r.out + r.err
+    assert r.out.count("update: codex-run.sh changed; restarting once") == 1
+    assert r.out.count("update: ok") == 2 and len(r.step("worker")) == 1
+
+
+def log_text(launcher) -> str:
+    files = sorted(launcher.log_dir.glob("codex-run-????????.log"))
+    assert len(files) == 1, files
+    return files[0].read_text(encoding="utf-8")
+
+
+def test_a_run_appends_its_lines_to_the_daily_log(launcher):
+    r = launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION))
+    assert r.code == 0
+    text = log_text(launcher)
+    assert text.count("codex-run: update: ok") == 1 and "codex-run: claim: claimed #5" in text
+    launcher(claim_line("idle", skipped=[]))
+    assert log_text(launcher).count("codex-run: update: ok") == 2  # appended, not replaced
+
+
+def test_a_dry_run_an_idle_claim_and_a_refused_update_are_logged(launcher):
+    launcher(claim_line("dry-run", issue=5, attempt=1, invocation=INVOCATION), "--dry-run")
+    launcher(claim_line("idle", skipped=[]))
+    launcher.origin.rename(launcher.origin.with_name("gone.git"))
+    r = launcher(claim_line("idle", skipped=[]))
+    assert r.code == 1
+    text = log_text(launcher)
+    assert "claim: dry-run #5" in text and "claim: idle" in text and "update: refused (fetch" in text
+
+
+def test_the_log_folder_can_be_named_and_is_created(launcher, tmp_path):
+    other = tmp_path / "elsewhere" / "logs"
+    r = launcher(claim_line("idle", skipped=[]), HPW_LOG_DIR=other.as_posix())
+    assert r.code == 0 and len(list(other.glob("codex-run-*.log"))) == 1
+    assert not launcher.log_dir.exists()
+
+
+def test_logging_does_not_change_the_exit_code(launcher):
+    r = launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION), FAKE_CODEX_EXIT="7")
+    assert r.code == 7 and "codex exec: failed (exit 7)" in log_text(launcher)
+
+
+def test_no_token_value_reaches_the_log(launcher):
+    launcher(claim_line("claimed", issue=5, attempt=1, invocation=INVOCATION))
+    launcher(claim_line("idle", skipped=[]), "--dry-run")
+    text = log_text(launcher)
+    for value in TOKENS.values():
+        assert value not in text
