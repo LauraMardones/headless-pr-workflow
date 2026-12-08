@@ -358,9 +358,9 @@ CLEANUP_SCRIPT="${CLEANUP_SCRIPT:-$SCRIPT_DIR/dispatcher-cleanup.sh}"    # /clea
 # By default `hpw` runs from an export of the commit the run started on (issue
 # #497): a session leaves its story branch checked out, and `scripts/hpw` runs
 # the `src/` of the checkout it sits in, so later scheduler calls would
-# otherwise decide with the branch's older code. The export is taken once per
-# run: DISPATCH_HPW_PIN_DIR survives `exec bash "$0"` (the environment is
-# kept), so a restart reuses the run's start commit; the process that exits for
+# otherwise decide with the branch's older code. The whole commit is exported (the
+# trial record runs its scripts/refine-check, #811), once per run: DISPATCH_HPW_PIN_DIR
+# survives `exec bash "$0"`, so a restart reuses the run's start commit; the process that exits for
 # good removes it (_dispatcher_exit_hook). Fail closed: no copy, no session.
 if [[ -z "${HPW_BIN:-}" ]]; then
     if [[ ! -x "${DISPATCH_HPW_PIN_DIR:-}/scripts/hpw" ]]; then
@@ -370,7 +370,7 @@ if [[ -z "${HPW_BIN:-}" ]]; then
         }
         _hpw_pin_commit=$(git -C "$REPO_ROOT" rev-parse HEAD) || _hpw_pin_commit=""
         if [[ -z "$_hpw_pin_commit" ]] \
-            || ! (set -o pipefail; git -C "$REPO_ROOT" archive "$_hpw_pin_commit" scripts/hpw src | tar -x -C "$_hpw_pin_dir") \
+            || ! (set -o pipefail; git -C "$REPO_ROOT" archive "$_hpw_pin_commit" | tar -x -C "$_hpw_pin_dir") \
             || [[ ! -x "$_hpw_pin_dir/scripts/hpw" ]]; then
             rm -rf "$_hpw_pin_dir"
             echo "Error: cannot pin hpw to the run's start commit (${_hpw_pin_commit:-unknown}): the export failed; no session starts." >&2
@@ -1512,12 +1512,12 @@ invoke_executor_command() {
         return 0
     fi
 
-    # Fail closed (issue #666): with no valid App token no session starts and
-    # the run stops red; a later run starts it once the token can be renewed.
+    # Fail closed (issue #666): with no valid App token no session starts and the run stops red; a later run starts it once the token can be renewed.
     app_token_require "/$slash_command #$target_arg" || exit 1
 
-    # Fail closed: a session that cannot be counted does not start.
+    # Fail closed: a session that cannot be counted, or an /implement start with no normal-flow trial record on #160 (issue #811, docs/NORMAL-FLOW-TRIAL.md), does not start.
     record_session_start || return 1
+    [[ "$slash_command" != implement ]] || "$HPW_BIN" dispatcher trial record --repo "$REPO" --story "$target_arg" --round "$($CONFLICT_ROUND_SESSION && echo conflict || { $FIX_ROUND_SESSION && echo resume || echo first; })" --turns "$AGENT_MAX_TURNS" --wallclock "$AGENT_MAX_WALLCLOCK_SECONDS" --allowance "$(jq -r '.action // empty' <<< "${USAGE_GATE_JSON:-}" 2>/dev/null)" >&2 || { echo "[TRIAL RECORD ERROR] the normal-flow trial record for /implement #$target_arg could not be written (the JSON result above names the cause) — starting no session" >&2; return 1; }
 
     case "$provider" in
         claude-code)
