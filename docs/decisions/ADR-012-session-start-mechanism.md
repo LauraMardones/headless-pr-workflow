@@ -1,6 +1,6 @@
 # ADR-012: How Model Sessions Are Started Without the PO
 
-**Status:** Accepted; amended by ADR-016 (the account of dispatcher-started sessions)
+**Status:** Accepted; amended by ADR-016 (the account of dispatcher-started sessions); amended for the session turn limit (Epic #160, 2026-12-08)
 **Date:** 2026-10-10
 **Related:** #289 (spike), #160 (E5, E6), #306, #308, #304, #518, #522, #787, ADR-006, ADR-007, ADR-009, ADR-010
 **Supersedes:** ADR-003
@@ -59,6 +59,17 @@ This amendment records spec 518 decisions A–D (`specs/518-codex-unattended-exe
 Candidate A (cloud sessions started by a routine) is not chosen. It worked for implementation, but GitHub GraphQL is blocked there by design, so `/merge`'s merge gate cannot run.
 
 Provider terms (2026-10-08): both candidates are allowed; see [Provider terms check](#provider-terms-check). No pay-per-use billing is involved: the PO confirmed on #289 on 2026-10-08 that usage credits are off and the API console balance is zero with auto-reload off, and every session that reported its allowance showed `overageStatus: "rejected"`.
+
+### Session turn limit amendment (Epic #160, 2026-12-08)
+
+This amendment records spec #160 → Decisions (E13, "The session turn limit becomes a setting the PO can raise", 2026-12-06) and adds no product decision. It makes the session turn limit configurable without a code change, within a cap of 150. It does not change ADR-003, which is superseded by this ADR and keeps its table as history.
+
+- **Variable:** the repository variable `AGENT_MAX_TURNS`, passed by the dispatcher workflow to every dispatcher session. The PO sets it; no code change is needed.
+- **Default:** 60 when the variable is unset.
+- **Valid range:** whole numbers from 60 to 150. A value outside the range, or one that is not a whole number, gives 60 and a line in the run log, so a wrong setting cannot use up the five-hour window.
+- **Hand-off point:** `/implement` stops starting new work at two thirds of the configured limit, rounded down: 40 at 60, 73 at 110, 100 at 150. The hand-off point follows the limit instead of a fixed 40 turns.
+- **Wall-clock bound unchanged:** `AGENT_MAX_WALLCLOCK_SECONDS` stays 3 hours per dispatcher job, shared by every session in that job. A session that runs out of it stops as it does today. The turn limit does not change this bound.
+- **Hand-off waits for the PO:** a story that is handed off still waits for the PO's `/unblock` (#730). No automatic continuation is added.
 
 ## Consequences
 
