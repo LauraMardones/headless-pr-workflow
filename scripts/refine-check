@@ -402,6 +402,28 @@ def size_checks(issue: Issue, effective: str | None, test_reader) -> list[Check]
     return checks
 
 
+DECISION_DOCUMENT = re.compile(r"^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$)")
+PO_MERGE_RECORD = re.compile(r"^[ \t]*Decision-document PR:\s*PO merge\b", re.M)
+
+
+def decision_document_pr_check(issue: Issue, effective: str | None) -> Check:
+    """A story, task or bug that lists a decision document records the PO merge (ADR-011 item 5)."""
+    if effective not in EXECUTABLE_TYPES:
+        return Check("decision_document_pr", "skip", "issue type unknown" if effective is None else f"not applicable to type:{effective}")
+    sections = parse_sections(issue.body)
+    entries, bad = inventory_paths(sections)
+    if bad or not entries:
+        return Check("decision_document_pr", "skip", "no usable file inventory")
+    documents = [path for path, _ in entries if DECISION_DOCUMENT.search(path)]
+    if not documents:
+        return Check("decision_document_pr", "pass", "no decision document in '## Files affected'")
+    listed = ", ".join(documents)
+    if PO_MERGE_RECORD.search(sections.get("Decisions", "")):
+        return Check("decision_document_pr", "pass", f"{listed}; recorded as a PO merge")
+    return Check("decision_document_pr", "fail", f"'## Files affected' lists {listed} but '## Decisions' has no 'Decision-document PR: PO merge (ADR-011 item 5)' line; "
+                 "record it, or move the decision-document change to its own PR and remove the path")
+
+
 # --- checks --------------------------------------------------------------------------
 
 def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None, spec_reader=None, test_reader=None, list_reader=None) -> tuple[str | None, list[Check]]:
@@ -510,6 +532,7 @@ def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None
     checks.append(epic_children_have_feature_check(issue, repo, effective, issue_reader, list_reader))
     checks.append(catch_all_sort_check(issue))
     checks.extend(size_checks(issue, effective, test_reader))
+    checks.append(decision_document_pr_check(issue, effective))
     return effective, checks
 
 
