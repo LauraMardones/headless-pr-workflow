@@ -322,6 +322,25 @@ def test_git_auth_runs_gh_auth_setup_git(sb):
     assert sb.run("git-auth").returncode == 0 and sb.calls() == ["gh auth setup-git"]
 
 
+def test_git_identity_sets_the_global_name_and_email(sb, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    assert sb.run("git-identity", HOME=home.as_posix(), USERPROFILE=home.as_posix()).returncode == 0
+    env = {**host_env(sb.bin.as_posix()), "HOME": home.as_posix(), "USERPROFILE": home.as_posix()}
+
+    def get(key):
+        return subprocess.run(["git", "config", "--global", "--get", key], env=env, capture_output=True, text=True).stdout.strip()
+
+    assert get("user.name") == "hpw-automation[bot]"
+    assert get("user.email") == "359569321+hpw-automation[bot]@users.noreply.github.com"
+
+
+def test_git_identity_fails_when_git_config_fails(sb, tmp_path):
+    (sb.bin / "git").write_text("#!/usr/bin/env bash\nexit 1\n", newline="\n")
+    (sb.bin / "git").chmod(0o755)
+    assert sb.run("git-identity", HOME=tmp_path.as_posix()).returncode != 0
+
+
 @pytest.mark.parametrize("args", [[], ["nonsense"], ["poll", "extra"]])
 def test_invalid_usage_exits_two(sb, args):
     proc = subprocess.run([BASH, (sb.scripts / SCRIPT.name).as_posix(), *args], env=host_env(sb.bin.as_posix()),
@@ -348,7 +367,7 @@ def test_every_run_in_the_workflow_is_one_command():
             assert command and command not in ("|", ">", "|-"), f"{name}: a multi-line run:"
             assert SCRIPT_CALL.match(command) or NPM.match(command), f"{name}: {command}"
             assert not re.search(r"(^|\s)gh\s", command), name
-    assert seen == 15  # + the api-usage step of the two jobs (issue #661) and the App token broker step (issue #666)
+    assert seen == 16  # + the git-identity step (issue #732), the api-usage step of the two jobs (issue #661) and the App token broker step (issue #666)
     assert "run: |" not in WORKFLOW.read_text()
 
 

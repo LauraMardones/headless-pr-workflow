@@ -24,6 +24,8 @@
 #                       HPW_APP_TOKEN_SOCKET to $GITHUB_ENV; fails when no token can be had
 #   git-auth            gh auth setup-git, so a session's plain git push authenticates;
 #                       under the broker git asks the gh shim, so the token is fresh
+#   git-identity        git config --global user.name and user.email to the App's identity
+#                       (issue #732), so a session's first commit carries it
 #   poll                dispatcher-poll.sh (--dry-run unless STATE_WRITER=true); outputs
 #                       issue_number (the poll's next_issue: the scheduler's choice,
 #                       issue #474) and resumable
@@ -164,6 +166,11 @@ step_git_auth() {
     app_token_git_helper
 }
 
+step_git_identity() {
+    git config --global user.name 'hpw-automation[bot]' || return 1
+    git config --global user.email '359569321+hpw-automation[bot]@users.noreply.github.com'
+}
+
 step_poll() {
     require_file_var GITHUB_OUTPUT
     require_repo
@@ -288,7 +295,7 @@ step_api_usage() {
     return 0
 }
 
-[[ $# -eq 1 ]] || die "usage: $0 guard|scope|debounce|cache-date|cache-save-date|app-token|git-auth|poll|invoke|status-sync|trigger-check|retry|api-usage|usage-limit-notify"
+[[ $# -eq 1 ]] || die "usage: $0 guard|scope|debounce|cache-date|cache-save-date|app-token|git-auth|git-identity|poll|invoke|status-sync|trigger-check|retry|api-usage|usage-limit-notify"
 case "$1" in
     guard)              step_guard ;;
     scope)              step_scope ;;
@@ -297,6 +304,7 @@ case "$1" in
     cache-save-date)    step_cache_save_date ;;
     app-token)          step_app_token ;;
     git-auth)           step_git_auth ;;
+    git-identity)       step_git_identity ;;
     poll)               step_poll ;;
     invoke)             step_invoke ;;
     status-sync)        step_status_sync ;;
