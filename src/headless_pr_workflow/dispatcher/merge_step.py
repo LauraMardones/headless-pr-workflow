@@ -13,7 +13,7 @@ exit codes (ADR-014 §2). What follows its result is decided here, through ``hpw
 
 Each answer also carries ``post`` (#778): what the dispatcher posts and logs for the outcome (``merge_post``,
 ``confirmation_post``, ``owner_unwritten_post``). The shims in ``scripts/dispatcher-invoke.sh`` print its lines, post
-its blocker through ``hpw dispatcher session-blocker declare`` (#684, which renders the ``Next step:`` line), count its
+its blocker through ``hpw dispatcher session-blocker declare`` (#684, which renders the next-step line), count its
 failure and return its ``rc``.
 
 Every decision is the one today's Bash made; a fact that cannot be read is decided as Bash decided it, never as a
