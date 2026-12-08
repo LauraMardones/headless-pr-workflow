@@ -10,7 +10,8 @@ A story costs less to deliver. Today the PO's subscription allowance and time go
 - review and fix rounds that find the same kinds of failure one at a time (about 67 Codex P1 findings in 10 of the 20 PRs #309–#355, analysis of 2026-10-15);
 - implementation sessions that end at the turn limit (#315: about 90 % of its cost);
 - stories too large for one session, or given too weak an executor: refinement checks what kind of files a story changes, not how many, and picks the executor by kind of work only (#545: #478 changed more than 50 files and its first session failed; #479 got `executor:claude-code-haiku` for a document that tests read word for word);
-- a test result that cannot be trusted: local Windows runs fail for reasons unrelated to the change, and the shell tests in `tests/*.sh` never run in CI, so a broken test merged green after #390.
+- a test result that cannot be trusted: local Windows runs fail for reasons unrelated to the change, and the shell tests in `tests/*.sh` never run in CI, so a broken test merged green after #390;
+- process text that asks for a local test run that agents no longer make: `/implement` and `AGENTS.md` → Running Tests require focused tests before the push and a `--deviation` when they are skipped, so every implementation handoff carries a deviation line that only says the text is out of date (#799).
 
 For whom: the PO, whose allowance is the binding resource. Why now: Epic #160 closes on its proof, and this work left it on 2026-11-01. It is not pulled until it has an Epic.
 
@@ -25,6 +26,7 @@ In:
 - A trustworthy test suite: the local Windows run is green, and every `tests/*.sh` file runs in CI under a required check (#415 with #384, #398, #412).
 - A closure check (`/verify-closure`) takes its full-suite test result from CI for the verified commit, instead of running the full suite on the PO's machine. CI also runs on every push to `main`, so that commit has a run (#415 with #421).
 - A size rule in `/refine-story`, `/refine-bug` and `/refine-task`, enforced by `scripts/refine-check`: an issue that is too large for one session is split, or keeps a recorded reason and at least `executor:claude-code-sonnet`; `executor:claude-code-haiku` only for small changes that no test reads word for word (#545).
+- `/implement` and `AGENTS.md` → Running Tests take the focused test evidence from the required CI `pytest` run on the exact PR head. A local focused run is allowed but never required, and a skipped local run is no `--deviation`. Every local-test step of `/implement` changes: before the final push, in a conflict round and after a red CI run (#799).
 
 Out:
 
@@ -57,6 +59,9 @@ Out:
 
 - **E7:** A story, bug or task that is too large for one session is split before it is implemented, or it carries a recorded reason and a stronger executor. Refinement cannot report `Refined` for an issue whose `## Files affected` lists more than 10 files, or more than 5 test files, unless the issue is split or has a `Split decision: keep together because …` line and at least `executor:claude-code-sonnet`. `executor:claude-code-haiku` is accepted only for an issue that changes at most 3 files, none of which a test reads word for word.
   - **Verified by:** the `scripts/refine-check` tests pass for each case: over 10 files, over 5 test files, kept together with a reason and Sonnet, kept together without a reason, kept together on Haiku, Haiku on more than 3 files, and Haiku on a file a test reads word for word. In addition, the first 5 stories, bugs or tasks refined after the change follow the rule.
+
+- **E8:** An implementation handoff takes its focused test evidence from CI. `/implement` and `AGENTS.md` → Running Tests name the required CI `pytest` run for the exact PR head as the focused test evidence. The handoff names the selected test files with a reason for each, and cites that run's result, run URL and head SHA. A local focused run is allowed but never required, and a skipped local run is no `--deviation`. A missing, failed, pending or wrong-SHA CI run still blocks Ready for review, as today.
+  - **Verified by:** command-text tests pin this rule in `.claude/commands/implement.md` and `AGENTS.md` → Running Tests, for every local-test step of `/implement` (before the final push, in a conflict round and after a red CI run). In addition, the first 5 `/implement` handoffs after the change cite the CI run and carry no `--deviation` line for a skipped local run.
 
 ## Decisions
 
@@ -141,6 +146,34 @@ Out:
 **Chosen:** Do not record session duration or outcome per executor tier. The limits come from #401's survey, and the `[SESSION]` lines already exist.
 **Rejected:** Record them in this Epic — more work, and close to the "no dashboards or scheduled reports" line in Scope → Out.
 
+### The CI test-evidence rule belongs to this Epic — 2026-12-08 (PO)
+
+**Chosen:** Add the rule from #799 to this Epic: the CI `pytest` run counts as the focused test evidence, and a skipped local run is no `--deviation`. The PO chose option a on #799 ([reply](https://github.com/LauraMardones/headless-pr-workflow/issues/799#issuecomment-7515723674) to the [blocker](https://github.com/LauraMardones/headless-pr-workflow/issues/799#issuecomment-7515637546)) and confirmed it in this session. It serves the goal "a story costs less to deliver", and the finding was found under this Epic.
+**Rejected:** A maintenance class in spec #530 for process text that a recorded PO decision already settles (option b) — it relaxes the catch-all general line for every such finding.
+**Rejected:** Leave the process text as it is (option c) — every handoff keeps a deviation line that reports nothing.
+
+### The CI test-evidence rule has its own criterion E8 — 2026-12-08 (PO)
+
+**Chosen:** A new criterion E8, verifiable on its own.
+**Rejected:** Widen E6 — E6 is about closure checks, E8 about the `/implement` handoff; one criterion would mix the two.
+
+### No local focused run is required — 2026-12-08 (PO)
+
+**Chosen:** The required CI `pytest` run for the exact PR head is the focused test evidence in every environment. A local focused run stays allowed when it is useful, but it is never required, and a skipped local run is no `--deviation`.
+**Rejected:** Required on the Linux runner only, skipped without a deviation on Windows — two rules for one step, depending on where the session runs.
+**Rejected:** Forbid local runs on Windows — not chosen; the single rule leaves a local run optional everywhere.
+**Note:** The Analyst raised a trade-off in this session: on the Linux runner a focused local run is fast and can catch a red test before the push, so dropping it may add a CI round to some stories. The PO chose the single rule.
+
+### E8 is verified by tests and 5 real handoffs — 2026-12-08 (PO)
+
+**Chosen:** Command-text tests pin the rule in `/implement` and `AGENTS.md`, and the first 5 `/implement` handoffs after the change cite the CI run and carry no deviation line for a skipped local run.
+**Rejected:** Tests only — no evidence from real use.
+
+### The rule changes `/implement` and `AGENTS.md` only — 2026-12-08 (PO)
+
+**Chosen:** Every local-test step of `.claude/commands/implement.md` (before the final push, in a conflict round and after a red CI run) and `AGENTS.md` → Running Tests. A search of `.claude/commands` on `main` found no other command that asks for a local test run.
+**Rejected:** Also change how refinement writes `Test Expectations` in stories — more text to change, and `/implement` decides how it uses them.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
@@ -164,6 +197,15 @@ Out:
 - #367 (executor rule for orchestration and critical-path stories) — both rules set a minimum executor tier. No conflict; how they combine is delegated below, and neither may lower the other's minimum.
 - `docs/ADAPTERS.md` → Cross-Provider Review Pairing — every Claude tier, Haiku included, is reviewed by Codex Cloud. No conflict; the size rule changes only which tier implements.
 - ADR-009 — no conflict. Refinement still decides how to split; E7 only requires a split or a recorded reason.
+- #799 → Decisions → "Scope change for the test-evidence rule" (2026-12-08) — carried out here. #799 moves from the catch-all Feature #538 (Epic #530) to the Feature that holds E8 after this spec merges.
+- `AGENTS.md` → Running Tests and `.claude/commands/implement.md` step 16 — conflict: they ask for focused local tests before the push and a `--deviation` for any unrun check. Resolved by Decisions → "No local focused run is required"; both texts are updated. The earlier line "AGENTS.md → Running Tests — no conflict" above was about E4 and still holds for it.
+- The PO's decision of 2026-11-14 that agents run no pytest or shell tests locally on Windows (as #799 cites it, with #478 as the source) — not recorded in an ADR or a spec. E8 brings the process text in line with it; E8 makes local runs optional everywhere, not forbidden.
+- E4 — no conflict. E4's **Verified by:** still asks the PO to run both commands on Windows when this Epic closes; E8 changes only what an `/implement` handoff must show.
+- E6 and `.claude/commands/verify-closure.md` — no conflict. E6 covers closure checks, E8 covers the `/implement` handoff; both read the same required `pytest` check.
+- Scope → Out "Changing the test command CI runs" — no conflict. E8 reads the existing required check and changes nothing in CI.
+- `.claude/commands/implement.md` step 16 (green `pytest` on the exact head before Ready for review) and `docs/MERGE-POLICY.md` — no conflict. E8 keeps that gate unchanged.
+- E2 and the Epic goal (fewer fix rounds) — a possible tension: without a local run, a red test is found one CI round later. Accepted by the PO (Decisions → "No local focused run is required", Note).
+- ADR-009 item 7 — after this spec merges, the Tech Lead compares it with the commit each open Feature was refined against and re-refines the affected ones.
 
 ## Delegated to the Tech Lead
 
@@ -177,11 +219,13 @@ Out:
 - Which Feature holds the size rule (#488, or a new Feature) and how #545 is sliced.
 - How `scripts/refine-check` counts files and test files in `## Files affected`, and how it finds that a test reads a file word for word, as long as each case in E7's **Verified by:** has a test.
 - How the size rule and the #367 executor rule combine, as long as neither lowers the other's minimum tier.
+- Which Feature holds E8 (#415, or a new Feature) and how #799 is sliced.
+- How the command-text tests pin E8's rule, as long as each local-test step named in E8's **Verified by:** has a test.
 
 ## Dependencies
 
 - Hard: #368 starts only after the Lane 1 work in Epic #160 (#339, #409, #406) is merged, because all of them change `scripts/dispatcher-invoke.sh`.
-- Nothing else. #384's PR #388 is already in merge. The size rule (#545) needs no other issue first.
+- Nothing else. #384's PR #388 is already in merge. The size rule (#545) needs no other issue first. The CI test-evidence rule (#799) needs no open issue first.
 
 ## Open Questions
 
