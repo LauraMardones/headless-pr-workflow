@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -367,3 +369,28 @@ def test_a_failed_trial_record_starts_no_session_and_logs_the_cause(tmp_path: Pa
 def test_a_review_start_writes_no_trial_record(tmp_path: Path) -> None:
     rc, events, _err = _run_start(tmp_path, 1, command="review")
     assert rc == 0 and events.splitlines() == ["session review"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake gh is a shell script, which Python cannot start on Windows")
+def test_the_size_gate_runs_refine_check_from_the_dispatchers_pinned_export(tmp_path: Path) -> None:
+    """The dispatcher runs `hpw` from an export of its start commit (#497); refine-check must be in it."""
+    script = (REPO_ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")
+    pathspec = re.search(r'archive "\$_hpw_pin_commit"([^|]*)\|', script).group(1).split()  # type: ignore[union-attr]
+    pin = tmp_path / "pin"
+    pin.mkdir()
+    archive = subprocess.run(["git", "-C", str(REPO_ROOT), "archive", "HEAD", *pathspec], capture_output=True,
+                             check=True)  # fmt: skip
+    subprocess.run(["tar", "-x", "-C", str(pin)], input=archive.stdout, check=True)
+    assert (pin / "src" / "headless_pr_workflow" / "catch_all.py").is_file() and (pin / "tests").is_dir()
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    (fake_bin / "gh").write_text('#!/bin/sh\necho "fake gh reached" >&2\nexit 1\n')
+    (fake_bin / "gh").chmod(0o755)
+    code = ("from headless_pr_workflow.dispatcher import trial; import json; "
+            "print(json.dumps([trial.__file__, trial.run_size_gate('owner/repo', 811)]))")
+    env = {**os.environ, "PYTHONPATH": str(pin / "src"), "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"}
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
+    module, (status, evidence) = json.loads(done.stdout)
+    assert Path(module).resolve().is_relative_to(pin.resolve())
+    # refine-check ran from the export and reached its first GitHub read, not "can't open file".
+    assert status == "unreadable" and "fake gh reached" in evidence, evidence

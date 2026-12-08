@@ -358,9 +358,9 @@ CLEANUP_SCRIPT="${CLEANUP_SCRIPT:-$SCRIPT_DIR/dispatcher-cleanup.sh}"    # /clea
 # By default `hpw` runs from an export of the commit the run started on (issue
 # #497): a session leaves its story branch checked out, and `scripts/hpw` runs
 # the `src/` of the checkout it sits in, so later scheduler calls would
-# otherwise decide with the branch's older code. The export is taken once per
-# run: DISPATCH_HPW_PIN_DIR survives `exec bash "$0"` (the environment is
-# kept), so a restart reuses the run's start commit; the process that exits for
+# otherwise decide with the branch's older code. The whole commit is exported (the
+# trial record runs its scripts/refine-check, #811), once per run: DISPATCH_HPW_PIN_DIR
+# survives `exec bash "$0"`, so a restart reuses the run's start commit; the process that exits for
 # good removes it (_dispatcher_exit_hook). Fail closed: no copy, no session.
 if [[ -z "${HPW_BIN:-}" ]]; then
     if [[ ! -x "${DISPATCH_HPW_PIN_DIR:-}/scripts/hpw" ]]; then
@@ -370,7 +370,7 @@ if [[ -z "${HPW_BIN:-}" ]]; then
         }
         _hpw_pin_commit=$(git -C "$REPO_ROOT" rev-parse HEAD) || _hpw_pin_commit=""
         if [[ -z "$_hpw_pin_commit" ]] \
-            || ! (set -o pipefail; git -C "$REPO_ROOT" archive "$_hpw_pin_commit" scripts/hpw src | tar -x -C "$_hpw_pin_dir") \
+            || ! (set -o pipefail; git -C "$REPO_ROOT" archive "$_hpw_pin_commit" | tar -x -C "$_hpw_pin_dir") \
             || [[ ! -x "$_hpw_pin_dir/scripts/hpw" ]]; then
             rm -rf "$_hpw_pin_dir"
             echo "Error: cannot pin hpw to the run's start commit (${_hpw_pin_commit:-unknown}): the export failed; no session starts." >&2
