@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import pytest
 
 from headless_pr_workflow.dispatcher import cli
+from headless_pr_workflow.dispatcher.admission import review_path
 from headless_pr_workflow.dispatcher.conflict_round import DEFAULT_FIX_ROUND_MAX
 from headless_pr_workflow.dispatcher.in_flight import (
     RESUME_STEPS,
@@ -25,6 +26,7 @@ from headless_pr_workflow.dispatcher.in_flight import (
     hand_off_pending_prefix,
     plan_in_flight,
     resume_rows,
+    review_branch,
 )
 from tests.dispatcher_fakes import BASH, REPO_ROOT, bookkeeping_marker, needs_tools
 from tests.script_tools import windows_env
@@ -516,8 +518,8 @@ def test_774_resume_rows_run_each_step_in_todays_order_with_its_arguments():
     assert [(r["step"], r["number"], r["args"]) for r in result["resume"]] == [
         ("merge", 11, ["91"]), ("merge", 21, ["101"]), ("finish", 12, ["812"]), ("finish", 22, ["822"]),
         ("fix_round", 13, ["start", "93", HEAD, "1", str(DEFAULT_FIX_ROUND_MAX)]),
-        ("continue", 16, ["start", "96", HEAD, "silent", "60"]), ("hand_off", 14, ["90"]), ("review", 15, []),
-        ("review", 25, [])]
+        ("continue", 16, ["start", "96", HEAD, "silent", "60"]), ("hand_off", 14, ["90"]),
+        ("review", 15, ["loop", "95", HEAD]), ("review", 25, ["loop", "105", HEAD])]
     assert all(COMMAND_STEP[r["command"]] == r["step"] for r in result["resume"])
     assert [step for step, _ in RESUME_STEPS] == ["merge", "finish", "fix_round", "continue", "hand_off", "review"]
     # A finish entry without the merged PR's number (an older caller) gives the step no argument.
@@ -758,3 +760,139 @@ def test_775_a_pr_that_changed_since_the_plan_starts_nothing(fresh):
     # The continue step also needs the PR to be a draft still.
     ready = json.dumps({"number": 93, "draft": False, "head": {"sha": HEAD}})
     assert _shim(f"resume_continue_draft 31 item start 93 {HEAD} failed 60", ready) == [skip]
+
+
+# ── #776: the review step's branch comes from the plan ──────────────────────
+
+
+def review_rows() -> list[dict]:
+    """One row per branch of the review step: the review loop, /review, two labels, no label, an unrouted label."""
+    return [row(41, pr=141), {**row(42, pr=142, review_loop=False), "executors": ["codex"]},
+            {**row(43, pr=143, review_loop=False), "executors": ["codex", "claude-code-opus"]},
+            {**row(44, pr=144, review_loop=False), "executors": []},
+            {**row(45, pr=145, review_loop=False), "executors": ["unknown"]}]  # fmt: skip
+
+
+REVIEW_BRANCHES = {41: ["loop", "141", HEAD], 42: ["start", "142", HEAD, "claude-code-opus"],
+                   43: ["no-single-executor", "143", HEAD, "2"], 44: ["no-single-executor", "144", HEAD, "0"],
+                   45: ["no-reviewer", "145", HEAD, "unknown"]}  # fmt: skip
+
+
+def test_776_the_plan_gives_each_review_row_its_branch_and_arguments():
+    """AC 1: the review step's branch and its arguments are the plan's, from the one review-routing rule."""
+    result = plan_in_flight(review_rows(), dispatcher=BOT, bookkeeping=BK, po=PO, now=RESUME_NOW)
+    assert {r["number"]: (r["command"], r["args"]) for r in result["resume"]} == {
+        n: ("resume_review_story", args) for n, args in REVIEW_BRANCHES.items()}
+    assert [e["number"] for e in result["review"]] == list(REVIEW_BRANCHES)
+    # A review-loop label with a second label is no loop: two labels pick no reviewer (today's order).
+    assert review_branch({"pr": 9, "head": "e", "executors": ["claude-code-opus", "codex"]})["branch"] == \
+        "no-single-executor"
+
+
+def test_776_the_plan_command_returns_the_review_branches(tmp_path, capsys):
+    rows = tmp_path / "rows.json"
+    rows.write_text(json.dumps(review_rows()), encoding="utf-8")
+    rc = cli.main(["in-flight", "plan", "--repo", "o/r", "--input", str(rows), "--dispatcher", BOT,
+                   "--bookkeeping", BK, "--now", RESUME_NOW.isoformat()])  # fmt: skip
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0 and out["result"] == "read"
+    assert {r["number"]: r["args"] for r in out["resume"]} == REVIEW_BRANCHES
+
+
+# The poll's review path (dispatcher-poll.sh review_path_of, admission.review_path) for each branch.
+POLL_PATH = {"start": "session", "loop": "loop", "no-single-executor": "none", "no-reviewer": "none"}
+
+
+def _poll_review_paths(plan_json: str) -> dict[int, str]:
+    """The poll's reading of the plan: the review rows of its CONFLICT_ROWS line, as written, each with the
+    review path the poll asks for its executors (admission.review_path, what review_path_of returns)."""
+    rows = re.search(r'^CONFLICT_ROWS=\$\(.*?<<< "\$INFLIGHT_JSON"\)$', POLL_TEXT, re.MULTILINE | re.DOTALL)
+    assert rows, "the poll no longer reads its review rows from INFLIGHT_JSON"
+    out = _bash(f"INFLIGHT_JSON='{plan_json}'\n{rows.group(0)}\n"
+                + "jq -c 'select(.step == \"review\") | [.number, .executors]' <<< \"$CONFLICT_ROWS\"\n")
+    return {n: review_path(executors)["path"] for n, executors in map(json.loads, out.splitlines())}
+
+
+@needs_tools
+def test_776_poll_and_resume_pass_give_each_review_row_the_same_branch():
+    """AC 3: the same in-flight facts through the poll and the resume pass give the same branch for each review row."""
+    result = plan_in_flight(review_rows() + every_step_rows(), dispatcher=BOT, bookkeeping=BK, po=PO, now=RESUME_NOW)
+    plan_json = json.dumps(result, separators=(",", ":"))
+    resumed = {n: POLL_PATH[a[0]] for c, n, a in _resume_pass_steps(plan_json) if c == "resume_review_story"}
+    assert resumed == _poll_review_paths(plan_json)
+    assert resumed == {41: "loop", 42: "session", 43: "none", 44: "none", 45: "none", 15: "loop", 25: "loop"}
+
+
+@needs_tools
+def test_776_a_resume_entry_that_decides_differently_fails_the_equivalence():
+    result = plan_in_flight(review_rows(), dispatcher=BOT, bookkeeping=BK, po=PO, now=RESUME_NOW)
+    result["resume"] = [{**r, "args": ["start", *r["args"][1:]]} if r["number"] == 41 else r for r in result["resume"]]
+    plan_json = json.dumps(result, separators=(",", ":"))
+    resumed = {n: POLL_PATH[a[0]] for c, n, a in _resume_pass_steps(plan_json) if c == "resume_review_story"}
+    assert resumed != _poll_review_paths(plan_json)
+
+
+REVIEW_STUBS = """
+LOG_PREFIX="" TARGET_TITLE=Story DRY_RUN=false CLAUDE_LIMIT_STOP_RC=75 RESUME_SESSIONS=0
+load_story_context() { :; }
+find_linked_pr_json() { printf '%s' "$FRESH"; }
+check_review_loop_pr() { echo "conflict-check $1|$3|$4"; return 1; }
+review_attempt_marker() { echo "<review $1 $2>"; }
+marker_holds() { [[ "$HELD" == yes ]]; }
+resume_session_allowed() { echo gate; }
+invoke_executor_command() { echo "invoke $*"; return "$SESSION_RC"; }
+pause_at_usage_limit() { echo pause; exit 0; }
+notify_decision_blocker() { :; }
+post_failed_session_blocker() { echo "failed-blocker $3 $4 $8 $9"; }
+post_comment() { echo "recorded $(tail -n 1 <<< "$2")"; }
+refresh_board_after_resumed_story() { :; }
+inflight_gates_pass() { [[ "$GATES" == pass ]]; }
+resume_in_merge_story() { echo "merge $1 $3"; }
+"""
+
+
+def _review_shim(call: str, fresh: str = "", held: str = "no", gates: str = "fail", rc: int = 0) -> list[str]:
+    import subprocess
+
+    script = (REVIEW_STUBS + f"FRESH='{fresh}' HELD={held} GATES={gates} SESSION_RC={rc}\n"
+              + _function(INVOKE_TEXT, "resume_pr_current") + _function(INVOKE_TEXT, "resume_review_story") + call)
+    proc = subprocess.run([BASH, "-c", "set -uo pipefail\n" + script], capture_output=True, text=True,
+                          env=windows_env(), timeout=120, check=False)  # fmt: skip
+    return proc.stdout.splitlines() + [f"rc={proc.returncode}"]
+
+
+READY = json.dumps({"number": 142, "draft": False, "head": {"sha": HEAD}})
+
+
+@needs_tools
+def test_776_the_review_shim_runs_the_plans_branch_and_chooses_nothing():
+    """AC 1: the shim runs the branch the plan chose, with its arguments, after the PR is read again."""
+    start = f"resume_review_story 42 item start 142 {HEAD} claude-code-opus"
+    assert _review_shim(start, READY) == [
+        "gate", "", "[RESUME] #42: /review on PR #142 under claude-code-opus", "invoke review 142 claude-code-opus",
+        "✓ /review completed for PR #142", f"recorded <review 142 {HEAD}>",
+        "[RESUME] #42: /review left PR #142 outside the merge step; no merge", "rc=0"]
+    assert _review_shim(start, READY, gates="pass")[-2:] == ["merge 42 142", "rc=0"]
+    assert _review_shim(start, READY, held="yes") == [
+        f"[RESUME SKIP] #42: /review was already tried on PR #142 head {HEAD[:7]}; waiting for a new head or /unblock",
+        "rc=0"]
+    assert _review_shim(start, READY, rc=1)[-2:] == [f"failed-blocker review <review 142 {HEAD}> /review 142", "rc=1"]
+    loop = READY.replace("142", "141")
+    assert _review_shim(f"resume_review_story 41 item loop 141 {HEAD}", loop) == ["conflict-check 41|In review|141", "rc=0"]
+    assert _review_shim(f"resume_review_story 43 item no-single-executor 143 {HEAD} 2") == [
+        '[RESUME SKIP] #43: "In review" needs exactly one executor: label to pick a reviewer; it has 2', "rc=0"]
+    assert _review_shim(f"resume_review_story 45 item no-reviewer 145 {HEAD} unknown") == [
+        "[RESUME SKIP] #45: no review path for executor:unknown in REVIEW_EXECUTOR_ROUTING or "
+        "CODEX_REVIEW_LOOP_ROUTING", "rc=0"]
+
+
+@needs_tools
+@pytest.mark.parametrize("fresh", ["", '{"number":142,"draft":false,"head":{"sha":"bbbbbbb"}}',
+                                   '{"number":142,"draft":true,"head":{"sha":"' + HEAD + '"}}'],
+                         ids=["no-pr", "new-head", "now-draft"])
+@pytest.mark.parametrize("branch", ["start", "loop"])
+def test_776_a_review_pr_that_changed_since_the_plan_starts_nothing(fresh, branch):
+    """Before any mutation the step reads the PR again; a changed PR, head or draft state is left to the next run."""
+    out = _review_shim(f"resume_review_story 42 item {branch} 142 {HEAD} claude-code-opus", fresh)
+    assert out == [f"[RESUME SKIP] #42: PR #142 is no longer its open PR at head {HEAD[:7]}; the next run decides again",
+                   "rc=0"]

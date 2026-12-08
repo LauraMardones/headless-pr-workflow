@@ -379,8 +379,10 @@ def review_branch(entry: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _resume_args(step: str, entry: Mapping[str, Any]) -> list[str]:
-    if step in ("fix_round", "continue", "review"):
+    if step in ("fix_round", "continue"):
         return [str(a) for a in entry.get("args") or []]
+    if step == "review":
+        return review_branch(entry)["args"]
     if step in ("merge", "hand_off"):
         return [str(entry["pr"])]
     if step == "finish" and entry.get("merged_pr") is not None:
@@ -393,7 +395,8 @@ def resume_rows(steps: Mapping[str, Sequence[Mapping[str, Any]]]) -> list[dict[s
 
     The selection that ``resume_in_merge_story`` (merge or finish) and ``resume_pending_hand_off`` made
     in Bash is this plan's: a row's step names the one command that runs for it, with its arguments. The
-    fix-round, continue-draft and review rows pass the entry's ``args``, the chosen branch first (#775, #776).
+    fix-round and continue-draft rows pass the entry's ``args``, the chosen branch first (issue #775); a review row
+    passes ``review_branch``'s (issue #776).
     """
 
     return [{"step": step, "command": command, "number": int(entry["number"]), "args": _resume_args(step, entry)}
@@ -427,7 +430,7 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
 
     ``resume`` is ``resume_rows`` of the steps: the resume pass's one ordered list (issue #774). A ``fix_round``
     entry adds ``branch`` and ``args`` (``fix_round_branch``), a ``continue`` entry too (``continue_branch``):
-    the branch the step runs and its arguments (issue #775), and a ``review`` entry (``review_branch``, #776).
+    the branch the step runs and its arguments (issue #775). A ``review`` row's arguments are ``review_branch``'s (#776).
 
     The fix-round maximum (``CODEX_FIX_ROUND_MAX``, issue #683) is applied here with the one rule,
     ``conflict_round.decide_fix_round_limit`` (``fix_round_max`` ``None``: the default): a due round
@@ -498,8 +501,7 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
                 flight.add(number)  # no session at work: no WIP place, never started as new work (issue #578)
             continue
         flight.add(number)
-        entry = _entry(row)
-        steps["review"].append({**entry, **review_branch(entry)})
+        steps["review"].append(_entry(row))
     return {**steps, "resume": resume_rows(steps), "in_implementation": sorted(implementing),
             "in_flight": sorted(flight - implementing)}
 

@@ -294,6 +294,13 @@ RULES: tuple[Rule, ...] = (
           "poll resume",
           "test_dispatcher_in_flight.py test_dispatcher_rule_guard.py test_dispatcher_review_loop.py "
           "test_dispatcher_continue_draft.py test_dispatcher_orchestration_matrix.py"),
+    _rule("review_branch", "Which branch the review resume step runs for an in-flight row, and with which arguments "
+          "(the Codex review loop's conflict check, no single executor label, no review path, or /review).",
+          IN_FLIGHT,
+          [(IN_FLIGHT, "review_branch")],
+          "poll resume",
+          "test_dispatcher_in_flight.py test_dispatcher_rule_guard.py test_dispatcher_codex_pr_review.py "
+          "test_dispatcher_parity_in_flight.py test_dispatcher_orchestration_matrix.py"),
     _rule("codex_claim_lease", "Whether the Codex worker's claim on a story is held, expired or retried.",
           CODEX_WORKER,
           [(CODEX_WORKER, "derive_state"), (CODEX_WORKER, "DEFAULT_LEASE_MINUTES"),
