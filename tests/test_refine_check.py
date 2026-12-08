@@ -249,7 +249,7 @@ def test_issue_264_replay(mod):
     checks = Env(mod, issue).run()
     assert failing(checks) == ["executor_label"]
     assert mod.verdict_line(5, list(checks.values())).startswith(
-        "Refine check: #5 fail (1 of 10): executor_label")
+        "Refine check: #5 fail (1 of 11): executor_label")
 
 
 def patch_reads(mod, monkeypatch, issue, *, fail=None):
@@ -279,7 +279,7 @@ def test_main_exit_1_json(mod, monkeypatch, capsys):
         "type_label", "executor_label", "orchestration_executor", "prio_label",
         "hard_dependencies", "required_sections", "open_questions", "parent_refs",
         "spec_record", "feature_criteria", "epic_children_have_feature", "catch_all_sort",
-        "files_affected", "size_split", "haiku_limit"]
+        "files_affected", "size_split", "haiku_limit", "decision_document_pr"]
     assert {c["id"]: c["status"] for c in data["checks"]}["executor_label"] == "fail"
 
 
@@ -855,3 +855,40 @@ def test_hard_dependencies_read_only_the_leading_run(mod):
 def test_reference_only_after_prose_fails_hard_dependencies(mod):
     sections = mod.parse_sections("## Dependencies\n\nHard depends on:\n- a thing, continued with #12\n- none\n")
     assert mod.unnumbered_dependencies(sections) == ["a thing, continued with #12"]
+
+
+PO_MERGE = "Decision-document PR: PO merge (ADR-011 item 5)"
+SEPARATE = "Decision-document PR: separate PR \u2014 #12"
+
+
+def test_decision_document_without_record_fails_naming_the_gap(mod):
+    checks = size_run(mod, ("`specs/530-x/spec.md`",))
+    assert failing(checks) == ["decision_document_pr"]
+    assert "specs/530-x/spec.md" in checks["decision_document_pr"].detail
+    assert "Decision-document PR: PO merge" in checks["decision_document_pr"].detail
+
+
+def test_decision_document_with_only_a_separate_pr_line_fails(mod):
+    checks = size_run(mod, ("`docs/decisions/ADR-011-x.md`",), decision=SEPARATE)
+    assert failing(checks) == ["decision_document_pr"]
+
+
+def test_decision_document_with_the_po_merge_line_passes(mod):
+    checks = size_run(mod, ("`specs/530-x/spec.md`",), decision=PO_MERGE)
+    assert checks["decision_document_pr"].status == "pass"
+
+
+@pytest.mark.parametrize("path", ["docs/decisions/README.md", "specs/README.md", "docs/MERGE-POLICY.md"])
+def test_non_decision_documents_need_no_record(mod, path):
+    assert size_run(mod, (f"`{path}`",))["decision_document_pr"].status == "pass"
+
+
+def test_decision_document_check_skips_without_a_usable_inventory(mod):
+    assert size_run(mod, None)["decision_document_pr"].status == "skip"
+    assert size_run(mod, ("`specs/`",))["decision_document_pr"].status == "skip"
+
+
+@pytest.mark.parametrize("kind", ["epic", "feature"])
+def test_decision_document_check_skips_for_epic_and_feature(mod, kind):
+    issue = make_issue(mod, labels=(f"type:{kind}", "prio:P2"), title=f"{kind.title()}: x", files=("`specs/530-x/spec.md`",))
+    assert Env(mod, issue).run()["decision_document_pr"].status == "skip"
