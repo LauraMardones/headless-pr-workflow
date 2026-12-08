@@ -396,9 +396,18 @@ def _setup_section() -> str:
     "every 30 minutes", "logged on", "do not start a new instance", "longer than 4 hours",
     "Ubuntu 24.04", "Codex CLI 0.174.0", "HTTP 200", "`example.com` was blocked", "-1073741502", "`GIT_ASKPASS`",
     "setup evidence only", "is still required",
+    # the git write and approval policy (#828)
+    "[dev]", "`--add-dir <git directory>`", "approval_policy=\"never\"", "git rev-parse --git-common-dir",
+    "issue #828", "no `danger-full-access`", '[permissions.ghnet.filesystem.":workspace_roots"]',
+    '".git" = "write"', "https://learn.chatgpt.com/docs/permissions", '"$HOME/dev/headless-pr-workflow[dev]"',
 ])  # fmt: skip
 def test_the_setup_section_states_the_sandbox_profile_environment_and_token_rules(needle):
     assert needle in _setup_section()
+
+
+def test_the_setup_install_line_does_not_quote_a_tilde():
+    # a quoted `~` is not expanded by the shell, so pip would look for a literal `~` directory (#828)
+    assert "'~/" not in _setup_section() and '"~/' not in _setup_section()
 
 
 def test_the_setup_section_keeps_the_claude_token_out_of_the_codex_task():
