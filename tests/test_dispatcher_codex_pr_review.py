@@ -219,9 +219,12 @@ def test_ac2_executor_without_a_provider_row_starts_nothing(d, tmp_path, monkeyp
     monkeypatch.setattr("tests.dispatcher_fakes.INVOKE", repo / "scripts" / "dispatcher-invoke.sh")
     codex_in_review(d)
 
-    hpw = d.bin / "hpw"  # the admission rule (review routing) runs from the copy
+    # The admission rule (review routing) and the in-flight plan, whose review step picks the reviewer (#776), run
+    # from the copy.
+    hpw = d.bin / "hpw"
     hpw.write_text(hpw.read_text(encoding="utf-8").replace("#!/usr/bin/env bash\n", "#!/usr/bin/env bash\n"
-                   'if [[ "${1:-} ${2:-}" == "dispatcher admission" ]]; then shift; '
+                   'if [[ "${1:-} ${2:-}" == "dispatcher admission" || "${1:-} ${2:-}" == "dispatcher in-flight" ]]; '
+                   'then shift; '
                    f'PYTHONPATH="{(repo / "src").as_posix()}" exec "{Path(sys.executable).as_posix()}" -m headless_pr_workflow.dispatcher "$@"; fi\n',
                    1), encoding="utf-8", newline="\n")  # fmt: skip
     proc = d.resume(env={"HPW_FAKE_SRC": (repo / "src").as_posix()})
