@@ -398,8 +398,14 @@ def _setup_section() -> str:
     "setup evidence only", "is still required",
     # the git write and approval policy (#828)
     "[dev]", "`--add-dir <git directory>`", "approval_policy=\"never\"", "git rev-parse --git-common-dir",
-    "issue #828", "no `danger-full-access`",
+    "issue #828", "no `danger-full-access`", '[permissions.ghnet.filesystem.":workspace_roots"]',
+    '".git" = "write"', "https://learn.chatgpt.com/docs/permissions", '"$HOME/dev/headless-pr-workflow[dev]"',
 ])  # fmt: skip
+
+
+def test_the_setup_install_line_does_not_quote_a_tilde():
+    # a quoted `~` is not expanded by the shell, so pip would look for a literal `~` directory (#828)
+    assert "'~/" not in _setup_section() and '"~/' not in _setup_section()
 def test_the_setup_section_states_the_sandbox_profile_environment_and_token_rules(needle):
     assert needle in _setup_section()
 
