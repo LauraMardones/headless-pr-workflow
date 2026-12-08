@@ -9,6 +9,12 @@ exit codes (ADR-014 §2). What follows its result is decided here, through ``hpw
   (``decide_confirmation``): a pending copy retried (#348), the dispatcher's own ``Merge gate:`` line, a decision
   document the PO merged by hand (#505, ``po_merged_decision``), a gap the PO waived with ``/unblock``, the
   give-up blocker standing, or a missing confirmation that is counted.
+* ``owner``: what is posted when neither the merge-owner marker nor its pending copy could be written (#540).
+
+Each answer also carries ``post`` (#778): what the dispatcher posts and logs for the outcome (``merge_post``,
+``confirmation_post``, ``owner_unwritten_post``). The shims in ``scripts/dispatcher-invoke.sh`` print its lines, post
+its blocker through ``hpw dispatcher session-blocker declare`` (#684, which renders the ``Next step:`` line), count its
+failure and return its ``rc``.
 
 Every decision is the one today's Bash made; a fact that cannot be read is decided as Bash decided it, never as a
 pass. The readers read lazily: a fact is read only when the decision needs it.
@@ -17,10 +23,12 @@ pass. The readers read lazily: a fact is read only when the decision needs it.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any, Mapping
 
+from .conflict_round import merge_owner_missing_marker
 from .gateway import Gateway, GatewayError
-from .marker import list_markers, marker_holds
+from .marker import attempt_marker, list_markers, marker_holds
 from .write import Result, Settings, evidence_gave_up_marker
 
 BLOCK = "merge-step"
@@ -35,6 +43,9 @@ DECISION_DOCUMENT = re.compile(r"^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\
 CONFIRMATION_PENDING = "action=evidence-pending item=merge-confirmation "
 _EVIDENCE_PENDING = "action=evidence-pending"
 _MERGE_GATE_LINE = re.compile(r"(^|\n)Merge gate:")
+# Shown in the decision-document blocker before "and <k> more" (#502): the Slack text cap never cuts the PR number.
+DECISION_FILES_SHOWN = 5
+CLAUDE_OR_CODEX = "Claude Code or Codex"
 
 
 def _rc(value: Any) -> int | None:
@@ -76,8 +87,11 @@ def decide_merge(facts: Mapping[str, Any]) -> dict[str, Any]:
     return {"outcome": "merge_blocker"}
 
 
-def read_merge(gateway: Gateway, pr: int, merge_rc: int, *, env: Mapping[str, str] | None = None) -> Result:
-    """``merge-step merge``: ``decide_merge``, reading the PR and its own comments only after a failure."""
+def read_merge(
+    gateway: Gateway, pr: int, merge_rc: int, *, issue: int = 0, head: str = "", files: str = "", log_prefix: str = "",
+    env: Mapping[str, str] | None = None,
+) -> Result:
+    """``merge-step merge``: ``decide_merge``, reading the PR and its own comments only after a failure, with ``post``."""
 
     facts: dict[str, Any] = {"merge_rc": merge_rc, "merged": None, "confirmation_pending": None}
     if merge_rc != 0:
@@ -88,7 +102,146 @@ def read_merge(gateway: Gateway, pr: int, merge_rc: int, *, env: Mapping[str, st
         if facts["merged"]:
             own = list_markers(gateway, pr, marker=CONFIRMATION_PENDING, env=env)
             facts["confirmation_pending"] = bool(own.fields["comments"]) if own.result == "read" else None
-    return Result("merge", "read", fields={**decide_merge(facts), "facts": facts}, block=BLOCK)
+    decided = decide_merge(facts)
+    post = merge_post(decided["outcome"], {"pr": pr, "issue": issue, "head": head, "files": files,
+                                            "log_prefix": log_prefix})  # fmt: skip
+    return Result("merge", "read", fields={**decided, "facts": facts, "post": post}, block=BLOCK)
+
+
+# ── what the dispatcher posts (#778) ──────────────────────────────────────────
+
+
+def _post(*, log: list[str] | None = None, error: list[str] | None = None, rc: int = 0,
+          blocker: dict[str, Any] | None = None, record_failure: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``log`` (stdout lines), ``error`` (stderr lines), ``rc`` (the shim's return code), ``blocker`` (``null``, or
+    ``type``, ``marker``, ``reason``, ``unblocked_when``, ``state`` and ``next`` = command, number, where, then) and
+    ``record_failure`` (``null``, or the arguments of ``evidence_record_failure``)."""
+
+    return {"log": log or [], "error": error or [], "rc": rc, "blocker": blocker, "record_failure": record_failure}
+
+
+def _blocker(*, type_: str = "", marker: str = "", reason: str = "", unblocked_when: str = "", state: str = "",
+             next_step: tuple[str, str, str, str] = ("", "", "", "")) -> dict[str, Any]:
+    return {"type": type_, "marker": marker, "reason": reason, "unblocked_when": unblocked_when, "state": state,
+            "next": list(next_step)}  # fmt: skip
+
+
+def files_line(path: str) -> str:
+    """The decision documents the merge script names on stderr (``Files: <path> ...``, #502), from the file the shim
+    saved it in; empty when no such line exists or the file cannot be read."""
+
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace") if path else ""
+    except OSError:
+        return ""
+    return next((line.rsplit("Files: ", 1)[1] for line in text.splitlines() if "Files: " in line), "")
+
+
+def decision_files_text(files: str) -> str:
+    """The first ``DECISION_FILES_SHOWN`` files of the merge script's ``Files:`` line, then "and <k> more" (#502)."""
+
+    names = files.split()
+    if len(names) > DECISION_FILES_SHOWN:
+        return ", ".join(names[:DECISION_FILES_SHOWN]) + f", and {len(names) - DECISION_FILES_SHOWN} more"
+    return ", ".join(names)
+
+
+def merge_post(outcome: str, facts: Mapping[str, Any]) -> dict[str, Any]:
+    """What the dispatcher posts after ``decide_merge``'s ``outcome`` (#778).
+
+    ``facts``: ``pr``, ``issue``, ``head`` (the head the merge ran on, empty when unknown), ``files`` (the merge
+    script's ``Files:`` line, space-separated) and ``log_prefix``. ``merged`` and ``confirmation_retry`` log a line
+    and return 0, so the confirmation is settled next. ``decision_documents`` posts the decision-document blocker
+    (ADR-011, #502) and any other outcome the generic merge blocker; both carry the merge-attempt marker of the head
+    and return 1 (the shim exits 1).
+    """
+
+    pr, issue, head, prefix = facts.get("pr"), facts.get("issue"), str(facts.get("head") or ""), facts.get("log_prefix") or ""
+    if outcome == "merged":
+        return _post(log=[f"✓ /merge completed for PR #{pr}"])
+    if outcome == "confirmation_retry":
+        return _post(log=[f"{prefix}[RESUME] #{issue}: PR #{pr} is merged but its confirmation comment was not posted; "
+                          "retried on a later run"])  # fmt: skip
+    marker = attempt_marker("merge", int(pr), head) if head and isinstance(pr, int) else ""
+    if outcome == "decision_documents":
+        files = decision_files_text(str(facts.get("files") or ""))
+        return _post(rc=1, blocker=_blocker(
+            marker=marker,
+            reason=f"PR #{pr} changes decision documents (ADR-011): {files or '(files not reported)'}. The PO reviews and "
+                   "merges it personally in GitHub. This is a planned step, not a failure.",
+            unblocked_when=f"The PO has reviewed and merged PR #{pr} in GitHub, then replies with a line that is exactly "
+                           "/unblock.",
+            state=f"waiting for the PO to review and merge PR #{pr}; the story stays in the merge step",
+            next_step=("/unblock", str(issue), "a reply on GitHub",
+                       f"the dispatcher continues after the PO has reviewed and merged PR #{pr} in GitHub")))
+    return _post(rc=1, blocker=_blocker(marker=marker, next_step=("/merge", str(pr), "", "")))
+
+
+def confirmation_post(outcome: str | None, facts: Mapping[str, Any], fields: Mapping[str, Any]) -> dict[str, Any]:
+    """What the dispatcher posts after ``decide_confirmation``'s ``outcome`` (#778); ``rc`` is the shim's return code.
+
+    0: cleanup may follow (``confirmed``, ``po_merged``, ``waived``); 1: the confirmation is still missing and the story
+    stays in the merge step; 2: retrying stopped, waiting for the PO's ``/unblock`` (``gave_up``). ``retry`` returns the
+    retry's ``rc``. ``missing`` counts the failure (``record_failure``; the shim returns what
+    ``evidence_record_failure`` returns). An outcome that cannot be decided (``None``, unreadable) waits for the next
+    run with the retry's code, or 1, and counts nothing. ``facts``: ``pr``, ``issue``, ``retry_rc``, ``merged_at``
+    (empty when unreadable), ``log_prefix`` and ``notes`` (logged first, on stderr).
+    """
+
+    pr, issue, prefix = facts.get("pr"), facts.get("issue"), facts.get("log_prefix") or ""
+    notes = [f"{prefix}[RESUME] #{issue}: {note}" for note in facts.get("notes") or [] if note]
+    if outcome == "retry":
+        return _post(error=notes, rc=_rc(fields.get("rc")) or 1)
+    if outcome == "confirmed":
+        return _post(error=notes)
+    if outcome == "po_merged":
+        return _post(error=notes, log=[f"{prefix}[RESUME] #{issue}: PR #{pr} changes decision documents and the PO merged "
+                                       "it; no merge confirmation from the dispatcher is expected"])  # fmt: skip
+    if outcome == "waived":
+        return _post(error=notes, log=[f"{prefix}[RESUME] #{issue}: the missing merge confirmation on PR #{pr} was waived "
+                                       "with /unblock"])  # fmt: skip
+    if outcome == "gave_up":
+        return _post(error=notes, rc=2, log=[
+            f"{prefix}[RESUME SKIP] #{issue}: PR #{pr} is merged but carries no merge confirmation from the dispatcher; "
+            "retrying stopped, waiting for a PO /unblock line"])
+    if outcome == "missing":
+        return _post(rc=1, error=[*notes, f"{prefix}[RESUME SKIP] #{issue}: PR #{pr} is merged but carries no merge "
+                                          "confirmation from the dispatcher; cleanup waits"],
+                     record_failure={"item": "merge-confirmation-missing", "ref": f"pr{pr}",
+                                     "what": f"the merge confirmation on PR #{pr} (no confirmation and no pending text exist)",
+                                     "target": str(pr), "since": str(facts.get("merged_at") or ""), "kind": "merge-gate"})
+    rc = _rc(facts.get("retry_rc")) or 1
+    return _post(rc=rc, error=[*notes, f"{prefix}[RESUME SKIP] #{issue}: the merge confirmation on PR #{pr} could not be "
+                                      "decided; cleanup waits for the next run"])  # fmt: skip
+
+
+def owner_unwritten_post(issue: int, pr: int, head: str, cause: str) -> dict[str, Any]:
+    """What the dispatcher posts when neither the merge-owner marker nor its pending copy could be written (#540, #778).
+
+    No later run could tell that this head is the session's own, so the run stops (``rc`` 1, an unexpected exit that
+    sends ``dispatcher_error``) instead of advancing without ownership, and says the true reason on the story now with
+    the marker the next run reads (``merge_owner_missing_marker``), so it does not post a neutral blocker. Every path
+    that records merge ownership (new work, a fix round, a failed session) gets this one answer.
+    """
+
+    short = head[:7]
+    return _post(rc=1, error=[
+        f"Error: could not record merge ownership or its pending copy on PR #{pr}; stopping before the hand-off so the "
+        "story does not advance without it."], blocker=_blocker(
+        type_="resource", marker=merge_owner_missing_marker(pr, head),
+        unblocked_when=f"the PO merges PR #{pr} by hand with /merge {pr} and then runs /cleanup {pr} "
+                       "(docs/TAKEOVER-RULES.md → Merge Takeover)",
+        state=f"the merge-owner record could not be written for head {short} on PR #{pr} (the dispatcher's own session "
+              f"pushed it, but the comment write failed after 6 attempts); cause: {cause or 'unknown'}; the dispatcher "
+              "does not merge it",
+        next_step=("/merge", str(pr), CLAUDE_OR_CODEX, f"the PO runs /cleanup {pr} (Merge Takeover)")))
+
+
+def read_owner(issue: int, pr: int, head: str, cause: str) -> Result:
+    """``merge-step owner``: ``owner_unwritten_post`` under ``post``; reads nothing."""
+
+    return Result("owner", "read", fields={"outcome": "unwritten", "post": owner_unwritten_post(issue, pr, head, cause)},
+                  block=BLOCK)  # fmt: skip
 
 
 # ── the merge confirmation ────────────────────────────────────────────────────
@@ -158,20 +311,25 @@ def decide_confirmation(facts: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def read_confirmation(
-    gateway: Gateway, pr: int, issue: int, retry_rc: int, *, settings: Settings | None = None,
+    gateway: Gateway, pr: int, issue: int, retry_rc: int, *, settings: Settings | None = None, log_prefix: str = "",
     env: Mapping[str, str] | None = None,
 ) -> Result:
     """``merge-step confirmation``: ``decide_confirmation``, reading each fact only when the decision needs it.
 
-    ``notes`` lists the reasons a PO-merge fact could not be read (logged by the shim).
+    ``notes`` lists the reasons a PO-merge fact could not be read; ``post`` (``confirmation_post``) logs them first.
     """
 
     settings = settings or Settings.from_env(env)
     facts: dict[str, Any] = {"retry_rc": retry_rc}
     notes: list[str] = []
+    pr_data: dict[str, Any] = {}
 
     def done() -> Result:
-        return Result("confirmation", "read", fields={**decide_confirmation(facts), "facts": facts, "notes": notes},
+        decided = decide_confirmation(facts)
+        post = confirmation_post(decided["outcome"], {"pr": pr, "issue": issue, "retry_rc": retry_rc, "notes": notes,
+                                                      "merged_at": pr_data.get("merged_at"), "log_prefix": log_prefix},
+                                 decided)  # fmt: skip
+        return Result("confirmation", "read", fields={**decided, "facts": facts, "notes": notes, "post": post},
                       block=BLOCK)  # fmt: skip
 
     if retry_rc != 0:
@@ -179,7 +337,7 @@ def read_confirmation(
     facts["confirmed"] = _confirmed(gateway, pr, env)
     if facts["confirmed"] is True:
         return done()
-    facts["po_merged"] = _po_merged(gateway, pr, issue, settings.po_login, notes)
+    facts["po_merged"] = _po_merged(gateway, pr, issue, settings.po_login, notes, pr_data)
     if facts["po_merged"] is True:
         return done()
     marker = evidence_gave_up_marker("merge-confirmation-missing", f"pr{pr}")
@@ -198,11 +356,14 @@ def _confirmed(gateway: Gateway, pr: int, env: Mapping[str, str] | None) -> bool
                for body in _bodies(own.fields["comments"]))  # fmt: skip
 
 
-def _po_merged(gateway: Gateway, pr: int, issue: int, po_login: str, notes: list[str]) -> bool:
+def _po_merged(gateway: Gateway, pr: int, issue: int, po_login: str, notes: list[str], read: dict[str, Any]) -> bool:
+    """``po_merged_decision`` read through the gateway; ``read`` keeps the PR (its ``merged_at`` for the count)."""
     try:
         data: Any = gateway.pull_request(pr)
     except GatewayError:
         data = None
+    if isinstance(data, Mapping):
+        read.update(data)
     found, reason = _merged_by_po(data, issue, po_login)
     if found:
         try:
@@ -216,6 +377,7 @@ def _po_merged(gateway: Gateway, pr: int, issue: int, po_login: str, notes: list
 
 
 __all__ = [
-    "BLOCK", "CONFIRMATION_OUTCOMES", "MERGE_OUTCOMES", "decide_confirmation", "decide_merge", "po_merged_decision",
-    "read_confirmation", "read_merge",
+    "BLOCK", "CONFIRMATION_OUTCOMES", "MERGE_OUTCOMES", "confirmation_post", "decide_confirmation", "decide_merge",
+    "decision_files_text", "files_line", "merge_post", "owner_unwritten_post", "po_merged_decision", "read_confirmation", "read_merge",
+    "read_owner",
 ]
