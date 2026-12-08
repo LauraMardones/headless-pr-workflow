@@ -112,12 +112,12 @@ def read_merge(
 
 
 def _post(*, log: list[str] | None = None, error: list[str] | None = None, rc: int = 0,
-          blocker: dict[str, Any] | None = None, record_failure: dict[str, Any] | None = None) -> dict[str, Any]:
+          blocker: dict[str, Any] | None = None, count_failure: dict[str, Any] | None = None) -> dict[str, Any]:
     """``log`` (stdout lines), ``error`` (stderr lines), ``rc`` (the shim's return code), ``blocker`` (``null``, or
     ``type``, ``marker``, ``reason``, ``unblocked_when``, ``state`` and ``next`` = command, number, where, then) and
-    ``record_failure`` (``null``, or the arguments of ``evidence_record_failure``)."""
+    ``count_failure`` (``null``, or the arguments of ``evidence_record_failure``)."""
 
-    return {"log": log or [], "error": error or [], "rc": rc, "blocker": blocker, "record_failure": record_failure}
+    return {"log": log or [], "error": error or [], "rc": rc, "blocker": blocker, "count_failure": count_failure}
 
 
 def _blocker(*, type_: str = "", marker: str = "", reason: str = "", unblocked_when: str = "", state: str = "",
@@ -182,7 +182,7 @@ def confirmation_post(outcome: str | None, facts: Mapping[str, Any], fields: Map
 
     0: cleanup may follow (``confirmed``, ``po_merged``, ``waived``); 1: the confirmation is still missing and the story
     stays in the merge step; 2: retrying stopped, waiting for the PO's ``/unblock`` (``gave_up``). ``retry`` returns the
-    retry's ``rc``. ``missing`` counts the failure (``record_failure``; the shim returns what
+    retry's ``rc``. ``missing`` counts the failure (``count_failure``; the shim returns what
     ``evidence_record_failure`` returns). An outcome that cannot be decided (``None``, unreadable) waits for the next
     run with the retry's code, or 1, and counts nothing. ``facts``: ``pr``, ``issue``, ``retry_rc``, ``merged_at``
     (empty when unreadable), ``log_prefix`` and ``notes`` (logged first, on stderr).
@@ -207,7 +207,7 @@ def confirmation_post(outcome: str | None, facts: Mapping[str, Any], fields: Map
     if outcome == "missing":
         return _post(rc=1, error=[*notes, f"{prefix}[RESUME SKIP] #{issue}: PR #{pr} is merged but carries no merge "
                                           "confirmation from the dispatcher; cleanup waits"],
-                     record_failure={"item": "merge-confirmation-missing", "ref": f"pr{pr}",
+                     count_failure={"item": "merge-confirmation-missing", "ref": f"pr{pr}",
                                      "what": f"the merge confirmation on PR #{pr} (no confirmation and no pending text exist)",
                                      "target": str(pr), "since": str(facts.get("merged_at") or ""), "kind": "merge-gate"})
     rc = _rc(facts.get("retry_rc")) or 1

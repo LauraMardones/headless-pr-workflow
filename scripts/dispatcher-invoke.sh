@@ -1059,7 +1059,7 @@ merge_step_post() {
     mapfile -t b < <(jq -r '.blocker // empty | .type, .marker, .reason, .unblocked_when, .state, .next[]' <<< "$post")
     if [[ -n "${b[0]:-}" ]]; then post_blocker_once "$1" "$TARGET_TITLE" "${b[0]}" "${b[1]}" "${b[@]:3}" || return 3
     elif (( ${#b[@]} )); then post_mid_cycle_blocker "$1" "$TARGET_TITLE" "$2" "${b[@]:1}" || true; fi
-    mapfile -t b < <(jq -r '.record_failure // empty | .item, .ref, .what, .target, .since, .kind' <<< "$post")
+    mapfile -t b < <(jq -r '.count_failure // empty | .item, .ref, .what, .target, .since, .kind' <<< "$post")
     (( ${#b[@]} == 0 )) || evidence_record_failure "$1" "$TARGET_TITLE" "${b[@]}" || rc=$?
     return "$rc"
 }
