@@ -238,6 +238,7 @@ if [[ "${1:-} ${2:-} ${3:-}" == "dispatcher scheduler next" ]]; then  # issue #4
     echo "{\"ok\":true,\"block\":\"scheduler\",\"operation\":\"next\",\"result\":\"$kind\",\"action\":{\"kind\":\"$kind\",\"issue\":$num},\"skipped\":[]}"
     exit 0
 fi
+[[ "${1:-} ${2:-}" != "dispatcher board" ]] || exit 0  # the start check (#779): the fake `gh` board exists
 [[ "${1:-} ${2:-}" == "dispatcher write" ]] || { echo "fake hpw: unsupported: $*" >&2; exit 2; }
 op="$3"; shift 3
 repo="" number="" file="" status="" dry=false

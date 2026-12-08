@@ -446,7 +446,7 @@ def executable_issue_type_decisions(f: dict[str, Any], tmp: Path, monkeypatch: p
     facts = facts_of(f)
     entry = next((i for i in facts["issues"] if i["number"] == STORY), None)
     _, out, err = bash(tmp / "step", f, "\n".join([STEP1, STEP1B, "echo EXECUTABLE"]))
-    _, resume, _ = bash(tmp / "resume", f, f'load_story_context {STORY} item && echo EXECUTABLE || echo "$STORY_SKIP_REASON"')
+    _, resume, _ = bash(tmp / "resume", f, f'load_story_context {STORY} && echo EXECUTABLE || echo "$STORY_SKIP_REASON"')
     rows = plan_rows(tmp / "in-flight", f)
     target = next(i for i in f["issues"] if i["number"] == STORY)
     claimed = codex_claim(f)
@@ -469,7 +469,7 @@ def executor_label_routing_decisions(f: dict[str, Any], tmp: Path, monkeypatch: 
     last = out.splitlines()[-1] if out else ""
     step = {"LOOP": "loop", "NOLOOP": "no loop"}.get(last, "skipped" if last.startswith("SKIP: ") else None)
     step = step or ("unreadable" if "Could not fetch" in err else "stopped")
-    _, resume, _ = bash(tmp / "resume", f, f"if load_story_context {STORY} item; then is_review_loop_story && echo loop "
+    _, resume, _ = bash(tmp / "resume", f, f"if load_story_context {STORY}; then is_review_loop_story && echo loop "
                                            '|| echo "no loop"; else echo "$STORY_SKIP_REASON"; fi')  # fmt: skip
     rows = plan_rows(tmp / "in-flight", f)
     return {

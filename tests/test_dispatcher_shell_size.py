@@ -5,7 +5,7 @@ Lines are counted as ``wc -l`` counts them: every newline, comments and blank li
 plus every ``scripts/lib/*.sh`` file that one of them sources, read from their ``source`` lines,
 so a new sourced library is counted without a change here.
 
-The two ceilings are the counts at the head of #778 (first set at #680, lowered by #682, #683, #684, #770, #685, #771, #772, #773, #774, #775, #776, #777 and #778). A later story under Feature #526 may lower
+The two ceilings are the counts at the head of #779 (first set at #680, lowered by #682, #683, #684, #770, #685, #771, #772, #773, #774, #775, #776, #777, #778 and #779). A later story under Feature #526 may lower
 a ceiling and never raise it; #686 brings ``dispatcher-invoke.sh`` to its target. Any other
 counted file stays at or below 502 lines, so code cannot move from ``dispatcher-invoke.sh`` into
 another shell file. ``docs/DISPATCHER-DECISIONS.md`` → Orchestration matrix and shell size
@@ -21,8 +21,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO_ROOT / "scripts"
 
 INVOKE = "dispatcher-invoke.sh"
-INVOKE_CEILING = 3042     # lines of dispatcher-invoke.sh at the head of #778
-COMBINED_CEILING = 6242   # lines of the counted set at the head of #778
+INVOKE_CEILING = 2881     # lines of dispatcher-invoke.sh at the head of #779
+COMBINED_CEILING = 6081   # lines of the counted set at the head of #779
 FILE_LIMIT = 502          # any other counted file
 INVOKE_TARGET = 2895      # F2.5, reached by #686
 COMBINED_TARGET = 6976    # the combined count at 41217dc; the Epic ends below it
