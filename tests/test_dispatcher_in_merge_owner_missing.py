@@ -8,6 +8,7 @@ Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in
 from __future__ import annotations
 
 import base64
+import re
 
 import pytest
 
@@ -189,3 +190,66 @@ def test_540_ac5_no_blocker_text_says_the_head_was_not_pushed_by_a_dispatcher_se
     [blocker] = blockers(d)
     assert "not pushed by a dispatcher session" not in blocker
     assert "no dispatcher merge-owner record exists for this head" in blocker
+
+
+# ── issue #778: every path that records merge ownership gets the one answer of merge_step.py ──
+
+PUSH_NEW_HEAD = f"""
+jq 'map(if .number == {PR} then .head.sha = "{NEW_HEAD}" else . end)' \\
+    "$MOCK_DIR/pulls.json" > "$MOCK_DIR/p.tmp" && mv "$MOCK_DIR/p.tmp" "$MOCK_DIR/pulls.json"
+"""
+
+
+def owner_path_run(d, path: str, fail: str | None):
+    """The same facts (PR #900 at HEAD, a session that pushes NEW_HEAD, every PR comment write failing as ``fail``,
+    or none) through one path that records merge ownership."""
+    env = failing_write_env(d, fail) if fail else None
+    if path == "new-work":
+        d.add_story(STORY, "Ready to implement")
+        d.add_pr(PR, STORY, head=HEAD)
+        d.on_session("implement", PUSH_NEW_HEAD)
+        return d.run_issue(STORY, env=env)
+    if path == "fix-round":
+        d.add_story(STORY, "In implementation", executor="claude-code-opus")
+        d.add_pr(PR, STORY, head=HEAD)
+        d.add_findings(PR, HEAD)
+        d.on_session("implement", PUSH_NEW_HEAD)
+        return d.resume(env=env)
+    d.add_story(STORY, "Ready to implement")  # failed-session
+    d.add_pr(PR, STORY, head=HEAD)
+    d.on_failed_session("implement", PUSH_NEW_HEAD)
+    d.fail("implement")
+    return d.run_issue(STORY, env=env)
+
+
+def owner_decision(d, proc):
+    """What the path recorded: the merge-owner record on the PR, or the merge-owner blocker on the story. The exit code
+    is not compared: a failed session exits 1 whatever its owner record (#578)."""
+    owner_blocker = [re.sub(r"\d{4}-\d\d-\d\dT[\d:]+Z", "<time>", b) for b in blockers(d) if missing_marker(NEW_HEAD) in b]
+    record = [b for b in d.posted(PR) if owner_marker(NEW_HEAD) in b]
+    error = "could not record merge ownership or its pending copy on PR #900" in proc.stderr
+    return record, owner_blocker, error
+
+
+PATHS = ("new-work", "fix-round", "failed-session")
+
+
+@pytest.mark.parametrize("fail", [None, NO_JSON])
+def test_778_ac3_every_owner_path_records_the_same_record_or_blocker(tmp_path, fail):
+    decisions = {}
+    for path in PATHS:
+        (tmp_path / path).mkdir()
+        d = Dispatcher(tmp_path / path)
+        proc = owner_path_run(d, path, fail)
+        assert f"implement {STORY}" in d.sessions, (path, proc.stdout + proc.stderr)
+        decisions[path] = owner_decision(d, proc)
+    assert decisions["new-work"] == decisions["fix-round"] == decisions["failed-session"], decisions
+    record, owner_blocker, error = decisions["new-work"]
+    if fail:
+        assert record == [] and error
+        [blocker] = owner_blocker
+        assert "Type: resource" in blocker and "cause: hpw exit code 7 and no output on stdout" in blocker
+        assert f"the merge-owner record could not be written for head {NEW_HEAD[:7]} on PR #{PR}" in blocker
+        assert f"Next step: run `/merge {PR}` in Claude Code or Codex; then the PO runs /cleanup {PR}" in blocker
+    else:
+        assert record == [owner_marker(NEW_HEAD)] and owner_blocker == [] and not error
