@@ -15,6 +15,8 @@ A second scope change of 2026-12-05 answers two more. When a dispatcher draft st
 
 The scope change of 2026-12-06 adds a fourth outcome to the catch-all sort: the PO one-off (#787). Sometimes a merged Epic spec already decides the content of a catch-all finding, but no Feature criterion covers it. The PO can approve such a finding with a reply on the issue, and it is refined under the catch-all Feature without another spec change. #787 is the first: an ADR-012 amendment whose content spec #518 decides.
 
+The scope change of 2026-12-09 answers two decision blockers about what happens after the PO's `/unblock`. The blocker that a failed or stopped dispatcher `/implement` session posts on a draft PR tells the PO to reply `/unblock`, not to run a manual `/implement` (#793, E9 widened). A story with an open PR whose refinement is older than the PO's `/unblock` is re-refined by the scheduler, so it never waits without a blocker (#824, E11).
+
 ## Scope
 
 In:
@@ -30,8 +32,10 @@ In:
 - The PO merge named at refinement (scope change, 2026-12-05, issue #484): when a story, task or bug changes an ADR (`docs/decisions/ADR-*.md`) or an Epic spec (`specs/<number>-*/`), its refinement records that the PR is a PO merge (ADR-011 item 5) or that the decision-document change goes in its own PR, and `scripts/refine-check` fails such a refinement without that record. A Feature under this Epic delivers it and closes as usual.
 - The board status of an open PR under a stale refinement (scope change, 2026-12-05, issue #698): a story, task or bug with an open linked PR shows the PR's status (In implementation, In review, Mergeable) when a scope change has made its refinement stale, not Not refined. The session gate stays: no fix round, conflict round, `/review` or `/merge` starts for it until it is re-refined. A Feature under this Epic delivers it and closes as usual.
 - Continue the draft, not a manual `/implement` (second scope change, 2026-12-05, issue #724): the Merge Takeover text in `docs/TAKEOVER-RULES.md` and `docs/MERGE-POLICY.md`, and the dispatcher's merge-owner-missing blocker, tell the PO to reply `/unblock` and let the dispatcher continue the draft, where that flow applies (#578: a failed dispatcher `/implement` session; a silent stop after `CONTINUE_DRAFT_AFTER_MINUTES`), instead of starting a manual `/implement`. The Merge Takeover stays the path for a head the dispatcher does not own. A Feature under this Epic delivers it and closes as usual.
+- The mid-cycle blocker names `/unblock` (scope change, 2026-12-09, #793): the mid-cycle blocker (`dispatcher-mid-cycle-blocker`) that a failed or stopped dispatcher `/implement` session posts on a draft PR (the cases `continue_reason` continues as `failed`) names the PO's `/unblock` reply and the dispatcher continuing the draft, not a manual `/implement`. The merge-owner-missing blocker keeps the Merge Takeover for its ownerless head and also says that a stopped draft is continued with `/unblock`. It widens E9; the Feature that delivers E9 delivers it.
 - One commit identity for dispatcher sessions (second scope change, 2026-12-05, issue #732): the dispatcher workflow sets git's user name and email to `hpw-automation[bot]` and `359569321+hpw-automation[bot]@users.noreply.github.com` once, before any session it starts, with a test. A Feature under this Epic delivers it and closes as usual.
 - The PO one-off (scope change, 2026-12-06, issue #787): a fourth outcome of the catch-all sort, next to Moved, Maintenance and Decision. A catch-all finding that is not allowed maintenance is refined under the catch-all Feature, with no spec change, when a merged Epic spec already decides its content and the PO approves it with a `Decision` reply on the issue. The sort entry names that spec and its decisions, and links the PO's reply. `scripts/refine-check` reads the linked comment. It passes the entry only when the comment is on the same issue, the PO's account wrote it, and it starts with `Decision`. It fails when the comment cannot be read. E2 covers the one-off.
+- Re-refinement after `/unblock` for a story in flight (scope change, 2026-12-09, #824): a story, task or bug with an open linked PR (in `--in-implementation` or `--in-flight`) whose latest refine Session Summary is older than the `unblocked_at` of its answered decision blocker is a step-2 refinement candidate of the scheduler, as a stale record is, and `docs/commands/dispatcher-scheduler.md` states the rule. No fix round, conflict round, `/review` or `/merge` starts for it before that re-refinement. A Feature under this Epic delivers it and closes as usual (E11).
 
 Out:
 
@@ -57,10 +61,12 @@ Out:
 - A PO one-off for a finding whose content no merged spec decides (scope change, 2026-12-06): it still reaches the PO as a decision blocker, and new scope still enters only through a spec PR (ADR-008 item 5).
 - Changing M9, or a maintenance class for an ADR change that a merged spec names (#787's first blocker, option c; scope change, 2026-12-06): the PO approves each one-off on its own issue.
 - A one-off approved by anything other than the PO's own reply on the issue, such as a line in the issue body or a comment by another account (scope change, 2026-12-06).
+- The review loop or the board handling a story whose refinement is older than the PO's `/unblock` (#824 option b, scope change, 2026-12-09): such a story keeps showing Not refined until it is re-refined (Feature #785's out-of-scope case "a Session Summary before `/unblock`"), and `codex-review-bookkeeping` does not act on it.
+- Keeping today's behaviour and relying on a manual `/refine` (#824 option c, scope change, 2026-12-09).
 
 ## Acceptance Criteria
 
-This Epic never closes, so its criteria are standing outcomes. Each is verified at a closure the PO confirms: #504's, or that of a Feature under this Epic that closes (the second Feature for E3, the Feature that delivers the account for E4, the Feature that delivers the closure rule for E5, the Feature that delivers the Codex allowance reader for E6, the Feature that delivers the PO-merge record for E7, the Feature that delivers the board status under a stale refinement for E8, the Feature that delivers the continue-the-draft text for E9, the Feature that delivers the commit identity for E10).
+This Epic never closes, so its criteria are standing outcomes. Each is verified at a closure the PO confirms: #504's, or that of a Feature under this Epic that closes (the second Feature for E3, the Feature that delivers the account for E4, the Feature that delivers the closure rule for E5, the Feature that delivers the Codex allowance reader for E6, the Feature that delivers the PO-merge record for E7, the Feature that delivers the board status under a stale refinement for E8, the Feature that delivers the continue-the-draft text for E9, the Feature that delivers the commit identity for E10, the Feature that delivers the re-refinement after `/unblock` for E11).
 
 - **E1:** A catch-all issue filed with the lines spec #504 decides is scheduled like any other issue. It is never skipped as `no-feature` or `no-parent`.
   - **Verified by:** #504's closure evidence: a catch-all issue under this Epic's catch-all Feature refined and implemented by the scheduler, and the scheduler log for it with no `no-feature` or `no-parent` skip.
@@ -80,11 +86,43 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
 - **E8:** After a scope change, a story, task or bug with an open linked PR keeps showing the PR's status on the board (In implementation, In review or Mergeable), not Not refined, while no session starts for it until it is re-refined. (Added 2026-12-05.)
   - **Verified by:** the closure evidence of the Feature that delivers the status: a board-status run after a spec PR merged in which an issue with an open linked PR and a stale refinement shows its PR's status, and the dispatcher log for the same issue with the `[RESUME SKIP] #<n>: stale spec record` line until its re-refinement.
 - **E9:** When a dispatcher draft stops where the dispatcher can continue it, the PO is told to reply `/unblock` and let the dispatcher continue, not to start a manual `/implement`; the Merge Takeover is named only for a head the dispatcher does not own. (Added 2026-12-05.)
-  - **Verified by:** the closure evidence of the Feature that delivers the text: `docs/TAKEOVER-RULES.md` and `docs/MERGE-POLICY.md` on `main` name the `/unblock` path where it applies, and a test of the merge-owner-missing blocker that passes and shows its next step naming `/unblock` where the flow applies and the Merge Takeover otherwise.
+  - **Verified by:** the closure evidence of the Feature that delivers the text: `docs/TAKEOVER-RULES.md` and `docs/MERGE-POLICY.md` on `main` name the `/unblock` path where it applies; a passing test of the mid-cycle blocker (`dispatcher-mid-cycle-blocker`) on a draft PR after a failed or stopped dispatcher `/implement` session whose next step names the `/unblock` reply and not `/implement`; and a passing test of the merge-owner-missing blocker whose next step names the Merge Takeover for its ownerless head. (Changed 2026-12-09.)
 - **E10:** Every session the dispatcher workflow starts commits as `hpw-automation[bot] <359569321+hpw-automation[bot]@users.noreply.github.com>` without setting git's identity itself. (Added 2026-12-05.)
   - **Verified by:** the closure evidence of the Feature that delivers the identity: a test that checks the dispatcher workflow sets the user name and email before the session starts, and the commits of a dispatcher `/implement` session after the change that carry that author with no `git config` call by the session.
+- **E11:** A story with an open linked PR whose refinement is older than the PO's `/unblock` is re-refined by the scheduler, so it never waits without a blocker; no review or merge starts for it before that re-refinement. (Added 2026-12-09.)
+  - **Verified by:** the closure evidence of the Feature that delivers it: a passing scheduler test in which a story in `--in-flight` or `--in-implementation`, with an answered decision blocker and a latest refine Session Summary older than `unblocked_at`, is a step-2 refinement candidate with the reason `unblocked`; and `docs/commands/dispatcher-scheduler.md` on `main` stating that rule.
 
 ## Decisions
+
+### The scheduler re-refines a story in flight after `/unblock` (E11) — 2026-12-09
+
+Scope change. It answers the decision blocker on #824 with option a (the PO's reply `Decision A` with `/unblock`, 2026-12-08), with the PO's choice in this session that a test and the scheduler doc are the evidence. No earlier decision is reversed. Feature #785's out-of-scope case "a Session Summary before `/unblock`" keeps Not refined on the board; this entry adds no board rule.
+
+Problem (#824, seen on #775 and PR #820, 2026-12-07): the PO answered a decision blocker with `/unblock` while the story had an open PR. Its latest refine Session Summary was older than the `/unblock`, so `facts.py` marked it not refined (`summary-before-unblock`) and the board showed Not refined. `scheduler.py` skips a story in flight unless its record is stale, so no `/refine` was scheduled. `codex-review-bookkeeping` acts only on a story In review or Blocked, so no review was requested. The story waited with no blocker until a manual `/refine 775`. `docs/commands/dispatcher-scheduler.md` says that any story resumed after `/unblock` is refined at step 2, but also that a story in flight is refined only when it is stale.
+
+**Chosen:**
+- A story, task or bug in `--in-implementation` or `--in-flight` whose latest refine Session Summary is older than the `unblocked_at` of its answered decision blocker is a step-2 refinement candidate with the reason `unblocked`, as a stale record is. `docs/commands/dispatcher-scheduler.md` states it.
+- The gate stays: no fix round, conflict round, `/review` or `/merge` starts for it before the PO's answer is refined.
+- A new Epic criterion E11, verified by a scheduler test and the scheduler doc. A Feature under this Epic delivers it and closes as usual. #824 is a bug of that Feature.
+
+**Rejected:**
+- The review loop still handles it (#824 option b) — review and merge would go on before the PO's answer is refined.
+- Neither (#824 option c) — a story in this state can still wait with no blocker.
+- A dispatcher run log of a real re-refinement as extra evidence — the case is rare and cannot be produced on demand; the test and the doc show the rule.
+
+### The mid-cycle blocker names `/unblock`, not a manual `/implement` (E9 widened) — 2026-12-09
+
+Scope change. It answers the decision blocker on #793 with option a (the PO's reply `Decision A` with `/unblock`, 2026-12-08). It widens "The PO is told to continue the draft, not to start a manual `/implement` (E9) — 2026-12-05" and changes E9's Verified by. The rest of that entry stands.
+
+Problem (#793): the 2026-12-05 entry names one blocker for the `/unblock` path, the merge-owner-missing blocker (`dispatcher-merge-owner-blocker`). The continue flow (#578) applies in none of its cases: `conflict_round_rule` returns `not-open` for a draft, so that blocker is posted only for a non-draft PR, and `plan_in_flight` continues only a draft PR. The text that sends the PO to a manual `/implement` on a stopped draft is the mid-cycle blocker (`dispatcher-mid-cycle-blocker`). Its next step reads "run `/implement <n>` in Claude Code or Codex; then the PO replies /unblock". For a draft PR, the PO's `/unblock` alone already makes the dispatcher continue it (`continue_reason` → `failed`).
+
+**Chosen:**
+- The mid-cycle blocker that a failed or stopped dispatcher `/implement` session posts on a draft PR (the cases `continue_reason` continues as `failed`) names the PO's `/unblock` reply and the dispatcher continuing the draft, not a manual `/implement`.
+- The merge-owner-missing blocker keeps the Merge Takeover for its ownerless head and also says that a stopped draft is continued with `/unblock`.
+- E9's Verified by names a test of the mid-cycle blocker for the `/unblock` branch and a test of the merge-owner-missing blocker for the Merge Takeover branch.
+
+**Rejected:**
+- Keep the scope of 2026-12-05 (#793 option b) — the mid-cycle blocker would still send the PO to the manual `/implement` that leaves a head the dispatcher cannot merge (#724, PR #722), and E9's "/unblock where the flow applies" branch would have no case to test.
 
 ### A PO one-off for a finding whose content a merged spec decides (E2) — 2026-12-06
 
@@ -407,6 +445,18 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - Spec #518 → Checked Against (the ADR amendment "has its own PO-merged PR tracked in #787") and its decisions A–D — consistent. They are the merged spec that decides #787's content.
 - #787 (`## Decisions`, 2026-12-06, the PO's two `Decision a` replies) — consistent with this entry.
 - ADR-009 item 7 — consequence: this spec change makes every refined open issue under this Epic stale again. #787 is re-refined as a PO one-off.
+- Scope change of 2026-12-09: `docs/NEXT-STEP-KINDS.md` (`dispatcher-mid-cycle-blocker`: "run `/implement <n>` in Claude Code or Codex; then the PO replies /unblock") and `src/headless_pr_workflow/dispatcher/session_blocker.py` and `scripts/dispatcher-invoke.sh`, which post it — conflict with the widened E9. Resolved: the Feature that delivers E9 changes the blocker's next step and the doc that lists it.
+- `src/headless_pr_workflow/dispatcher/in_flight.py` (`continue_reason`, `plan_in_flight`) and `conflict_round.py` (`conflict_round_rule`) — no conflict. The widened E9 names the existing continue flow (#578); it does not change when the dispatcher continues a draft.
+- #589 (Epic #566; Blocked Declarations name the PO's next step) — no conflict. E9 changes only the wording of two next steps; #589's form stays.
+- `docs/commands/dispatcher-scheduler.md` (step 2 "any Epic, Feature or story resumed after `/unblock`"; "Stories in implementation or in flight … refined only when it is stale") and `src/headless_pr_workflow/dispatcher/scheduler.py` (a story in flight is skipped unless `stale`) — conflict between the two rules for a story in flight. Resolved: the Feature that delivers E11 makes the scheduler and the doc refine such a story at step 2.
+- `src/headless_pr_workflow/dispatcher/facts.py` (`summary-before-unblock`) and `status.py` — no conflict. The fact and the board status do not change; the story shows Not refined until it is re-refined.
+- Feature #785 (F7, E8; its Out of Scope: "Any change to the scheduler" and "a Session Summary before `/unblock`: it keeps Not refined even with an open PR") — no conflict with its criteria. If E11 is delivered under #785, its Out of Scope changes at its re-refinement (see Delegated to the Tech Lead).
+- The scheduler's refine gates `open-decision-blocker` and `last-refinement-failed` — no conflict. They still hold for a story in flight.
+- `.github/workflows/codex-review-bookkeeping.yml` and #715 (acts only on a story In review or Blocked) — no conflict. E11 does not change the review loop (#824 option b rejected).
+- ADR-009 items 4, 5 and 7 and ADR-010 — no conflict. The PO's answers that change scope go into this spec PR; the re-refinement after `/unblock` is decided from facts.
+- M9 — no conflict. No ADR, `docs/MERGE-POLICY.md` rule or approval gate changes, so no decision-document PR and no E7 record.
+- #793 and #824 (`## Decisions` and Session Summaries on each, 2026-12-08) — consistent with these entries.
+- ADR-009 item 7 — consequence: this spec change makes every refined open issue under this Epic stale again. #793 writes its criteria and places #724; #824 moves to the Feature that delivers E11 at its re-refinement.
 
 ## Delegated to the Tech Lead
 
@@ -425,6 +475,8 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - The continue-the-draft text (second scope change, 2026-12-05): slicing it into a Feature (it closes, so E9 can be verified) and its stories, with #724 as one of them; in which cases of the merge-owner-missing blocker the continue flow applies; and the wording of the docs and the blocker.
 - The commit identity (second scope change, 2026-12-05): slicing it into a Feature (it closes, so E10 can be verified) and its stories, with #732 as one of them; whether E9 and E10 get one Feature each or share one; where the workflow sets the identity (a `git config` step or environment variables) and the form of the test.
 - The PO one-off (2026-12-06): the F1 criterion of the catch-all Feature that a one-off's criteria serve, and the re-refinement of #538; which issue and Feature deliver the check and the command changes (a story under the catch-all Feature cannot pass the sort it changes); the wording of the sort entry and of the Session Summary line; how `scripts/refine-check` finds and reads the linked reply and knows the PO's account; and whether the same change also adds M11 to the classes `scripts/refine-check` accepts.
+- The widened E9 (2026-12-09): the wording of the mid-cycle blocker's and the merge-owner-missing blocker's next steps and of `docs/NEXT-STEP-KINDS.md`, and the slicing of Feature #793 into stories, with #724 as one of them.
+- The re-refinement after `/unblock` (2026-12-09): which Feature delivers E11 (Feature #785, with its Out of Scope changed, or a new Feature under this Epic) and its stories, with #824 as one of them; how the scheduler reads the blocker's `unblocked_at` for a story in flight; and the wording of `docs/commands/dispatcher-scheduler.md`.
 
 ## Dependencies
 
@@ -445,6 +497,9 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - No decision-document PR is needed for the second scope change of 2026-12-05: it changes no ADR (Checked Against).
 - #787 — the first PO one-off. It is re-refined after this spec merges, and its `catch_all_sort` passes only after the `scripts/refine-check` change that reads the PO's reply merges (scope change, 2026-12-06).
 - No decision-document PR is needed for the scope change of 2026-12-06: it changes no ADR (Checked Against). #787's own PR is the PO-merged ADR-012 amendment.
+- #793 — the Feature that delivers E9; its next `/refine 793` writes its criteria and places #724 after this spec merges (scope change, 2026-12-09).
+- #824 — the bug that holds the re-refinement after `/unblock`; re-refined after this spec merges and moved to the Feature that delivers E11 (scope change, 2026-12-09).
+- No decision-document PR is needed for the scope change of 2026-12-09: it changes no ADR (Checked Against).
 - #638 (the full Git Bash path) and #640 (the sandbox and token side) — soft: the docs of the reader use the path from #638 and link #640.
 - The PO sets up the scheduled job on the PO's own computer; an agent never holds the Codex login.
 - The PO creates the GitHub App and stores its credential as a repository secret. An agent never holds or prints it.
