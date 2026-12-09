@@ -95,7 +95,7 @@ def test_refine_commands_carry_the_catch_all_sort_step(name: str) -> None:
     assert "## Catch-all sort" in text
     step = text.split("## Catch-all sort", 1)[1].split("\n## ", 1)[0]
     assert "CATCH_ALL_FEATURE" in step and "src/headless_pr_workflow/catch_all.py" in step
-    assert step.index("**Moved:**") < step.index("**Maintenance:**") < step.index("**Decision:**")
+    assert step.index("**Moved:**") < step.index("**Maintenance:**") < step.index("**PO one-off:**") < step.index("**Decision:**")
     assert "Moved adds no criterion" in step and "Keep `Found under:` and `Origin:`" in step
     assert "open Feature" in step and "open Epic with a merged spec" in step
     assert "Rewrite `Parent epic:`, `Feature group:` and the spec record" in step
@@ -105,6 +105,11 @@ def test_refine_commands_carry_the_catch_all_sort_step(name: str) -> None:
     for line in ("Catch-all sort: moved to #<feature> (F<k>.<m>)", "Catch-all sort: maintenance M<n>",
                  "Catch-all sort: decision M<n>", "decision general-line"):
         assert line in step
+    assert "Catch-all sort: PO one-off <link to the PO's reply>" in step
+    assert "PO one-off: <https link to the PO's comment>" in step
+    assert "Deciding spec: `specs/<number>-<slug>/spec.md` → Decisions \"<decision title>\"" in step
+    assert "M8 or M11" in step and "`M8`, `M11`" in step and "the allowed seven" in step
+    assert "Decision-document PR: PO merge (ADR-011 item 5)" in step
     before_body_write = text.index("## Catch-all sort") < text.index("## Core Instructions")
     assert before_body_write
 
@@ -118,6 +123,11 @@ def test_pipeline_doc_names_the_catch_all_sort_and_check() -> None:
     sched = (Path(__file__).resolve().parents[1] / "docs" / "commands" / "dispatcher-scheduler.md").read_text(encoding="utf-8")
     assert "### Catch-all sort" in doc and "`catch_all_sort`" in doc
     assert "Catch-all issues" in sched and "catch_all_sort" in sched
+    for text in (doc.split("### Catch-all sort", 1)[1], sched):
+        assert "Moved, Maintenance, PO one-off" in text or "Moved**" in text
+    section = doc.split("### Catch-all sort", 1)[1]
+    assert "**PO one-off**" in section and "M11" in section
+    assert "`PO one-off:` line" in section and "`Deciding spec:` line" in section
 
 
 @pytest.mark.parametrize("name", ("refine-story", "refine-bug", "refine-task"))
