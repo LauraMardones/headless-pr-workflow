@@ -123,6 +123,16 @@ Out:
 - `tests/test_dispatcher_shell_size.py` — gränserna får bara sänkas. Spärren läser samma filmängd och inför inga nya gränser. Ingen konflikt.
 - Epic #733 → E5, Feature #564 och #731 — de gäller gränsen 1 000 rader per fil i hela HPW. Skal-skriptens gränser är andra och lägre gränser för en mindre filmängd. Båda kontrollerna kan gälla samma story. Ingen konflikt.
 - #840 → Decisions — PO:s `Decision a` den 2026-12-09 väljer en spärr i förfiningen via en ändring av spec #519. Denna ändring genomför det beslutet.
+- ADR-009 punkt 5 — ett svar som ändrar scope går via en spec-PR. Ett svar som förtydligar skrivs under ärendets `## Decisions`. För ett stopp från /implement på en story med öppen PR gör nu /implement det i stället för /refine. Ingen konflikt.
+- ADR-009 punkt 2 — förfiningen skriver acceptanskriterier. Punkten säger vad förfiningen får göra, inte att bara den får det. /implement ändrar bara det kriterium som PO:s svar gäller, och bara så som svaret säger. Ingen konflikt.
+- Beslutet "Beteendeneutral förenkling" (2026-11-10) — det gäller E1–E3. E5 ändrar beteende, som E4; se beslutet "Epic #519 bär PO-svar under /implement". Ingen konflikt.
+- `docs/DISPATCHER-CONFIG.md` → What does not count och Hand-off after /implement — en session som slutar i sitt eget beslutsstopp räknas redan inte som misslyckad. Avlämningen följer nu den regeln även när sessionen lämnar en utkast-PR.
+- `docs/DISPATCHER-CONFIG.md` → Continuing a draft PR och Epic #160 → E10 (#841) — E5 lägger till ett skäl att fortsätta en utkast-PR. E10:s regler ändras inte. Ingen konflikt; samordna.
+- `docs/commands/dispatcher-facts.md` och `facts.py` → `summary-before-unblock` — regeln gäller inte längre ett besvarat beslutsstopp från /implement på en story med öppen PR. För andra stopp gäller den som idag.
+- `.claude/commands/refine.md` → Resume after `/unblock` — oförändrad för stopp från /refine och för stopp utan öppen PR.
+- ADR-007 och `docs/MERGE-POLICY.md` — granskning och mergegrindar är oförändrade. Codex-granskningen ser det ändrade kriteriet.
+- ADR-014 — de nya reglerna för när /implement fortsätter och vad som räknas som förfinat ligger i testbar Python-kod.
+- #823 → Decisions — PO:s `Decision a` den 2026-12-08 väljer en ändring av spec #519. Denna ändring genomför det beslutet.
 
 ## Delegated to the Tech Lead
 
@@ -133,6 +143,9 @@ Out:
 - Exakt vilka formuleringar spärren godkänner, och hur `/refine-story`, `/refine-task` och `/refine-bug` skriver dem.
 - Var #840 och eventuella fler stories för spärren hör hemma: under Feature #526, en ny Feature under detta Epic, eller kvar i catch-all.
 - Vilka dokument som beskriver spärren, till exempel `docs/REFINEMENT-PIPELINE.md`.
+- Hur dispatchern ser att ett beslutsstopp kom från /implement, och i vilken modul regeln ligger.
+- Hur /implement skriver in PO:s svar och det ändrade kriteriet, och vilka dokument och kommandofiler som beskriver det.
+- Om E5 får en ny Feature eller hör till en befintlig, och var #823 hör hemma.
 - För inte in nya workflowregler, Codex-funktioner, ändrad autentisering, ändrad granskningspolicy eller försvagade mergegrindar utan ett nytt PO-beslut.
 
 ## Dependencies
@@ -141,6 +154,7 @@ Out:
 - Samordning med de öppna Epicen #160 och #306 eftersom de kan ändra samma dispatcherfiler.
 - Inget hårt beroende till Epic #518.
 - Samordning med #731 och Epic #733, eftersom de också ändrar storlekskontrollerna i `scripts/refine-check`. Inget hårt beroende.
+- Samordning med Epic #160 → E10, som äger fortsättningen av en utkast-PR. Inget hårt beroende. #777 är redan stängd.
 
 ## Open Questions
 
