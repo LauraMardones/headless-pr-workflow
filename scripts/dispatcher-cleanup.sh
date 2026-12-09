@@ -142,5 +142,5 @@ else
     failed+=("closing comment not generated")
 fi
 
-[[ ${#failed[@]} -eq 0 ]] || exit 1
+[[ ${#failed[@]} -eq 0 ]] || { "$HPW_BIN" dispatcher rate-limit report --step cleanup <<< "${failed[*]}" >&2 || true; exit 1; }
 exit 0

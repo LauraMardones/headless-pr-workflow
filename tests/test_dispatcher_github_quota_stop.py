@@ -9,9 +9,14 @@ error, none on another error, no session and no GitHub write afterwards.
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+
 import pytest
 
 from tests.dispatcher_fakes import BASH, Dispatcher, needs_tools
+from tests.phase_script_fakes import PhaseHarness
 
 pytestmark = needs_tools
 
@@ -147,3 +152,185 @@ def test_the_wip_preflight_read_prints_no_rate_limit_line_for_a_502(d):
 
     assert proc.returncode == 1 and rate_limit_lines(proc) == []
     assert d.sessions == [] and writes(d) == []
+
+
+# ── The writes and the session stop (issue #839) ─────────────────────────────
+
+QUOTA_ERROR = "gh: API rate limit exceeded for user ID 1. If you reach out to GitHub Support (HTTP 403)"
+BAD_GATEWAY = "gh: Bad Gateway (HTTP 502)"
+INIT = {"type": "system", "subtype": "init", "apiKeySource": "none", "model": "fake"}
+
+
+def session_failure(text: str) -> dict:
+    return {"type": "result", "subtype": "error_during_execution", "is_error": True, "num_turns": 1,
+            "duration_ms": 1000, "result": text}
+
+
+def comment_write(d: Dispatcher, kind: str):
+    """A failed /implement session whose blocker comment on the story is refused by GitHub as ``kind``."""
+    d.add_story(STORY, "Ready to implement")
+    d.add_pr(PR, STORY)
+    d.claude_stream(INIT, session_failure("could not finish"), exit_code=1)
+    fail_read(d, rf"issues/{STORY}/comments.*(POST|--input)|(POST|--input).*issues/{STORY}/comments", kind)
+    return d.run_issue(STORY)
+
+
+def test_the_comment_write_names_the_quota_stop_and_the_comment_it_could_not_write(d):
+    proc = comment_write(d, "quota")
+
+    assert rate_limit_lines(proc), proc.stderr
+    line = rate_limit_lines(proc)[0]
+    assert line.startswith("[RATE LIMIT] comment write: GitHub API rate limit used up — "), line
+    assert f"#{STORY} ## Blocked Declaration" in line and f"resets {RESET}; {NEXT}" in line
+    assert len(rate_limit_lines(proc)) == 1
+
+
+def test_the_comment_write_prints_no_rate_limit_line_for_a_502(d):
+    proc = comment_write(d, "502")
+
+    assert "was not written" in proc.stderr and rate_limit_lines(proc) == []
+
+
+def session_stop(d: Dispatcher, text: str):
+    d.add_story(STORY, "Ready to implement")
+    d.add_pr(PR, STORY)
+    d.claude_stream(INIT, session_failure(text), exit_code=1)
+    return d.run_issue(STORY)
+
+
+def session_failures(d: Dispatcher) -> int:
+    return sum(body.count("action=session-failed") for body in d.posted(STORY))
+
+
+def test_a_session_that_stops_on_the_quota_names_that_cause_and_counts_as_before(tmp_path):
+    for name in ("plain", "quota"):
+        (tmp_path / name).mkdir()
+    plain, quota = Dispatcher(tmp_path / "plain"), Dispatcher(tmp_path / "quota")
+    fail_read(quota, r"matches nothing", "quota")  # only the quota reading: GET /rate_limit shows 0 left
+    before = session_stop(plain, "could not finish")
+    after = session_stop(quota, "API Error: 403 API rate limit exceeded")
+
+    assert rate_limit_lines(before) == []
+    assert rate_limit_lines(after) == [
+        f"[RATE LIMIT] /implement #{STORY}: GitHub API rate limit used up; resets {RESET}; {NEXT}"]
+    assert f"[SESSION ERROR] /implement #{STORY}" in after.stderr
+    assert after.returncode == before.returncode
+    assert session_failures(plain) == session_failures(quota) == 1
+
+
+def test_a_session_that_stops_on_a_502_prints_no_rate_limit_line(d):
+    proc = session_stop(d, "API Error: 502 Bad Gateway")
+
+    assert rate_limit_lines(proc) == [] and "[SESSION ERROR]" in proc.stderr
+
+
+# ── The merge and the cleanup scripts ────────────────────────────────────────
+
+REPO = "o/r"
+MERGE_PR = 77
+CLEANUP_ISSUE = 12
+GATE = "Merge gate: policy=pass(present_non_required), checks=absent-ok, approval=formal, threads=none, mergeable=yes, head=aaaaaaa"
+RATE_LIMIT_BODY = {"resources": {"core": {"limit": 5000, "remaining": 0, "reset": 1798200000}}}
+
+
+def gh_error_json(stderr: str) -> str:
+    return json.dumps({"ok": False, "error": "gh-command-failed", "returncode": 1, "stderr": stderr})
+
+
+def merge_run(tmp_path, error: str):
+    h = PhaseHarness(tmp_path)
+    h.fixture(f"repos/{REPO}/pulls/{MERGE_PR}/files", [{"filename": "src/a.py"}])
+    h.fixture(f"repos/{REPO}/pulls/{MERGE_PR}",
+              {"state": "open", "draft": False, "merged_at": None, "head": {"sha": HEAD, "ref": "claude/issue-1-x"}})
+    h.fixture("user", {"login": "bot"})
+    h.fixture(f"repos/{REPO}/issues/{MERGE_PR}/comments", [
+        {"user": {"login": "bot"}, "body": f"<!-- hpw:dispatcher action=merge-owner pr={MERGE_PR} head={HEAD} -->"}])
+    h.fixture("rate_limit", RATE_LIMIT_BODY)
+    h.set("gate_line", GATE + "\n")
+    h.set("hpw_merge-pr.json", gh_error_json(error))
+    h.set("hpw_merge-pr.rc", "1")
+    h.git("init", "-q", "-b", "main")
+    h.git("commit", "-q", "--allow-empty", "-m", "init")
+    return h, h.run("dispatcher-merge.sh", "--pr", str(MERGE_PR), "--repo", REPO)
+
+
+def cleanup_run(tmp_path, error: str):
+    h = PhaseHarness(tmp_path)
+    h.fixture(f"repos/{REPO}/pulls/{MERGE_PR}", {"merged_at": "2026-10-13T00:00:00Z"})
+    h.fixture("rate_limit", RATE_LIMIT_BODY)
+    h.set("hpw_branch-cleanup.json", json.dumps({"ok": True, "deleted": [], "kept": [], "manual_commands": []}))
+    h.set("hpw_post-merge-sync.stderr", error + "\n")
+    h.set("hpw_post-merge-sync.rc", "1")
+    return h, h.run("dispatcher-cleanup.sh", "--issue", str(CLEANUP_ISSUE), "--repo", REPO, "--pr", str(MERGE_PR))
+
+
+def test_the_merge_names_the_quota_stop(tmp_path):
+    h, proc = merge_run(tmp_path, QUOTA_ERROR)
+
+    assert proc.returncode == 1 and "hpw merge-pr did not confirm a merge" in proc.stderr
+    assert rate_limit_lines(proc) == [f"[RATE LIMIT] merge: GitHub API rate limit used up; resets {RESET}; {NEXT}"]
+    assert h.posts == []
+
+
+def test_the_merge_prints_no_rate_limit_line_for_a_502(tmp_path):
+    h, proc = merge_run(tmp_path, BAD_GATEWAY)
+
+    assert proc.returncode == 1 and "HTTP 502" in proc.stderr and rate_limit_lines(proc) == []
+
+
+def test_the_cleanup_names_the_quota_stop(tmp_path):
+    h, proc = cleanup_run(tmp_path, QUOTA_ERROR)
+
+    assert proc.returncode == 1 and "post-merge-sync produced no report" in proc.stdout
+    assert rate_limit_lines(proc) == [f"[RATE LIMIT] cleanup: GitHub API rate limit used up; resets {RESET}; {NEXT}"]
+
+
+def test_the_cleanup_prints_no_rate_limit_line_for_a_502(tmp_path):
+    h, proc = cleanup_run(tmp_path, BAD_GATEWAY)
+
+    assert proc.returncode == 1 and rate_limit_lines(proc) == []
+
+
+# ── The provoked run: every named step, in a throwaway copy ───────────────────
+
+
+def remote_branch(tmp_path) -> tuple[str, str]:
+    """A throwaway bare remote with one branch; its commit before the run."""
+    remote = tmp_path / "remote.git"
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@t"}
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "claude/issue-1-x", remote.as_posix()], check=True, env=env)
+    work = tmp_path / "work"
+    subprocess.run(["git", "clone", "-q", remote.as_posix(), work.as_posix()], check=True, env=env, capture_output=True)
+    subprocess.run(["git", "-C", work.as_posix(), "commit", "-q", "--allow-empty", "-m", "work"], check=True, env=env)
+    subprocess.run(["git", "-C", work.as_posix(), "push", "-q", "origin", "HEAD"], check=True, env=env, capture_output=True)
+    return remote.as_posix(), remote_head(remote.as_posix())
+
+
+def remote_head(remote: str) -> str:
+    return subprocess.run(["git", "-C", remote, "rev-parse", "claude/issue-1-x"], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+@pytest.mark.parametrize("step", ["read open pull requests", "read the facts", "WIP pre-flight read", "merge", "cleanup",
+                                  "comment write"])
+def test_the_provoked_run_names_every_step_and_leaves_the_remote_branch_unchanged(tmp_path, step):
+    (tmp_path / "t").mkdir()
+    remote, before = remote_branch(tmp_path)
+    if step == "read open pull requests":
+        proc = in_flight_read(Dispatcher(tmp_path / "t"))
+    elif step == "read the facts":
+        proc = facts_read(Dispatcher(tmp_path / "t"), "quota")
+    elif step == "WIP pre-flight read":
+        proc = wip_read(Dispatcher(tmp_path / "t"), "quota")
+    elif step == "merge":
+        proc = merge_run(tmp_path / "t", QUOTA_ERROR)[1]
+    elif step == "cleanup":
+        proc = cleanup_run(tmp_path / "t", QUOTA_ERROR)[1]
+    else:
+        proc = comment_write(Dispatcher(tmp_path / "t"), "quota")
+
+    lines = rate_limit_lines(proc)
+    assert len(lines) == 1 and f"resets {RESET}; {NEXT}" in lines[0] and "GitHub API rate limit used up" in lines[0]
+    assert lines[0].startswith(f"[RATE LIMIT] {step}") or step == "WIP pre-flight read" and "WIP pre-flight read of" in lines[0]
+    assert remote_head(remote) == before
