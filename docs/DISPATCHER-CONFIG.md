@@ -171,6 +171,15 @@ The rules that decide the dispatcher's next step, each with its implementations,
 
 Before a rule moves under Feature #526, the regression matrix of every dispatcher flow and the shell-size ceiling hold today's behaviour and the size of the dispatcher's shell code: see [DISPATCHER-DECISIONS.md → Orchestration matrix and shell size](DISPATCHER-DECISIONS.md#orchestration-matrix-and-shell-size) (issue #680).
 
+## Bash and Python in the dispatcher
+
+Final split at the end of Feature #526 (issue #686, ADR-014). No documented workflow contract changes.
+
+- **Python decides.** Each rule of [DISPATCHER-DECISIONS.md](DISPATCHER-DECISIONS.md#decision-rules) except the two session-start values has its one implementation under `src/headless_pr_workflow/dispatcher/` and is reached through `hpw dispatcher <block> <operation>`: facts, scheduler, admission, in-flight plan, merge gates and merge step, fix and conflict rounds, hand-off, markers, saved state and GitHub writes.
+- **The board is read through the gateway.** The start-of-run board check is `hpw dispatcher board check --repo <owner/repo>` (`dispatcher/board.py`, issue #779). It reads the board through `list_board_items`, every page, and reports `read` (exit 0), `missing` (1) or `unreadable` (3); a board with more pages than the gateway's cap passes with a warning. Bash keeps no copy of the board and no GraphQL reader of its own.
+- **Bash keeps the control flow.** `scripts/dispatcher-invoke.sh` and the other `scripts/dispatcher-*.sh` files keep the step order, session starts (`EXECUTOR_MODEL`, `AGENT_MAX_TURNS`, `AGENT_MAX_WALLCLOCK_SECONDS`), Slack calls, exit codes and `DISPATCH_HANDLED`. The decision functions that remain there are shims over `hpw`.
+- **Size.** `dispatcher-invoke.sh` has 2,881 lines (target at most 2,895) and the counted shell set 6,081 (target below 6,976); no other counted file passes 502. `tests/test_dispatcher_shell_size.py` holds these counts as ceilings that only go down.
+
 ## Board status — the only writer
 
 The board is a display. One command writes its Status field: `hpw dispatcher status sync` (issue #476, `src/headless_pr_workflow/dispatcher/board_sync.py`). It derives each board item's status from GitHub facts, writes the items that differ and refreshes each Epic's progress section. It is the only writer of board status (issue #478): the dispatcher scripts, the Codex review bookkeeping job and the commands write none, and `tests/test_single_board_writer.py` fails when another tracked file under `scripts/`, `src/`, `.github/` or `.claude/` holds a Status write. Its mutation is in `src/headless_pr_workflow/dispatcher/gateway.py`, the one allowed place.
