@@ -14,6 +14,8 @@ STORY, PR, HEAD = 50, 51, "a" * 40
 RUN = "https://github.com/o/r/actions/runs/700"
 BOT = {"login": "hpw-automation[bot]", "type": "Bot"}
 PO = {"login": "po", "type": "User"}
+CODEX = {"login": "chatgpt-codex-connector[bot]", "type": "Bot"}
+CLEAN = f"Codex Review: Didn't find any major issues.\n\n**Reviewed commit:** `{HEAD[:10]}`"
 
 
 def at(minute: int, second: int = 0) -> str:
@@ -51,12 +53,12 @@ class Fake:
                 comment(PO, 12, marked("https://github.com/o/r/actions/runs/702")),
                 comment(PO, 13, f"{MARKER_PREFIX} action=x head=y -->"),
                 comment(None, 14, "who"),
+                comment(CODEX, 15, CLEAN),
                 {"event": "merged", "actor": PO, "created_at": at(40)},
                 {"event": "head_ref_deleted", "actor": BOT, "created_at": at(50)},
                 comment(PO, 55, "after the end"),
             ],
-            f"pulls/{PR}/reviews": [{"id": 1, "user": {"login": "chatgpt-codex-connector[bot]", "type": "Bot"}, "state": "COMMENTED",
-                                     "commit_id": HEAD, "submitted_at": at(20), "html_url": "https://x/rev"}],
+            f"pulls/{PR}/reviews": [],
             "graphql": {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
                 {"id": "T1", "isResolved": True, "resolvedBy": PO},
                 {"id": "T2", "isResolved": True, "resolvedBy": PO},
@@ -146,7 +148,7 @@ def test_a_story_without_a_ready_point_says_so():
 def test_evidence_sections():
     _, report = build()
     assert report["merged_head"]["sha"] == HEAD
-    assert report["independent_review"]["reviewer"] == "chatgpt-codex-connector[bot]"
+    assert report["independent_review"]["reviewer"] == CODEX["login"]
     assert report["required_checks"]["checks"] == [{"name": "pytest", "result": "success"}]
     assert report["session_start"]["run"].endswith("/runs/900") and "apiKeySource none" in report["session_start"]["line"]
     assert report["merge_run"]["run"] == "https://x/merge" and report["cleanup_run"]["run"] == "https://x/clean"
@@ -154,10 +156,34 @@ def test_evidence_sections():
     assert report["po_action_count"] == sum(a["classification"] == "PO action" for a in report["actions"])
 
 
+def _timeline_with(fake, *items):
+    fake.data[f"issues/{PR}/timeline"] = [*items, {"event": "head_ref_deleted", "actor": BOT, "created_at": at(50)}]
+    return build(fake)[1]["independent_review"]
+
+
+def test_independent_review_recognizes_the_documented_paths():
+    review = _timeline_with(Fake(), comment(CODEX, 15, CLEAN))
+    assert review["found"] and review["state"] == "clean Codex comment"
+    # a commit after the clean comment makes it stale
+    assert not _timeline_with(Fake(), comment(CODEX, 15, CLEAN), {"event": "committed", "sha": "b" * 40})["found"]
+    # a clean comment naming another commit is not evidence for this head
+    assert not _timeline_with(Fake(), comment(CODEX, 15, CLEAN.replace(HEAD[:10], "c" * 10)))["found"]
+    # a user-typed clean comment is not Codex
+    assert not _timeline_with(Fake(), comment(PO, 15, CLEAN))["found"]
+    fake = Fake()
+    body = f"solo-maintainer override accepted\nNo blockers remain for {HEAD}\napproval to rely on for the current head SHA\nReviewer provider: codex\n"
+    fake.data[f"pulls/{PR}/reviews"] = [{"id": 2, "user": PO, "state": "COMMENTED", "commit_id": HEAD, "body": body,
+                                          "submitted_at": at(21), "html_url": "https://x/sep"}]
+    review = _timeline_with(fake)
+    assert review["found"] and review["reviewer"] == "po" and review["state"] == "COMMENTED"
+    fake.data[f"pulls/{PR}/reviews"][0]["body"] = "looks fine"
+    assert not _timeline_with(fake)["found"]
+
+
 def test_evidence_that_cannot_be_found_reads_not_found_with_the_cause():
     fake = Fake()
     fake.fail |= {"900"}
-    fake.data[f"pulls/{PR}/reviews"] = []
+    fake.data[f"issues/{PR}/timeline"] = [e for e in fake.data[f"issues/{PR}/timeline"] if e.get("actor") != CODEX]
     fake.data["workflows/dispatcher.yml/runs"] = {"workflow_runs": []}
     fake.data["issues/160/comments"] = []
     _, report = build(fake)

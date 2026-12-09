@@ -19,6 +19,8 @@ from typing import Any, Callable
 
 from .codex_review_bookkeeping import MARKER_PREFIX
 from .dispatcher.trial import _START
+from .github.pr_context import ReviewSummary, TimelineEvent
+from .review_policy import classify_codex_event, codex_reviewed_commit, is_accepted_separate_session_review
 
 AUTOMATIC = "automatic"
 PO_ACTION = "PO action"
@@ -297,7 +299,7 @@ def _build(issue: int, reader: Reader, runs: _Runs) -> dict[str, Any]:
         "trial_period": _period(start_record, deleted),
         "actions": actions,
         "merged_head": {"found": True, "sha": head},
-        "independent_review": _review(reviews, head, pull),
+        "independent_review": _review(reviews, pr_events, head, pull),
         "required_checks": _checks(reader, head, (pull.get("base") or {}).get("ref") or "main"),
         "session_start": _session_start(runs, start_record),
         "merge_run": _window_run(reader, pull.get("merged_at"), "merge"),
@@ -332,15 +334,37 @@ def _period(record: dict[str, Any] | None, deleted: dict[str, Any] | None) -> di
     }
 
 
-def _review(reviews: list[dict[str, Any]], head: str, pull: dict[str, Any]) -> dict[str, Any]:
+def _review(reviews: list[dict[str, Any]], pr_events: list[dict[str, Any]], head: str, pull: dict[str, Any]) -> dict[str, Any]:
+    """The independent review on the merged head, by the documented paths (docs/MERGE-POLICY.md).
+
+    Path 1: a clean Codex result, a PR conversation comment naming the head, with no commit after it.
+    Path 2: a separate-session `COMMENTED` review on the head with the required phrases and provider line.
+    Also an `APPROVED` review on the head by an account other than the PR author.
+    """
     author = ((pull.get("user") or {}).get("login") or "").lower()
-    on_head = [r for r in reviews if r.get("commit_id") == head and (r.get("user") or {}).get("login", "").lower() != author]
-    for wanted in ("APPROVED", "COMMENTED"):
-        match = [r for r in on_head if r.get("state") == wanted and (wanted == "APPROVED" or (r.get("user") or {}).get("type") == "Bot")]
-        if match:
-            chosen = max(match, key=lambda r: str(r.get("submitted_at")))
-            return {"found": True, "reviewer": chosen["user"]["login"], "state": wanted, "time": chosen.get("submitted_at"), "url": chosen.get("html_url")}
-    return _not_found(f"no approval or bot review on head {head}")
+    found: list[dict[str, Any]] = []
+    for index, event in enumerate(pr_events):
+        if event.get("event") != "commented":
+            continue
+        actor = _actor_of(event) or {}
+        item = TimelineEvent(kind="comment", author=actor.get("login"), author_type=actor.get("type"), body=event.get("body"))
+        prefix = codex_reviewed_commit(item)
+        if classify_codex_event(item) != "clean" or not prefix or not head.lower().startswith(prefix):
+            continue
+        if any(later.get("event") in {"committed", "head_ref_force_pushed"} for later in pr_events[index + 1 :]):
+            continue
+        found.append({"reviewer": actor.get("login"), "state": "clean Codex comment", "time": _event_time(event), "url": event.get("html_url")})
+    for review in reviews:
+        login = (review.get("user") or {}).get("login") or ""
+        if review.get("commit_id") != head or login.lower() == author:
+            continue
+        state = review.get("state")
+        summary = ReviewSummary(author=login, state=state, submitted_at=review.get("submitted_at"), commit_oid=head, body=review.get("body"))
+        if state == "APPROVED" or (state == "COMMENTED" and is_accepted_separate_session_review(summary, head_sha=head)):
+            found.append({"reviewer": login, "state": state, "time": review.get("submitted_at"), "url": review.get("html_url")})
+    if found:
+        return {"found": True, **max(found, key=lambda r: str(r["time"]))}
+    return _not_found(f"no approval, clean Codex comment or separate-session review on head {head}")
 
 
 def _checks(reader: Reader, head: str, base: str) -> dict[str, Any]:
