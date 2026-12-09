@@ -1355,6 +1355,8 @@ def _resume_pass_answer(tmp: Path, facts_text: str, rc: int) -> str:
     hpw.chmod(0o755)
     script = "\n".join(["set -uo pipefail", f'HPW_BIN="{hpw.as_posix()}"', f'REPO="{REPO}"', 'LOG_PREFIX=""',
                         "declare -A EXECUTOR_ROUTING=([claude-code-opus]=x)", 'RESUME_FACTS_JSON="" RESUME_FACTS_LOGGED=""',
+                        re.search(r"^inflight_read\(\) \{\n.*?^\}\n", (LIB / "in-flight.sh").read_text(encoding="utf-8"),
+                                  re.MULTILINE | re.DOTALL).group(0),
                         _function("ask_resume_gate"), _function("resume_session_allowed"),
                         f"resume_session_allowed {STORY} && echo allow || echo skip"])  # fmt: skip
     proc = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=windows_env(), timeout=120,

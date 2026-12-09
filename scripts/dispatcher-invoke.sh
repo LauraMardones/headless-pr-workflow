@@ -2098,7 +2098,7 @@ ask_resume_gate() {
 
 # resume_session_allowed <issue> — the spec part of the gate, on facts read once per run.
 resume_session_allowed() {
-    [[ -n "$RESUME_FACTS_JSON" ]] || RESUME_FACTS_JSON=$("$HPW_BIN" dispatcher facts read --repo "$REPO" 2>/dev/null) \
+    [[ -n "$RESUME_FACTS_JSON" ]] || RESUME_FACTS_JSON=$(inflight_read "read the facts" "$HPW_BIN" dispatcher facts read --repo "$REPO") \
         || RESUME_FACTS_JSON="${RESUME_FACTS_JSON:-null}"
     ask_resume_gate "$1" "$(jq -c '{facts: .}' <<< "$RESUME_FACTS_JSON" 2>/dev/null || echo '{"facts": null}')"
 }
@@ -2733,7 +2733,7 @@ if ! inflight_prepare || ! inflight_compute; then
 fi
 IN_IMPL_ITEMS="[]"
 for active_num in $(jq -r --argjson target "$ISSUE_NUMBER" '.in_implementation[] | select(. != $target)' <<< "$INFLIGHT_JSON"); do
-    active_issue=$(gh api "repos/$REPO/issues/$active_num") || {
+    active_issue=$(inflight_read "WIP pre-flight read of #$active_num" gh api "repos/$REPO/issues/$active_num") || {
         echo "Error: could not read #$active_num for the WIP pre-flight of #$ISSUE_NUMBER; /implement not started." >&2
         exit 1
     }

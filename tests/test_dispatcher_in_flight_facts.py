@@ -520,6 +520,8 @@ def test_773_the_command_keeps_the_adr_014_call_contract(capsys, monkeypatch):
 def test_773_the_facts_unreadable_line_is_printed_once_per_run(tmp_path):
     funcs = "".join(re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", INVOKE.read_text(encoding="utf-8"),
                               re.MULTILINE | re.DOTALL).group(0) for name in ("ask_resume_gate", "resume_session_allowed"))  # fmt: skip
+    funcs = re.search(r"^inflight_read\(\) \{\n.*?^\}\n", IN_FLIGHT_LIB.read_text(encoding="utf-8"),
+                      re.MULTILINE | re.DOTALL).group(0) + funcs  # fmt: skip
     hpw = tmp_path / "hpw"
     hpw.write_text("#!/usr/bin/env bash\n"
                    'if [[ "$1 $2 $3" == "dispatcher facts read" ]]; then echo x >> "$CALLS"; '

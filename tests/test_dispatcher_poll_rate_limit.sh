@@ -6,6 +6,9 @@
 # time, exits 1 as before and starts nothing. A failure that is not a rate limit
 # (HTTP 502) prints no such line. A used-up limit whose /rate_limit read fails
 # says `resets unknown`.
+# Issue #838: the line is built by `hpw dispatcher rate-limit report` (#812) from the
+# failed read's error text, so it carries the `next:` part. The fake `hpw` runs the
+# real report function with a gateway that answers from MODE.
 #
 # Usage: bash tests/test_dispatcher_poll_rate_limit.sh
 # Requires: bash 4+, jq
@@ -26,23 +29,20 @@ FAKE_BIN=$(mktemp -d "$GLOBAL_TMP/bin.XXXXXX")
 CALL_LOG="$GLOBAL_TMP/curl-calls.log"
 
 # MODE=limit      open PRs: 403 (curl -f fails); /rate_limit: remaining 0, reset 1798200000
-# MODE=limit-down open PRs: 403; /rate_limit fails
+# MODE=limit-down open PRs: 403 naming the rate limit; /rate_limit cannot be read
 # MODE=bad-gateway open PRs: 502; /rate_limit: remaining 5000
 cat > "$FAKE_BIN/curl" << 'CURLMOCK'
 #!/usr/bin/env bash
 url="${@: -1}"
 echo "$url" >> "$MOCK_CALL_LOG"
-status_probe=false
-[[ " $* " == *" -w "* ]] && status_probe=true
 case "$url" in
-    */rate_limit)
-        [[ "$MODE" == "limit-down" ]] && exit 22
-        if [[ "$MODE" == "limit" ]]; then echo '{"resources":{"core":{"limit":5000,"remaining":0,"reset":1798200000}}}'
-        else echo '{"resources":{"core":{"limit":5000,"remaining":5000,"reset":1798200000}}}'; fi ;;
     *"/pulls?state=open"*)
-        if $status_probe; then [[ "$MODE" == "bad-gateway" ]] && printf 502 || printf 403; exit 0; fi
+        case "$MODE" in
+            limit) echo "curl: (22) The requested URL returned error: 403" >&2 ;;
+            limit-down) echo "curl: (22) The requested URL returned error: 403 API rate limit exceeded" >&2 ;;
+            *) echo "curl: (22) The requested URL returned error: 502" >&2 ;;
+        esac
         exit 22 ;;
-    *"/issues?state=open"*) echo '[]' ;;
     *) echo '[]' ;;
 esac
 exit 0
@@ -59,6 +59,16 @@ if [[ "\${1:-} \${2:-} \${3:-}" == "dispatcher marker po-login" ]]; then
 fi
 HPWMOCK
 cat >> "$FAKE_BIN/hpw" << 'HPWMOCK'
+if [[ "${1:-} ${2:-}" == "dispatcher rate-limit" ]]; then
+    shift; PYTHONPATH="$HPW_SRC" exec "$HPW_PYTHON" -c '
+import os, sys
+from headless_pr_workflow.dispatcher.cli import main
+class Gateway:
+    def rate_limit_core(self):
+        mode = os.environ["MODE"]
+        return (None, None) if mode == "limit-down" else ((0 if mode == "limit" else 5000), 1798200000)
+sys.exit(main(sys.argv[1:], gateway_factory=lambda repo: Gateway()))' "$@"
+fi
 echo "hpw called: $*" >> "$MOCK_CALL_LOG"
 exit 1
 HPWMOCK
@@ -67,7 +77,7 @@ chmod +x "$FAKE_BIN/hpw"
 run_poll() {  # <mode> — sets OUT, ERR, RC
     : > "$CALL_LOG"
     RC=0
-    OUT=$(PATH="$FAKE_BIN:$PATH" MODE="$1" MOCK_CALL_LOG="$CALL_LOG" GH_TOKEN="fake-token" \
+    OUT=$(PATH="$FAKE_BIN:$PATH" HPW_SRC="$REPO_ROOT/src" HPW_PYTHON="$PYTHON" MODE="$1" MOCK_CALL_LOG="$CALL_LOG" GH_TOKEN="fake-token" \
         HPW_BIN="$FAKE_BIN/hpw" bash "$REPO_ROOT/scripts/dispatcher-poll.sh" --repo "acme/example" 2>"$GLOBAL_TMP/err.log") || RC=$?
     ERR=$(cat "$GLOBAL_TMP/err.log")
 }
@@ -78,7 +88,7 @@ check() {  # <name> <condition-exit-code>
 
 run_poll limit
 check "rate limit: one [RATE LIMIT] line with the reset time" \
-    "$([[ "$(grep -c '^\[RATE LIMIT\]' <<< "$ERR")" == 1 ]] && grep -qF '[RATE LIMIT] read open pull requests: GitHub API rate limit used up; resets 2026-12-25T12:00:00Z' <<< "$ERR"; echo $?)"
+    "$([[ "$(grep -c '^\[RATE LIMIT\]' <<< "$ERR")" == 1 ]] && grep -qF '[RATE LIMIT] read open pull requests: GitHub API rate limit used up; resets 2026-12-25T12:00:00Z; next: the first poll after the reset retries; no PO action needed' <<< "$ERR"; echo $?)"
 check "rate limit: exit 1, nothing chosen or started" \
     "$([[ "$RC" == 1 && -z "$(jq -r '.next_issue // empty' <<< "$OUT" 2>/dev/null || true)" ]] && ! grep '^hpw called' "$CALL_LOG" | grep -qv 'marker whoami'; echo $?)"
 check "rate limit: the existing unreadable lines stay" \
@@ -86,7 +96,7 @@ check "rate limit: the existing unreadable lines stay" \
 
 run_poll limit-down
 check "rate limit with /rate_limit down: resets unknown" \
-    "$(grep -qF 'GitHub API rate limit used up; resets unknown' <<< "$ERR"; echo $?)"
+    "$(grep -qF 'GitHub API rate limit used up; resets unknown; next: the first poll after the reset retries; no PO action needed' <<< "$ERR"; echo $?)"
 check "rate limit with /rate_limit down: exit 1" "$([[ "$RC" == 1 ]]; echo $?)"
 
 run_poll bad-gateway
