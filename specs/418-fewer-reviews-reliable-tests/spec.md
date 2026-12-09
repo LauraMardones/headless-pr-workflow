@@ -10,6 +10,7 @@ A story costs less to deliver. Today the PO's subscription allowance and time go
 - review and fix rounds that find the same kinds of failure one at a time (about 67 Codex P1 findings in 10 of the 20 PRs #309–#355, analysis of 2026-10-15);
 - implementation sessions that end at the turn limit (#315: about 90 % of its cost);
 - stories too large for one session, or given too weak an executor: refinement checks what kind of files a story changes, not how many, and picks the executor by kind of work only (#545: #478 changed more than 50 files and its first session failed; #479 got `executor:claude-code-haiku` for a document that tests read word for word);
+- a size count that misses the tests a change breaks: the size rule counts only the files a story edits, so #712 passed it with 10 files and 4 test files, then three other test files that run the changed worker broke (25 CI failures), two sessions ended at the turn limit and the story was split (#738);
 - a test result that cannot be trusted: local Windows runs fail for reasons unrelated to the change, and the shell tests in `tests/*.sh` never run in CI, so a broken test merged green after #390;
 - process text that asks for a local test run that agents no longer make: `/implement` and `AGENTS.md` → Running Tests require focused tests before the push and a `--deviation` when they are skipped, so every implementation handoff carries a deviation line that only says the text is out of date (#799).
 
@@ -27,12 +28,15 @@ In:
 - A closure check (`/verify-closure`) takes its full-suite test result from CI for the verified commit, instead of running the full suite on the PO's machine. CI also runs on every push to `main`, so that commit has a run (#415 with #421).
 - A size rule in `/refine-story`, `/refine-bug` and `/refine-task`, enforced by `scripts/refine-check`: an issue that is too large for one session is split, or keeps a recorded reason and at least `executor:claude-code-sonnet`; `executor:claude-code-haiku` only for small changes that no test reads word for word (#545).
 - `/implement` and `AGENTS.md` → Running Tests take the focused test evidence from the required CI `pytest` run on the exact PR head. A local focused run is allowed but never required, and a skipped local run is no `--deviation`. Every local-test step of `/implement` changes: before the final push, in a conflict round and after a red CI run (#799).
+- The size rule counts the test files that import or run a file the story changes. `## Files affected` lists them, `scripts/refine-check` finds a missing one, and they count toward the 10-file, 5-test-file and 3-file Haiku limits (#738).
 
 Out:
 
 - WSJF ordering and allowance cost per issue (#400, #399): Epic #306.
 - The refinement and `/implement` contract changes from the same analysis (#364, #365, #366, #416): Epic #272. The size rule (#545) is the one refinement change in this Epic (Decisions → "The size rule belongs to this Epic").
-- Re-checking issues refined before the size rule merges, such as #479. A wrong label on such an issue is corrected as its own issue.
+- Re-checking issues refined before the size rule merges, such as #479. A wrong label on such an issue is corrected as its own issue. The same holds for the run-only test count (#738).
+- Changing the dispatcher's file overlap check. Run-only test files in `## Files affected` count as overlap like any other file.
+- Requiring a test file that only names a changed file or reads its text. The Haiku limit's word-for-word check stays as it is.
 - Recording session duration or outcome per executor tier. The limits come from #401's survey.
 - Changing the reviewer or the review policy.
 - New dispatcher behaviour.
@@ -62,6 +66,9 @@ Out:
 
 - **E8:** An implementation handoff takes its focused test evidence from CI. `/implement` and `AGENTS.md` → Running Tests name the required CI `pytest` run for the exact PR head as the focused test evidence. The handoff names the selected test files with a reason for each, and cites that run's result, run URL and head SHA. A local focused run is allowed but never required, and a skipped local run is no `--deviation`. A missing, failed, pending or wrong-SHA CI run still blocks Ready for review, as today.
   - **Verified by:** command-text tests pin this rule in `.claude/commands/implement.md` and `AGENTS.md` → Running Tests, for every local-test step of `/implement` (before the final push, in a conflict round and after a red CI run). In addition, the first 5 `/implement` handoffs after the change cite the CI run and carry no `--deviation` line for a skipped local run.
+
+- **E9:** The size of a story, bug or task includes the test files that run its change. Refinement cannot report `Refined` when a test file imports or runs a file the issue changes and `## Files affected` does not list that test file. Listed run-only test files count toward the 10-file, 5-test-file and 3-file Haiku limits of E7. A test file that only names a changed file, or reads its text, is not required.
+  - **Verified by:** the `scripts/refine-check` tests pass for each case: a missing test file that imports a changed module, a missing test file that runs a changed script, a missing test file that runs a changed module through its own fake (the #712 case), all run-only test files listed, run-only test files that bring the count over 10 files, over 5 test files and over the Haiku limit of 3, and a test file that only names a changed file. In addition, the first 5 stories, bugs or tasks refined after the change follow the rule.
 
 ## Decisions
 
@@ -174,6 +181,42 @@ Out:
 **Chosen:** Every local-test step of `.claude/commands/implement.md` (before the final push, in a conflict round and after a red CI run) and `AGENTS.md` → Running Tests. A search of `.claude/commands` on `main` found no other command that asks for a local test run.
 **Rejected:** Also change how refinement writes `Test Expectations` in stories — more text to change, and `/implement` decides how it uses them.
 
+### The run-only test count belongs to this Epic — 2026-12-05 (PO)
+
+**Chosen:** `## Files affected` also lists the test files that import or run a file the story changes, and they count toward the size limits of E7. The PO chose option a on #738 ([reply](https://github.com/LauraMardones/headless-pr-workflow/issues/738#issuecomment-7439717351) to the Blocked Declaration of 2026-12-05). Evidence: #712 listed 10 files and 4 test files and passed the size rule; three other test files ran the changed Codex worker through their own fake gateway and broke (25 CI failures on PR #728), two `/implement` sessions ended at the turn limit, and the story was split (#736). Reconfirmed by the PO on 2026-12-09.
+**Rejected:** Keep the rule as is (option b) — `## Files affected` lists only the files a story edits, #738 is closed as not planned, and the refiner judges indirect test impact under `## Risks / Blockers`.
+
+### `scripts/refine-check` finds the run-only test files — 2026-12-09 (PO)
+
+**Chosen:** `scripts/refine-check` searches the test sources for test files that import or run a file the story changes, and it fails when one of them is missing from `## Files affected`. It already reads every test source for the Haiku check.
+**Rejected:** The refine commands tell the refiner to list them and `scripts/refine-check` only counts what is listed — a model can miss the rule, as with #479 and #712 (same reason as Decisions → "`scripts/refine-check` enforces the rule").
+
+### Only tests that import or run a changed file count — 2026-12-09 (PO)
+
+**Chosen:** A test file counts when it imports a changed module or runs a changed script, directly or through a fake. A test that only names a changed file, or reads its text, is not required by this rule. Its word-for-word read still matters for the Haiku limit, as today.
+**Rejected:** Every test source that names the path or file name — simple and strict, but on 2026-12-09 58 test files name `scripts/dispatcher-invoke.sh` and 17 name `.claude/commands/implement.md`, so nearly every story that changes them would need a keep-together reason and a list of 50 or more lines.
+
+### Run-only test files count toward the Haiku limit — 2026-12-09 (PO)
+
+**Chosen:** `executor:claude-code-haiku` is accepted only when `## Files affected`, run-only test files included, lists at most 3 files. A small change that many tests run is not a small change.
+**Rejected:** Count run-only test files toward the 10-file and 5-test-file limits only, as #738's option a names them — a change that many tests run could still go to Haiku.
+
+### The dispatcher's file overlap check stays as it is — 2026-12-09 (PO)
+
+**Chosen:** Run-only test files are listed in `## Files affected` like any other file, and the dispatcher's file overlap check reads them unchanged. Two stories that run the same test file do not run at the same time.
+**Rejected:** Mark run-only lines and let the overlap check skip them — more work runs in parallel, but it changes dispatcher admission code (Scope → Out: "New dispatcher behaviour").
+**Note:** The Analyst showed that 58 test files name `scripts/dispatcher-invoke.sh`, so two stories that change dispatcher code will rarely run at the same time. The PO kept this choice after seeing it. #712's breakage was a change that broke another file's tests.
+
+### The run-only test count has its own criterion E9 — 2026-12-09 (PO)
+
+**Chosen:** A new criterion E9, verified on its own by `scripts/refine-check` tests for each case and by the first 5 stories, bugs or tasks refined after the change. E7 and its evidence stay as they are.
+**Rejected:** Widen E7 — E7's text and **Verified by:** line would change, and its 5-refinement count (Feature #564) would start again.
+
+### Only refinements after the run-only test count merges — 2026-12-09 (PO)
+
+**Chosen:** The count applies to refinements made after it merges, as the size rule did (Decisions → "Only refinements after the change"). Issues refined earlier are not re-checked.
+**Rejected:** Re-check every open refined story, bug and task — more work in this Epic for issues that are corrected one by one anyway.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
@@ -206,6 +249,15 @@ Out:
 - `.claude/commands/implement.md` step 16 (green `pytest` on the exact head before Ready for review) and `docs/MERGE-POLICY.md` — no conflict. E8 keeps that gate unchanged.
 - E2 and the Epic goal (fewer fix rounds) — a possible tension: without a local run, a red test is found one CI round later. Accepted by the PO (Decisions → "No local focused run is required", Note).
 - ADR-009 item 7 — after this spec merges, the Tech Lead compares it with the commit each open Feature was refined against and re-refines the affected ones.
+- #738 → Blocked Declaration and the PO's `Decision a` (2026-12-05) — carried out here. #738 moves from the catch-all Feature #538 (Epic #530) to the Feature that holds E9 after this spec merges.
+- Decisions → "File limit and test-file limit" and "Haiku only for small changes no test reads word for word" (2026-11-15) — no reversal. The limits (10, 5, 3) stay; E9 changes what `## Files affected` must list, so the same limits now see the run-only test files. The Haiku limit becomes stricter, as the PO chose (Decisions → "Run-only test files count toward the Haiku limit").
+- E7 and Feature #564 — no conflict. E7's **Verified by:** cases and its 5-refinement check stay; E9 has its own cases and its own 5 refinements.
+- `scripts/refine-check` (`files_affected`, `size_split`, `haiku_limit`) — E9 adds a check for missing run-only test files; the existing checks keep their limits.
+- `docs/REFINEMENT-PIPELINE.md` → Size gate and executor by size, and `.claude/commands/refine-story.md`, `refine-bug.md`, `refine-task.md` — they say `## Files affected` lists the files a story changes. The same work updates them to also list run-only test files.
+- Scope → Out "New dispatcher behaviour", `docs/DISPATCHER-CONFIG.md` → File overlap and `docs/PROJECT-STATUS.md` → Files affected — no conflict. The overlap check and its code stay as they are; more listed files mean more overlaps, which the PO accepted (Decisions → "The dispatcher's file overlap check stays as it is", Note).
+- #401 → Finding (F4.1) — no conflict. Story size is one cause of turn-limit sessions; E9 makes the size count closer to the real size, as #712 showed.
+- E8 — no conflict. E8 asks the handoff to name the selected test files; a run-only list in `## Files affected` helps that choice and changes nothing in E8.
+- ADR-009 — no conflict. Refinement still decides how to split; E9 only changes what is counted.
 
 ## Delegated to the Tech Lead
 
@@ -221,11 +273,14 @@ Out:
 - How the size rule and the #367 executor rule combine, as long as neither lowers the other's minimum tier.
 - Which Feature holds E8 (#415, or a new Feature) and how #799 is sliced.
 - How the command-text tests pin E8's rule, as long as each local-test step named in E8's **Verified by:** has a test.
+- Which Feature holds E9 (#564, or a new Feature) and how #738 is sliced.
+- How `scripts/refine-check` finds that a test file imports or runs a changed file, including through a fake, as long as each case in E9's **Verified by:** has a test.
+- How a run-only test file is written in `## Files affected`, as long as the dispatcher's file overlap check reads it unchanged.
 
 ## Dependencies
 
 - Hard: #368 starts only after the Lane 1 work in Epic #160 (#339, #409, #406) is merged, because all of them change `scripts/dispatcher-invoke.sh`.
-- Nothing else. #384's PR #388 is already in merge. The size rule (#545) needs no other issue first. The CI test-evidence rule (#799) needs no open issue first.
+- Nothing else. #384's PR #388 is already in merge. The size rule (#545) needs no other issue first. The CI test-evidence rule (#799) needs no open issue first. The run-only test count (#738) needs no open issue first; it builds on the size rule, whose story #545 is closed.
 
 ## Open Questions
 
