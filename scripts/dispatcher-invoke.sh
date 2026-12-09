@@ -2029,7 +2029,7 @@ hand_off_to_codex_review_loop() {
     else
         pr_fact=$(jq -c '{number, draft: (.draft // false), head: .head.sha}' <<< "$pr_json")
         if [[ "$pr_draft" == "true" ]]; then
-            pr_conflicts_with_main "$pr_number" && conflicts=true; push_stopped_session_commits "$ISSUE_NUMBER"; push_state="$SESSION_PUSH_STATE"  # E11 (#813)
+            pr_conflicts_with_main "$pr_number" && conflicts=true; push_stopped_session_commits "$ISSUE_NUMBER"; push_state="$SESSION_PUSH_STATE"; [[ "$SESSION_PUSH_PUSHED" -eq 0 ]] || record_merge_owner "$ISSUE_NUMBER" "$pr_head" || true  # E11 (#813): the pushed head gets its merge owner
             session=$(DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" "$HPW_BIN" dispatcher session-blocker read --repo "$REPO" --issue "$ISSUE_NUMBER" --pr "$pr_number" 2>/dev/null) || session=null
         elif [[ -n "$pr_head" ]] && fix_round_facts "$ISSUE_NUMBER" "$pr_number" "$pr_head"; then
             due=$(jq -r '.due == true' <<< "$FIX_ROUND_JSON")

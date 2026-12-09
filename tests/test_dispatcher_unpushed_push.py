@@ -366,3 +366,26 @@ def test_813_a_draft_pr_after_implement_pushes_the_commits_and_names_the_count(t
     assert repo.remote_has() == repo.head()
     assert "2 commit(s) pushed" in state_line(blocker(d))
     assert not any("action=session-failed" in b for b in d.posted(STORY))
+
+
+def test_813_the_merge_owner_marker_names_the_head_pushed_on_the_draft_outcome(tmp_path):
+    """The handoff push moves the PR head; the head it creates gets its merge-owner marker before the blocker."""
+
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "Ready to implement")
+    d.add_pr(PR, STORY, draft=True)
+    repo = Repo(tmp_path)
+    new = "b" * 40
+    d.on_session("implement", repo.script("one"))
+    # The PR head moves only when the dispatcher's push reaches the remote, after E1 recorded the old head.
+    hook = repo.remote / "hooks" / "post-update"
+    hook.write_text(
+        f"#!/bin/sh\njq 'map(if .number == {PR} then .head.sha = \"{new}\" else . end)' \"{d.mock.as_posix()}/pulls.json\" "
+        f"> \"{d.mock.as_posix()}/p.tmp\" && mv \"{d.mock.as_posix()}/p.tmp\" \"{d.mock.as_posix()}/pulls.json\"\n")
+    hook.chmod(0o755)
+
+    proc = run_e1(d, repo)
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "1 commit(s) pushed" in state_line(blocker(d))
+    assert [c for c in d.posted(PR) if f"action=merge-owner pr={PR} head={new}" in c]
