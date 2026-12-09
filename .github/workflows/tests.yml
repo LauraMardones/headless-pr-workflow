@@ -18,6 +18,14 @@ on:
   push:
     branches: [main]
 
+# A new push to a PR cancels that PR's older pending or running run. Each push to
+# main gets its own group keyed by SHA and is never cancelled, because a shared
+# group would let GitHub replace a pending run and /verify-closure needs the
+# result for the exact merged SHA (issue #782).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('push-{0}', github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   pytest:
     name: pytest
