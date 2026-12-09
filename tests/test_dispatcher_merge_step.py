@@ -9,6 +9,8 @@ driven end to end in ``tests/test_dispatcher_invoke_merge_cleanup_scripts.py``.
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -244,6 +246,11 @@ def test_unreadable_facts_are_never_a_confirmation(settings, capsys):
     (merged_pr(), ["specs/160-autonomous-story-execution/spec.md"], (True, "")),
     (merged_pr(body="Fixes #500 and more"), ["docs/decisions/ADR-1.md"], (True, "")),
     (merged_pr(), ["src/a.py", "docs/decisions/x.md", "docs/decisions/ADR-1/x.md"], (False, "")),
+    # #862: a lessons PR the PO merged is recognised too; a lookalike path is not
+    (merged_pr(), ["AGENTS.md", "docs/lessons/x.md"], (True, "")),
+    (merged_pr(), ["docs/lessons/README.md"], (True, "")),
+    (merged_pr(), ["docs/lessonsX.md", "docs/other/lessons/x.md"], (False, "")),
+    (merged_pr(merger="someone-else"), ["docs/lessons/x.md"], (False, "")),
     (merged_pr(merger="someone-else"), ["docs/decisions/ADR-020-x.md"], (False, "")),
     (merged_pr(body="Closes #5000"), ["docs/decisions/ADR-020-x.md"], (False, "")),
     ({**merged_pr(), "merged_at": None}, ["docs/decisions/ADR-020-x.md"], (False, "")),
@@ -323,15 +330,16 @@ def test_778_decision_documents_post_the_planned_po_merge_blocker():
     assert post["rc"] == 1 and post["log"] == [] and post["count_failure"] is None
     assert post["blocker"] == {
         "type": "", "marker": ATTEMPT,
-        "reason": f"PR #{PR} changes decision documents (ADR-011): docs/decisions/ADR-020.md, specs/9-x/spec.md. The PO "
-                  "reviews and merges it personally in GitHub. This is a planned step, not a failure.",
+        "reason": f"PR #{PR} changes decision documents (ADR-011; lessons: spec #617): docs/decisions/ADR-020.md, "
+                  "specs/9-x/spec.md. The PO reviews and merges it personally in GitHub. This is a planned step, not a "
+                  "failure.",
         "unblocked_when": f"The PO has reviewed and merged PR #{PR} in GitHub, then replies with a line that is exactly "
                           "/unblock.",
         "state": f"waiting for the PO to review and merge PR #{PR}; the story stays in the merge step",
         "next": ["/unblock", str(STORY), "a reply on GitHub",
                  f"the dispatcher continues after the PO has reviewed and merged PR #{PR} in GitHub"]}
     unreported = merge_step.merge_post("decision_documents", merge_facts())
-    assert "(ADR-011): (files not reported). The PO" in unreported["blocker"]["reason"]
+    assert "(ADR-011; lessons: spec #617): (files not reported). The PO" in unreported["blocker"]["reason"]
 
 
 @pytest.mark.parametrize("head, marker", [(HEAD, ATTEMPT), ("", "")])
@@ -415,7 +423,32 @@ def test_778_the_merge_answer_reads_the_files_line_and_names_the_head(settings, 
                   "--pr", str(PR), "--merge-rc", "3", "--issue", str(STORY), "--head", HEAD, "--files-from", str(err))
     assert rc == 0 and out["outcome"] == "decision_documents"
     assert out["post"]["blocker"]["marker"] == ATTEMPT
-    assert "(ADR-011): docs/decisions/ADR-9.md." in out["post"]["blocker"]["reason"]
+    assert "(ADR-011; lessons: spec #617): docs/decisions/ADR-9.md." in out["post"]["blocker"]["reason"]
+
+
+def test_862_a_lessons_pr_gets_the_decision_documents_blocker_naming_its_files(settings, capsys, tmp_path):
+    err = tmp_path / "err"
+    err.write_text(f"/merge blocked for PR #{PR}: the PR changes decision documents (ADR-011; lessons: spec #617); the PO "
+                   "merges such PRs personally in GitHub. Files: docs/lessons/README.md docs/lessons/x.md\n",
+                   encoding="utf-8")
+    rc, out = run(Gateway(pr={"number": PR, "merged_at": None}), settings, capsys, "merge", "--repo", "o/r",
+                  "--pr", str(PR), "--merge-rc", "3", "--issue", str(STORY), "--head", HEAD, "--files-from", str(err))
+    assert rc == 0 and out["outcome"] == "decision_documents"
+    assert out["post"]["blocker"]["reason"].startswith(
+        f"PR #{PR} changes decision documents (ADR-011; lessons: spec #617): docs/lessons/README.md, docs/lessons/x.md. "
+        "The PO reviews and merges it personally in GitHub.")
+
+
+@pytest.mark.parametrize("path, expected", [
+    ("docs/lessons/README.md", True), ("docs/lessons/x.md", True), ("docs/lessons/a/b.md", True),
+    ("docs/lessonsX.md", False), ("docs/other/lessons/x.md", False), ("docs/lessons", False),
+    ("specs/9-x/spec.md", True), ("docs/decisions/ADR-1.md", True), ("AGENTS.md", False),
+])
+def test_862_decision_document_rule_matches_the_shell_rule(path, expected):
+    text = (Path(__file__).resolve().parents[1] / "scripts" / "dispatcher-merge.sh").read_text(encoding="utf-8")
+    pattern = re.search(r"grep -E '([^']+)'", text).group(1)
+    shell = subprocess.run(["grep", "-E", pattern], input=path + "\n", capture_output=True, text=True).returncode == 0
+    assert bool(merge_step.DECISION_DOCUMENT.search(path)) == expected == shell
 
 
 def test_778_a_merge_owner_record_that_cannot_be_written_posts_the_resource_blocker(settings, capsys):

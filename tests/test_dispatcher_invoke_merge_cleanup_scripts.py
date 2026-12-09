@@ -361,7 +361,7 @@ def test_681_issue_and_scheduled_runs_reach_the_merge_step_through_the_resume_pa
                 "decision-documents": (1, [f"merge {PR}"], 1)}[case]
     assert (rc, phases, len(blockers)) == expected
     if case == "decision-documents":
-        assert "changes decision documents (ADR-011)" in blockers[0]
+        assert "changes decision documents (ADR-011; lessons: spec #617)" in blockers[0]
     invoke_callers = re.findall(r"^\s*run_merge_or_block ", INVOKE, re.M)
     assert len(invoke_callers) == 1  # only resume_in_merge_story runs the merge
 
