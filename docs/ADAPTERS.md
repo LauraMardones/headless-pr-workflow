@@ -177,6 +177,12 @@ The dispatcher is an adapter around the core workflow, and its code is split by 
 
 **Rejected:** `executor:codex` for these stories (reviewer and review policy are out of scope) and a new tier (see the Fable decision above).
 
+### Workflow classification decides the trigger labels before the executor — 2026-12-09
+
+**Chosen:** Story, task and bug refinement first assesses workflow orchestration and critical-path status independently, as the header lines `Workflow orchestration: <yes|no> — <reason>` and `Critical path: <yes|no> — <reason>`; it then applies `flow:orchestration` and `cp:critical-path` to match and chooses the executor by the rule above. The `Critical path:` line is the `cp:critical-path` classification, not lane dependency ordering. `scripts/refine-check` reports `workflow_classification` and fails a missing, duplicate, malformed or reasonless line, or a line that disagrees with its label in either direction; it skips Epics and Features. `orchestration_executor` is unchanged. Issues refined before the check merged are not rechecked or relabelled (issue #791, Epic #418 criteria F3.6 and F3.2).
+
+**Rejected:** Reading the body in `orchestration_executor` — it would hide a missing label inside the executor check, and the review-round report selects by the labels alone.
+
 ## Cross-Reference
 
 The canonical executor routing entry points are split by responsibility:

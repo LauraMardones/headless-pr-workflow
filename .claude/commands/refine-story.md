@@ -93,7 +93,9 @@ Every refined Story carries a `## Epic and Feature Requirements Mapping` section
 - Size gate (`scripts/refine-check` checks `files_affected`, `size_split` and `haiku_limit`): write a `## Files affected` section listing individual repository-relative file paths, one per list item (no directories or globs). More than 10 distinct paths, or more than 5 distinct `tests/` paths, requires a split, or a `Split decision: keep together because <reason>` line in `## Decisions` and at least `executor:claude-code-sonnet`. `executor:claude-code-haiku` is allowed only for at most 3 listed paths, none read word for word by a test (a test that compares full file content or required literal text, or a path a test source references, counts; mark a declared verbatim read in the item, e.g. `` - `docs/X.md` (read verbatim by tests/test_x.py) ``).
 - Decision-document PR (`scripts/refine-check` checks `decision_document_pr`): when `## Files affected` lists a decision document (a path under `specs/<number>-<slug>/` or a `docs/decisions/ADR-*.md` file), write the line `Decision-document PR: PO merge (ADR-011 item 5)` under `## Decisions`, because only the PO merges a PR that changes one. When the decision-document change goes in its own PR instead, leave its path out of `## Files affected`, write `Decision-document PR: separate PR — <issue or PR #n>` under `## Decisions` and name that issue or PR under `## Dependencies`.
 - Session fit (the normal-flow trial's `session-fit` check, `docs/NORMAL-FLOW-TRIAL.md`): write one line `Session fit: <reason the scope and reading fit the configured budget>` under `## Technical Notes`, naming why the listed files and the reading fit the configured session bounds (`AGENT_MAX_TURNS`, `AGENT_MAX_WALLCLOCK_SECONDS`). Its `/implement` start is recorded on #160 as an exclusion (`no session-fit reason`) when the line is missing; the dispatcher still starts it, never skips it.
-- Orchestration rule (`scripts/refine-check` checks `orchestration_executor`): a story, task or bug labelled `flow:orchestration` or `cp:critical-path` (either label is enough) gets exactly the label `executor:claude-code-opus`; Epics and Features carry no `executor:` label. It combines with the size gate by taking the stronger minimum; neither rule lowers the other.
+- Workflow classification (`scripts/refine-check` checks `workflow_classification`): before choosing the executor, assess two questions independently from the story's scope and write each as one header line, `Workflow orchestration: <yes|no> — <reason>` and `Critical path: <yes|no> — <reason>`, each exactly once, the value `yes` or `no` and a short scope-based reason after the dash. Workflow orchestration means the label `flow:orchestration` ("Coordinates workflow state or next action"); critical path means the label `cp:critical-path` ("On the critical path to safe merge automation"). They are separate conditions: a `no` for one never decides the other. The `Critical path:` line is that label classification and nothing else; lane- or Epic-specific dependency ordering (what must merge first) goes under `Parallel lane:` or `## Dependencies`, never in `Critical path:`.
+- Labels follow the classification: apply `flow:orchestration` when `Workflow orchestration: yes` and `cp:critical-path` when `Critical path: yes`, and remove either label when its line says `no`. `workflow_classification` fails a missing or duplicate line, a value other than yes or no, a missing reason, or a line that disagrees with its label in either direction; a missing label is not a negative classification. It does not run on Epics and Features, and issues refined before it merged are not rechecked; a re-refinement adds the two lines.
+- Orchestration rule (`scripts/refine-check` checks `orchestration_executor`): then choose the executor from the labels. A story, task or bug labelled `flow:orchestration` or `cp:critical-path` (either label is enough, so a `yes` on either line) gets exactly the label `executor:claude-code-opus`; with both lines `no` the size gate and the other executor rules decide. Epics and Features carry no `executor:` label. It combines with the size gate by taking the stronger minimum; neither rule lowers the other.
 
 ## Open Questions Format
 
@@ -117,6 +119,7 @@ Each decision must be structured as:
 
 - Inspect existing repository labels first.
 - Use only existing GitHub labels from the repository.
+- Set `flow:orchestration` and `cp:critical-path` from the `Workflow orchestration:` and `Critical path:` lines (Workflow classification above), each on its own; never read a missing label as a `no`.
 - Do not invent new labels.
 - Apply existing labels for type, priority, area, flow, and status when the correct label is clear.
 - If the correct existing label is unclear, the Tech Lead chooses among the existing labels and records the choice under `## Decisions`; a choice that needs a product decision becomes a `Type: decision` Blocked Declaration.
@@ -139,7 +142,8 @@ Update the issue body to this structure:
 Parent epic: #{EPIC_NUMBER} {EPIC_TITLE}
 Feature group: #{FEATURE_NUMBER} {FEATURE_TITLE}
 Parallel lane: {LANE}
-Critical path: yes/no
+Workflow orchestration: <yes|no> — <reason>
+Critical path: <yes|no> — <reason>
 Spec: [`specs/{EPIC_NUMBER}-{slug}/spec.md`]({blob link at the commit}) at `{commit}`
 
 ## Goal

@@ -159,3 +159,4 @@ def test_refinement_pipeline_documents_the_completeness_gate() -> None:
     assert "## Refinement completeness gate" in documentation
     assert "scripts/refine-check" in documentation
     assert "never a pass" in documentation
+    assert "`scripts/refine-check` reports `workflow_classification`" in documentation
