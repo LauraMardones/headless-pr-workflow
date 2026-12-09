@@ -176,6 +176,11 @@ def test_independent_review_recognizes_the_documented_paths():
                                           "submitted_at": at(21), "html_url": "https://x/sep"}]
     review = _timeline_with(fake)
     assert review["found"] and review["reviewer"] == "po" and review["state"] == "COMMENTED"
+    # the same provider as the story's implementer is not independent (docs/MERGE-POLICY.md path 2)
+    fake.data[f"issues/{STORY}"] = {"labels": [{"name": "type:story"}, {"name": "executor:codex"}]}
+    assert not _timeline_with(fake)["found"]
+    fake.data[f"issues/{STORY}"] = {"labels": [{"name": "type:story"}, {"name": "executor:claude-code-sonnet"}]}
+    assert _timeline_with(fake)["found"]
     fake.data[f"pulls/{PR}/reviews"][0]["body"] = "looks fine"
     assert not _timeline_with(fake)["found"]
 

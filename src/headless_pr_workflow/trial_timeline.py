@@ -19,8 +19,8 @@ from typing import Any, Callable
 
 from .codex_review_bookkeeping import MARKER_PREFIX
 from .dispatcher.trial import _START
-from .github.pr_context import ReviewSummary, TimelineEvent
-from .review_policy import classify_codex_event, codex_reviewed_commit, is_accepted_separate_session_review
+from .github.pr_context import LinkedIssue, PullRequestContext, ReviewSummary, TimelineEvent
+from .review_policy import classify_codex_event, codex_reviewed_commit, evaluate_separate_session_review
 
 AUTOMATIC = "automatic"
 PO_ACTION = "PO action"
@@ -299,7 +299,7 @@ def _build(issue: int, reader: Reader, runs: _Runs) -> dict[str, Any]:
         "trial_period": _period(start_record, deleted),
         "actions": actions,
         "merged_head": {"found": True, "sha": head},
-        "independent_review": _review(reviews, pr_events, head, pull),
+        "independent_review": _review(reviews, pr_events, head, pull, LinkedIssue(issue, repo, tuple(labels))),
         "required_checks": _checks(reader, head, (pull.get("base") or {}).get("ref") or "main"),
         "session_start": _session_start(runs, start_record, issue),
         "merge_run": _window_run(reader, pull.get("merged_at"), "merge"),
@@ -334,11 +334,13 @@ def _period(record: dict[str, Any] | None, deleted: dict[str, Any] | None) -> di
     }
 
 
-def _review(reviews: list[dict[str, Any]], pr_events: list[dict[str, Any]], head: str, pull: dict[str, Any]) -> dict[str, Any]:
+def _review(
+    reviews: list[dict[str, Any]], pr_events: list[dict[str, Any]], head: str, pull: dict[str, Any], story: LinkedIssue
+) -> dict[str, Any]:
     """The independent review on the merged head, by the documented paths (docs/MERGE-POLICY.md).
 
     Path 1: a clean Codex result, a PR conversation comment naming the head, with no commit after it.
-    Path 2: a separate-session `COMMENTED` review on the head with the required phrases and provider line.
+    Path 2: a separate-session `COMMENTED` review on the head with the required phrases and a reviewing provider other than the story's implementer.
     Also an `APPROVED` review on the head by an account other than the PR author.
     """
     author = ((pull.get("user") or {}).get("login") or "").lower()
@@ -360,11 +362,23 @@ def _review(reviews: list[dict[str, Any]], pr_events: list[dict[str, Any]], head
             continue
         state = review.get("state")
         summary = ReviewSummary(author=login, state=state, submitted_at=review.get("submitted_at"), commit_oid=head, body=review.get("body"))
-        if state == "APPROVED" or (state == "COMMENTED" and is_accepted_separate_session_review(summary, head_sha=head)):
+        if state == "APPROVED" or (state == "COMMENTED" and _separate_session_accepted(summary, head, story, pull)):
             found.append({"reviewer": login, "state": state, "time": review.get("submitted_at"), "url": review.get("html_url")})
     if found:
         return {"found": True, **max(found, key=lambda r: str(r["time"]))}
     return _not_found(f"no approval, clean Codex comment or separate-session review on head {head}")
+
+
+def _separate_session_accepted(review: ReviewSummary, head: str, story: LinkedIssue, pull: dict[str, Any]) -> bool:
+    """The merge policy's own evaluation: phrases, a valid reviewer provider, and not the implementer's provider."""
+    context = PullRequestContext(
+        number=int(pull["number"]), title="", state="MERGED", url="", base_ref_name="", base_ref_oid=None,
+        head_ref_name="", head_ref_oid=head, head_repository=None, head_repository_owner=None,
+        is_cross_repository=False, is_draft=False, merge_state_status=None, mergeable=None, review_decision=None,
+        changed_files=None, additions=None, deletions=None, labels=(), latest_reviews=(review,), review_requests=(),
+        status_checks=(), raw={}, linked_issues=(story,), review_evidence_error=None,
+    )  # fmt: skip
+    return evaluate_separate_session_review(context).status == "accepted"
 
 
 def _checks(reader: Reader, head: str, base: str) -> dict[str, Any]:
