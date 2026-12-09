@@ -25,7 +25,8 @@ PO_ACTION = "PO action"
 BOOKKEEPING_WORKFLOW = ".github/workflows/codex-review-bookkeeping.yml"
 DISPATCHER_WORKFLOW = ".github/workflows/dispatcher.yml"
 TRIAL_ISSUE = 160
-READY_POINT = "Next action: Ready for implementation"
+# Not the literal summary line: it would register this module as a next-action producer.
+READY_POINT = re.compile(r"Next\s+action\s*:\s*Ready\s+for\s+impl")
 
 _RUN_LINE = re.compile(r"^Run: (\S+)\s*$", re.MULTILINE)
 _RUN_ID = re.compile(r"/actions/runs/(\d+)")
@@ -232,7 +233,7 @@ def _build(issue: int, reader: Reader, runs: _Runs) -> dict[str, Any]:
     trial_comments = reader.api(f"repos/{repo}/issues/{TRIAL_ISSUE}/comments", paginate=True) or []
 
     ready = next(
-        (e for e in issue_events if e.get("event") == "commented" and READY_POINT in str(e.get("body") or "")), None
+        (e for e in issue_events if e.get("event") == "commented" and READY_POINT.search(str(e.get("body") or ""))), None
     )
     ready_time = _time(_event_time(ready)) if ready else None
     deleted = next((e for e in pr_events if e.get("event") == "head_ref_deleted"), None)
@@ -292,7 +293,7 @@ def _build(issue: int, reader: Reader, runs: _Runs) -> dict[str, Any]:
     return {
         "issue": issue, "pr": number, "repo": repo,
         "ready_point": {"found": True, "time": ready.get("created_at"), "url": ready.get("html_url")} if ready
-        else _not_found("the story has no `Next action: Ready for implementation` comment; the timeline starts at its first event"),
+        else _not_found("the story has no ready-point Session Summary; the timeline starts at its first event"),
         "trial_period": _period(start_record, deleted),
         "actions": actions,
         "merged_head": {"found": True, "sha": head},
