@@ -34,7 +34,7 @@ _RUN_LINE = re.compile(r"^Run: (\S+)\s*$", re.MULTILINE)
 _RUN_ID = re.compile(r"/actions/runs/(\d+)")
 _RESULT = re.compile(r"^Result: (\w+)", re.MULTILINE)
 _LOG_TIME = re.compile(r"(\d{4}-\d\d-\d\dT[\d:.]+Z)")
-_SESSION_LINE = re.compile(r"\[SESSION\][^\n]*apiKeySource none[^\n]*")
+_SESSION_LINE = re.compile(r"\[SESSION\] /implement #(\d+) [^\n]*apiKeySource none[^\n]*")
 
 THREADS_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -301,7 +301,7 @@ def _build(issue: int, reader: Reader, runs: _Runs) -> dict[str, Any]:
         "merged_head": {"found": True, "sha": head},
         "independent_review": _review(reviews, pr_events, head, pull),
         "required_checks": _checks(reader, head, (pull.get("base") or {}).get("ref") or "main"),
-        "session_start": _session_start(runs, start_record),
+        "session_start": _session_start(runs, start_record, issue),
         "merge_run": _window_run(reader, pull.get("merged_at"), "merge"),
         "cleanup_run": _window_run(reader, _event_time(deleted) if deleted else None, "cleanup"),
         "trial_record": start_record or _not_found(f"no trial-start record for story #{issue} on #{TRIAL_ISSUE}"),
@@ -383,7 +383,7 @@ def _checks(reader: Reader, head: str, base: str) -> dict[str, Any]:
     return {"found": True, "head": head, "checks": [{"name": n, "result": results.get(n, "not found")} for n in required]}
 
 
-def _session_start(runs: _Runs, record: dict[str, Any] | None) -> dict[str, Any]:
+def _session_start(runs: _Runs, record: dict[str, Any] | None, issue: int) -> dict[str, Any]:
     if record is None:
         return _not_found("the story has no trial-start record")
     run_id = str(record["run"])
@@ -391,9 +391,9 @@ def _session_start(runs: _Runs, record: dict[str, Any] | None) -> dict[str, Any]
     text = runs.log(run_id)
     if text is None:
         return _not_found(f"the log of run {url} is unreadable or expired")
-    line = _SESSION_LINE.search(text)
+    line = next((m for m in _SESSION_LINE.finditer(text) if m.group(1) == str(issue)), None)
     if not line:
-        return _not_found(f"run {url} has no `[SESSION] … apiKeySource none` line")
+        return _not_found(f"run {url} has no `[SESSION] /implement #{issue} … apiKeySource none` line")
     return {"found": True, "run": url, "line": line.group(0).strip()}
 
 

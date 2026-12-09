@@ -36,7 +36,7 @@ class Fake:
     def __init__(self, **over):
         self.calls: list[list[str]] = []
         self.logs: dict[str, str] = {"700": f"x\t{at(30, 5)} [THREAD RESOLVED] thread=T1 pr={PR} head={HEAD} run={RUN}\n",
-                                     "900": "x [SESSION] impl on sonnet: success, 3 turns, 5 s, apiKeySource none, y\n"}
+                                     "900": f"x [SESSION] /implement #{STORY} on sonnet: success, 3 turns, 5 s, apiKeySource none, y\n"}
         self.fail: set[str] = set()
         self.data = {
             f"issues/{STORY}/timeline": [
@@ -197,6 +197,9 @@ def test_evidence_that_cannot_be_found_reads_not_found_with_the_cause():
     fake.logs["900"] = "nothing"
     fake.fail.clear()
     assert "no `[SESSION]" in build(fake)[1]["session_start"]["cause"]
+    fake.logs["900"] = ("[SESSION] /implement #999 on sonnet: success, 3 turns, 5 s, apiKeySource none, y\n"
+                        f"[SESSION] /implement #{STORY} on sonnet: success, 3 turns, 5 s, apiKeySource env, y\n")
+    assert build(fake)[1]["session_start"]["found"] is False
 
 
 def test_an_unreadable_run_log_leaves_a_thread_resolution_a_po_action():
