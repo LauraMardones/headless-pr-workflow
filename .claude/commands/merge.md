@@ -16,8 +16,9 @@ Follow:
 
 Workflow fact this command records (it writes no board status): the merged PR and the merge evidence in GitHub. The closed issue and the merged PR are what the board shows as done.
 
-Decision documents (ADR-011):
+Decision documents (ADR-011) and lessons (spec #617):
 - If the PR changes any Epic spec (`specs/<epic-number>-<slug>/`) or any ADR (`docs/decisions/ADR-*.md`), do not merge, even if asked to in chat and even if it also changes other files. Stop and report that the PO merges such PRs personally in GitHub.
+- If the PR changes any file under `docs/lessons/` (a lesson or the index), do not merge, even if asked to in chat and even if it also changes other files. Stop and report that the PO merges such PRs personally in GitHub (spec #617): the PO's merge is the approval of the lesson.
 
 GraphQL pre-flight (before any other step and before any GitHub mutation, including comments):
 - Run `gh api graphql -f query='{ viewer { login } }'`.

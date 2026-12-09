@@ -38,8 +38,8 @@ CONFIRMATION_OUTCOMES = ("retry", "confirmed", "po_merged", "waived", "gave_up",
 
 # The merge script's exit code for a PR that changes decision documents (ADR-011, #502).
 DECISION_DOCUMENTS_RC = 3
-# Source of the rule: scripts/dispatcher-merge.sh (decision documents, ADR-011); keep the two in step.
-DECISION_DOCUMENT = re.compile(r"^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$)")
+# Source of the rule: scripts/dispatcher-merge.sh (decision documents, ADR-011; lessons, spec #617); keep the two in step.
+DECISION_DOCUMENT = re.compile(r"^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$|docs/lessons/)")
 CONFIRMATION_PENDING = "action=evidence-pending item=merge-confirmation "
 _EVIDENCE_PENDING = "action=evidence-pending"
 _MERGE_GATE_LINE = re.compile(r"(^|\n)Merge gate:")
@@ -167,8 +167,9 @@ def merge_post(outcome: str, facts: Mapping[str, Any]) -> dict[str, Any]:
         files = decision_files_text(str(facts.get("files") or ""))
         return _post(rc=1, blocker=_blocker(
             marker=marker,
-            reason=f"PR #{pr} changes decision documents (ADR-011): {files or '(files not reported)'}. The PO reviews and "
-                   "merges it personally in GitHub. This is a planned step, not a failure.",
+            reason=f"PR #{pr} changes decision documents (ADR-011; lessons: spec #617): "
+                   f"{files or '(files not reported)'}. The PO reviews and merges it personally in GitHub. This is a "
+                   "planned step, not a failure.",
             unblocked_when=f"The PO has reviewed and merged PR #{pr} in GitHub, then replies with a line that is exactly "
                            "/unblock.",
             state=f"waiting for the PO to review and merge PR #{pr}; the story stays in the merge step",

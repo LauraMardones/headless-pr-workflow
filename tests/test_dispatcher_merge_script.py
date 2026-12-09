@@ -81,6 +81,48 @@ def test_adr_lookalike_paths_are_not_decision_documents(h):
     assert run(h).returncode == 0
 
 
+# Issue #862: a PR that changes docs/lessons/ waits for the PO's own merge (spec #617).
+@pytest.mark.parametrize("path", ["docs/lessons/README.md", "docs/lessons/x.md", "docs/lessons/sub/y.md"])
+def test_lessons_pr_is_refused_like_a_decision_document_pr(h, path):
+    h.fixture(f"repos/{REPO}/pulls/{PR}/files", [{"filename": "src/a.py"}, {"filename": path}])
+    proc = run(h)
+    assert proc.returncode == 3
+    assert "(ADR-011; lessons: spec #617)" in proc.stderr and "PO merges" in proc.stderr
+    assert f"PR #{PR}" in proc.stderr and proc.stderr.rstrip().endswith(f"Files: {path}")
+    assert_no_mutation(h)
+    assert h.log("gate.log") == []
+
+
+def test_lessons_mixed_with_agents_md_is_refused_and_names_only_the_lesson(h):
+    h.fixture(f"repos/{REPO}/pulls/{PR}/files", [{"filename": "AGENTS.md"}, {"filename": "docs/lessons/x.md"}])
+    proc = run(h)
+    assert proc.returncode == 3
+    assert proc.stderr.rstrip().endswith("Files: docs/lessons/x.md")
+    assert_no_mutation(h)
+
+
+def test_decision_document_refusal_names_both_sources(h):
+    h.fixture(f"repos/{REPO}/pulls/{PR}/files", [{"filename": "specs/1-a/spec.md"}, {"filename": "docs/lessons/x.md"}])
+    proc = run(h)
+    assert proc.returncode == 3
+    assert "the PR changes decision documents (ADR-011; lessons: spec #617);" in proc.stderr
+    assert proc.stderr.rstrip().endswith("Files: specs/1-a/spec.md docs/lessons/x.md")
+
+
+@pytest.mark.parametrize("path", ["docs/lessonsX.md", "docs/other/lessons/x.md", "docs/lessons", "lessons/x.md"])
+def test_lessons_lookalike_paths_are_not_refused(h, path):
+    h.fixture(f"repos/{REPO}/pulls/{PR}/files", [{"filename": path}])
+    assert run(h).returncode == 0
+
+
+def test_lessons_rule_is_the_existing_regex_line_changed_in_place():
+    lines = (REPO_ROOT / "scripts" / "dispatcher-merge.sh").read_text(encoding="utf-8").splitlines()
+    rule = [line for line in lines if line.startswith("decision_files=")]
+    assert rule == ["decision_files=$(grep -E '^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\\.md$|docs/lessons/)' "
+                    "<<< \"$files\" || true)"]
+    assert len(lines) == 218  # the line count before #862; the rule grew in place (Epic #519)
+
+
 def test_graphql_preflight_failure_makes_no_mutation(h):
     h.set("graphql_fail", "")
     proc = run(h)

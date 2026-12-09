@@ -124,7 +124,7 @@ def in_merge_story_with_failing_merge(d: Dispatcher, exit_code: int, files: str 
     d.fail("merge", exit_code=exit_code)
     if files:  # the reason the real script prints on stderr
         (d.mock / "on_merge.sh").write_text(
-            f"echo '/merge blocked for PR #{PR}: the PR changes decision documents (ADR-011); "
+            f"echo '/merge blocked for PR #{PR}: the PR changes decision documents (ADR-011; lessons: spec #617); "
             f"the PO merges such PRs personally in GitHub. Files: {files}' >&2\n", encoding="utf-8")
 
 
@@ -135,7 +135,7 @@ def test_decision_document_refusal_posts_the_planned_step_blocker(d):
     d.run_issue(STORY)
 
     body = declaration(d)["body"]
-    assert f"Cause: PR #{PR} changes decision documents (ADR-011): docs/decisions/ADR-020-x.md, specs/1-a/spec.md. " \
+    assert f"Cause: PR #{PR} changes decision documents (ADR-011; lessons: spec #617): docs/decisions/ADR-020-x.md, specs/1-a/spec.md. " \
            "The PO reviews and merges it personally in GitHub. This is a planned step, not a failure." in body
     assert f"Unblocked when: The PO has reviewed and merged PR #{PR} in GitHub, then replies with a line that is exactly /unblock." in body
     assert f"State of in-progress work: waiting for the PO to review and merge PR #{PR}; the story stays in the merge step" in body
