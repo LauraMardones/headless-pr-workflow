@@ -3,7 +3,8 @@
 Prints exactly one JSON object on one line to stdout, on success and on
 failure. Exit codes: ``0`` yes, ``1`` no, ``2`` invalid arguments, ``3``
 (``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``usage-gate``, ``conflict-round``, ``codex-worker``, ``failure-stop`` and ``notify``) unreadable, ``1`` for ``trial record`` a record that could not be written, ``4`` (``write retry-pending`` and ``record-failure`` only) retrying
-stopped until the PO's ``/unblock``.
+stopped until the PO's ``/unblock``. ``rate-limit report`` (issue #812) is the exception: it prints one
+``[RATE LIMIT]`` line (not JSON) and exits ``0`` for a GitHub-quota failure, else prints nothing and exits ``1``.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from . import no_feature_note, notify
 from . import cleanup_retry, conflict_round, merge_step, trial, usage_gate
 from .marker import (ATTEMPT_KINDS, AUTHORS, DEFAULT_AUTHOR, InvalidMarker, attempt_marker, decide_marker, decide_merge_owner_result, list_markers,
                      marker_holds, marker_text, merge_owner_evidence, whoami, write_marker)
+from .rate_limit import report as report_rate_limit
 from .scheduler import InvalidLimits, load_limits, next_action
 from .session_blocker import (BLOCKED_TYPES, blocker_declaration_result, decide_open_blocker_result, post_implement_outcome_result, read_open_blocker,
                               read_session_blocker)
@@ -63,7 +65,7 @@ _SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 # The worker compares heads with GitHub's own: only a full SHA is accepted, and it is kept in lower case (#528).
 _FULL_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9_./-]+$")
-_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "conflict-round", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note", "notify", "trial", "board")
+_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "conflict-round", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note", "notify", "trial", "board", "rate-limit")
 
 
 class InvalidArguments(Exception):
@@ -299,6 +301,12 @@ def build_parser() -> argparse.ArgumentParser:
     board_block = blocks.add_parser("board", add_help=False)  # the start-of-run board check (#779)
     board_ops = board_block.add_subparsers(dest="operation", parser_class=_Parser)
     board_ops.add_parser("check", add_help=False).add_argument("--repo", required=True)
+
+    rate_limit_block = blocks.add_parser("rate-limit", add_help=False)  # the GitHub-quota stop line (#812)
+    rate_limit_ops = rate_limit_block.add_subparsers(dest="operation", parser_class=_Parser)
+    rl_report = rate_limit_ops.add_parser("report", add_help=False)  # the failed call's error text is stdin
+    rl_report.add_argument("--step", required=True)
+    rl_report.add_argument("--detail", default="")
 
     status = blocks.add_parser("status", add_help=False)
     status_ops = status.add_subparsers(dest="operation", parser_class=_Parser)
@@ -558,6 +566,17 @@ def _run_admission(args: argparse.Namespace) -> int:
     return emit("start", decision["result"] == "pass", **decision)
 
 
+def _run_rate_limit(args: argparse.Namespace, factory: GatewayFactory) -> int:
+    """``rate-limit report``: the error text on stdin; one ``[RATE LIMIT]`` line and exit 0 for a quota failure, else nothing and exit 1."""
+
+    error_text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+    line = report_rate_limit(factory(""), args.step, error_text, args.detail)
+    if line is None:
+        return 1
+    print(line)
+    return 0
+
+
 def _run_catch_all_numbers() -> int:
     """Print the standing catch-all Epic and Feature numbers; exit 2 when they cannot be read."""
 
@@ -604,9 +623,14 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher failure-stop check|record ... "
             "| hpw dispatcher notify decision-blocker|latest-blocker|po-blocker|closure|drain-due ... "
             "| hpw dispatcher board check ... "
+            "| hpw dispatcher rate-limit report --step <step> [--detail <text>] "
             "| hpw dispatcher admission limits|type|executor|stories|start ... "
             "| hpw dispatcher trial record ... "
             "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
+    if args.block == "rate-limit":
+        if not args.step.strip():
+            raise InvalidArguments("--step must not be empty")
+        return  # reads the error text on stdin and GET /rate_limit: no repository
     if args.block in ("catch-all", "admission", "conflict-round") or (args.block, args.operation) in (
             ("session-blocker", "outcome"), ("session-blocker", "declare"), ("usage-gate", "limit-stop")) or (
             args.block == "notify" and args.operation != "closure"):
@@ -1021,6 +1045,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
 
     if args.block == "catch-all":
         return _run_catch_all_numbers()
+    if args.block == "rate-limit":
+        return _run_rate_limit(args, gateway_factory or (lambda repo: GhGateway(repo)))
     if args.block == "admission":
         return _run_admission(args)
     if (args.block, args.operation) == ("usage-gate", "limit-stop"):

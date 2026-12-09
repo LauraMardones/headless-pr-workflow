@@ -401,11 +401,17 @@ class GhGateway:
     def rate_limit_reset(self) -> int | None:
         """The epoch second the core rate limit resets (``GET /rate_limit`` does not count against it), else ``None``."""
 
+        return self.rate_limit_core()[1]
+
+    def rate_limit_core(self) -> tuple[int | None, int | None]:
+        """The core quota's ``(remaining, reset epoch)`` from one ``GET /rate_limit``; ``None`` for a figure that cannot be read."""
+
         try:
-            reset = json.loads(self._run("read rate limit", ["api", "rate_limit"]))["resources"]["core"]["reset"]
-        except (GatewayError, ValueError, KeyError, TypeError):
-            return None
-        return reset if isinstance(reset, int) else None
+            core = json.loads(self._run("read rate limit", ["api", "rate_limit"]))["resources"]["core"]
+            remaining, reset = core.get("remaining"), core.get("reset")
+        except (GatewayError, ValueError, KeyError, TypeError, AttributeError):
+            return None, None
+        return (remaining if type(remaining) is int else None), (reset if type(reset) is int else None)
 
     def list_open_issues(self) -> list[dict[str, Any]]:
         return self._cached(("open_issues", None), self._list_open_issues)
