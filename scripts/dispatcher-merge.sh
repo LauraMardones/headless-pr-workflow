@@ -41,7 +41,7 @@ done
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Error: --repo must be owner/name." >&2; exit 2; }
 case "$METHOD" in squash|merge|rebase) ;; *) echo "Error: invalid --method: $METHOD" >&2; exit 2 ;; esac
 
-block() { echo "/merge blocked for PR #$PR: $*" >&2; exit 1; }
+block() { echo "/merge blocked for PR #$PR: $*" >&2; "$HPW_BIN" dispatcher rate-limit report --step merge <<< "$*" >&2 || true; exit 1; }
 
 # hpw's stderr is kept for the block message, never dropped (issue #374).
 hpw_err=$(mktemp) || { echo "Error: could not create a temporary file." >&2; exit 1; }

@@ -509,8 +509,7 @@ write_failure_cause() {
 }
 
 post_comment() {
-    local issue_num="$1"
-    local body="$2" attempts="${3:-3}" body_file rc=0
+    local issue_num="$1" body="$2" attempts="${3:-3}" body_file rc=0
     if $DRY_RUN; then
         echo "[DRY RUN] Would post comment on #$issue_num:"
         echo "$body" | sed 's/^/  /'
@@ -522,6 +521,7 @@ post_comment() {
     if [[ $rc -ne 0 ]]; then
         LAST_POST_CAUSE=$(write_failure_cause "$rc")
         echo "Warning: the comment on #$issue_num was not written ($LAST_POST_CAUSE)." >&2
+        "$HPW_BIN" dispatcher rate-limit report --step "comment write" --detail "#$issue_num ${body%%$'\n'*}" <<< "$LAST_POST_CAUSE" >&2 || true
         return 1
     fi
     LAST_POSTED_AT=$(write_field created_at)
@@ -1133,8 +1133,7 @@ run_claude_code_session() {
 
 _claude_code_session() {
     local work="$1" alias="$2" token="$3" task_prompt="$4" slash_command="$5" target_arg="$6"
-    local label="/$slash_command #$target_arg"
-    local elapsed remaining
+    local label="/$slash_command #$target_arg" elapsed remaining
     elapsed=$(( $(date +%s) - DISPATCH_JOB_START_TS ))
     remaining=$(( AGENT_MAX_WALLCLOCK_SECONDS - elapsed ))
     if (( remaining <= 0 )); then
@@ -1183,8 +1182,7 @@ _claude_code_session() {
 
     # 401: the token was rejected. Same checks and wording as the allowance
     # probe (#317 AC8).
-    local result_text
-    result_text=$(jq -r '[.result, .error] | map(strings) | join(" ")' <<< "${result:-null}" 2>/dev/null || true)
+    local result_text; result_text=$(jq -r '[.result, .error] | map(strings) | join(" ")' <<< "${result:-null}" 2>/dev/null || true)
     if jq -e '.api_error_status == 401' <<< "${result:-null}" >/dev/null 2>&1 \
         || grep -qE 'API Error: 401|401 Unauthorized|OAuth access token is invalid|authentication_error' \
             <<< "$result_text"$'\n'"$(cat "$work/stderr.txt")"; then
@@ -1207,6 +1205,8 @@ _claude_code_session() {
         return "$CLAUDE_LIMIT_STOP_RC"
     fi
 
+    { [[ $session_rc -eq 0 ]] && jq -e '.subtype == "success" and .is_error == false' <<< "${result:-null}" >/dev/null 2>&1; } \
+        || "$HPW_BIN" dispatcher rate-limit report --step "$label" <<< "$result_text"$'\n'"$(cat "$work/stderr.txt")" >&2 || true
     if [[ $session_rc -ne 0 ]]; then
         echo "[SESSION ERROR] $label: Claude Code exited with code $session_rc" >&2
         tail -n 5 "$work/stderr.txt" | jq -rR --arg tok "$token" 'split($tok) | join("[redacted]")' >&2 2>/dev/null || true

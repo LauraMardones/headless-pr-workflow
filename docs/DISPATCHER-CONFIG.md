@@ -238,6 +238,17 @@ The board is a display. One command writes its Status field: `hpw dispatcher sta
 
 After a failed read the run ends as before: no session starts and no GitHub write is made. No retry, wait or sleep is added. The poll's read passes `curl`'s error text (`-sS`), which names the HTTP status but not the rate limit, so the poll's line needs `GET /rate_limit` to show `remaining` 0; when that read fails, the poll prints no `[RATE LIMIT]` line for a bare `403`.
 
+**Call sites of the writes and the session stop (issue #839).** On a failed write or a session stop, each of these passes the failed call's error text to the same command and prints the one `[RATE LIMIT]` line above on a quota error and none on another error such as a `502`. The stop itself is unchanged; the line only names its cause:
+
+| Call site | `--step` | Detail |
+|---|---|---|
+| The merge (`scripts/dispatcher-merge.sh`, every `/merge blocked` message) | `merge` | none |
+| The cleanup (`scripts/dispatcher-cleanup.sh`, its failed steps) | `cleanup` | none |
+| The comment write (`post_comment` in `scripts/dispatcher-invoke.sh`) | `comment write` | the target number and the first line of the comment body, for example `#500 ## Blocked Declaration` |
+| A session that ends without a success (`[SESSION ERROR]`) and whose result or stderr names the quota | `/<command> #<n>` | none |
+
+A session that stops on the quota still ends with its `[SESSION ERROR]` line, the same exit code and the same E8 failure count: the `[RATE LIMIT]` line is added, nothing is replaced. A provider usage limit is not a quota stop (`[SESSION RATE LIMIT]`, exit 75). No retry, wait or sleep is added. The provoked case is `tests/test_dispatcher_github_quota_stop.py`: a fake `gh` returns the quota error at each named step (the three reads, the merge, the cleanup and the comment write) in a throwaway copy, and the test checks the line, the reset time, no session or write after a failed read and the remote branch's commit before and after.
+
 ## API usage line — `[API USAGE]` (issue #661)
 
 The last step of the `dispatch` and `board-status` jobs of `dispatcher.yml` and of the writing job of `board-status.yml` (`bash scripts/dispatcher-workflow-step.sh api-usage`, `if: always()`, so a failed or cancelled run still reports) prints one line to stderr:
