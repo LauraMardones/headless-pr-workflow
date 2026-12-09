@@ -892,3 +892,119 @@ def test_decision_document_check_skips_without_a_usable_inventory(mod):
 def test_decision_document_check_skips_for_epic_and_feature(mod, kind):
     issue = make_issue(mod, labels=(f"type:{kind}", "prio:P2"), title=f"{kind.title()}: x", files=("`specs/530-x/spec.md`",))
     assert Env(mod, issue).run()["decision_document_pr"].status == "skip"
+
+
+# --- PO one-off and M11 (#842) -----------------------------------------------------
+
+ONE_OFF_LINK = f"https://github.com/{REPO}/issues/5#issuecomment-99"
+
+
+def one_off_entry(link=ONE_OFF_LINK, spec="`specs/530-standing-slask-epic/spec.md` \u2192 Decisions \"x\""):
+    text = "### Catch-all sort \u2014 2026-12-09\n"
+    if link is not None:
+        text += f"PO one-off: {link}\n"
+    if spec is not None:
+        text += f"Deciding spec: {spec}\n"
+    return text
+
+
+def fake_comment(login="LauraMardones", body="Decision a\n/unblock", issue_url=f"https://api.github.com/repos/{REPO}/issues/5"):
+    return lambda repo, comment_id: {"user": {"login": login}, "body": body, "issue_url": issue_url}
+
+
+def one_off(mod, entry, reader, monkeypatch=None):
+    return mod.catch_all_sort_check(catch_all_issue(mod, entry), REPO, reader)
+
+
+@pytest.fixture(autouse=True)
+def _no_po_override(monkeypatch):
+    monkeypatch.delenv("DECISION_BLOCKER_PO_LOGIN", raising=False)
+
+
+def test_one_off_passes_with_the_po_reply(mod):
+    c = one_off(mod, one_off_entry(), fake_comment())
+    assert (c.status, c.detail) == ("pass", f"PO one-off {ONE_OFF_LINK}")
+
+
+def test_one_off_does_not_judge_class_tokens(mod):
+    c = one_off(mod, one_off_entry() + "Mentions M5.\n", fake_comment())
+    assert c.status == "pass"
+
+
+def test_one_off_fails_without_a_link(mod):
+    c = one_off(mod, one_off_entry(link=""), fake_comment())
+    assert c.status == "fail" and "exactly one" in c.detail
+
+
+@pytest.mark.parametrize("link", [
+    f"https://github.com/{REPO}/issues/6#issuecomment-99",
+    "https://github.com/other/repo/issues/5#issuecomment-99",
+    f"{ONE_OFF_LINK} and {ONE_OFF_LINK}",
+])
+def test_one_off_fails_for_a_wrong_link(mod, link):
+    assert one_off(mod, one_off_entry(link=link), fake_comment()).status == "fail"
+
+
+def test_one_off_link_repository_ignores_case(mod):
+    link = ONE_OFF_LINK.replace(REPO, REPO.upper())
+    assert one_off(mod, one_off_entry(link=link), fake_comment()).status == "pass"
+
+
+def test_one_off_fails_without_a_deciding_spec(mod):
+    c = one_off(mod, one_off_entry(spec=None), fake_comment())
+    assert c.status == "fail" and "Deciding spec" in c.detail
+    assert one_off(mod, one_off_entry(spec="nothing"), fake_comment()).status == "fail"
+
+
+def test_one_off_fails_for_a_comment_on_another_issue(mod):
+    c = one_off(mod, one_off_entry(), fake_comment(issue_url=f"https://api.github.com/repos/{REPO}/issues/55"))
+    assert c.status == "fail" and "another issue" in c.detail
+
+
+def test_one_off_fails_for_a_comment_by_the_bot(mod):
+    c = one_off(mod, one_off_entry(), fake_comment(login="hpw-automation[bot]"))
+    assert c.status == "fail" and "hpw-automation[bot]" in c.detail
+
+
+def test_one_off_fails_for_a_body_not_starting_with_decision(mod):
+    c = one_off(mod, one_off_entry(), fake_comment(body="Looks fine"))
+    assert c.status == "fail" and "Decision" in c.detail
+    assert one_off(mod, one_off_entry(), fake_comment(body="  \nDecision b")).status == "pass"
+
+
+def test_one_off_fails_when_the_comment_cannot_be_read(mod):
+    def reader(repo, comment_id):
+        raise mod.ReadError("comment 99: HTTP 404")
+    c = one_off(mod, one_off_entry(), reader)
+    assert (c.status, c.detail) == ("fail", "PO reply could not be read: comment 99: HTTP 404")
+
+
+def test_read_issue_comment_fails_on_unparseable_json(mod, monkeypatch):
+    monkeypatch.setattr(mod, "_gh", lambda args, what: "not json")
+    with pytest.raises(mod.ReadError):
+        mod.read_issue_comment(REPO, 99)
+
+
+def test_po_login_override_and_default(mod, monkeypatch):
+    assert mod.po_login() == write_module().DEFAULT_PO_LOGIN
+    monkeypatch.setenv("DECISION_BLOCKER_PO_LOGIN", " other-po ")
+    assert mod.po_login() == "other-po"
+    assert one_off(mod, one_off_entry(), fake_comment(login="OTHER-PO")).status == "pass"
+    monkeypatch.setenv("DECISION_BLOCKER_PO_LOGIN", "   ")
+    assert mod.po_login() == write_module().DEFAULT_PO_LOGIN
+
+
+def write_module():
+    from headless_pr_workflow.dispatcher import write
+    return write
+
+
+def test_one_off_fails_when_no_po_account_is_known(mod, monkeypatch):
+    monkeypatch.setattr(mod, "WRITE_MODULE", Path("/nonexistent/write.py"))
+    c = one_off(mod, one_off_entry(), fake_comment())
+    assert c.status == "fail" and "PO account is missing" in c.detail
+
+
+def test_maintenance_m11_passes_and_m9_fails(mod):
+    assert sort_check(mod, catch_all_issue(mod, "### Catch-all sort \u2014 2026-12-09\nM11 fix.")).status == "pass"
+    assert sort_check(mod, catch_all_issue(mod, "### Catch-all sort \u2014 2026-12-09\nM9.")).status == "fail"
