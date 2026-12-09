@@ -816,6 +816,7 @@ def _print_codex_review_bookkeeping(
         if target and not target.isdigit():
             raise BookkeepingError("read arguments", "the PR must be given as a number")
         config = BookkeepingConfig.from_env()
+        run_url = (os.environ.get("RUN_URL") or "").strip() or None
         github = GhCliGateway(repo or "")
         prs = github.list_open_ready_prs() if run_all else (int(target or 0),)
     except BookkeepingError as error:
@@ -823,7 +824,7 @@ def _print_codex_review_bookkeeping(
 
     for pr in prs:
         try:
-            outcome = run_bookkeeping(pr, github=github, now=datetime.now(timezone.utc), config=config, dry_run=dry_run)
+            outcome = run_bookkeeping(pr, github=github, now=datetime.now(timezone.utc), config=config, dry_run=dry_run, run_url=run_url)
         except BookkeepingError as error:
             fail(pr, error)
             continue
