@@ -28,8 +28,8 @@ Out:
 
 ## Acceptance Criteria
 
-- **E1:** Work found outside a session's scope lands as a slask issue carrying `Found under:` and `Origin:`. A PR is not held for a finding in code the PR did not change.
-  - **Verified by:** a proof PR whose review finds a defect in code it did not change: the PR merges without a PO waiver, and the slask issue links back to that finding.
+- **E1:** Work found outside a session's scope lands as a slask issue carrying `Found under:` and `Origin:`, and the type the finding needs: `type:bug` for a defect, `type:task` for technical work that needs no user story (for example tests, documentation or dependency updates), otherwise `type:story`. A PR is not held for a finding in code the PR did not change.
+  - **Verified by:** a proof PR whose review finds a defect in code it did not change: the PR merges without a PO waiver, and the slask issue links back to that finding. And a `type:task` slask issue that a session created with `hpw catch-all-issue create`, carrying `Found under:` and `Origin:`.
 - **E2:** Before each Feature breakdown, every slask issue is sorted. One that fits a Feature criterion is moved to that Feature. Allowed maintenance, and a bug that breaks a criterion of a closed Epic's spec, are refined without the PO. Anything else reaches the PO as a decision blocker.
   - **Verified by:** closure evidence showing one slask issue of each kind and what happened to it, with no PO action except the decision blocker.
 - **E3:** An out-of-scope finding no longer stops its Epic from closing, and nothing found is lost: when an Epic closes, the PO gets a list of the open slask issues found under it and chooses a new spec or closing each one.
@@ -72,6 +72,11 @@ Out:
 **Chosen:** When a review finding is classified as Out of scope because it is in code the PR did not add or change, and its slask issue is created or linked in the thread, automation resolves that thread. This is a second resolution path in `docs/MERGE-POLICY.md`, next to the superseded Codex thread. Every other thread, and every other merge gate, is unchanged.
 **Rejected:** The PO resolves the thread by hand — merge would still wait for the PO, which undoes the decision that such a finding no longer holds the PR. Open no thread for such a finding — Codex opens its own threads, so a Codex finding would still block merge.
 
+### Catch-all issues may also be `type:task` — 2026-12-08
+
+**Chosen:** This replaces the label rule of "The session that finds the work creates the slask issue" (2026-11-08); the rest of that entry stands. The session that finds the work chooses the type: `type:bug` for a defect, `type:task` for technical work that needs no user story (for example tests, documentation or dependency updates), otherwise `type:story`. When the choice is unclear, the type is `type:story`, as before. `hpw catch-all-issue create` accepts `--kind task`. Reason: technical catch-all work was refined with `/refine-story` and had to get a User Story and Business Value, and the helper refused a session that needed a task.
+**Rejected:** The same three types with `type:task` when unclear — it changes the type sessions use today when they are unsure. `type:task` replaces `type:story` (only bug or task) — a finding that changes what a command's user sees still needs the story format. A decision with no change to E1 — `/verify-closure` would not check the type.
+
 ## Checked Against
 
 - ADR-008 item 5 (scope changes only by spec PR) — no conflict. A slask finding that needs a new criterion reaches the PO as a decision blocker; the new criterion enters a spec only through a spec PR, never through the answer on the blocker.
@@ -84,6 +89,10 @@ Out:
 - `.claude/commands/verify-closure.md` (an open child blocks closure) — no conflict. A slask issue is a child of the standing slask Epic, not of the Epic it was found under, so it does not block that Epic; the closure check only lists it.
 - Spec #306 (2026-11-07: catch-all work is a separate Epic) — no conflict; this is that Epic.
 - Specs #306 and #418 on #399 and #400 — inconsistent with each other: #418 places them in #306, while #306 leaves them for a later Epic. Outside this Epic; on 2026-11-08 the PO left them for a later Epic of their own.
+- `src/headless_pr_workflow/catch_all_issue.py` (`KINDS = ("story", "bug")`; `link` reports every issue that is not `type:bug` as a story) — conflict. Resolved by the decision of 2026-12-08; the delivering work changes the helper.
+- `.claude/commands/implement.md`, `review.md`, `refine-story.md`, `refine-task.md` and `refine-bug.md` (`--kind bug` for a defect, otherwise the default story) — conflict. Resolved by the decision of 2026-12-08.
+- Spec #530 → Decisions, allowed maintenance M1–M10 — no conflict. The type does not decide whether a finding is allowed maintenance. M9 forbids a catch-all session to change a spec, so this change is a spec PR (ADR-008 item 5).
+- ADR-010 and `docs/DISPATCHER-CONFIG.md` (`type:story`, `type:task` and `type:bug` are executable) — no conflict. A `type:task` catch-all issue is scheduled like a story.
 
 ## Delegated to the Tech Lead
 
@@ -91,6 +100,7 @@ Out:
 - Which job resolves a thread (`/review`, the Codex bookkeeping job, or both), and how it proves the finding's slask issue exists.
 - How the sort step marks each slask issue's outcome, and where it runs in the scheduler.
 - How `/verify-closure` reads `Found under:` and shows the list.
+- Which Feature carries the `type:task` change, now that F1 #513 is closed, and how `hpw catch-all-issue link` reports a task.
 
 ## Dependencies
 
