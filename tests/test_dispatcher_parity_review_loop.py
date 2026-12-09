@@ -204,6 +204,7 @@ def bash(tmp: Path, f: dict[str, Any], body: str) -> tuple[int, str]:
         "DRY_RUN=false", f'ISSUE_NUMBER={STORY}', 'TARGET_TITLE="Story"', 'DECLARED_BY=dispatcher',
         'LAST_ACTION=""', 'DISPATCH_HANDLED=false',
         "RESUME_SESSIONS=0", 'NON_EXECUTABLE_ISSUES=""', 'post_comment() { echo "posted"; }',
+        'push_stopped_session_commits() { SESSION_PUSH_STATE=""; }',  # the push of a draft's commits (#813) has its own tests
         f"LABELS=({labels})",
         f'source "{(LIB / "review-routing.sh").as_posix()}"', f'source "{(LIB / "conflict-round.sh").as_posix()}"',
         f'source "{(LIB / "in-flight.sh").as_posix()}"',  # inflight_linked, which find_linked_pr_json calls (#556)
