@@ -174,6 +174,42 @@ Out:
 **Chosen:** Every local-test step of `.claude/commands/implement.md` (before the final push, in a conflict round and after a red CI run) and `AGENTS.md` → Running Tests. A search of `.claude/commands` on `main` found no other command that asks for a local test run.
 **Rejected:** Also change how refinement writes `Test Expectations` in stories — more text to change, and `/implement` decides how it uses them.
 
+### The run-only test count belongs to this Epic — 2026-12-05 (PO)
+
+**Chosen:** `## Files affected` also lists the test files that import or run a file the story changes, and they count toward the size limits of E7. The PO chose option a on #738 ([reply](https://github.com/LauraMardones/headless-pr-workflow/issues/738#issuecomment-7439717351) to the Blocked Declaration of 2026-12-05). Evidence: #712 listed 10 files and 4 test files and passed the size rule; three other test files ran the changed Codex worker through their own fake gateway and broke (25 CI failures on PR #728), two `/implement` sessions ended at the turn limit, and the story was split (#736). Reconfirmed by the PO on 2026-12-09.
+**Rejected:** Keep the rule as is (option b) — `## Files affected` lists only the files a story edits, #738 is closed as not planned, and the refiner judges indirect test impact under `## Risks / Blockers`.
+
+### `scripts/refine-check` finds the run-only test files — 2026-12-09 (PO)
+
+**Chosen:** `scripts/refine-check` searches the test sources for test files that import or run a file the story changes, and it fails when one of them is missing from `## Files affected`. It already reads every test source for the Haiku check.
+**Rejected:** The refine commands tell the refiner to list them and `scripts/refine-check` only counts what is listed — a model can miss the rule, as with #479 and #712 (same reason as Decisions → "`scripts/refine-check` enforces the rule").
+
+### Only tests that import or run a changed file count — 2026-12-09 (PO)
+
+**Chosen:** A test file counts when it imports a changed module or runs a changed script, directly or through a fake. A test that only names a changed file, or reads its text, is not required by this rule. Its word-for-word read still matters for the Haiku limit, as today.
+**Rejected:** Every test source that names the path or file name — simple and strict, but on 2026-12-09 58 test files name `scripts/dispatcher-invoke.sh` and 17 name `.claude/commands/implement.md`, so nearly every story that changes them would need a keep-together reason and a list of 50 or more lines.
+
+### Run-only test files count toward the Haiku limit — 2026-12-09 (PO)
+
+**Chosen:** `executor:claude-code-haiku` is accepted only when `## Files affected`, run-only test files included, lists at most 3 files. A small change that many tests run is not a small change.
+**Rejected:** Count run-only test files toward the 10-file and 5-test-file limits only, as #738's option a names them — a change that many tests run could still go to Haiku.
+
+### The dispatcher's file overlap check stays as it is — 2026-12-09 (PO)
+
+**Chosen:** Run-only test files are listed in `## Files affected` like any other file, and the dispatcher's file overlap check reads them unchanged. Two stories that run the same test file do not run at the same time.
+**Rejected:** Mark run-only lines and let the overlap check skip them — more work runs in parallel, but it changes dispatcher admission code (Scope → Out: "New dispatcher behaviour").
+**Note:** The Analyst showed that 58 test files name `scripts/dispatcher-invoke.sh`, so two stories that change dispatcher code will rarely run at the same time. The PO kept this choice after seeing it. #712's breakage was a change that broke another file's tests.
+
+### The run-only test count has its own criterion E9 — 2026-12-09 (PO)
+
+**Chosen:** A new criterion E9, verified on its own by `scripts/refine-check` tests for each case and by the first 5 stories, bugs or tasks refined after the change. E7 and its evidence stay as they are.
+**Rejected:** Widen E7 — E7's text and **Verified by:** line would change, and its 5-refinement count (Feature #564) would start again.
+
+### Only refinements after the run-only test count merges — 2026-12-09 (PO)
+
+**Chosen:** The count applies to refinements made after it merges, as the size rule did (Decisions → "Only refinements after the change"). Issues refined earlier are not re-checked.
+**Rejected:** Re-check every open refined story, bug and task — more work in this Epic for issues that are corrected one by one anyway.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
