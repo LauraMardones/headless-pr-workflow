@@ -153,7 +153,7 @@ scripts/hpw dispatcher scheduler next --repo <owner/repo> --in-implementation <n
 
 **Gates, unchanged for both kinds.** The pause switch (`DISPATCHER_ENABLED` not `true`: the workflow guard skips the poll and the invoke step, so the scheduler is not called and no session starts), the [usage limit](#usage-limit), the [allowance reserve](#subscription-allowance-and-reserve) and one session at a time (the workflow's `concurrency` group).
 
-**Poll output.** The poll's JSON has `next_issue` (the issue of a `refine` or `implement` action, or `null`), `next_action` (the scheduler's `action` object: `kind`, `issue`, `type`, `epic`, `step`, `reason`; or `null`) and `scheduler_result` (`refine`, `implement`, `idle` or `unreadable`). It no longer has `ready_for_implementation` or `ready_for_refinement`. When the work-in-flight read of the open pull requests or open issues fails because the GitHub rate limit is used up, the poll prints one `[RATE LIMIT] <step>: GitHub API rate limit used up; resets <UTC time | unknown>` line (the reset comes from `GET /rate_limit`, which does not count against the limit; `unknown` when that read fails too) before `Error: could not read the work in flight.`, and exits `1` as before; a failed read that is not a rate limit prints no such line (issue #660). The workflow's invoke-step condition is unchanged in meaning: the step runs when `next_issue` is set or `resumable` is true.
+**Poll output.** The poll's JSON has `next_issue` (the issue of a `refine` or `implement` action, or `null`), `next_action` (the scheduler's `action` object: `kind`, `issue`, `type`, `epic`, `step`, `reason`; or `null`) and `scheduler_result` (`refine`, `implement`, `idle` or `unreadable`). It no longer has `ready_for_implementation` or `ready_for_refinement`. When the work-in-flight read of the open pull requests or open issues fails because the GitHub rate limit is used up, the poll prints one `[RATE LIMIT] <step>: GitHub API rate limit used up; resets <UTC time | unknown>; next: <what happens next>` line (built by `hpw dispatcher rate-limit report` from the failed read's error text, see [GitHub quota stop](#github-quota-stop); the reset comes from `GET /rate_limit`, which does not count against the limit; `unknown` when that read fails too) before `Error: could not read the work in flight.`, and exits `1` as before; a failed read that is not a rate limit prints no such line (issue #660). The workflow's invoke-step condition is unchanged in meaning: the step runs when `next_issue` is set or `resumable` is true.
 
 **The `no-feature` note (issue #616, F2.11).** A story the scheduler skips with `no-feature` (no `Feature group:` line) is shown to the Tech Lead on the issue, not only in the `[SCHEDULER] skip` run-log line. The poll hands the scheduler's output to `hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]`, which posts one comment on each such issue through the verified comment write (Block 1). The comment has the heading `## Not scheduled: no Feature group`, names the reason and the fix (add `Feature group: #<n>` naming a Feature of the story's Epic), and ends with the marker `<!-- hpw:dispatcher action=no-feature-note -->`.
 
@@ -226,6 +226,17 @@ The board is a display. One command writes its Status field: `hpw dispatcher sta
 ```
 
 `--detail <text>` adds the text after the cause, so a caller can name the record it could not write. The reset time is the `core` reset of `GET /rate_limit`; `resets unknown` when that read fails. The `next:` text is the same for every step: the first poll after the reset retries, and no PO action is needed. The board sync's `[RATE LIMIT]` line is built by the same function. The provider usage limit (`[SESSION RATE LIMIT]`) is a different stop and is not reported here.
+
+**Call sites (issue #838).** On a failed read, three reads of `scripts/dispatcher-invoke.sh` pass the failed call's error text to the command through `inflight_read` (`scripts/lib/in-flight.sh`), and the poll's work-in-flight read of the open pull requests and open issues does the same, so each prints the one `[RATE LIMIT]` line above on a quota error and none on another error such as a `502`:
+
+| Read | `--step` |
+|---|---|
+| The invoke script's in-flight read (open pull requests, open issues; also the WIP pre-flight's work-in-flight read) | `read open pull requests`, `read open issues` |
+| The invoke script's facts read (`hpw dispatcher facts read`, resume pass) | `read the facts` |
+| The invoke script's WIP pre-flight read of another story in implementation | `WIP pre-flight read of #<n>` |
+| The poll's work-in-flight read | `read open pull requests`, `read open issues` |
+
+After a failed read the run ends as before: no session starts and no GitHub write is made. No retry, wait or sleep is added. The poll's read passes `curl`'s error text (`-sS`), which names the HTTP status but not the rate limit, so the poll's line needs `GET /rate_limit` to show `remaining` 0; when that read fails, the poll prints no `[RATE LIMIT]` line for a bare `403`.
 
 ## API usage line — `[API USAGE]` (issue #661)
 
