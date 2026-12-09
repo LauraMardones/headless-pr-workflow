@@ -22,8 +22,11 @@ def test_pytest_defaults_stay_serial() -> None:
 
 def test_ci_runs_full_suite_in_parallel_under_pytest_check_name() -> None:
     workflow = read(".github/workflows/tests.yml")
-    assert "name: pytest" in workflow
-    assert "run: python -m pytest -n auto" in workflow
+    assert workflow.count("name: pytest\n") == 1
+    assert "needs: [pytest-part]" in workflow
+    assert "if: always()" in workflow
+    assert "run: python -m pytest -n auto --shard-index ${{ matrix.part }} --shard-count 3 --durations=30" in workflow
+    assert len(re.findall(r"-n auto", workflow)) == 1
 
 
 def test_agents_documents_serial_targeted_and_parallel_full_commands() -> None:

@@ -372,8 +372,8 @@ def test_tests_workflow_runs_on_pull_request_and_push_to_main() -> None:
         Path(__file__).resolve().parents[1] / ".github/workflows/tests.yml"
     ).read_text(encoding="utf-8")
     assert re.search(r"^on:\n  pull_request:\n(?:    .*\n)*?    branches: \[main\]\n  push:\n    branches: \[main\]\n", workflow, re.M)
-    assert "name: pytest" in workflow
-    assert "run: python -m pytest -n auto" in workflow
+    assert workflow.count("name: pytest\n") == 1
+    assert "run: python -m pytest -n auto --shard-index ${{ matrix.part }} --shard-count 3" in workflow
 
 
 def test_changed_main_on_final_refresh_blocks(github: Mock, local: Mock) -> None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import zlib
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,33 @@ def configure_temproot(environ: dict[str, str] | os._Environ, conftest_dir: Path
     root = default_temproot(conftest_dir)
     root.mkdir(parents=True, exist_ok=True)
     environ["PYTEST_DEBUG_TEMPROOT"] = str(root)
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    group = parser.getgroup("sharding")
+    group.addoption("--shard-index", type=int, default=None,
+                    help="run only the tests of this part (0-based); needs --shard-count")
+    group.addoption("--shard-count", type=int, default=None,
+                    help="split the collected tests into this many parts by crc32 of the test id")
+
+
+def shard_of(nodeid: str, count: int) -> int:
+    return zlib.crc32(nodeid.encode("utf-8")) % count
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    index = config.getoption("--shard-index")
+    count = config.getoption("--shard-count")
+    if index is None and count is None:
+        return
+    if index is None or count is None or count < 1 or not 0 <= index < count:
+        raise pytest.UsageError(
+            "--shard-index and --shard-count go together: count >= 1 and 0 <= index < count")
+    kept = [item for item in items if shard_of(item.nodeid, count) == index]
+    dropped = [item for item in items if shard_of(item.nodeid, count) != index]
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+    items[:] = kept
 
 
 def pytest_configure(config: object) -> None:
