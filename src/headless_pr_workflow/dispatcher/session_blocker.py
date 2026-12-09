@@ -256,8 +256,22 @@ def read_open_blocker(gateway: Gateway, story: int, *, env: Mapping[str, str] | 
 
 WAITING_FOR_PO = "waiting for the PO's decision"
 POST_WAIVER = "post-waiver round: the PO's /unblock follows the decision blocker"
-OUTCOMES = ("open_blocker", "finding", "no_pr", "draft_conflict", "draft", "waits_for_po", "missing_request",
+OUTCOMES = ("open_blocker", "finding", "no_pr", "draft_conflict", "draft", "draft_pending", "waits_for_po", "missing_request",
             "pushed_nothing", "hand_off")  # fmt: skip
+
+
+PENDING_STATUSES = ("queued", "in_progress")
+
+
+def _pytest_pending(check_runs: Any) -> bool:
+    """The newest ``pytest`` check run (by ``started_at``) of the head's check-runs document is queued or in progress;
+    red, absent and an unreadable document (``None``) are not pending (issue #841)."""
+
+    runs = check_runs.get("check_runs") if isinstance(check_runs, Mapping) else None
+    pytest_runs = [r for r in runs or [] if isinstance(r, Mapping) and r.get("name") == "pytest"]
+    if not pytest_runs:
+        return False
+    return max(pytest_runs, key=lambda r: str(r.get("started_at") or "")).get("status") in PENDING_STATUSES
 
 
 def _review_request_after(comments: list[Any] | None, since: str) -> bool:
@@ -344,6 +358,9 @@ def _post_for(outcome: str, facts: Mapping[str, Any], fields: Mapping[str, Any])
             next_step=("/implement", str(issue), CLAUDE_OR_CODEX,
                        f"the PR conflict with main is resolved on the PR branch; the PO then replies /unblock on #{issue} "
                        "and the dispatcher resumes the story"))
+    elif outcome == "draft_pending":
+        post["log"] = [f"[HANDOFF] #{issue}: /implement completed; draft PR #{n} waits for pytest on head {short}; "
+                       "no dispatcher blocker, the silent-stop rule continues it"]
     elif outcome == "draft":
         post["error"] = f"Error: PR #{n} for #{issue} is still a draft after /implement."
         budget = session.get("turn_budget") if isinstance(session.get("turn_budget"), Mapping) else None
@@ -409,7 +426,9 @@ def _outcome(facts: Mapping[str, Any]) -> dict[str, Any]:
 
     * no PR: ``open_blocker`` or ``finding`` (the story's own record stays), else ``no_pr`` (a blocker; an unreadable
       ``session`` fails closed to it);
-    * a draft PR: ``draft_conflict`` or ``draft`` (a blocker);
+    * a draft PR: ``draft_conflict`` or ``draft`` (a blocker), or ``draft_pending`` (no blocker): no conflict, no
+      turn-budget hand-off in ``session`` and the newest ``pytest`` run in ``check_runs`` (the head's check-runs
+      document, ``null`` when unreadable) is queued or in progress (issue #841);
     * a due round on the head the PR had before the session (nothing pushed): ``waits_for_po`` (attempt recorded, no
       hand-off), ``missing_request`` or ``pushed_nothing`` (a blocker), or ``hand_off`` with ``attempt`` (the
       post-waiver round: attempt recorded, then handed off);
@@ -422,7 +441,12 @@ def _outcome(facts: Mapping[str, Any]) -> dict[str, Any]:
         word = session.get("outcome") if isinstance(session, Mapping) else None
         return {"outcome": word if word in ("open_blocker", "finding") else "no_pr"}
     if pr.get("draft") is True:
-        return {"outcome": "draft_conflict" if facts.get("conflicts") is True else "draft"}
+        if facts.get("conflicts") is True:
+            return {"outcome": "draft_conflict"}
+        session = facts.get("session")
+        if not (isinstance(session, Mapping) and session.get("turn_budget")) and _pytest_pending(facts.get("check_runs")):
+            return {"outcome": "draft_pending"}
+        return {"outcome": "draft"}
     head, before = str(pr.get("head") or "").lower(), str(facts.get("head_before") or "").lower()
     due = facts.get("due") is True
     if not (due and before and before == head):
