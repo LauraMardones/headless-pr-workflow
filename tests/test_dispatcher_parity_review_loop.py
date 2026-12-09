@@ -149,7 +149,7 @@ INVOKE_FUNCTIONS = (
     "hand_off_pending_facts", "hand_off_done_marker", "complete_pending_hand_off", "merge_owner_marker",
     "head_merge_owner_evidence", "build_attempt_marker", "merge_attempt_marker", "conflict_round_outcome", "conflict_round_state",
     "conflict_round_attempt_marker", "is_review_loop_story", "admission_executor", "hand_off_to_codex_review_loop",
-    "find_linked_pr_json", "pr_conflicts_with_main", "no_push_round_facts", "latest_decision_blocker_json",
+    "find_linked_pr_json", "pr_conflicts_with_main", "inflight_get_check_runs", "no_push_round_facts", "latest_decision_blocker_json",
 )  # fmt: skip
 
 
@@ -487,7 +487,7 @@ def review_path_routing_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str
 
 
 OUTCOME_WORDS = {"open_blocker": "declaration kept", "finding": "finding", "draft_conflict": "conflict blocker",
-                 "waits_for_po": "waits for PO", "hand_off": "hand-off"}  # every other outcome posts the blocker
+                 "draft_pending": "draft pending", "waits_for_po": "waits for PO", "hand_off": "hand-off"}  # every other outcome posts the blocker
 
 
 def post_implement_outcome_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
@@ -504,7 +504,7 @@ def post_implement_outcome_decisions(f: dict[str, Any], tmp: Path) -> dict[str, 
             f'hand_off_to_codex_review_loop "{f["head_before"]}" "" 2>&1')
     rc, out = bash(tmp, f, "( " + body + " )")
     shell = ("declaration kept" if "open Blocked Declaration" in out else "finding" if "finding recorded in" in out else "conflict blocker" if "BLOCKER conflict" in out
-             else "blocker" if "BLOCKER" in out else "waits for PO" if "waiting for the PO" in out
+             else "blocker" if "BLOCKER" in out else "draft pending" if "waits for pytest on head" in out else "waits for PO" if "waiting for the PO" in out
              else "hand-off" if "handed to the Codex review loop" in out else f"none ({rc})")
     facts_in = json.loads((tmp / "outcome-in.json").read_text(encoding="utf-8"))
     python = OUTCOME_WORDS.get(post_implement_outcome(facts_in)["outcome"], "blocker")
@@ -724,6 +724,11 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "draft-pr-conflicting": (facts(draft=True, mergeable=False), same(OUTCOME, "conflict blocker")),
         "draft-pr-mergeability-unknown": (facts(draft=True, mergeable=None), same(OUTCOME, "blocker")),
         "draft-pr-unreadable": (facts(draft=True, fail=("pr",)), same(OUTCOME, "blocker")),
+        "draft-pr-pytest-pending": (facts(draft=True, checks=[run(None)]), same(OUTCOME, "draft pending")),  # #841
+        "draft-pr-pytest-red": (facts(draft=True, checks=[run("failure")]), same(OUTCOME, "blocker")),
+        "draft-pr-pytest-checks-unreadable": (facts(draft=True, checks=[run(None)], fail=("checks",)), same(OUTCOME, "blocker")),
+        "draft-pr-pytest-pending-conflicting": (facts(draft=True, mergeable=False, checks=[run(None)]),
+                                                same(OUTCOME, "conflict blocker")),
         "ready-pr": (facts(), same(OUTCOME, "hand-off")),
         "ready-pr-with-session-declaration": (facts(story=[declaration("claude-code-session")]), same(OUTCOME, "hand-off")),
         "round-pushed-nothing": (facts(prc=FOUND, head_before=HEAD), same(OUTCOME, "blocker")),

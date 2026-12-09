@@ -490,6 +490,15 @@ def test_a_row_with_check_runs_continues_a_silent_stop_and_a_row_with_green_comp
     assert plan_at({**base, "green_completed_at": None, "check_runs": runs})["in_implementation"] == []
 
 
+def test_841_a_draft_whose_pending_pytest_check_turned_green_is_continued_as_a_silent_stop():
+    base = row(3, pr=93, draft=True, review_loop=False)
+    pending = {"check_runs": [_check("2026-11-26T10:00:00Z", None, None)]}
+    green = {"check_runs": [_check("2026-11-26T10:00:00Z", "success", "2026-11-26T10:20:00Z")]}
+    assert plan_at({**base, "check_runs": pending})["continue"] == []
+    result = plan_at({**base, "check_runs": green})
+    assert continued(result) == [3] and result["continue"][0]["reason"] == "silent"
+
+
 # ── #774: the resume pass's one list ─────────────────────────────────────────
 
 INVOKE_TEXT = (REPO_ROOT / "scripts" / "dispatcher-invoke.sh").read_text(encoding="utf-8")

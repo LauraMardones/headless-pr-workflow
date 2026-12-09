@@ -712,3 +712,45 @@ def test_813_turn_budget_handoff_names_the_cause_and_the_unblock_step_else_the_g
     assert blocker["next"][0] == "/unblock" and blocker["next"][1] == "7"
     generic = posted(pr=pr, session={"outcome": "none"})["blocker"]
     assert generic["failed"] is False and generic["reason"] == "" and generic["next"] == ["", "", "", ""]
+
+
+# ── a draft PR whose pytest check is pending (issue #841) ────────────────────
+
+DRAFT = {**PR, "draft": True}
+
+
+def _runs(*runs: tuple[str, str | None, str]) -> dict[str, Any]:
+    return {"check_runs": [{"name": "pytest", "status": status, "conclusion": conclusion, "started_at": at}
+                           for status, conclusion, at in runs]}
+
+
+@pytest.mark.parametrize("status", ["queued", "in_progress"])
+def test_841_a_draft_with_a_pending_pytest_check_posts_nothing(status: str) -> None:
+    out = posted(pr=DRAFT, check_runs=_runs((status, None, "2026-12-06T10:00:00Z")), session={"outcome": "none"})
+    assert out["outcome"] == "draft_pending" and out["blocker"] is None and out["error"] is None and out["note"] is None
+    assert out["log"] == ["[HANDOFF] #7: /implement completed; draft PR #9 waits for pytest on head abcdef1; "
+                          "no dispatcher blocker, the silent-stop rule continues it"]
+
+
+def test_841_the_newest_pytest_run_decides() -> None:
+    older_red = _runs(("completed", "failure", "2026-12-06T09:00:00Z"), ("queued", None, "2026-12-06T10:00:00Z"))
+    assert posted(pr=DRAFT, check_runs=older_red)["outcome"] == "draft_pending"
+    newer_red = _runs(("queued", None, "2026-12-06T09:00:00Z"), ("completed", "failure", "2026-12-06T10:00:00Z"))
+    assert posted(pr=DRAFT, check_runs=newer_red)["outcome"] == "draft"
+
+
+@pytest.mark.parametrize("check_runs", [
+    _runs(("completed", "failure", "2026-12-06T10:00:00Z")), _runs(("completed", "success", "2026-12-06T10:00:00Z")),
+    {"check_runs": []}, {"check_runs": [{"name": "lint", "status": "in_progress"}]}, None, "garbage",
+])
+def test_841_a_red_green_absent_or_unreadable_check_keeps_the_draft_blocker(check_runs: Any) -> None:
+    out = posted(pr=DRAFT, check_runs=check_runs)
+    assert out["outcome"] == "draft" and out["blocker"] is not None and out["error"]
+
+
+def test_841_a_conflict_or_a_turn_budget_hand_off_keeps_its_blocker_over_a_pending_check() -> None:
+    pending = _runs(("in_progress", None, "2026-12-06T10:00:00Z"))
+    assert posted(pr=DRAFT, check_runs=pending, conflicts=True)["outcome"] == "draft_conflict"
+    budget = {"outcome": "none", "turn_budget": {"limit": 110, "handoff": 73}}
+    out = posted(pr=DRAFT, check_runs=pending, session=budget)
+    assert out["outcome"] == "draft" and "turn limit 110" in out["blocker"]["reason"]
