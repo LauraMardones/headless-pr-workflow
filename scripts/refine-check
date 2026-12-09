@@ -83,6 +83,10 @@ HAIKU_LABEL = "executor:claude-code-haiku"
 # Orchestration executor rule (Epic #418 spec, F3.6; issue #367).
 ORCHESTRATION_TRIGGER_LABELS = ("flow:orchestration", "cp:critical-path")
 OPUS_LABEL = "executor:claude-code-opus"
+# Workflow classification (issue #791): each header line's yes/no must match its trigger label.
+CLASSIFICATION_KEYS = (("Workflow orchestration", "flow:orchestration"), ("Critical path", "cp:critical-path"))
+CLASSIFICATION_LINE = re.compile(r"^[ \t]*(Workflow orchestration|Critical path)[ \t]*:(.*)$", re.I | re.M)
+CLASSIFICATION_VALUE = re.compile(r"[ \t]*([^\s\u2014]*)[ \t]*(.*)$")
 KEEP_TOGETHER = re.compile(r"^[ \t]*(?:[-*]\s+)?Split decision:\s*keep together because[ \t]+\S", re.I | re.M)
 VERBATIM_DECLARATION = re.compile(r"verbatim|word[- ]for[- ]word|read exactly", re.I)
 TESTS_DIR = Path(__file__).resolve().parent.parent / "tests"
@@ -470,6 +474,48 @@ DECISION_DOCUMENT = re.compile(r"^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\
 PO_MERGE_RECORD = re.compile(r"^[ \t]*Decision-document PR:\s*PO merge\b", re.M)
 
 
+def header_text(body: str) -> str:
+    """The issue body above its first heading, where the header lines live."""
+    return re.split(r"^#{1,6}[ \t]", body.replace("\r\n", "\n"), maxsplit=1, flags=re.M)[0]
+
+
+def workflow_classification_check(issue: Issue, effective: str | None) -> Check:
+    check_id = "workflow_classification"
+    if effective not in EXECUTABLE_TYPES:
+        return Check(check_id, "skip", "not applicable to this issue type")
+    found: dict[str, list[str]] = {}
+    for match in CLASSIFICATION_LINE.finditer(header_text(issue.body)):
+        key = next(k for k, _ in CLASSIFICATION_KEYS if k.lower() == match.group(1).lower())
+        found.setdefault(key, []).append(match.group(2))
+    problems, values = [], []
+    for key, label in CLASSIFICATION_KEYS:
+        lines = found.get(key, [])
+        if not lines:
+            problems.append(f"no '{key}: <yes|no> \u2014 <reason>' header line")
+            continue
+        if len(lines) > 1:
+            problems.append(f"'{key}:' appears {len(lines)} times; write it exactly once")
+            continue
+        value, tail = CLASSIFICATION_VALUE.match(lines[0]).groups()
+        value = value.lower()
+        if value not in ("yes", "no"):
+            problems.append(f"'{key}:' value '{value or '<empty>'}' is not yes or no")
+            continue
+        reason = re.fullmatch(r"(?:\u2014|-)[ \t]*(.*)", tail.strip())
+        if not reason or not reason.group(1).strip():
+            problems.append(f"'{key}: {value}' has no reason after '\u2014'")
+            continue
+        labelled = label in issue.labels
+        if value == "yes" and not labelled:
+            problems.append(f"'{key}: yes' without the {label} label")
+        elif value == "no" and labelled:
+            problems.append(f"'{key}: no' with the {label} label")
+        values.append(f"{key.lower()} {value}")
+    if problems:
+        return Check(check_id, "fail", "; ".join(problems))
+    return Check(check_id, "pass", ", ".join(values) + "; labels agree")
+
+
 def decision_document_pr_check(issue: Issue, effective: str | None) -> Check:
     """A story, task or bug that lists a decision document records the PO merge (ADR-011 item 5)."""
     if effective not in EXECUTABLE_TYPES:
@@ -532,6 +578,7 @@ def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None
         checks.append(Check("orchestration_executor", "pass", f"{', '.join(triggers)} with {OPUS_LABEL}"))
     else:
         checks.append(Check("orchestration_executor", "fail", f"{', '.join(triggers)} requires exactly {OPUS_LABEL}, found {', '.join(execs) or 'no executor: label'}"))
+    checks.append(workflow_classification_check(issue, effective))
 
     prios = [label for label in issue.labels if label.startswith("prio:")]
     checks.append(Check("prio_label", "pass", ", ".join(prios)) if prios else Check("prio_label", "fail", "no prio: label"))

@@ -36,10 +36,18 @@ STORY_SECTIONS = [
 SPEC_LINE = "Spec: [`specs/10-epic/spec.md`](https://github.com/owner/repo/blob/abc1234/specs/10-epic/spec.md) at `abc1234`"
 
 
-def body(*, po_line=None, skip=(), hard="- None.", questions="None.", header=True, spec=SPEC_LINE, files=("scripts/a",), decision=None):
+def classification_lines(orchestration="no", critical="no"):
+    return [f"Workflow orchestration: {orchestration} \u2014 scope reason",
+            f"Critical path: {critical} \u2014 scope reason"]
+
+
+def body(*, po_line=None, skip=(), hard="- None.", questions="None.", header=True, spec=SPEC_LINE, files=("scripts/a",), decision=None,
+         classification=("no", "no")):
     lines = []
     if header:
         lines += ["Parent epic: #10 Epic", "Feature group: #11 Feature"]
+        if classification is not None:
+            lines += classification_lines(*classification) if isinstance(classification, tuple) else list(classification)
         if po_line:
             lines.append(po_line)
         if spec:
@@ -59,6 +67,8 @@ def body(*, po_line=None, skip=(), hard="- None.", questions="None.", header=Tru
 
 
 def make_issue(mod, *, labels=("type:story", "prio:P2", "executor:claude-code-sonnet"), title="Story: x", **kw):
+    """By default the classification header lines agree with the trigger labels."""
+    kw.setdefault("classification", tuple("yes" if label in labels else "no" for label in ("flow:orchestration", "cp:critical-path")))
     return mod.Issue(number=5, title=title, body=body(**kw), labels=tuple(labels), state="OPEN")
 
 
@@ -249,7 +259,7 @@ def test_issue_264_replay(mod):
     checks = Env(mod, issue).run()
     assert failing(checks) == ["executor_label"]
     assert mod.verdict_line(5, list(checks.values())).startswith(
-        "Refine check: #5 fail (1 of 11): executor_label")
+        "Refine check: #5 fail (1 of 12): executor_label")
 
 
 def patch_reads(mod, monkeypatch, issue, *, fail=None):
@@ -276,7 +286,7 @@ def test_main_exit_1_json(mod, monkeypatch, capsys):
     data = json.loads(capsys.readouterr().out)
     assert (data["issue"], data["type"], data["verdict"], data["exit_code"]) == (5, "story", "fail", 1)
     assert [c["id"] for c in data["checks"]] == [
-        "type_label", "executor_label", "orchestration_executor", "prio_label",
+        "type_label", "executor_label", "orchestration_executor", "workflow_classification", "prio_label",
         "hard_dependencies", "required_sections", "open_questions", "parent_refs",
         "spec_record", "feature_criteria", "epic_children_have_feature", "catch_all_sort",
         "files_affected", "size_split", "haiku_limit", "decision_document_pr"]
@@ -454,7 +464,7 @@ def typed_issue(mod, kind, *, with_mapping):
     sections = [s for s in STORY_SECTIONS if s not in ("User Story / Problem Statement", "Business Value", "Why")]
     if kind == "bug":
         sections = sections[:1] + BUG_ONLY + sections[1:]
-    lines = ["Parent epic: #10 Epic", "Feature group: #11 Feature", SPEC_LINE, ""]
+    lines = ["Parent epic: #10 Epic", "Feature group: #11 Feature", *classification_lines(), SPEC_LINE, ""]
     for name in sections:
         if name == MAPPING and not with_mapping:
             continue
