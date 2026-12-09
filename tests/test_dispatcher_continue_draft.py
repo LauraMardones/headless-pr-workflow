@@ -186,3 +186,18 @@ def test_ac11_a_head_with_no_dispatcher_session_behind_it_still_gets_the_merge_o
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert f"PR #{PR} head {NEW_HEAD[:7]} has no merge-owner evidence; blocker posted" in proc.stdout
     assert d.phases == []
+
+
+def test_813_a_turn_budget_handoff_waits_for_the_unblock_then_continues_on_the_same_pr(d):
+    """After a planned handoff (blocker open) nothing starts; the PO's /unblock continues on the same PR, no second PR."""
+
+    d.add_comment(STORY, "## Blocked Declaration\nType: external\nDeclared by: dispatcher\nBlocks: #500\n"
+                  "Cause: /implement stopped at its turn budget (turn limit 110, hand-off at 73)")
+    assert d.resume().returncode == 0 and d.sessions == []
+
+    d.add_comment(STORY, "/unblock", login=PO)
+    proc = d.resume()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(d.sessions) == 1 and len(d.pull_requests) == 1
+    assert f"continue /implement on PR #{PR}" in proc.stdout

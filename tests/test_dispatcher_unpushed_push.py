@@ -72,6 +72,12 @@ class Repo:
     def head(self):
         return git(self.work, "rev-parse", "HEAD")
 
+    def head_files(self):
+        return git(self.work, "ls-tree", "-r", "--name-only", "HEAD")
+
+    def branch(self):
+        return git(self.work, "rev-parse", "--abbrev-ref", "HEAD")
+
 
 def blocker(d):
     return next(c for c in d.posted(STORY) if c.startswith("## Blocked Declaration"))
@@ -343,3 +349,43 @@ def test_ac8_a_usage_limit_stop_in_a_fix_round_pushes_nothing_and_keeps_the_old_
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert repo.remote_has() == before
     assert "- Not pushed when the session stopped: 1 commit(s)" in d.posted(STORY)[0]
+
+
+def test_813_a_draft_pr_after_implement_pushes_the_commits_and_names_the_count(tmp_path):
+    """The `draft` outcome runs the push before its blocker; the exit code stays 1 and no failed-session marker is posted."""
+
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "Ready to implement")
+    d.add_pr(PR, STORY, draft=True)
+    repo = Repo(tmp_path)
+    d.on_session("implement", repo.script("one", "two"))
+
+    proc = run_e1(d, repo)
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert repo.remote_has() == repo.head()
+    assert "2 commit(s) pushed" in state_line(blocker(d))
+    assert not any("action=session-failed" in b for b in d.posted(STORY))
+
+
+def test_813_the_merge_owner_marker_names_the_head_pushed_on_the_draft_outcome(tmp_path):
+    """The handoff push moves the PR head; the head it creates gets its merge-owner marker before the blocker."""
+
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "Ready to implement")
+    d.add_pr(PR, STORY, draft=True)
+    repo = Repo(tmp_path)
+    new = "b" * 40
+    d.on_session("implement", repo.script("one"))
+    # The PR head moves only when the dispatcher's push reaches the remote, after E1 recorded the old head.
+    hook = repo.remote / "hooks" / "post-update"
+    hook.write_text(
+        f"#!/bin/sh\njq 'map(if .number == {PR} then .head.sha = \"{new}\" else . end)' \"{d.mock.as_posix()}/pulls.json\" "
+        f"> \"{d.mock.as_posix()}/p.tmp\" && mv \"{d.mock.as_posix()}/p.tmp\" \"{d.mock.as_posix()}/pulls.json\"\n")
+    hook.chmod(0o755)
+
+    proc = run_e1(d, repo)
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert "1 commit(s) pushed" in state_line(blocker(d))
+    assert [c for c in d.posted(PR) if f"action=merge-owner pr={PR} head={new}" in c]
