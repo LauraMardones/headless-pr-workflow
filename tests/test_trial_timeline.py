@@ -74,7 +74,7 @@ class Fake:
                 {"html_url": "https://x/clean", "run_started_at": at(49), "updated_at": at(52)}]},
             "branches/main/protection/required_status_checks": {"checks": [{"context": "pytest"}]},
             f"commits/{HEAD}/check-runs": {"check_runs": [{"name": "pytest", "conclusion": "success"}]},
-            f"issues/{STORY}": {"labels": [{"name": "type:story"}]},
+            f"issues/{STORY}": {"labels": [{"name": "type:story"}, {"name": "executor:claude-code-sonnet"}]},
         }
         self.data.update(over)
 
@@ -183,6 +183,29 @@ def test_independent_review_recognizes_the_documented_paths():
     assert _timeline_with(fake)["found"]
     fake.data[f"pulls/{PR}/reviews"][0]["body"] = "looks fine"
     assert not _timeline_with(fake)["found"]
+
+
+def test_a_clean_codex_comment_superseded_by_newer_codex_findings_is_not_evidence():
+    findings = {"user": CODEX, "state": "COMMENTED", "commit_id": HEAD, "body": f"findings\n**Reviewed commit:** `{HEAD[:10]}`",
+                "html_url": "https://x/findings"}
+    # a later Codex findings review in the PR timeline supersedes the clean comment (docs/MERGE-POLICY.md path 1)
+    later = {"event": "reviewed", "id": 5, "submitted_at": at(20), **findings}
+    assert not _timeline_with(Fake(), comment(CODEX, 15, CLEAN), later)["found"]
+    # the same when the review appears only in the reviews list: it is placed by its submission time
+    fake = Fake()
+    fake.data[f"pulls/{PR}/reviews"] = [{"id": 6, "submitted_at": at(20), **findings}]
+    assert not _timeline_with(fake, comment(CODEX, 15, CLEAN))["found"]
+    # a newer Codex findings comment also supersedes it
+    assert not _timeline_with(Fake(), comment(CODEX, 15, CLEAN), comment(CODEX, 20, "Codex found problems"))["found"]
+    # Codex findings before the clean comment do not
+    fake = Fake()
+    fake.data[f"pulls/{PR}/reviews"] = [{"id": 7, "submitted_at": at(10), **findings}]
+    review = _timeline_with(fake, comment(CODEX, 15, CLEAN))
+    assert review["found"] and review["url"] == "https://x/c15"
+    # a Codex review counts only for a Claude-implemented story (path 1)
+    fake = Fake()
+    fake.data[f"issues/{STORY}"] = {"labels": [{"name": "type:story"}, {"name": "executor:codex"}]}
+    assert not _timeline_with(fake, comment(CODEX, 15, CLEAN))["found"]
 
 
 def test_evidence_that_cannot_be_found_reads_not_found_with_the_cause():

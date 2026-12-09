@@ -20,7 +20,7 @@ from typing import Any, Callable
 from .codex_review_bookkeeping import MARKER_PREFIX
 from .dispatcher.trial import _START
 from .github.pr_context import LinkedIssue, PullRequestContext, ReviewSummary, TimelineEvent
-from .review_policy import classify_codex_event, codex_reviewed_commit, evaluate_separate_session_review
+from .review_policy import evaluate_codex_review, evaluate_separate_session_review
 
 AUTOMATIC = "automatic"
 PO_ACTION = "PO action"
@@ -339,23 +339,17 @@ def _review(
 ) -> dict[str, Any]:
     """The independent review on the merged head, by the documented paths (docs/MERGE-POLICY.md).
 
-    Path 1: a clean Codex result, a PR conversation comment naming the head, with no commit after it.
+    Path 1: a clean Codex result accepted by the merge policy's own evaluation
+    (`evaluate_codex_review`): it names the head, no commit follows it, and no
+    newer Codex review or findings comment supersedes it.
     Path 2: a separate-session `COMMENTED` review on the head with the required phrases and a reviewing provider other than the story's implementer.
     Also an `APPROVED` review on the head by an account other than the PR author.
     """
     author = ((pull.get("user") or {}).get("login") or "").lower()
     found: list[dict[str, Any]] = []
-    for index, event in enumerate(pr_events):
-        if event.get("event") != "commented":
-            continue
-        actor = _actor_of(event) or {}
-        item = TimelineEvent(kind="comment", author=actor.get("login"), author_type=actor.get("type"), body=event.get("body"))
-        prefix = codex_reviewed_commit(item)
-        if classify_codex_event(item) != "clean" or not prefix or not head.lower().startswith(prefix):
-            continue
-        if any(later.get("event") in {"committed", "head_ref_force_pushed"} for later in pr_events[index + 1 :]):
-            continue
-        found.append({"reviewer": actor.get("login"), "state": "clean Codex comment", "time": _event_time(event), "url": event.get("html_url")})
+    codex = _codex_accepted(reviews, pr_events, head, pull, story)
+    if codex:
+        found.append(codex)
     for review in reviews:
         login = (review.get("user") or {}).get("login") or ""
         if review.get("commit_id") != head or login.lower() == author:
@@ -369,16 +363,79 @@ def _review(
     return _not_found(f"no approval, clean Codex comment or separate-session review on head {head}")
 
 
-def _separate_session_accepted(review: ReviewSummary, head: str, story: LinkedIssue, pull: dict[str, Any]) -> bool:
-    """The merge policy's own evaluation: phrases, a valid reviewer provider, and not the implementer's provider."""
-    context = PullRequestContext(
+def _policy_context(
+    head: str, story: LinkedIssue, pull: dict[str, Any], *, reviews: tuple[ReviewSummary, ...] = (),
+    timeline: tuple[TimelineEvent, ...] = (), commit_oids: tuple[str, ...] = (),
+) -> PullRequestContext:
+    """A merged PR's review evidence in the shape the merge policy's evaluators read."""
+    return PullRequestContext(
         number=int(pull["number"]), title="", state="MERGED", url="", base_ref_name="", base_ref_oid=None,
         head_ref_name="", head_ref_oid=head, head_repository=None, head_repository_owner=None,
         is_cross_repository=False, is_draft=False, merge_state_status=None, mergeable=None, review_decision=None,
-        changed_files=None, additions=None, deletions=None, labels=(), latest_reviews=(review,), review_requests=(),
-        status_checks=(), raw={}, linked_issues=(story,), review_evidence_error=None,
+        changed_files=None, additions=None, deletions=None, labels=(), latest_reviews=reviews, review_requests=(),
+        status_checks=(), raw={}, timeline=timeline, commit_oids=commit_oids, linked_issues=(story,),
+        review_evidence_error=None,
     )  # fmt: skip
-    return evaluate_separate_session_review(context).status == "accepted"
+
+
+def _separate_session_accepted(review: ReviewSummary, head: str, story: LinkedIssue, pull: dict[str, Any]) -> bool:
+    """The merge policy's own evaluation: phrases, a valid reviewer provider, and not the implementer's provider."""
+    return evaluate_separate_session_review(_policy_context(head, story, pull, reviews=(review,))).status == "accepted"
+
+
+def _policy_event(event: dict[str, Any]) -> tuple[str | None, TimelineEvent] | None:
+    """One REST timeline item as the policy's `TimelineEvent`, with its time; None for kinds the policy ignores."""
+    kind = event.get("event")
+    actor = _actor_of(event) or {}
+    if kind == "committed":
+        sha = event.get("sha")
+        return ((event.get("committer") or {}).get("date"), TimelineEvent(kind="commit", oid=sha)) if sha else None
+    if kind == "head_ref_force_pushed":
+        return (event.get("created_at"), TimelineEvent(kind="force-push", oid=event.get("commit_id"), created_at=event.get("created_at")))
+    if kind == "commented":
+        return (event.get("created_at"), TimelineEvent(
+            kind="comment", author=actor.get("login"), author_type=actor.get("type"), body=event.get("body"),
+            created_at=event.get("created_at"), url=event.get("html_url"),
+        ))  # fmt: skip
+    if kind == "reviewed":
+        return (event.get("submitted_at"), TimelineEvent(
+            kind="review", oid=event.get("commit_id"), author=actor.get("login"), author_type=actor.get("type"),
+            body=event.get("body"), state=str(event.get("state") or "").upper() or None,
+            created_at=event.get("submitted_at"), url=event.get("html_url"),
+        ))  # fmt: skip
+    return None
+
+
+def _codex_accepted(
+    reviews: list[dict[str, Any]], pr_events: list[dict[str, Any]], head: str, pull: dict[str, Any], story: LinkedIssue
+) -> dict[str, Any] | None:
+    """The clean Codex result the merge policy accepts for the head, or None.
+
+    The PR timeline keeps GitHub's order; a review missing from it is placed after
+    the last item that is not later than its submission, so a newer Codex findings
+    review still supersedes an earlier clean comment.
+    """
+    items = [item for item in (_policy_event(e) for e in pr_events) if item]
+    listed = {e.get("id") for e in pr_events if e.get("event") == "reviewed"}
+    for review in sorted((r for r in reviews if r.get("id") not in listed), key=lambda r: str(r.get("submitted_at") or "")):
+        item = _policy_event(dict(review, event="reviewed"))
+        moment = _time(item[0]) if item else None
+        if not item or moment is None:
+            continue
+        position = len(items)
+        while position and (_time(items[position - 1][0]) is None or _time(items[position - 1][0]) > moment):
+            position -= 1
+        items.insert(position, item)
+    timeline = tuple(event for _, event in items)
+    oids = tuple(dict.fromkeys(e.oid for e in timeline if e.kind in {"commit", "force-push"} and e.oid)) + (head,)
+    result = evaluate_codex_review(_policy_context(head, story, pull, timeline=timeline, commit_oids=oids))
+    if result.status != "accepted":
+        return None
+    comment = next((e for e in timeline if e.kind == "comment" and e.url == result.comment_url), None)
+    return {
+        "reviewer": comment.author if comment else None, "state": "clean Codex comment",
+        "time": comment.created_at if comment else None, "url": result.comment_url,
+    }  # fmt: skip
 
 
 def _checks(reader: Reader, head: str, base: str) -> dict[str, Any]:
