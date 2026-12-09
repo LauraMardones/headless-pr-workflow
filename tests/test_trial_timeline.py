@@ -1,0 +1,227 @@
+"""`hpw trial timeline` with recorded GitHub payloads (issue #814); no network."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from headless_pr_workflow import trial_timeline as tt
+from headless_pr_workflow.codex_review_bookkeeping import MARKER_PREFIX
+
+REPO = "o/r"
+STORY, PR, HEAD = 50, 51, "a" * 40
+RUN = "https://github.com/o/r/actions/runs/700"
+BOT = {"login": "hpw-automation[bot]", "type": "Bot"}
+PO = {"login": "po", "type": "User"}
+
+
+def at(minute: int, second: int = 0) -> str:
+    return f"2026-12-01T10:{minute:02d}:{second:02d}Z"
+
+
+def comment(actor, minute, body, **extra):
+    return {"event": "commented", "actor": actor, "created_at": at(minute), "body": body, "html_url": f"https://x/c{minute}", **extra}
+
+
+def marked(run=RUN):
+    return f"summary\n{MARKER_PREFIX} action=move-in-merge head={HEAD} -->\nRun: {run}\n"
+
+
+class Fake:
+    """Routes `gh` reads by endpoint and fails on anything that is not a read."""
+
+    def __init__(self, **over):
+        self.calls: list[list[str]] = []
+        self.logs: dict[str, str] = {"700": f"x\t{at(30, 5)} [THREAD RESOLVED] thread=T1 pr={PR} head={HEAD} run={RUN}\n",
+                                     "900": "x [SESSION] impl on sonnet: success, 3 turns, 5 s, apiKeySource none, y\n"}
+        self.fail: set[str] = set()
+        self.data = {
+            f"issues/{STORY}/timeline": [
+                comment(BOT, 0, "Next action: Ready for implementation"),
+                {"event": "labeled", "actor": PO, "created_at": at(1), "label": {"name": "x"}},
+                {"event": "cross-referenced", "created_at": at(2), "source": {"issue": {"number": PR, "pull_request": {"url": "u"}}}},
+                comment(PO, 5, "hand typed"),
+            ],
+            f"pulls/{PR}": {"number": PR, "merged_at": at(40), "created_at": at(3), "body": f"Closes #{STORY}", "user": BOT,
+                           "html_url": "https://x/pr", "head": {"sha": HEAD}, "base": {"ref": "main"}},
+            f"issues/{PR}/timeline": [
+                comment(PO, 10, marked()),
+                comment(PO, 11, marked("https://github.com/o/r/actions/runs/701")),
+                comment(PO, 12, marked("https://github.com/o/r/actions/runs/702")),
+                comment(PO, 13, f"{MARKER_PREFIX} action=x head=y -->"),
+                comment(None, 14, "who"),
+                {"event": "merged", "actor": PO, "created_at": at(40)},
+                {"event": "head_ref_deleted", "actor": BOT, "created_at": at(50)},
+                comment(PO, 55, "after the end"),
+            ],
+            f"pulls/{PR}/reviews": [{"id": 1, "user": {"login": "chatgpt-codex-connector[bot]", "type": "Bot"}, "state": "COMMENTED",
+                                     "commit_id": HEAD, "submitted_at": at(20), "html_url": "https://x/rev"}],
+            "graphql": {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [
+                {"id": "T1", "isResolved": True, "resolvedBy": PO},
+                {"id": "T2", "isResolved": True, "resolvedBy": PO},
+                {"id": "T3", "isResolved": False, "resolvedBy": None}]}}}}},
+            "issues/160/comments": [{"body": f"<!-- hpw:dispatcher action=trial-start trial=nft-1 seq=2 story={STORY} round=first run=900 -->\nResult: eligible",
+                                     "created_at": at(0, 30), "html_url": "https://x/rec"}],
+            "actions/runs/700": self.run(700, "codex-review-bookkeeping.yml", at(8), at(35)),
+            "actions/runs/701": self.run(701, "dispatcher.yml", at(8), at(35)),
+            "actions/runs/702": self.run(702, "codex-review-bookkeeping.yml", at(20), at(21)),
+            "workflows/codex-review-bookkeeping.yml/runs": {"workflow_runs": [{"id": 700}]},
+            "workflows/dispatcher.yml/runs": {"workflow_runs": [
+                {"html_url": "https://x/merge", "run_started_at": at(39), "updated_at": at(41)},
+                {"html_url": "https://x/clean", "run_started_at": at(49), "updated_at": at(52)}]},
+            "branches/main/protection/required_status_checks": {"checks": [{"context": "pytest"}]},
+            f"commits/{HEAD}/check-runs": {"check_runs": [{"name": "pytest", "conclusion": "success"}]},
+            f"issues/{STORY}": {"labels": [{"name": "type:story"}]},
+        }
+        self.data.update(over)
+
+    @staticmethod
+    def run(number, path, start, end, repo=REPO):
+        return {"id": number, "path": f".github/workflows/{path}", "run_started_at": start, "updated_at": end,
+                "html_url": f"https://github.com/o/r/actions/runs/{number}", "repository": {"full_name": repo}}
+
+    def gh(self, args):
+        self.calls.append(args)
+        assert "--method" not in args and "-X" not in args, args
+        if "graphql" in args:
+            assert not any("mutation" in a for a in args)
+            return self.data["graphql"]
+        endpoint = next(a for a in args if a.startswith("repos/")).split("repos/o/r/", 1)[1]
+        if any(endpoint.split("?")[0].endswith(f) for f in self.fail):
+            raise RuntimeError("boom")
+        key = endpoint.split("?")[0]
+        matches = [k for k in self.data if key == k or key.endswith("/" + k)]
+        return self.data[max(matches, key=len)]
+
+    def text(self, args):
+        assert args[:2] == ["run", "view"] and "--log" in args
+        if args[2] in self.fail:
+            raise RuntimeError("expired")
+        return self.logs[args[2]]
+
+
+def build(fake=None):
+    fake = fake or Fake()
+    return fake, tt.build_timeline(STORY, repo=REPO, gh=fake.gh, gh_text=fake.text)
+
+
+def by_basis(report):
+    return {(a["kind"], a["actor"], a["time"]): (a["classification"], a["basis"]) for a in report["actions"]}
+
+
+def test_each_classification_and_the_time_order():
+    _, report = build()
+    got = by_basis(report)
+    assert got[("commented", "hpw-automation[bot]", at(0))] == ("automatic", "app bot")
+    assert got[("commented", "po", at(5))] == ("PO action", "no job evidence")
+    assert got[("commented", "po", at(10))][0] == "automatic" and RUN in got[("commented", "po", at(10))][1]
+    assert got[("commented", "po", at(11))] == ("PO action", "bookkeeping marker whose run could not be verified")  # other workflow
+    assert got[("commented", "po", at(12))][0] == "PO action"  # time outside the run window
+    assert got[("commented", "po", at(13))] == ("PO action", "bookkeeping marker without a Run line")
+    assert got[("commented", "unknown", at(14))] == ("PO action", "actor unreadable")
+    assert got[("review thread resolved T1", "po", at(30, 5))] == ("automatic", f"thread resolution logged in run {RUN}")
+    assert got[("review thread resolved T2", "po", "unknown")] == ("PO action", "no job evidence")
+    times = [a["time"] for a in report["actions"] if a["time"] != "unknown"]
+    assert times == sorted(times)
+    assert report["actions"][-1]["time"] == "unknown"
+
+
+def test_bounds_ready_point_to_branch_deletion():
+    _, report = build()
+    kinds = [(a["kind"], a["time"]) for a in report["actions"]]
+    assert ("commented", at(55)) not in kinds
+    assert ("head_ref_deleted", at(50)) in kinds and ("PR opened", at(3)) in kinds
+    assert report["ready_point"]["time"] == at(0)
+    assert report["trial_period"] == {"start": at(0, 30), "end": at(50), "trial_id": "nft-1", "sequence": 2, "result": "eligible"}
+
+
+def test_a_story_without_a_ready_point_says_so():
+    fake = Fake()
+    fake.data[f"issues/{STORY}/timeline"] = fake.data[f"issues/{STORY}/timeline"][1:]
+    _, report = build(fake)
+    assert report["ready_point"]["found"] is False and "first event" in report["ready_point"]["cause"]
+
+
+def test_evidence_sections():
+    _, report = build()
+    assert report["merged_head"]["sha"] == HEAD
+    assert report["independent_review"]["reviewer"] == "chatgpt-codex-connector[bot]"
+    assert report["required_checks"]["checks"] == [{"name": "pytest", "result": "success"}]
+    assert report["session_start"]["run"].endswith("/runs/900") and "apiKeySource none" in report["session_start"]["line"]
+    assert report["merge_run"]["run"] == "https://x/merge" and report["cleanup_run"]["run"] == "https://x/clean"
+    assert report["trial_record"]["sequence"] == 2
+    assert report["po_action_count"] == sum(a["classification"] == "PO action" for a in report["actions"])
+
+
+def test_evidence_that_cannot_be_found_reads_not_found_with_the_cause():
+    fake = Fake()
+    fake.fail |= {"900"}
+    fake.data[f"pulls/{PR}/reviews"] = []
+    fake.data["workflows/dispatcher.yml/runs"] = {"workflow_runs": []}
+    fake.data["issues/160/comments"] = []
+    _, report = build(fake)
+    assert report["session_start"]["found"] is False and "trial-start" in report["session_start"]["cause"]
+    assert report["independent_review"]["found"] is False
+    assert report["merge_run"]["found"] is False and report["cleanup_run"]["found"] is False
+    fake.data["issues/160/comments"] = [{"body": f"<!-- hpw:dispatcher action=trial-start trial=t seq=1 story={STORY} round=first run=900 -->",
+                                         "created_at": at(0)}]
+    _, report = build(fake)
+    assert report["session_start"]["cause"].startswith("the log of run") and report["trial_record"]["result"] == "unknown"
+    fake.logs["900"] = "nothing"
+    fake.fail.clear()
+    assert "no `[SESSION]" in build(fake)[1]["session_start"]["cause"]
+
+
+def test_an_unreadable_run_log_leaves_a_thread_resolution_a_po_action():
+    fake = Fake()
+    fake.fail.add("700")
+    _, report = build(fake)
+    assert by_basis(report)[("review thread resolved T1", "po", "unknown")] == ("PO action", "no job evidence")
+
+
+def test_exit_codes(capsys):
+    fake = Fake()
+    assert tt.run_timeline(STORY, repo=REPO, gh=fake.gh, gh_text=fake.text, as_json=False) == 0
+    assert "PO actions:" in capsys.readouterr().out
+
+    not_story = Fake(**{f"issues/{STORY}": {"labels": []}})
+    assert tt.run_timeline(STORY, repo=REPO, gh=not_story.gh, gh_text=not_story.text, as_json=True) == 1
+
+    no_pr = Fake()
+    no_pr.data[f"issues/{STORY}/timeline"] = [e for e in no_pr.data[f"issues/{STORY}/timeline"] if e["event"] != "cross-referenced"]
+    assert tt.run_timeline(STORY, repo=REPO, gh=no_pr.gh, gh_text=no_pr.text, as_json=True) == 1
+
+    broken = Fake()
+    broken.fail.add(f"issues/{PR}/timeline")
+    capsys.readouterr()
+    assert tt.run_timeline(STORY, repo=REPO, gh=broken.gh, gh_text=broken.text, as_json=True) == 2
+    assert capsys.readouterr().out == ""  # no partial timeline
+
+
+def test_json_shape(capsys):
+    fake = Fake()
+    assert tt.run_timeline(STORY, repo=REPO, gh=fake.gh, gh_text=fake.text, as_json=True) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert {"issue", "pr", "repo", "trial_period", "actions", "merged_head", "independent_review", "required_checks",
+            "session_start", "merge_run", "cleanup_run", "po_action_count"} <= set(report)
+    assert set(report["actions"][0]) == {"time", "actor", "actor_type", "kind", "url", "classification", "basis"}
+
+
+def test_the_command_makes_no_github_write():
+    fake, _ = build()
+    assert fake.calls and all(args[0] == "api" for args in fake.calls)
+    with pytest.raises(ValueError):
+        tt.Reader(REPO, fake.gh, fake.text).graphql("mutation { x }")
+
+
+def test_the_catalog_lists_trial_and_the_cli_routes_to_the_timeline(monkeypatch, capsys):
+    from headless_pr_workflow import cli
+    from headless_pr_workflow.catalog import find_command
+
+    assert find_command("trial") is not None
+    seen = {}
+    monkeypatch.setattr(cli, "run_timeline", lambda issue, **kw: seen.update(issue=issue, repo=kw["repo"]) or 0)
+    assert cli.main(["trial", "timeline", "--issue", "7", "--repo", "o/r"]) == 0
+    assert seen == {"issue": 7, "repo": "o/r"}
+    assert cli.main(["trial", "timeline"]) == 2

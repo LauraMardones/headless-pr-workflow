@@ -1,0 +1,431 @@
+"""`hpw trial timeline`: rebuild a trial story's timeline and classify each action (issue #814).
+
+Read-only. Every action from the story's ready point to the deletion of the PR's
+head branch gets one of two values, `automatic` or `PO action`, with its basis.
+The classification never rests on an account name: a user-account action is
+`automatic` only when durable job evidence proves it (a bookkeeping marker with
+a verified `Run:` line, or a `[THREAD RESOLVED]` line in a bookkeeping run log).
+Everything else, including an unreadable actor, is a `PO action` (fail closed).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+from .codex_review_bookkeeping import MARKER_PREFIX
+from .dispatcher.trial import _START
+
+AUTOMATIC = "automatic"
+PO_ACTION = "PO action"
+BOOKKEEPING_WORKFLOW = ".github/workflows/codex-review-bookkeeping.yml"
+DISPATCHER_WORKFLOW = ".github/workflows/dispatcher.yml"
+TRIAL_ISSUE = 160
+READY_POINT = "Next action: Ready for implementation"
+
+_RUN_LINE = re.compile(r"^Run: (\S+)\s*$", re.MULTILINE)
+_RUN_ID = re.compile(r"/actions/runs/(\d+)")
+_RESULT = re.compile(r"^Result: (\w+)", re.MULTILINE)
+_LOG_TIME = re.compile(r"(\d{4}-\d\d-\d\dT[\d:.]+Z)")
+_SESSION_LINE = re.compile(r"\[SESSION\][^\n]*apiKeySource none[^\n]*")
+
+THREADS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100) {
+        nodes { id isResolved resolvedBy { login __typename } }
+      }
+    }
+  }
+}
+"""
+
+Gh = Callable[[list[str]], Any]
+GhText = Callable[[list[str]], str]
+
+
+class TimelineError(RuntimeError):
+    """A required GitHub read failed (exit 2) or the story has nothing to build from (exit 1)."""
+
+    def __init__(self, message: str, *, exit_code: int = 2) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+@dataclass(frozen=True)
+class Reader:
+    """GitHub reads only: `gh` JSON output and `gh run view --log` text, both injected."""
+
+    repo: str
+    gh: Gh
+    gh_text: GhText
+
+    def api(self, endpoint: str, *, paginate: bool = False) -> Any:
+        args = ["api", *(["--paginate"] if paginate else []), endpoint]
+        return self.gh(args)
+
+    def graphql(self, query: str, **variables: Any) -> Any:
+        if re.match(r"\s*mutation\b", query):
+            raise ValueError("hpw trial timeline makes no GitHub write")
+        args = ["api", "graphql", "-f", f"query={query}"]
+        for key, value in variables.items():
+            args += ["-F" if isinstance(value, int) else "-f", f"{key}={value}"]
+        return self.gh(args)
+
+    def log(self, run_id: str) -> str:
+        return self.gh_text(["run", "view", str(run_id), "--repo", self.repo, "--log"])
+
+
+def _time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _actor_of(event: dict[str, Any]) -> dict[str, Any] | None:
+    actor = event.get("actor") or event.get("user") or event.get("author")
+    return actor if isinstance(actor, dict) and actor.get("login") else None
+
+
+def _event_time(event: dict[str, Any]) -> str | None:
+    return event.get("created_at") or event.get("submitted_at")
+
+
+class _Runs:
+    """Verifies bookkeeping runs and reads their logs, each at most once."""
+
+    def __init__(self, reader: Reader) -> None:
+        self.reader = reader
+        self._runs: dict[str, dict[str, Any] | None] = {}
+        self._logs: dict[str, str | None] = {}
+
+    def run(self, run_id: str) -> dict[str, Any] | None:
+        if run_id not in self._runs:
+            try:
+                self._runs[run_id] = self.reader.api(f"repos/{self.reader.repo}/actions/runs/{run_id}")
+            except Exception:  # noqa: BLE001 - an unreadable run is "not verified", never a crash
+                self._runs[run_id] = None
+        return self._runs[run_id]
+
+    def log(self, run_id: str) -> str | None:
+        if run_id not in self._logs:
+            try:
+                self._logs[run_id] = self.reader.log(run_id)
+            except Exception:  # noqa: BLE001
+                self._logs[run_id] = None
+        return self._logs[run_id]
+
+    def verified(self, url: str, at: datetime | None) -> str | None:
+        """The run URL when the run is of this repository's bookkeeping workflow and its window holds `at`."""
+
+        match = _RUN_ID.search(url)
+        run = self.run(match.group(1)) if match else None
+        if not run or at is None:
+            return None
+        if ((run.get("repository") or {}).get("full_name") or "").lower() != self.reader.repo.lower():
+            return None
+        if not str(run.get("path") or "").endswith(BOOKKEEPING_WORKFLOW.rsplit("/", 1)[-1]):
+            return None
+        start, end = _time(run.get("run_started_at") or run.get("created_at")), _time(run.get("updated_at"))
+        if start is None or end is None or not start <= at <= end:
+            return None
+        return str(run.get("html_url") or url)
+
+
+def classify_text_event(event: dict[str, Any], runs: _Runs) -> tuple[str, str]:
+    actor = _actor_of(event)
+    if actor is None:
+        return PO_ACTION, "actor unreadable"
+    if actor.get("type") == "Bot":
+        return AUTOMATIC, "app bot"
+    body = str(event.get("body") or "")
+    if MARKER_PREFIX not in body:
+        return PO_ACTION, "no job evidence"
+    run_line = _RUN_LINE.search(body)
+    if not run_line:
+        return PO_ACTION, "bookkeeping marker without a Run line"
+    url = runs.verified(run_line.group(1), _time(_event_time(event)))
+    if url is None:
+        return PO_ACTION, "bookkeeping marker whose run could not be verified"
+    return AUTOMATIC, f"bookkeeping marker with verified run {url}"
+
+
+def _event_kind(event: dict[str, Any]) -> str | None:
+    kind = event.get("event")
+    if kind in {"commented", "reviewed", "ready_for_review", "convert_to_draft", "merged", "head_ref_deleted", "closed", "reopened"}:
+        return kind
+    if kind in {"labeled", "unlabeled"}:
+        return f"{kind} {((event.get('label') or {}).get('name') or '')}".strip()
+    return None
+
+
+def _log_resolutions(runs: _Runs, run_ids: list[str]) -> dict[str, tuple[str, str]]:
+    """thread id -> (time, run url) from `[THREAD RESOLVED]` lines in the given bookkeeping run logs."""
+
+    found: dict[str, tuple[str, str]] = {}
+    for run_id in run_ids:
+        text = runs.log(run_id)
+        for line in (text or "").splitlines():
+            match = re.search(r"\[THREAD RESOLVED\] thread=(\S+) pr=\d+ head=\S+ run=(\S+)", line)
+            if match:
+                stamp = _LOG_TIME.search(line)
+                found.setdefault(match.group(1), (stamp.group(1) if stamp else "unknown", match.group(2)))
+    return found
+
+
+def _not_found(cause: str) -> dict[str, Any]:
+    return {"found": False, "cause": cause}
+
+
+def _find_pr(reader: Reader, issue: int, events: list[dict[str, Any]]) -> dict[str, Any]:
+    candidates: list[int] = []
+    for event in events:
+        source = (event.get("source") or {}).get("issue") or {}
+        if event.get("event") == "cross-referenced" and source.get("pull_request") and source.get("number"):
+            candidates.append(int(source["number"]))
+    merged: list[dict[str, Any]] = []
+    for number in dict.fromkeys(candidates):
+        pull = reader.api(f"repos/{reader.repo}/pulls/{number}")
+        closes = re.search(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#{issue}\b", str(pull.get("body") or ""), re.IGNORECASE)
+        if pull.get("merged_at") and closes:
+            merged.append(pull)
+    if not merged:
+        raise TimelineError(f"issue #{issue} has no merged PR that closes it", exit_code=1)
+    return max(merged, key=lambda pull: str(pull["merged_at"]))
+
+
+def build_timeline(issue: int, *, repo: str, gh: Gh, gh_text: GhText) -> dict[str, Any]:
+    reader = Reader(repo, gh, gh_text)
+    runs = _Runs(reader)
+    try:
+        return _build(issue, reader, runs)
+    except TimelineError:
+        raise
+    except Exception as error:  # noqa: BLE001 - a failed required read must not print a partial timeline
+        raise TimelineError(f"a required GitHub read failed: {error}") from error
+
+
+def _build(issue: int, reader: Reader, runs: _Runs) -> dict[str, Any]:
+    repo = reader.repo
+    story = reader.api(f"repos/{repo}/issues/{issue}")
+    labels = [label.get("name") for label in story.get("labels") or []]
+    if story.get("pull_request") or "type:story" not in labels:
+        raise TimelineError(f"#{issue} is not a story", exit_code=1)
+    issue_events = reader.api(f"repos/{repo}/issues/{issue}/timeline", paginate=True) or []
+    pull = _find_pr(reader, issue, issue_events)
+    number = int(pull["number"])
+    pr_events = reader.api(f"repos/{repo}/issues/{number}/timeline", paginate=True) or []
+    reviews = reader.api(f"repos/{repo}/pulls/{number}/reviews", paginate=True) or []
+    owner, name = repo.split("/", 1)
+    threads = (
+        (((reader.graphql(THREADS_QUERY, owner=owner, name=name, number=number).get("data") or {}).get("repository") or {})
+         .get("pullRequest") or {}).get("reviewThreads") or {}
+    ).get("nodes") or []
+    trial_comments = reader.api(f"repos/{repo}/issues/{TRIAL_ISSUE}/comments", paginate=True) or []
+
+    ready = next(
+        (e for e in issue_events if e.get("event") == "commented" and READY_POINT in str(e.get("body") or "")), None
+    )
+    ready_time = _time(_event_time(ready)) if ready else None
+    deleted = next((e for e in pr_events if e.get("event") == "head_ref_deleted"), None)
+    end_time = _time(_event_time(deleted)) if deleted else None
+
+    raw: list[dict[str, Any]] = [dict(e) for e in issue_events]
+    raw += [dict(e) for e in pr_events]
+    raw.append({"event": "opened", "actor": pull.get("user"), "created_at": pull.get("created_at"), "html_url": pull.get("html_url")})
+    seen_reviews = {e.get("id") for e in pr_events if e.get("event") == "reviewed"}
+    raw += [dict(r, event="reviewed") for r in reviews if r.get("id") not in seen_reviews]
+
+    actions: list[dict[str, Any]] = []
+    for event in raw:
+        kind = "PR opened" if event.get("event") == "opened" else _event_kind(event)
+        stamp = _event_time(event)
+        moment = _time(stamp)
+        if kind is None or moment is None or (ready_time and moment < ready_time) or (end_time and moment > end_time):
+            continue
+        klass, basis = classify_text_event(event, runs)
+        actor = _actor_of(event)
+        actions.append({
+            "time": stamp, "actor": (actor or {}).get("login") or "unknown", "actor_type": (actor or {}).get("type") or "unknown",
+            "kind": kind, "url": event.get("html_url") or event.get("url"), "classification": klass, "basis": basis,
+        })  # fmt: skip
+
+    resolved = [t for t in threads if t.get("isResolved")]
+    if resolved:
+        opened = _time(pull.get("created_at"))
+        window = {
+            "created": f"{opened.strftime('%Y-%m-%dT%H:%M:%SZ')}..{_time(pull['merged_at']).strftime('%Y-%m-%dT%H:%M:%SZ')}" if opened else ""
+        }
+        listing = reader.api(
+            f"repos/{repo}/actions/workflows/{BOOKKEEPING_WORKFLOW.rsplit('/', 1)[-1]}/runs?per_page=100&created={window['created']}"
+        ) or {}
+        logged = _log_resolutions(runs, [str(r["id"]) for r in listing.get("workflow_runs") or []])
+        for thread in resolved:
+            by = thread.get("resolvedBy") or {}
+            login = by.get("login")
+            entry = logged.get(thread.get("id") or "")
+            if not login:
+                klass, basis = PO_ACTION, "actor unreadable"
+            elif by.get("__typename") == "Bot":
+                klass, basis = AUTOMATIC, "app bot"
+            elif entry:
+                klass, basis = AUTOMATIC, f"thread resolution logged in run {entry[1]}"
+            else:
+                klass, basis = PO_ACTION, "no job evidence"
+            actions.append({
+                "time": entry[0] if entry else "unknown", "actor": login or "unknown", "actor_type": by.get("__typename") or "unknown",
+                "kind": f"review thread resolved {thread.get('id')}", "url": None, "classification": klass, "basis": basis,
+            })  # fmt: skip
+
+    actions.sort(key=lambda a: (_time(a["time"]) is None, _time(a["time"]) or datetime.max.replace(tzinfo=timezone.utc), a["kind"]))
+    head = pull["head"]["sha"]
+    start_record = _trial_record(trial_comments, issue)
+
+    return {
+        "issue": issue, "pr": number, "repo": repo,
+        "ready_point": {"found": True, "time": ready.get("created_at"), "url": ready.get("html_url")} if ready
+        else _not_found("the story has no `Next action: Ready for implementation` comment; the timeline starts at its first event"),
+        "trial_period": _period(start_record, deleted),
+        "actions": actions,
+        "merged_head": {"found": True, "sha": head},
+        "independent_review": _review(reviews, head, pull),
+        "required_checks": _checks(reader, head, (pull.get("base") or {}).get("ref") or "main"),
+        "session_start": _session_start(runs, start_record),
+        "merge_run": _window_run(reader, pull.get("merged_at"), "merge"),
+        "cleanup_run": _window_run(reader, _event_time(deleted) if deleted else None, "cleanup"),
+        "trial_record": start_record or _not_found(f"no trial-start record for story #{issue} on #{TRIAL_ISSUE}"),
+        "po_action_count": sum(1 for a in actions if a["classification"] == PO_ACTION),
+    }  # fmt: skip
+
+
+def _trial_record(comments: list[dict[str, Any]], story: int) -> dict[str, Any] | None:
+    starts = []
+    for comment in comments:
+        text = str(comment.get("body") or "")
+        match = _START.search(text)
+        if match and int(match.group(3)) == story:
+            trial, seq, _, round_, run = match.groups()
+            result = _RESULT.search(text)
+            starts.append({
+                "found": True, "trial_id": trial, "sequence": int(seq), "round": round_, "run": run,
+                "result": (result.group(1) if result else "unknown"), "time": comment.get("created_at"), "url": comment.get("html_url"),
+            })  # fmt: skip
+    return min(starts, key=lambda s: str(s["time"])) if starts else None
+
+
+def _period(record: dict[str, Any] | None, deleted: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        "start": record["time"] if record else None,
+        "end": _event_time(deleted) if deleted else None,
+        "trial_id": record["trial_id"] if record else None,
+        "sequence": record["sequence"] if record else None,
+        "result": record["result"] if record else None,
+    }
+
+
+def _review(reviews: list[dict[str, Any]], head: str, pull: dict[str, Any]) -> dict[str, Any]:
+    author = ((pull.get("user") or {}).get("login") or "").lower()
+    on_head = [r for r in reviews if r.get("commit_id") == head and (r.get("user") or {}).get("login", "").lower() != author]
+    for wanted in ("APPROVED", "COMMENTED"):
+        match = [r for r in on_head if r.get("state") == wanted and (wanted == "APPROVED" or (r.get("user") or {}).get("type") == "Bot")]
+        if match:
+            chosen = max(match, key=lambda r: str(r.get("submitted_at")))
+            return {"found": True, "reviewer": chosen["user"]["login"], "state": wanted, "time": chosen.get("submitted_at"), "url": chosen.get("html_url")}
+    return _not_found(f"no approval or bot review on head {head}")
+
+
+def _checks(reader: Reader, head: str, base: str) -> dict[str, Any]:
+    try:
+        protection = reader.api(f"repos/{reader.repo}/branches/{base}/protection/required_status_checks") or {}
+        required = [c["context"] for c in protection.get("checks") or []] or list(protection.get("contexts") or [])
+    except Exception as error:  # noqa: BLE001
+        return _not_found(f"required checks unreadable: {error}")
+    if not required:
+        return _not_found(f"branch {base} has no required checks")
+    try:
+        listing = reader.api(f"repos/{reader.repo}/commits/{head}/check-runs?per_page=100") or {}
+    except Exception as error:  # noqa: BLE001
+        return _not_found(f"check runs on {head} unreadable: {error}")
+    results = {r.get("name"): r.get("conclusion") or r.get("status") for r in listing.get("check_runs") or []}
+    return {"found": True, "head": head, "checks": [{"name": n, "result": results.get(n, "not found")} for n in required]}
+
+
+def _session_start(runs: _Runs, record: dict[str, Any] | None) -> dict[str, Any]:
+    if record is None:
+        return _not_found("the story has no trial-start record")
+    run_id = str(record["run"])
+    url = f"https://github.com/{runs.reader.repo}/actions/runs/{run_id}"
+    text = runs.log(run_id)
+    if text is None:
+        return _not_found(f"the log of run {url} is unreadable or expired")
+    line = _SESSION_LINE.search(text)
+    if not line:
+        return _not_found(f"run {url} has no `[SESSION] … apiKeySource none` line")
+    return {"found": True, "run": url, "line": line.group(0).strip()}
+
+
+def _window_run(reader: Reader, at: str | None, what: str) -> dict[str, Any]:
+    moment = _time(at)
+    if moment is None:
+        return _not_found(f"the {what} event time is unknown")
+    day = moment.strftime("%Y-%m-%d")
+    try:
+        listing = reader.api(
+            f"repos/{reader.repo}/actions/workflows/{DISPATCHER_WORKFLOW.rsplit('/', 1)[-1]}/runs?per_page=100&created={day}..{day}"
+        ) or {}
+    except Exception as error:  # noqa: BLE001
+        return _not_found(f"dispatcher runs unreadable: {error}")
+    for run in listing.get("workflow_runs") or []:
+        start, end = _time(run.get("run_started_at") or run.get("created_at")), _time(run.get("updated_at"))
+        if start and end and start <= moment <= end:
+            return {"found": True, "run": run.get("html_url"), "start": run.get("run_started_at"), "end": run.get("updated_at")}
+    return _not_found(f"no dispatcher run's window holds the {what} event at {at}")
+
+
+def format_timeline(report: dict[str, Any]) -> str:
+    lines = [f"Story #{report['issue']} (PR #{report['pr']}, {report['repo']})", ""]
+    ready = report["ready_point"]
+    lines.append(f"Ready point: {ready['time']}" if ready["found"] else f"Ready point: not found ({ready['cause']})")
+    for a in report["actions"]:
+        lines.append(f"{a['time']}  {a['actor']}  {a['kind']}  {a['classification']}  {a['basis']}")
+    lines.append("")
+
+    def section(title: str, value: dict[str, Any], detail: str = "") -> None:
+        lines.append(f"{title}: {detail}" if value.get("found") else f"{title}: not found ({value.get('cause')})")
+
+    head = report["merged_head"]
+    section("Merged head", head, head.get("sha", ""))
+    review = report["independent_review"]
+    section("Independent review", review, f"{review.get('reviewer')} {review.get('state')} {review.get('time')} {review.get('url')}")
+    checks = report["required_checks"]
+    section("Required checks", checks, ", ".join(f"{c['name']}={c['result']}" for c in checks.get("checks", [])))
+    start = report["session_start"]
+    section("Session start", start, f"{start.get('run')} — {start.get('line')}")
+    for key, title in (("merge_run", "Merge run"), ("cleanup_run", "Cleanup run")):
+        section(title, report[key], str(report[key].get("run")))
+    record = report["trial_record"]
+    section("Trial record", record, f"{record.get('trial_id')} seq {record.get('sequence')} {record.get('result')} {record.get('url')}")
+    period = report["trial_period"]
+    lines.append(f"Trial period: {period['start'] or 'not found'} .. {period['end'] or 'not found'}")
+    lines.append(f"PO actions: {report['po_action_count']}")
+    return "\n".join(lines)
+
+
+def run_timeline(issue: int, *, repo: str, gh: Gh, gh_text: GhText, as_json: bool, out: Callable[[str], None] = print) -> int:
+    """Print the timeline; exit 0 built, 1 nothing to build from, 2 a required read failed."""
+
+    try:
+        report = build_timeline(issue, repo=repo, gh=gh, gh_text=gh_text)
+    except TimelineError as error:
+        print(f"trial timeline: {error}", file=sys.stderr)
+        return error.exit_code
+    out(json.dumps(report, indent=2) if as_json else format_timeline(report))
+    return 0
