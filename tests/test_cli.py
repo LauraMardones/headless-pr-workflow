@@ -721,3 +721,8 @@ def test_pre_merge_reports_rejected_codex_review_and_exits_1(monkeypatch, capsys
     assert payload["hard_gate_passed"] is False
     assert payload["approval_review_source"]["approval_source"] is None
     assert payload["approval_review_source"]["codex_review"]["status"] == "not-applicable"
+
+
+def test_catalog_lists_the_trial_command(capsys):
+    assert cli.main(["catalog"]) == 0
+    assert any(line.startswith("trial\t") for line in capsys.readouterr().out.splitlines())
