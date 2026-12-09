@@ -1018,3 +1018,143 @@ def test_one_off_fails_when_no_po_account_is_known(mod, monkeypatch):
 def test_maintenance_m11_passes_and_m9_fails(mod):
     assert sort_check(mod, catch_all_issue(mod, "### Catch-all sort \u2014 2026-12-09\nM11 fix.")).status == "pass"
     assert sort_check(mod, catch_all_issue(mod, "### Catch-all sort \u2014 2026-12-09\nM9.")).status == "fail"
+
+
+# --- workflow_classification (#791) --------------------------------------------------
+
+SONNET = "executor:claude-code-sonnet"
+FLOW, CP = "flow:orchestration", "cp:critical-path"
+
+
+def class_run(mod, *, kind="story", triggers=(), executor=SONNET, classification):
+    labels = (f"type:{kind}", "prio:P2", *triggers, executor)
+    issue = make_issue(mod, labels=labels, title=f"{kind.capitalize()}: x", classification=classification)
+    if kind != "story":
+        header = issue.body.split("\n\n## ", 1)[0]
+        typed = typed_issue(mod, kind, with_mapping=True)
+        issue = with_body(mod, issue, header + "\n\n## " + typed.body.split("\n\n## ", 1)[1])
+    return Env(mod, issue, repo_labels={executor}).run()
+
+
+CASES = [
+    ("orchestration only", ("yes", "no"), (FLOW,)),
+    ("critical path only", ("no", "yes"), (CP,)),
+    ("both positive", ("yes", "yes"), (FLOW, CP)),
+]
+
+
+@pytest.mark.parametrize("kind", ["story", "task", "bug"])
+@pytest.mark.parametrize("case, classification, triggers", CASES)
+def test_positive_classification_passes_on_opus_and_fails_on_sonnet(mod, kind, case, classification, triggers):
+    opus = class_run(mod, kind=kind, triggers=triggers, executor=OPUS, classification=classification)
+    assert failing(opus) == [], case
+    assert opus["workflow_classification"].status == "pass"
+    sonnet = class_run(mod, kind=kind, triggers=triggers, classification=classification)
+    assert failing(sonnet) == ["orchestration_executor"], case
+    assert sonnet["workflow_classification"].status == "pass"
+
+
+@pytest.mark.parametrize("kind", ["story", "task", "bug"])
+def test_both_negative_classification_permits_sonnet(mod, kind):
+    checks = class_run(mod, kind=kind, classification=("no", "no"))
+    assert failing(checks) == []
+    assert checks["workflow_classification"].detail == "workflow orchestration no, critical path no; labels agree"
+
+
+@pytest.mark.parametrize("kind", ["story", "task", "bug"])
+def test_missing_classification_fails_for_executable_types(mod, kind):
+    checks = class_run(mod, kind=kind, classification=None)
+    assert failing(checks) == ["workflow_classification"]
+    detail = checks["workflow_classification"].detail
+    assert "no 'Workflow orchestration:" in detail and "no 'Critical path:" in detail
+
+
+def test_one_missing_key_fails_naming_it(mod):
+    checks = class_run(mod, classification=classification_lines()[:1])
+    assert failing(checks) == ["workflow_classification"]
+    assert "no 'Critical path:" in checks["workflow_classification"].detail
+    assert "Workflow orchestration" not in checks["workflow_classification"].detail
+
+
+@pytest.mark.parametrize("line, detail", [
+    ("Critical path: maybe — unclear", "value 'maybe' is not yes or no"),
+    ("Critical path: — a reason", "value '<empty>' is not yes or no"),
+    ("Critical path:", "value '<empty>' is not yes or no"),
+    ("Critical path: no", "'Critical path: no' has no reason"),
+    ("Critical path: no —   ", "'Critical path: no' has no reason"),
+    ("Critical path: no because it changes no gate", "'Critical path: no' has no reason"),
+])
+def test_malformed_classification_fails(mod, line, detail):
+    checks = class_run(mod, classification=classification_lines()[:1] + [line])
+    assert failing(checks) == ["workflow_classification"]
+    assert detail in checks["workflow_classification"].detail
+
+
+@pytest.mark.parametrize("line", [
+    "Critical path: NO — changes no gate",
+    "critical path: No - changes no gate",
+    "Critical path: no—changes no gate",
+])
+def test_case_and_hyphen_forms_pass(mod, line):
+    assert failing(class_run(mod, classification=classification_lines()[:1] + [line])) == []
+
+
+@pytest.mark.parametrize("second", ["no", "yes"])
+def test_duplicate_key_fails_even_with_the_same_value(mod, second):
+    lines = classification_lines() + [f"Critical path: {second} — again"]
+    checks = class_run(mod, classification=lines)
+    assert failing(checks) == ["workflow_classification"]
+    assert "'Critical path:' appears 2 times" in checks["workflow_classification"].detail
+
+
+@pytest.mark.parametrize("classification, triggers, detail", [
+    (("yes", "no"), (), "'Workflow orchestration: yes' without the flow:orchestration label"),
+    (("no", "yes"), (), "'Critical path: yes' without the cp:critical-path label"),
+    (("no", "no"), (FLOW,), "'Workflow orchestration: no' with the flow:orchestration label"),
+    (("no", "no"), (CP,), "'Critical path: no' with the cp:critical-path label"),
+])
+def test_body_label_disagreement_fails_in_each_direction(mod, classification, triggers, detail):
+    checks = class_run(mod, triggers=triggers, executor=OPUS, classification=classification)
+    assert "workflow_classification" in failing(checks)
+    assert detail in checks["workflow_classification"].detail
+
+
+def test_issue_707_positive_declaration_missing_trigger_on_sonnet_fails(mod):
+    """#707: 'Critical path: yes', no trigger label, Sonnet — the executor rule skips, this check fails."""
+    checks = class_run(mod, classification=("no", "yes"))
+    assert checks["orchestration_executor"].status == "skip"
+    assert failing(checks) == ["workflow_classification"]
+
+
+def test_issue_628_missing_classification_label_with_opus_fails(mod):
+    """#628: 'Critical path: yes' without the label is caught even when the executor is Opus."""
+    checks = class_run(mod, executor=OPUS, classification=("no", "yes"))
+    assert failing(checks) == ["workflow_classification"]
+
+
+def test_only_header_lines_count(mod):
+    """A classification quoted under a heading is neither a declaration nor a duplicate."""
+    issue = make_issue(mod, decision="Critical path: yes — quoted in a decision")
+    assert failing(Env(mod, issue).run()) == []
+    bare = make_issue(mod, classification=None, decision="Workflow orchestration: no — x\nCritical path: no — x")
+    assert failing(Env(mod, bare).run()) == ["workflow_classification"]
+
+
+@pytest.mark.parametrize("kind", ["epic", "feature"])
+def test_classification_skips_for_epic_and_feature(mod, kind):
+    issue = make_issue(mod, labels=(f"type:{kind}", "prio:P2", FLOW), title=f"{kind.capitalize()}: x", classification=None)
+    check = Env(mod, issue).run()["workflow_classification"]
+    assert (check.status, check.detail) == ("skip", "not applicable to this issue type")
+
+
+def test_classification_failure_reaches_exit_code_text_and_json(mod, monkeypatch, capsys):
+    issue = make_issue(mod, classification=("no", "yes"))
+    patch_reads(mod, monkeypatch, issue)
+    assert mod.main(["--issue", "5", "--repo", REPO]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "Refine check: #5 fail (1 of 12): workflow_classification"
+    assert any(line.startswith("workflow_classification: fail - ") for line in lines)
+    patch_reads(mod, monkeypatch, issue)
+    assert mod.main(["--issue", "5", "--repo", REPO, "--json"]) == 1
+    data = json.loads(capsys.readouterr().out)
+    assert {c["id"]: c["status"] for c in data["checks"]}["workflow_classification"] == "fail"
