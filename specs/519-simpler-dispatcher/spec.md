@@ -11,6 +11,8 @@ HPW:s dispatcher ska vara lättare att förstå, ändra och testa genom att saml
 
 Minskningen ska också hålla. Skal-skriptens storleksgränser i `tests/test_dispatcher_shell_size.py` får bara sänkas, men idag märks en överskriden gräns först när PR:ens `pytest`-kontroll blir röd. Den 2026-12-08 klarade #812 förfiningen, PR #837 föll i CI på takgränsen och storyn fick delas i tre (#812, #838, #839). Därför stoppar förfiningen en sådan story innan den implementeras.
 
+Ett beslut som PO svarar på under /implement ska inte kosta en extra session. Den 2026-12-07 satte /implement #775 ett beslutsstopp och PO svarade efter sex minuter. Ändå behövdes ett andra `/unblock` för avlämningens stopp och en hel /refine-session för att skriva in svaret (#823).
+
 ## Scope
 
 In:
@@ -20,6 +22,7 @@ In:
 - Låt befintliga flöden för förfining, implementering, granskning, fixrundor, merge, cleanup och avbrott använda samma beslutsregler och beviskrav.
 - Lägg till regressionstester för de berörda tillståndsövergångarna och felvägarna.
 - En spärr i förfiningen för skal-skriptens storleksgränser. När en story, task eller bug listar en av dispatcherns räknade skalfiler under `## Files affected` måste dess Scope eller Definition of Done säga att de räknade skalfilerna inte växer, eller namnge de rader den tar bort. Annars fallerar `scripts/refine-check` ärendet. De räknade skalfilerna är samma filer som `tests/test_dispatcher_shell_size.py` räknar. Spärren gäller alla tre gränserna där: taket för `dispatcher-invoke.sh`, det sammanlagda taket och gränsen för varje annan räknad skalfil.
+- PO-svar på ett beslutsstopp från /implement på en story med öppen PR. /implement fortsätter på samma gren och PR, skriver in svaret under storyns `## Decisions` och ändrar bara det kriterium som stoppet gäller, så som det valda alternativet säger. Avlämningen räknar inte en session som slutar i sitt eget beslutsstopp som misslyckad.
 
 Out:
 
@@ -30,6 +33,10 @@ Out:
 - Att höja skal-skriptens storleksgränser eller göra undantag från dem.
 - Att förfiningen räknar hur många rader en story lägger till eller jämför dem med utrymmet under taket. CI-testet förblir den exakta kontrollen.
 - Gränsen 1 000 rader per fil i hela HPW; den ägs av Epic #733.
+- Beslutsstopp från /refine, eller från /implement innan storyn har en öppen PR. Där skriver /refine in svaret som idag.
+- Ett svar som ändrar scope. Det går via en spec-PR (ADR-009 punkt 5).
+- Att /implement ändrar ett annat kriterium eller lägger till ett nytt.
+- Waiver-vägen för review-fynd. Den är oförändrad.
 
 ## Acceptance Criteria
 
@@ -41,6 +48,8 @@ Out:
   - **Verified by:** Radantalet är högst 2 895; det sammanlagda radantalet i `scripts/dispatcher-*.sh` minskar, flyttade regler ligger i testade moduler och relevanta fokus- och CI-tester är gröna.
 - **E4:** En story som listar en av dispatcherns räknade skalfiler, men inte säger att skalfilerna håller sig inom sina storleksgränser, stoppas i förfiningen innan den implementeras.
   - **Verified by:** `scripts/refine-check`-tester för fyra fall: en räknad skalfil listad utan en sådan rad fallerar; med en rad om att skalfilerna inte växer godkänns; med namngivna borttagna rader godkänns; ingen räknad skalfil listad påverkas inte. Dessutom `refine-check`-utfallet för den första story som förfinas efter ändringen och listar en räknad skalfil.
+- **E5:** När PO svarar på ett beslutsstopp som /implement satte på en story med öppen PR, fortsätter arbetet på samma PR utan en /refine-session och utan ett andra `/unblock`.
+  - **Verified by:** Tester för fyra fall: ett besvarat beslutsstopp från /implement på en story med öppen PR startar /implement på samma PR, och storyn räknas inte som inte förfinad; en session som slutar i sitt eget beslutsstopp med en utkast-PR ger inget externt stopp och räknas inte som misslyckad; ett beslutsstopp från /refine går till /refine som idag; ett svar som ändrar scope ändrar inget kriterium. Dessutom körloggen och kommentarerna för den första story där PO svarar på ett beslutsstopp från /implement efter ändringen: ett enda `/unblock`, ingen /refine-session och svaret under storyns `## Decisions`.
 
 ## Decisions
 
@@ -91,6 +100,12 @@ Out:
 **Chosen:** När en /implement-session slutar i ett beslutsstopp som den själv satte och lämnar en utkast-PR, räknar avlämningen den inte som misslyckad. Dispatchern postar inget externt stopp, och PO behöver inte svara med ett andra `/unblock`. Det följer det som `docs/DISPATCHER-CONFIG.md` → What does not count redan säger.
 
 **Rejected:** Dagens avlämning, som postar ett eget stopp för en utkast-PR — PO måste då svara två gånger på samma stopp, som med #775 och PR #820.
+
+### Beslutsstopp utan öppen PR ligger utanför — 2026-12-09
+
+**Chosen:** Ändringen gäller bara ett beslutsstopp som /implement satte på en story med öppen PR. Ett stopp som /implement satte innan storyn hade en öppen PR, och ett stopp från /refine, skrivs in av /refine som idag.
+
+**Rejected:** Att också ta med stopp utan PR — då finns ingen gren att fortsätta på, och det var inte det fallet som kostade i #775.
 
 
 ## Checked Against
