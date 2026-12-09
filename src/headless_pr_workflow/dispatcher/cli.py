@@ -169,6 +169,7 @@ def build_parser() -> argparse.ArgumentParser:
     sb_read = session_blocker_ops.add_parser("read", add_help=False)
     sb_read.add_argument("--repo", required=True)
     sb_read.add_argument("--issue", type=_positive, required=True)
+    sb_read.add_argument("--pr", type=_positive, default=None)  # also read the PR's comments (turn-budget hand-off, #813)
     sb_read.add_argument("--dry-run", action="store_true")  # accepted: the command never writes
     # The one open-blocker rule (#646): ``decide`` over comments already read, ``open`` over the story's comments.
     sb_decide = session_blocker_ops.add_parser("decide", add_help=False)
@@ -1131,7 +1132,7 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _emit(read_open_blocker(gateway, args.issue, env=_open_blocker_env(args, settings),
                                        **_open_blocker_inputs(args)))  # fmt: skip
     if args.block == "session-blocker":
-        return _emit(read_session_blocker(gateway, args.issue))
+        return _emit(read_session_blocker(gateway, args.issue, pr=args.pr))
     if args.block == "codex-worker":
         return _run_worker(args, gateway, settings)
     if args.block == "failure-stop":

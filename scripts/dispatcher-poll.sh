@@ -170,7 +170,7 @@ rest_get_all() {
     local path="$1" page=1 chunk all='[]' sep='?'
     [[ "$path" == *"?"* ]] && sep='&'
     while :; do
-        chunk=$(curl -sf \
+        chunk=$(curl -sSf \
             -H "Authorization: Bearer $TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "$REST/$path${sep}per_page=100&page=$page") || return 1
@@ -184,21 +184,7 @@ rest_get_all() {
 # The readers scripts/lib/in-flight.sh calls.
 inflight_get_all() { rest_get_all "$1"; }
 inflight_get_page() {
-    curl -sf \
-        -H "Authorization: Bearer $TOKEN" \
-        -H "Accept: application/vnd.github+json" \
-        "$REST/$1"
-}
-
-# The rate limit (issue #660): GET /rate_limit does not count against it; the status of a read names a 403/429.
-inflight_get_rate_limit() {
-    curl -sf \
-        -H "Authorization: Bearer $TOKEN" \
-        -H "Accept: application/vnd.github+json" \
-        "$REST/rate_limit"
-}
-inflight_get_status() {
-    curl -s -o /dev/null -w '%{http_code}' \
+    curl -sSf \
         -H "Authorization: Bearer $TOKEN" \
         -H "Accept: application/vnd.github+json" \
         "$REST/$1"

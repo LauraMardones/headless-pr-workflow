@@ -68,6 +68,7 @@ _UNBLOCKED_LINE = re.compile(r"^\s*Unblocked\b(?!\s+when\b)", re.M | re.I)
 _DECLARATION = re.compile(r"^## Blocked Declaration", re.M)
 _SUMMARY_COMMAND_IMPLEMENT = re.compile(r"^[ \t]*Command:[ \t]*implement[ \t]*$", re.M | re.I)
 _SUMMARY_NEXT = re.compile(r"^[ \t]*Next:[ \t]*([A-Za-z]+)[ \t]*$", re.M | re.I)
+_TURN_BUDGET = re.compile(r"turn limit\s+(\d+),\s*hand-off at\s+(\d+)", re.I)
 _MARKER_HEAD = re.compile(r"<!-- hpw:dispatcher [^>]*\bhead=([0-9a-fA-F]+)")
 
 
@@ -116,14 +117,39 @@ def open_session_finding(facts: _Facts, comments: list[dict[str, Any]]) -> dict[
     return {"url": newest.get("html_url"), "created_at": since}
 
 
-def read_session_blocker(gateway: Gateway, story: int, *, env: Mapping[str, str] | None = None) -> Result:
+def turn_budget_handoff(facts: _Facts, comments: list[dict[str, Any]]) -> dict[str, int] | None:
+    """``{limit, handoff}`` when the newest trusted ``Command: implement`` Session Summary is ``Next: implementation``
+    and names ``turn limit <limit>, hand-off at <handoff>`` (``.claude/commands/implement.md`` step 14), else ``None``
+    (issue #813). Pure: no gateway, no model, no write."""
+
+    newest: dict[str, Any] | None = None
+    for comment in comments:
+        body = str(comment.get("body") or "")
+        if not (facts.trusted(comment) and "## Session Summary" in body and _SUMMARY_COMMAND_IMPLEMENT.search(body)):
+            continue
+        if newest is None or str(comment.get("created_at") or "") >= str(newest.get("created_at") or ""):
+            newest = comment
+    body = str((newest or {}).get("body") or "")
+    next_match = _SUMMARY_NEXT.search(body)
+    budget = _TURN_BUDGET.search(body)
+    if not (next_match and next_match.group(1).lower() == "implementation" and budget):
+        return None
+    return {"limit": int(budget.group(1)), "handoff": int(budget.group(2))}
+
+
+def read_session_blocker(gateway: Gateway, story: int, *, env: Mapping[str, str] | None = None,
+                         pr: int | None = None) -> Result:
     env = os.environ if env is None else env
     try:
         comments = gateway.list_comments(story)
+        pr_comments = gateway.list_comments(pr) if pr else []
     except GatewayError as exc:
         log(f"[SESSION-BLOCKER] unreadable: {exc}")
         return Result(OPERATION, "unreadable", error=str(exc), fields={"outcome": "none"}, block=BLOCK)
     facts = _Facts(gateway, env)
+    if pr:
+        budget = turn_budget_handoff(facts, [*comments, *pr_comments])
+        return Result(OPERATION, "read", fields={"outcome": "none", **({"turn_budget": budget} if budget else {})}, block=BLOCK)
     blocker = open_session_blocker(facts, list(comments))
     if blocker is not None:
         return Result(OPERATION, "read", fields={"outcome": "open_blocker", **blocker}, block=BLOCK)
@@ -320,7 +346,16 @@ def _post_for(outcome: str, facts: Mapping[str, Any], fields: Mapping[str, Any])
                        "and the dispatcher resumes the story"))
     elif outcome == "draft":
         post["error"] = f"Error: PR #{n} for #{issue} is still a draft after /implement."
-        post["blocker"] = _blocker_post()
+        budget = session.get("turn_budget") if isinstance(session.get("turn_budget"), Mapping) else None
+        if budget:
+            post["blocker"] = _blocker_post(
+                reason=f"/implement stopped at its turn budget (turn limit {budget.get('limit')}, hand-off at {budget.get('handoff')}); "
+                       f"PR #{n} stays a draft with the session's pushed work",
+                unblocked_when=f"the PO replies /unblock on #{issue}; /implement then continues on the same branch and PR #{n}",
+                next_step=("/unblock", str(issue), "a reply on GitHub",
+                           f"/implement {issue} continues on the same branch and PR #{n}"))
+        else:
+            post["blocker"] = _blocker_post()
     elif outcome in ("waits_for_po", "hand_off"):
         # A round with only Out of scope findings (the session declared a decision blocker) or the post-waiver round (the
         # PO's /unblock follows the blocker) pushes nothing by design (issue #357): record the attempt so the round does
@@ -352,6 +387,8 @@ def _post_for(outcome: str, facts: Mapping[str, Any], fields: Mapping[str, Any])
         post["error"] = (f"Error: /implement for #{issue} pushed no new commit to PR #{n}; the findings recorded for head "
                          f"{short} are still open.")
         post["blocker"] = _blocker_post(marker=_pr_marker(pr))
+    if post["blocker"] and facts.get("push_state"):
+        post["blocker"]["state"] = str(facts["push_state"])
     return post
 
 

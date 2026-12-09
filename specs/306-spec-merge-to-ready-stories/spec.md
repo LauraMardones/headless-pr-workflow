@@ -17,6 +17,7 @@ In:
 - Refinement sessions start as ADR-012 describes: the dispatcher runs Claude Code on the PO's subscription token, with the same gates as an implementation session (#319).
 - Rewritten `/refine*` commands: a tech-lead role that reads the spec at a known commit, makes no product decisions, raises a decision blocker for a specification defect instead of asking the PO, records the spec commit it refined against, and writes no board status and no `PO status:` line. This includes the refinement completeness check (`scripts/refine-check`, #344).
 - Traced acceptance criteria: Feature criteria name the Epic criteria they serve, and story criteria name their Feature criteria. Stories already carry a requirements mapping (#350). A script checks across the Epic that every Epic criterion is covered and that no criterion lacks a parent.
+- A comment on an issue the scheduler cannot place: when a Story, Task or Bug is opened without a `Parent epic:` or a `Feature group:` line, the automation posts a comment within two minutes that names the missing line and how to fix it. It never edits the issue's body, labels or board status, and it writes nothing while `DISPATCHER_ENABLED` is not `true` (#699).
 - Just-in-time story refinement: the Tech Lead keeps 3–5 stories ready to implement and refines no further ahead. The big-bang exception in `docs/REFINEMENT-PIPELINE.md` is removed. A refined story that waits for a hard dependency counts toward the buffer. One exception: an unrefined hard dependency of such a waiting story is refined even when the buffer is full, so only those dependencies can take the buffer above five.
 - Just-in-time Feature breakdown: the Tech Lead breaks the next Feature into stories only when the ready buffer needs refilling and no story from an earlier breakdown is left to refine. A story that cannot be refined now, because it waits for the PO's answer to a decision blocker or its last refinement failed, does not hold back the next breakdown. The Epic-to-Feature breakdown still happens at once after a spec merge.
 - Order between Epics: the PO sets a priority label on an Epic and the scheduler follows it. Equal priority falls back to the earlier spec merge.
@@ -46,6 +47,8 @@ Out:
 - WSJF ordering (#400) and recording the allowance cost of each issue (#399). They wait for a later Epic.
 - A dashboard that replaces the board.
 - Pre-delivery intake (#236).
+- Adding a missing `Parent epic:` or `Feature group:` line automatically, or moving such an issue to the catch-all. The comment only reports.
+- A hook that stops a plain `gh issue create` in an assistant session (#699 → Out of scope).
 
 ## Acceptance Criteria
 
@@ -53,8 +56,8 @@ The proof Epic is the first Epic whose spec merges after this Epic's work is in 
 
 - **E1:** After a spec PR merges, the Epic's Features exist and 3–5 stories are ready to implement with no PO action, when no decision blocker arises. Nothing is refined under an Epic with no merged spec.
   - **Verified by:** closure evidence showing that the proof Epic's issue timelines contain no PO comment or command between the spec merge and the stories being ready, and that an Epic without a merged spec had no refinement activity in the same period, with the scheduler naming the missing spec as the reason.
-- **E2:** Every Feature criterion and every story criterion names the parent criterion it serves, and every Epic criterion is covered.
-  - **Verified by:** closure evidence with the coverage check's output for the proof Epic, showing no uncovered Epic criterion and no criterion without a parent. The PO follows one chain from a story criterion up to an Epic criterion.
+- **E2:** Every Feature criterion and every story criterion names the parent criterion it serves, and every Epic criterion is covered. A Story, Task or Bug opened without a `Parent epic:` or a `Feature group:` line gets a comment within two minutes that names the missing line and how to fix it.
+  - **Verified by:** closure evidence with the coverage check's output for the proof Epic, showing no uncovered Epic criterion and no criterion without a parent. The PO follows one chain from a story criterion up to an Epic criterion. The evidence also shows one real issue opened without one of those lines, with the time it was opened and the time of the comment, within two minutes; when no such issue was opened, the tests for the comment are the evidence.
 - **E3:** Refinement makes no product decision. What the spec does not settle, including a merged spec that fails the Definition of Ready, reaches the PO as a decision blocker, and refinement resumes after the PO's answer.
   - **Verified by:** the PO posts a usage finding that contradicts a criterion of a story not yet refined. The next refinement raises a decision blocker and leaves the criterion unchanged, and it continues after the PO's `/unblock` comment. Closure evidence also shows the spec check's tests for a spec that fails the Definition of Ready.
 - **E4:** A story becomes ready to implement only when it is refined and every hard dependency is closed. The ready buffer holds 3–5 stories while unrefined work remains. A refined story that waits for a hard dependency counts toward the buffer, and an unrefined hard dependency of such a story is refined even when the buffer is full; only those dependencies take the buffer above five. A Feature is broken into stories only when the buffer needs refilling and no story from an earlier breakdown is left to refine.
@@ -200,6 +203,41 @@ The proof Epic is the first Epic whose spec merges after this Epic's work is in 
 **Chosen:** The Tech Lead decides how the exception works with the scheduler's other rules, including a dependency whose Feature is not refined yet. Two bounds hold: the buffer alone never holds such a dependency back, and nothing is refined under an Epic with no merged spec.
 **Rejected:** The exception also refines the dependency's Feature when the buffer is full, as a product rule — it fixes one mechanism in the spec where the outcome is enough. The exception covers the dependency story only — under an unrefined Feature the stall could remain.
 
+### An issue the scheduler cannot place gets a comment when it is opened — 2026-12-08
+
+**Chosen:** When a Story, Task or Bug is opened without a `Parent epic:` or a `Feature group:` line, the automation posts a comment that names the missing line and how to fix it. Both lines count, because the scheduler skips the issue in both cases (`no-parent`, `no-feature`). The comment belongs to this Epic, next to Feature #460's F2.11 ("no Story, Task or Bug stays directly under an Epic"). The PO chose this home on #699 (option a, [reply](https://github.com/LauraMardones/headless-pr-workflow/issues/699#issuecomment-7415809233) to the [blocker](https://github.com/LauraMardones/headless-pr-workflow/issues/699#issuecomment-7408842659)) and confirmed it in this session. Evidence on #699: on 2026-11-29 the open issues #399, #484 and #508 had no `Feature group:` line, and a rule in an assistant memory had not prevented it (#626).
+**Rejected:** A class for guards on catch-all filing in spec #530 (#699 option b) — the rule that no story stays without a Feature belongs to this Epic. Do not do it (#699 option c) — the `no-feature` note (#616) comes only after a scheduler run and covers no issue without `Parent epic:`. A comment for a missing `Parent epic:` only — a missing `Feature group:` would still be found only after a scheduler run.
+
+### The comment only reports — 2026-11-29
+
+**Chosen:** The automation posts a comment and never edits the issue's body, labels or board status. It does not add the missing lines, because `Found under:` and `Origin:` cannot be known, and spec #504 (E1) requires both on a catch-all issue. The PO chose this on #699 (option A, 2026-11-29, in a PO session). Reconfirmed by the PO on 2026-12-08.
+**Rejected:** Move the issue to the catch-all automatically (#699 option B) — the automation would have to guess the origin.
+
+### The comment comes within two minutes — 2026-12-08
+
+**Chosen:** Two minutes from the issue being opened to the comment, the same bound as the board after an event (E6).
+**Rejected:** No bound in the spec — E2 could not be checked against a fixed number at closure.
+
+### The comment follows the pause switch — 2026-12-08
+
+**Chosen:** No comment while `DISPATCHER_ENABLED` is not `true`. #160's decision "Pause mechanism" keeps its meaning: the switch stops every automation write, as for the event-driven board writes.
+**Rejected:** Comment also while paused — the pause switch would no longer stop every automation write.
+
+### The comment is part of E2 — 2026-12-08
+
+**Chosen:** E2 is amended: a Story, Task or Bug opened without `Parent epic:` or `Feature group:` gets the comment within two minutes. An issue without a parent is a gap in the chain E2 traces. Its **Verified by:** adds one real issue with the open and comment times.
+**Rejected:** Amend E4 — E4 is about when a story becomes ready, not about a missing parent. A new criterion E9 — one more closure check for the same outcome, a chain with no missing parent.
+
+### Evidence for the comment — 2026-12-08
+
+**Chosen:** The closure evidence shows one real issue that got the comment, with its open and comment times. When no such issue was opened, the tests for the comment are the evidence, as for the dependency exception in E4.
+**Rejected:** The PO opens an issue by hand to check it — a fourth hands-on check, against the decision "Eight Epic criteria, three of them checked by hand". The tests only — no live run would show the comment when one is available.
+
+### A hook against plain issue creation stays out — 2026-12-08
+
+**Chosen:** A hook that stops a plain `gh issue create` in an assistant session is not part of this Epic, as #699 states. The PO may ask for it later.
+**Rejected:** Take it into this Epic — #699 left it out, and the comment covers every way an issue is opened, including the GitHub web form.
+
 ## Checked Against
 
 - ADR-001 (runner integration) — no conflict; superseded by ADR-002.
@@ -249,6 +287,16 @@ The proof Epic is the first Epic whose spec merges after this Epic's work is in 
 - `docs/DISPATCHER-CONFIG.md` → WIP and queue limits (`READY_BUFFER_MAX`, "the most ready and waiting stories") and → Ready buffer, and `docs/REFINEMENT-PIPELINE.md` → Buffer Target ("Why not more than 5"), checked 2026-12-04 — they state the limit with no exception. Updated when the exception is implemented. The escalation row for a buffer at zero with no issue refinable without an unresolved dependency is kept.
 - #703 (Bug under catch-all Feature #538, found under #306), checked 2026-12-04 — its outcome and the PO's choice of option b are carried into Scope, E4 and Decisions after the PO confirmed them in this session. Which Feature holds it is delegated.
 - #704 and #508 (the scheduler reads every issue number on the `Hard depends on` line as a dependency, also context mentions), checked 2026-12-04 — no conflict, a risk: with the exception, a wrongly read dependency can start a refinement above `READY_BUFFER_MAX`. Their order against the exception is part of the delegated ordering.
+- #699 (Story under catch-all Feature #538, found under #530), checked 2026-12-08 — its outcome, the PO's option A of 2026-11-29 and option a of 2026-12-04 are carried into Scope, E2 and Decisions after the PO confirmed them in this session. Its draft scope and open questions are input only. Which Feature holds it is delegated.
+- Feature #460 → F2.11 and the `no-feature` note (#616; `docs/DISPATCHER-CONFIG.md` → Scheduler, "The `no-feature` note"), checked 2026-12-08 — no conflict, an overlap: the note comes after a scheduler run and covers only a missing `Feature group:`; the new comment comes when the issue is opened and also covers a missing `Parent epic:`. How the two relate is delegated. #460 is closed (2026-12-05), so where the criterion lives is part of the delegated slicing.
+- `docs/commands/dispatcher-facts.md` (`no-parent`) and `docs/commands/dispatcher-scheduler.md` (`no-feature`), checked 2026-12-08 — no conflict. The scheduler's skip reasons are unchanged; the comment adds no scheduling rule.
+- ADR-010 items 3 and 4 (one writer of board status; scheduling from facts), checked 2026-12-08 — no conflict. The comment writes no board status and starts no work.
+- ADR-013 (an external scheduler starts the dispatcher every five minutes), checked 2026-12-08 — no conflict. A comment on an issue event starts no session, so it is not a dispatcher run.
+- ADR-014 (dispatcher building blocks), checked 2026-12-08 — no conflict. It binds the technical approach: the rule that decides from GitHub facts whether to comment is written in Python, and the comment goes through the verified write and the own-account marker.
+- ADR-016 and ADR-017 (the automation's own GitHub App; the board stays on `PROJECT_TOKEN`), checked 2026-12-08 — no conflict. The comment is an automation write like the `no-feature` note; which token writes it follows those ADRs.
+- #160 spec, decision "Pause mechanism", checked 2026-12-08 — no conflict; kept by the decision "The comment follows the pause switch".
+- Spec #530 → Checked Against (`facts.py` and `scheduler.py`: catch-all issues carry `Parent epic:` and `Feature group:`) and spec #504 → E1 and its decision on how a catch-all issue is filed (`Found under:` and `Origin:`), checked 2026-12-08 — no conflict. The comment adds no line and so never guesses an origin.
+- This spec's decision "Eight Epic criteria, three of them checked by hand", checked 2026-12-08 — no conflict. The comment adds no hands-on check (decision "Evidence for the comment").
 
 ## Delegated to the Tech Lead
 
@@ -260,6 +308,7 @@ The proof Epic is the first Epic whose spec merges after this Epic's work is in 
 - How the queue of stories waiting for refinement is shown on the board, within ADR-010.
 - For the event-driven board writes: which PR and issue events start a write, how two writes are kept from leaving an older status, and whether #573 is kept, moved under a Feature of this Epic or rewritten.
 - For the dependency exception: how the scheduler finds an unrefined hard dependency of a waiting story, in which step it refines it, how it works with the Epic-first and Feature-first rules (including a dependency whose Feature is not refined yet), and whether #703 is kept, moved under a Feature of this Epic or rewritten. Bound by the decision "The mechanics of the dependency exception are delegated".
+- For the comment on an issue the scheduler cannot place: which issue events start the check (opened, and whether also edited), whether an issue gets one comment or an updated one, what happens to an issue opened with no type label, the exact text and the fix it names, how it relates to the `no-feature` note of #616, and whether #699 is kept, moved under a Feature of this Epic or rewritten. Bound by the decisions "The comment only reports", "The comment comes within two minutes" and "The comment follows the pause switch".
 - How a spec merge and a scope change are detected, and how "affected" Features and stories are determined for re-refinement.
 - The form of the refinement record, where the spec commit is recorded, and how a criterion names its parent.
 - The form of the Epic issue as index.

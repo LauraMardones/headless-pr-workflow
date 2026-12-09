@@ -2019,8 +2019,7 @@ no_push_round_facts() {
 # blocker). This shim reads the facts, posts what the rule returns and keeps the exit code; an answer it cannot read fails closed.
 hand_off_to_codex_review_loop() {
     local head_before="${1:-}" blocker_before="${2:-}" reviewer="$STORY_HAND_OFF_REVIEWER" pr_json pr_number pr_draft pr_head
-    local pr_fact=null session=null conflicts=false due=false no_push=null out post note blocker
-    LAST_ACTION="hand-off to the Codex review loop for #$ISSUE_NUMBER"
+    local pr_fact=null session=null conflicts=false due=false no_push=null out post note blocker push_state=""; LAST_ACTION="hand-off to the Codex review loop for #$ISSUE_NUMBER"
     pr_json=$(find_linked_pr_json "$ISSUE_NUMBER")
     pr_number=$(jq -r '.number // empty' <<< "$pr_json") pr_draft=$(jq -r '.draft // false' <<< "$pr_json") pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
     $DRY_RUN && { echo "[DRY RUN] Would hand #$ISSUE_NUMBER to the Codex review loop ($reviewer) on ${pr_number:+PR #$pr_number}$([[ -n "$pr_number" ]] || echo 'the PR /implement opens'): no /review session and no board status write"; return 0; }
@@ -2030,15 +2029,16 @@ hand_off_to_codex_review_loop() {
     else
         pr_fact=$(jq -c '{number, draft: (.draft // false), head: .head.sha}' <<< "$pr_json")
         if [[ "$pr_draft" == "true" ]]; then
-            pr_conflicts_with_main "$pr_number" && conflicts=true
+            pr_conflicts_with_main "$pr_number" && conflicts=true; push_stopped_session_commits "$ISSUE_NUMBER"; push_state="$SESSION_PUSH_STATE"; [[ "$SESSION_PUSH_PUSHED" -eq 0 ]] || record_merge_owner "$ISSUE_NUMBER" "$pr_head" || true  # E11 (#813): the pushed head gets its merge owner
+            session=$(DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" "$HPW_BIN" dispatcher session-blocker read --repo "$REPO" --issue "$ISSUE_NUMBER" --pr "$pr_number" 2>/dev/null) || session=null
         elif [[ -n "$pr_head" ]] && fix_round_facts "$ISSUE_NUMBER" "$pr_number" "$pr_head"; then
             due=$(jq -r '.due == true' <<< "$FIX_ROUND_JSON")
             if $due; then no_push=$(no_push_round_facts "$blocker_before" "$pr_number"); fi
         fi
     fi
-    out=$(printf '{"issue":%s,"reviewer":%s,"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s}' \
+    out=$(printf '{"issue":%s,"reviewer":%s,"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s,"push_state":%s}' \
             "$ISSUE_NUMBER" "$(jq -Rn --arg r "$reviewer" '$r')" "$pr_fact" "$(jq -Rn --arg h "$head_before" '$h')" \
-            "$session" "$conflicts" "$due" "$no_push" \
+            "$session" "$conflicts" "$due" "$no_push" "$(jq -Rn --arg p "$push_state" '$p')" \
         | "$HPW_BIN" dispatcher session-blocker outcome 2>/dev/null) || true
     post=$(jq -cen 'inputs | select(.ok == true) | .post' <<< "$out" 2>/dev/null) \
         || post='{"error":"Error: hpw dispatcher session-blocker outcome could not decide the end of /implement.","blocker":{"failed":false,"next":["","","",""]}}'
@@ -2098,7 +2098,7 @@ ask_resume_gate() {
 
 # resume_session_allowed <issue> — the spec part of the gate, on facts read once per run.
 resume_session_allowed() {
-    [[ -n "$RESUME_FACTS_JSON" ]] || RESUME_FACTS_JSON=$("$HPW_BIN" dispatcher facts read --repo "$REPO" 2>/dev/null) \
+    [[ -n "$RESUME_FACTS_JSON" ]] || RESUME_FACTS_JSON=$(inflight_read "read the facts" "$HPW_BIN" dispatcher facts read --repo "$REPO") \
         || RESUME_FACTS_JSON="${RESUME_FACTS_JSON:-null}"
     ask_resume_gate "$1" "$(jq -c '{facts: .}' <<< "$RESUME_FACTS_JSON" 2>/dev/null || echo '{"facts": null}')"
 }
@@ -2733,7 +2733,7 @@ if ! inflight_prepare || ! inflight_compute; then
 fi
 IN_IMPL_ITEMS="[]"
 for active_num in $(jq -r --argjson target "$ISSUE_NUMBER" '.in_implementation[] | select(. != $target)' <<< "$INFLIGHT_JSON"); do
-    active_issue=$(gh api "repos/$REPO/issues/$active_num") || {
+    active_issue=$(inflight_read "WIP pre-flight read of #$active_num" gh api "repos/$REPO/issues/$active_num") || {
         echo "Error: could not read #$active_num for the WIP pre-flight of #$ISSUE_NUMBER; /implement not started." >&2
         exit 1
     }
