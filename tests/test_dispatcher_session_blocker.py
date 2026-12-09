@@ -700,3 +700,15 @@ def test_777_the_cli_returns_the_post_object_and_fails_closed_on_a_non_object(ca
     monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
     code = dispatcher_main(["session-blocker", "outcome"])
     assert code == 3 and json.loads(capsys.readouterr().out)["ok"] is False
+
+
+def test_813_turn_budget_handoff_names_the_cause_and_the_unblock_step_else_the_generic_blocker() -> None:
+    pr = {"number": 9, "draft": True, "head": HEAD}
+    budget = {"outcome": "none", "turn_budget": {"limit": 110, "handoff": 73}}
+    out = posted(pr=pr, session=budget, push_state="2 commit(s) pushed; branch b")
+    blocker = out["blocker"]
+    assert out["outcome"] == "draft" and blocker["failed"] is False
+    assert "turn limit 110, hand-off at 73" in blocker["reason"] and blocker["state"] == "2 commit(s) pushed; branch b"
+    assert blocker["next"][0] == "/unblock" and blocker["next"][1] == "7"
+    generic = posted(pr=pr, session={"outcome": "none"})["blocker"]
+    assert generic["failed"] is False and generic["reason"] == "" and generic["next"] == ["", "", "", ""]
