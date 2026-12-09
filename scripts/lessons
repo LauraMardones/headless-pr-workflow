@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""List and check the lesson files under docs/lessons/.
+
+Usage:
+  scripts/lessons match --tag <t> [--tag <t> ...] [--kind workflow|product] [--root <dir>]
+  scripts/lessons check [--root <dir>]
+
+match prints, one per line in path order, the repo-relative path of every lesson
+file whose topic tags include at least one requested tag (and whose kind equals
+--kind when given). Exit 0, also when nothing matches; exit 2 with a reason on
+stderr for an unknown tag, a missing --tag or an unparsable lesson file.
+
+check exits 0 when every check passes, 1 naming each failing file and reason,
+2 when docs/lessons/ or its README cannot be read.
+
+The topic-tag vocabulary is the `Topic tags:` line of docs/lessons/README.md.
+Every *.md directly under docs/lessons/ except README.md is a lesson file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+LESSONS_DIR = "docs/lessons"
+KINDS = ("workflow", "product")
+SECTIONS = ("## Lesson", "## Why", "## How to apply")
+VOCAB = re.compile(r"^Topic tags:[ \t]*(.*\S)[ \t]*$", re.M)
+TAGS = re.compile(r"^Tags:[ \t]*(.*\S)[ \t]*$", re.M)
+SEEN = re.compile(r"^Seen in:[ \t]*(.*\S)[ \t]*$", re.M)
+SOURCE = re.compile(r"^Source:[ \t]*\S", re.M)
+EPIC = re.compile(r"#(\d+)")
+INDEX_ITEM = re.compile(r"^- \[`([^`]+)`\]\(([^)]+)\)", re.M)
+PROMOTED_ITEM = re.compile(r"^- `([^`]+\.md)` — promoted \S+ to `([^`]+)`", re.M)
+
+
+class ReadError(Exception):
+    pass
+
+
+def split_tags(text: str) -> list[str]:
+    return [t.strip() for t in text.split(",") if t.strip()]
+
+
+def section(text: str, heading: str) -> str:
+    m = re.search(rf"^{re.escape(heading)}[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+    return m.group(1) if m else ""
+
+
+def read_readme(root: Path) -> tuple[str, list[str]]:
+    try:
+        text = (root / LESSONS_DIR / "README.md").read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ReadError(f"cannot read {LESSONS_DIR}/README.md: {exc}")
+    m = VOCAB.search(text)
+    if not m:
+        raise ReadError(f"{LESSONS_DIR}/README.md has no 'Topic tags:' line")
+    return text, split_tags(m.group(1))
+
+
+def lesson_files(root: Path) -> list[Path]:
+    try:
+        return sorted(p for p in (root / LESSONS_DIR).glob("*.md") if p.name != "README.md")
+    except OSError as exc:
+        raise ReadError(f"cannot read {LESSONS_DIR}: {exc}")
+
+
+def tag_known(tag: str, vocab: list[str], root: Path) -> bool:
+    if tag in vocab:
+        return True
+    if tag.startswith("lens-") and len(tag) > 5:
+        return (root / ".claude/commands/refinement-lenses" / f"{tag[5:]}.md").is_file()
+    return False
+
+
+def parse_tags(text: str) -> tuple[list[str], list[str]] | None:
+    m = TAGS.search(text)
+    if not m:
+        return None
+    tags = split_tags(m.group(1))
+    return [t for t in tags if t in KINDS], [t for t in tags if t not in KINDS]
+
+
+def cmd_match(args: argparse.Namespace) -> int:
+    root = Path(args.root)
+    try:
+        _, vocab = read_readme(root)
+        files = lesson_files(root)
+    except ReadError as exc:
+        print(f"lessons: {exc}", file=sys.stderr)
+        return 2
+    if not args.tag:
+        print("lessons: match needs at least one --tag", file=sys.stderr)
+        return 2
+    for tag in args.tag:
+        if not tag_known(tag, vocab, root):
+            print(f"lessons: unknown tag '{tag}'", file=sys.stderr)
+            return 2
+    out = []
+    for path in files:
+        rel = f"{LESSONS_DIR}/{path.name}"
+        try:
+            parsed = parse_tags(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError) as exc:
+            print(f"lessons: cannot read {rel}: {exc}", file=sys.stderr)
+            return 2
+        if parsed is None or len(parsed[0]) != 1:
+            print(f"lessons: cannot parse {rel}: no single kind tag in 'Tags:'", file=sys.stderr)
+            return 2
+        kinds, topics = parsed
+        if args.kind and kinds[0] != args.kind:
+            continue
+        if set(topics) & set(args.tag):
+            out.append(rel)
+    for rel in out:
+        print(rel)
+    return 0
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    root = Path(args.root)
+    try:
+        readme, vocab = read_readme(root)
+        files = lesson_files(root)
+    except ReadError as exc:
+        print(f"lessons: {exc}", file=sys.stderr)
+        return 2
+    failures: list[str] = []
+    for path in files:
+        rel = f"{LESSONS_DIR}/{path.name}"
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            failures.append(f"{rel}: cannot read: {exc}")
+            continue
+        if not re.search(r"^# \S", text, re.M):
+            failures.append(f"{rel}: missing '# <title>' line")
+        parsed = parse_tags(text)
+        if parsed is None:
+            failures.append(f"{rel}: missing 'Tags:' line")
+        else:
+            kinds, topics = parsed
+            if len(kinds) != 1:
+                failures.append(f"{rel}: needs exactly one kind tag (workflow or product), found {len(kinds)}")
+            if not topics:
+                failures.append(f"{rel}: needs at least one topic tag")
+            for tag in topics:
+                if not tag_known(tag, vocab, root):
+                    failures.append(f"{rel}: unknown topic tag '{tag}'")
+        seen = SEEN.search(text)
+        if not seen:
+            failures.append(f"{rel}: missing 'Seen in:' line")
+        else:
+            epics = set(EPIC.findall(seen.group(1)))
+            if not epics:
+                failures.append(f"{rel}: 'Seen in:' names no Epic '#<n>'")
+            elif len(epics) >= 2:
+                failures.append(f"{rel}: seen in {len(epics)} Epics; promote it (README → Rules)")
+        if not SOURCE.search(text):
+            failures.append(f"{rel}: missing 'Source:' line")
+        for heading in SECTIONS:
+            if not re.search(rf"^{re.escape(heading)}[ \t]*$", text, re.M):
+                failures.append(f"{rel}: missing section '{heading}'")
+    index = section(readme, "## Index")
+    listed = [m.group(1) for m in INDEX_ITEM.finditer(index)]
+    names = {p.name for p in files}
+    for name in sorted(names - set(listed)):
+        failures.append(f"{LESSONS_DIR}/README.md: index misses {name}")
+    for name in sorted(set(listed) - names):
+        failures.append(f"{LESSONS_DIR}/README.md: index lists {name}, which does not exist")
+    for name in sorted({n for n in listed if listed.count(n) > 1}):
+        failures.append(f"{LESSONS_DIR}/README.md: index lists {name} more than once")
+    for m in PROMOTED_ITEM.finditer(section(readme, "## Promoted")):
+        slug, target = m.group(1), m.group(2)
+        if slug in names:
+            failures.append(f"{LESSONS_DIR}/README.md: promoted {slug} still exists")
+        if not (root / target).exists():
+            failures.append(f"{LESSONS_DIR}/README.md: promoted {slug} names missing path {target}")
+    if failures:
+        print("lessons: check fail")
+        for line in failures:
+            print(line)
+        return 1
+    print("lessons: check pass")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    default_root = str(Path(__file__).resolve().parent.parent)
+    parser = argparse.ArgumentParser(prog="lessons", description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    m = sub.add_parser("match")
+    m.add_argument("--tag", action="append")
+    m.add_argument("--kind", choices=KINDS)
+    m.add_argument("--root", default=default_root)
+    c = sub.add_parser("check")
+    c.add_argument("--root", default=default_root)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return 2 if exc.code else 0
+    return cmd_match(args) if args.cmd == "match" else cmd_check(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
