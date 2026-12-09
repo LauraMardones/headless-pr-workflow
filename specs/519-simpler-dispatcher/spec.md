@@ -68,6 +68,30 @@ Out:
 
 **Rejected:** Att låta CI-testet vara enda kontrollen (alternativ b på #840) — en överskriden gräns syns först när sessionen redan har använt sina turer, som med #812 och PR #837. Att förfiningen räknar storyns nettoförändring mot utrymmet under taket — storyn måste då gissa radantal i förväg. Att förbjuda alla nya skalrader — det kan tvinga fram extra stories bara för att flytta kod. Att bara gälla de två taken — gränsen per annan räknad skalfil skulle då upptäckas först i CI.
 
+### Epic #519 bär PO-svar under /implement — 2026-12-09
+
+**Chosen:** Ändringen från #823 ligger i detta Epic, som PO beslutade med `Decision a` på #823 den 2026-12-08 och bekräftade i denna session. Den ändrar beteende, som E4. Beslutet "Beteendeneutral förenkling" (2026-11-10) gäller fortfarande E1–E3; det upphävs inte.
+
+**Rejected:** Att lägga ändringen under Epic #160, som äger fortsättningen av en utkast-PR (E10) — PO valde #519 på #823. Att bara laga avlämningen (alternativ b på #823) eller stänga #823 utan ändring (alternativ c).
+
+### /implement fortsätter efter PO:s svar — 2026-12-09
+
+**Chosen:** När PO svarar med `/unblock` på ett beslutsstopp som en /implement-session satte på en story med öppen PR, fortsätter dispatchern /implement på samma gren och PR. Den sessionen skriver in svaret under storyns `## Decisions`. Ingen /refine-session behövs för det svaret, och storyn räknas inte som inte förfinad för det.
+
+**Rejected:** Dagens väg, där /refine först skriver in svaret och /implement fortsätter efteråt — varje besvarat beslutsstopp kostar då en hel /refine-session, som efter #775.
+
+### /implement får ändra det berörda kriteriet enligt svaret — 2026-12-09
+
+**Chosen:** Den fortsatta /implement-sessionen får ändra ett acceptanskriterium, men bara det kriterium som beslutsstoppet gäller och bara så som det valda alternativet säger (till exempel 120 → 88 rader i #775). Ett svar som ändrar scope går fortfarande via en spec-PR (ADR-009 punkt 5).
+
+**Rejected:** Att bara /refine får ändra kriteriet — då flaggar Codex-granskningen kriteriet som ouppfyllt tills en /refine-session har körts.
+
+### En session som slutar i sitt eget beslutsstopp är inte misslyckad — 2026-12-09
+
+**Chosen:** När en /implement-session slutar i ett beslutsstopp som den själv satte och lämnar en utkast-PR, räknar avlämningen den inte som misslyckad. Dispatchern postar inget externt stopp, och PO behöver inte svara med ett andra `/unblock`. Det följer det som `docs/DISPATCHER-CONFIG.md` → What does not count redan säger.
+
+**Rejected:** Dagens avlämning, som postar ett eget stopp för en utkast-PR — PO måste då svara två gånger på samma stopp, som med #775 och PR #820.
+
 
 ## Checked Against
 
