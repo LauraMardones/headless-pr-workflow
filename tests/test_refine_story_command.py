@@ -176,3 +176,48 @@ def test_pipeline_and_lens_state_the_orchestration_executor_rule() -> None:
     assert "exactly `executor:claude-code-opus`" in pipeline
     assert "#367" not in pipeline
     assert "`orchestration_executor`" in lens and "`executor:claude-code-opus`" in lens
+
+
+@pytest.mark.parametrize("name", ("refine-story", "refine-bug", "refine-task"))
+def test_refine_commands_classify_before_choosing_the_executor(name: str) -> None:
+    command = read(f".claude/commands/{name}.md")
+
+    body_format = section(command, "## Issue Body Format", "## Goal")
+    assert "Workflow orchestration: <yes|no> — <reason>\nCritical path: <yes|no> — <reason>\n" in body_format
+    assert "Critical path: yes/no" not in command
+    assert "`workflow_classification`" in command
+    assert "assess two questions independently" in command
+    assert "a `no` for one never decides the other" in command
+    assert '`flow:orchestration` ("Coordinates workflow state or next action")' in command
+    assert '`cp:critical-path` ("On the critical path to safe merge automation")' in command
+    assert "The `Critical path:` line is that label classification and nothing else" in command
+    assert "never in `Critical path:`" in command
+    assert "a missing label is not a negative classification" in command
+    assert "#791" not in command
+    # Classification, then labels, then the executor.
+    order = [command.index(text) for text in (
+        "- Workflow classification (", "- Labels follow the classification:", "- Orchestration rule (")]
+    assert order == sorted(order)
+
+    labels = section(command, "## Label Handling", "## Dependency Handling")
+    assert "Set `flow:orchestration` and `cp:critical-path` from the `Workflow orchestration:` and `Critical path:` lines" in labels
+    assert "never read a missing label as a `no`" in labels
+
+
+def test_pipeline_adapters_and_lens_state_the_classification_contract() -> None:
+    pipeline = read("docs/REFINEMENT-PIPELINE.md")
+    adapters = read("docs/ADAPTERS.md")
+    lens = read(".claude/commands/refinement-lenses/token-economics.md")
+
+    for text in (pipeline, adapters):
+        assert "`workflow_classification`" in text
+        assert "`Workflow orchestration: <yes|no> — <reason>`" in text
+        assert "`Critical path: <yes|no> — <reason>`" in text
+        assert "in either direction" in text
+        assert "not rechecked" in text or "never rechecks" in text
+    assert "then it sets the trigger labels to match, and only then chooses the executor" in pipeline
+    assert "The `Critical path:` line means the label classification only" in pipeline
+    assert "it never rechecks or relabels issues refined before it merged" in pipeline
+    assert "`orchestration_executor` stays label-based" in pipeline
+    assert "### Workflow classification decides the trigger labels before the executor" in adapters
+    assert "`workflow_classification`" in lens and "do not read a missing label as a negative classification" in lens
