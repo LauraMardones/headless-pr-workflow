@@ -1,0 +1,44 @@
+# Lessons
+
+Lessons are short files that a session reads when its command matches a lesson's tag. `python3 scripts/lessons match --tag <tag>` lists the matching files; a session reads those files and no other lesson file.
+
+## Format
+
+A lesson is `docs/lessons/<slug>.md` with:
+
+- a `# <title>` line;
+- a `Tags:` line: exactly one kind tag and at least one topic tag, comma-separated;
+- a `Seen in:` line: one or more Epic references `#<n>`;
+- a `Source:` line;
+- the sections `## Lesson`, `## Why` and `## How to apply`.
+
+Kind tags:
+
+- `workflow`: a lesson about how HPW works: commands, gates, sessions.
+- `product`: a lesson about what is built.
+
+## Tags
+
+Topic tags: spec, refine, implement, review, merge, cleanup, verify-closure, unblock, dispatcher
+
+A lens uses the tag `lens-<lens file stem>`, added to the `Topic tags:` line by the PR that adds the lens. `scripts/lessons` reads the vocabulary from that line only.
+
+## Matching
+
+`match` lists a lesson file when at least one of its topic tags is a requested tag (and its kind equals `--kind` when given). Read only the listed files.
+
+## Rules
+
+- The Tech Lead owns this folder and writes and edits lessons.
+- The PO approves each lesson by merging its PR. No agent merges a PR that changes `docs/lessons/` (#862).
+- A workflow lesson may change `AGENTS.md` and command files in the same PR.
+- A lesson that recurs in a second Epic is promoted in the PR that records the second Epic: the PR adds a test, a lens question or a rule that replaces it, deletes the lesson file, removes it from `## Index` and adds a `## Promoted` entry.
+
+## Index
+
+- [`local-tests-focused-files.md`](local-tests-focused-files.md) — Run focused test files locally, the full suite in CI — Tags: workflow, implement
+- [`status-from-live-source.md`](status-from-live-source.md) — Report a status only from a live read — Tags: workflow, refine, implement, review, merge, verify-closure
+
+## Promoted
+
+None.

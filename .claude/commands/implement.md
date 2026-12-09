@@ -22,6 +22,7 @@ Workflow facts this command records (it writes no board status; the board shows 
 
 Required behavior:
 1. Read the GitHub issue, acceptance criteria, linked context, and any existing PR state first.
+   - lessons: run `python3 scripts/lessons match --tag implement`, read each listed file and no other lesson file (`docs/lessons/README.md`); a failed run never blocks the session, it is recorded as `unreadable: <reason>`
 2. Run a pre-flight environment check before implementation begins:
    - confirm `git status` shows no unexpected staged or uncommitted changes
    - confirm the current branch or note that a fresh branch will be created
@@ -86,6 +87,7 @@ Required behavior:
 16. When implementation is complete:
    - run focused local tests before the final push, not the full suite (see `AGENTS.md` → Running Tests): the test files for changed modules or scripts and for directly affected callers, commands, or contracts, found by repository search when names do not match; a change to shared test infrastructure (`conftest.py`, `tests/dispatcher_fakes.py`, another shared fixture or helper) needs every test file that uses it or a representative subset
    - record the exact commands, results, selected coverage and reason for each selected file, and any omitted local coverage or unrun check with its reason, in the handoff `--checks` and `--deviation` fields
+   - name the lessons read in step 1 as one item in the handoff `--checks`: `lessons — <comma-separated paths | none matched | unreadable: <reason>>`
    - before the final push, on a first run and on a review-fix run, check whether the PR branch conflicts with the base branch (fetch `origin/main` with full history, then `git merge --no-commit --no-ff origin/main`, or read `mergeable` / `mergeable_state` from `gh api repos/LauraMardones/headless-pr-workflow/pulls/<pr>`; GitHub starts no `pull_request` CI run for a conflicting PR); if it conflicts, merge `origin/main` into the branch with a merge commit, resolve the conflict without dropping main's changes, rerun the focused tests and push the merge as an ordinary commit; never rebase and never force-push
    - if you cannot resolve the conflict, keep the PR Draft, and report `merge conflict with main on PR #<n>` as the blocker in the Session Summary `--blockers`, and generate the handoff with `--next implementation`
    - commit only the intended changes and push
