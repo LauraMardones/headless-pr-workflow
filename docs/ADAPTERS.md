@@ -152,6 +152,10 @@ A capability profile declares:
 
 Routing logic must read declared profiles, not branch on executor names. This is the OSS invariant: the workflow remains portable to any executor that can declare a conforming profile.
 
+## Dispatcher split: Bash and Python
+
+The dispatcher is an adapter around the core workflow, and its code is split by what it does (issue #686, ADR-014). Python (`src/headless_pr_workflow/dispatcher/`, run as `hpw dispatcher ...`) owns every decision rule, the GitHub reads through the gateway, including the project board (`hpw dispatcher board check`, issue #779), and the verified writes. Bash (`scripts/dispatcher-*.sh`) keeps the step order, the session starts with their model and bounds, Slack calls, exit codes and `DISPATCH_HANDLED`, and calls `hpw` for every decision. `scripts/dispatcher-invoke.sh` stays at most 2,895 lines and the counted shell set below 6,976. The details and the shell-size ceilings are in [DISPATCHER-CONFIG.md → Bash and Python in the dispatcher](DISPATCHER-CONFIG.md#bash-and-python-in-the-dispatcher). The split changes no adapter contract.
+
 ## Decisions
 
 ### Fable-tier executor label — 2026-08-09

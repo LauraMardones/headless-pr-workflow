@@ -217,10 +217,12 @@ A pointer row runs nothing; a test fails when the parity case it names is gone.
 
 **Shell size.** `tests/test_dispatcher_shell_size.py` counts physical lines as `wc -l` does, comments and blank lines included (#680 → Decisions → Measurement method), for `scripts/dispatcher-invoke.sh` and for the counted set: every `scripts/dispatcher-*.sh` plus every `scripts/lib/*.sh` that one of them sources. The set is read from the `source` lines, so a new sourced library is counted without a test change.
 
-| Measure | Baseline at `41217dc` | Ceiling (count at #770) | Target |
+| Measure | Baseline at `41217dc` | Final ceiling (count at #686) | Target |
 |---|---|---|---|
-| `scripts/dispatcher-invoke.sh` | 4,137 | 3,840 | at most 2,895 (#686) |
-| Counted set | 6,976 | 7,058 | below 6,976 |
+| `scripts/dispatcher-invoke.sh` | 4,137 | 2,881 | at most 2,895 (met) |
+| Counted set | 6,976 | 6,081 | below 6,976 (met) |
 | Any other counted file | — | 502 | 502 |
+
+**Shell owners at the end of Feature #526.** Two rules keep a Bash owner, both for the reason ADR-014 gives: they are values of the session start, which Bash keeps. `model_selection` (the model alias `invoke_executor_command` passes) and `session_bounds` (the turn and wall-clock limits handed to `run_claude_code_session`). Every other rule in the table has a Python owner; the Bash functions that remain for them are shims that call `hpw` and read its JSON and exit code. The step order, session starts, Slack calls, exit codes and `DISPATCH_HANDLED` stay in Bash as execution order, session start or exit code. Where the Bash/Python split is described: [DISPATCHER-CONFIG.md → Bash and Python in the dispatcher](DISPATCHER-CONFIG.md#bash-and-python-in-the-dispatcher) and [ADAPTERS.md → Dispatcher split](ADAPTERS.md#dispatcher-split-bash-and-python).
 
 The test fails when a count passes its ceiling, and its message names the target. A story may lower a ceiling to its new count and never raise it.
