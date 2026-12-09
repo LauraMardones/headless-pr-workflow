@@ -2029,9 +2029,7 @@ hand_off_to_codex_review_loop() {
     else
         pr_fact=$(jq -c '{number, draft: (.draft // false), head: .head.sha}' <<< "$pr_json")
         if [[ "$pr_draft" == "true" ]]; then
-            pr_conflicts_with_main "$pr_number" && conflicts=true
-            check_runs=$(inflight_get_check_runs "$pr_head" 2>/dev/null | jq -c . 2>/dev/null) || check_runs=null; [[ -n "$check_runs" ]] || check_runs=null  # the rule decides "pending" (#841); unreadable fails closed
-            push_stopped_session_commits "$ISSUE_NUMBER"; push_state="$SESSION_PUSH_STATE"; [[ "$SESSION_PUSH_PUSHED" -eq 0 ]] || record_merge_owner "$ISSUE_NUMBER" "$pr_head" || true  # E11 (#813): the pushed head gets its merge owner
+            pr_conflicts_with_main "$pr_number" && conflicts=true; check_runs=$(inflight_get_check_runs "$pr_head" 2>/dev/null | jq -c . 2>/dev/null) || true; push_stopped_session_commits "$ISSUE_NUMBER"; push_state="$SESSION_PUSH_STATE"; [[ "$SESSION_PUSH_PUSHED" -eq 0 ]] || record_merge_owner "$ISSUE_NUMBER" "$pr_head" || true  # E11 (#813): the pushed head gets its merge owner
             session=$(DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" "$HPW_BIN" dispatcher session-blocker read --repo "$REPO" --issue "$ISSUE_NUMBER" --pr "$pr_number" 2>/dev/null) || session=null
         elif [[ -n "$pr_head" ]] && fix_round_facts "$ISSUE_NUMBER" "$pr_number" "$pr_head"; then
             due=$(jq -r '.due == true' <<< "$FIX_ROUND_JSON")
@@ -2040,7 +2038,7 @@ hand_off_to_codex_review_loop() {
     fi
     out=$(printf '{"issue":%s,"reviewer":%s,"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s,"push_state":%s,"check_runs":%s}' \
             "$ISSUE_NUMBER" "$(jq -Rn --arg r "$reviewer" '$r')" "$pr_fact" "$(jq -Rn --arg h "$head_before" '$h')" \
-            "$session" "$conflicts" "$due" "$no_push" "$(jq -Rn --arg p "$push_state" '$p')" "$check_runs" \
+            "$session" "$conflicts" "$due" "$no_push" "$(jq -Rn --arg p "$push_state" '$p')" "${check_runs:-null}" \
         | "$HPW_BIN" dispatcher session-blocker outcome 2>/dev/null) || true
     post=$(jq -cen 'inputs | select(.ok == true) | .post' <<< "$out" 2>/dev/null) \
         || post='{"error":"Error: hpw dispatcher session-blocker outcome could not decide the end of /implement.","blocker":{"failed":false,"next":["","","",""]}}'
