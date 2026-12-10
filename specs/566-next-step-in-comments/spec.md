@@ -96,6 +96,10 @@ Out:
 - `docs/TAKEOVER-RULES.md` — no conflict. It is the source for the next step when the PO takes over a merge.
 - `AGENTS.md` → Codex Review Requests — constraint: a next step never writes the Codex review trigger phrase in a comment. It names the command that posts it.
 - Epic #519 and Epic #272 — no conflict in scope. #519 changes the same dispatcher scripts (see Dependencies).
+- #591 → Decisions — the PO's `Decision A` on 2026-12-10 chooses a change of E1 through this spec. This change carries out that decision.
+- ADR-009 item 5 — an answer that changes scope goes through a spec PR. This change is that PR. No conflict.
+- `docs/NEXT-STEP-KINDS.md` → Next-step text — conflict: the shared source writes every next step with a number, and its places do not include a terminal. Resolved: the Feature that adds the number-less form and the terminal place updates the document and the E4 check.
+- `docs/DISPATCHER-CONFIG.md` → Dispatcher trigger — `dispatch_trigger_stopped` is queued with issue `0` and posts no issue comment. Its next step names the manual check command, and the setup and token docs follow it as a link. No conflict.
 
 ## Delegated to the Tech Lead
 
@@ -103,6 +107,8 @@ Out:
 - The list of comment kinds in scope, by this rule: a comment is in scope when the flow waits for the PO.
 - Field names and exact wording, for example a new field or a changed `Resume instruction`.
 - The technical approach, for example one shared source for next-step text, and how E4's check finds new comment kinds.
+- Which kinds concern no issue or PR, by the rule under Decisions, and how the inventory marks them.
+- The wording of the number-less form and of the terminal place in the shared source, and which documentation link follows a settings fix.
 
 ## Dependencies
 
