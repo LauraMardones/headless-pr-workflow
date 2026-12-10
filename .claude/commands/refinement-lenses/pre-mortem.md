@@ -14,7 +14,7 @@ Assume the Feature shipped and failed its criteria, and find, before the stories
 
 2. **Likely causes of failure**: Assume the Feature shipped and failed its criteria. What are the most likely causes? Consider at least: a wrong dependency contract, a file shared with another story or Epic, a weakened gate or safety rule, a criterion no test can check, and a story too large for one session.
 
-3. **Mitigations**: For each cause, which story, acceptance criterion, test or dependency in the breakdown mitigates it? When none does, how does the breakdown change? A mitigation that would change scope or a Feature or Epic criterion is raised as a `Type: decision` Blocked Declaration, not written into the breakdown.
+3. **Mitigations**: For each cause, which story, acceptance criterion, test or dependency in the breakdown mitigates it? When none does, how does the breakdown change? A mitigation that would change scope or a Feature or Epic criterion is raised as a `Type: decision` blocker declaration, not written into the breakdown.
 
 4. **Accepted risks**: Which risks are accepted, and why?
 

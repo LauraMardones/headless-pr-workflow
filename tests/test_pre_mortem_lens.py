@@ -56,7 +56,7 @@ def test_questions_follow_the_required_order_and_causes():
         "story too large for one session",
     ):
         assert cause in questions
-    assert "`Type: decision` Blocked Declaration" in questions
+    assert "`Type: decision` blocker declaration" in questions
 
 
 def test_answers_are_recorded_under_feature_decisions():
