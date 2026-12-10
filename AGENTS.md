@@ -57,8 +57,11 @@ The sandbox workspace may be initialized from an older checkout and `git fetch` 
 
 ## Running Tests
 
-Run focused tests locally; the full suite runs in CI. Select the test files for the
-changed modules or scripts and for directly affected callers, commands, or contracts:
+The required CI `pytest` run for the exact PR head is the focused test evidence of an
+implementation handoff; the full suite runs in CI. A local focused run is allowed but
+never required, in any environment, and a skipped local run is no deviation. Select the
+test files for the changed modules or scripts and for directly affected callers,
+commands, or contracts; a local run, when made, runs them:
 
 ```
 python -m pytest tests/test_example.py tests/test_other.py
@@ -67,12 +70,13 @@ python -m pytest tests/test_example.py tests/test_other.py
 Test file names do not always mirror production file names. Use repository search
 (for example `grep -rn "<changed-name>" tests/ src/ scripts/ docs/ .claude/`) to find
 indirect callers and test coverage. Record the selected files and the reason for
-including them in the implementation handoff.
+including them in the implementation handoff, with the CI `pytest` run's result, run URL
+and head SHA.
 
 Shared test infrastructure (`conftest.py`, `tests/dispatcher_fakes.py`, or any other
 shared fixture or helper) needs a wider set: every test file that uses it, or a
-representative local subset when that set is too large. State any omitted local
-coverage and why in the handoff. The full CI suite is mandatory in either case.
+representative subset when that set is too large; the handoff names the set.
+The full CI suite is mandatory in either case.
 
 CI also runs the suite on every push to `main`, and `/verify-closure` uses that run for the verified `main` SHA as its full-suite evidence, and for each criterion test file it executes, instead of a local run.
 

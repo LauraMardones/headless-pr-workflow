@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -52,10 +54,9 @@ def test_refinement_pipeline_documents_compact_safe_handoffs() -> None:
     assert "must not be inserted as an unsupported field" in documentation
 
 
-def test_agents_guidance_prefers_focused_local_tests_and_full_ci() -> None:
+def test_agents_guidance_names_focused_tests_and_full_ci() -> None:
     agents = read("AGENTS.md")
 
-    assert "Run focused tests locally; the full suite runs in CI." in agents
     assert "python -m pytest tests/test_example.py" in agents
     assert "`conftest.py`, `tests/dispatcher_fakes.py`" in agents
     assert "The full CI suite is mandatory in either case." in agents
@@ -66,7 +67,6 @@ def test_agents_guidance_prefers_focused_local_tests_and_full_ci() -> None:
 def test_implement_requires_green_current_head_pytest_before_review_handoff() -> None:
     command = read(".claude/commands/implement.md")
 
-    assert "run focused local tests before the final push" in command
     assert "read the required `pytest` check for that exact head SHA" in command
     assert "older-head result never does" in command
     assert "keep the PR Draft (re-draft it if it is Ready for review), inspect" in command
@@ -78,6 +78,83 @@ def test_implement_requires_green_current_head_pytest_before_review_handoff() ->
     assert command.index("read the required `pytest` check") < command.index(
         "mark the PR Ready for review"
     )
+
+
+CI_EVIDENCE_RULE = (
+    "the required CI `pytest` run for the exact PR head is the focused test evidence"
+)
+LOCAL_RUN_ALLOWED = "a local focused run is allowed, never required"
+SKIPPED_LOCAL_RUN = "a skipped local run is no `--deviation`"
+OLD_LOCAL_TEST_WORDING = [
+    "run focused local tests before the final push",
+    "rerun the focused tests",
+    "rerun the affected local tests",
+    "omitted local coverage or unrun check",
+    "Run focused tests locally; the full suite runs in CI.",
+    "run the focused tests for the files the conflict touched",
+]
+
+
+def implement_bullet(anchor: str) -> str:
+    """Return the one bullet line of implement.md that carries ``anchor``."""
+    lines = [
+        line for line in read(".claude/commands/implement.md").splitlines()
+        if anchor in line
+    ]
+    assert len(lines) == 1, anchor
+    return lines[0]
+
+
+def agents_running_tests() -> str:
+    agents = read("AGENTS.md")
+    start = agents.index("## Running Tests")
+    return agents[start:agents.index("\n## ", start + 1)]
+
+
+LOCAL_TEST_STEPS = {
+    "step 10 conflict round": "conflict round (issue #409)",
+    "step 16 before the final push": "not the full suite (see `AGENTS.md` → Running Tests)",
+    "step 16 conflict merge": "before the final push, on a first run and on a review-fix run",
+    "step 16 red CI": "if the `pytest` check failed:",
+}
+
+
+@pytest.mark.parametrize("anchor", LOCAL_TEST_STEPS.values(), ids=LOCAL_TEST_STEPS.keys())
+def test_implement_local_test_step_takes_ci_pytest_as_focused_evidence(anchor: str) -> None:
+    step = implement_bullet(anchor)
+
+    assert CI_EVIDENCE_RULE in step
+    assert LOCAL_RUN_ALLOWED in step
+    assert SKIPPED_LOCAL_RUN in step
+    for old in OLD_LOCAL_TEST_WORDING:
+        assert old not in step, old
+
+
+def test_implement_handoff_checks_name_test_files_and_ci_run() -> None:
+    checks = implement_bullet("record in the handoff `--checks`")
+
+    assert "the selected test files with a reason for each" in checks
+    assert "its result, run URL and head SHA" in checks
+    assert "never a skipped local run" in checks
+    for old in OLD_LOCAL_TEST_WORDING:
+        assert old not in checks, old
+
+
+def test_agents_running_tests_takes_ci_pytest_as_focused_evidence() -> None:
+    section = agents_running_tests()
+    flat = " ".join(section.split())
+
+    assert (
+        "The required CI `pytest` run for the exact PR head is the focused test evidence"
+        in flat
+    )
+    assert "A local focused run is allowed but never required, in any environment" in flat
+    assert "a skipped local run is no deviation" in flat
+    assert "the CI `pytest` run's result, run URL and head SHA" in flat
+    assert "Record the selected files and the reason for including them" in flat
+    for old in OLD_LOCAL_TEST_WORDING:
+        assert old not in flat, old
+    assert "State any omitted local coverage" not in flat
 
 
 def test_project_status_requires_green_pytest_for_review_submission() -> None:
