@@ -63,6 +63,26 @@ Out:
 **Chosen:** M6 Autonomous Execution. A new milestone split is a separate decision in #569.
 **Rejected:** Decide the milestone split in this spec — it affects many Epics outside this one.
 
+### A next step without a number — 2026-12-10
+
+**Chosen:** A notification that concerns no issue or PR names its command without a number, where to run it, and what happens afterwards. The PO chose this with `Decision A` on #591 on 2026-12-10 and confirmed it in this session. It changes E1. The decision "What a next step names" (2026-11-15) still holds: a next step has three parts.
+**Rejected:** Post such a stop as a comment on one standing issue and name that issue (option b on #591) — it adds a comment and dispatcher state for no gain. Remove these notifications from scope (option c on #591) — the PO would still get no next step for a stopped trigger.
+
+### Which kinds may leave out the number — 2026-12-10
+
+**Chosen:** Every kind in Scope that concerns no issue or PR, by that rule. The Tech Lead lists them in the inventory, starting with `dispatch_trigger_stopped`. `dispatcher_error` and `red_flow_health` are listed only when the flow waits for the PO on them.
+**Rejected:** Only `dispatch_trigger_stopped`, with a new spec change for each further kind — the rule already says which kinds qualify.
+
+### A terminal is a place to run a command — 2026-12-10
+
+**Chosen:** E1 allows four places: Claude Code, Codex, a reply on GitHub, or a terminal. A fix that is not a command, such as a token change in GitHub settings, follows the command as a link to its documentation.
+**Rejected:** Also GitHub repository settings as a place — a settings change is not a command. Keep only the three places — the trigger check would then have to be wrapped in a session command.
+
+### The check guards the number — 2026-12-10
+
+**Chosen:** The E4 check fails when a kind that concerns an issue or PR writes a next step without a number. The inventory marks the kinds that concern no issue or PR.
+**Rejected:** No guard, so that review must catch a dropped number — a kind could then lose its number without a failing test.
+
 ## Checked Against
 
 - ADR-010 — no conflict. Commands record facts in comments; the next step is text for the PO. No script reads `Next action:` to set a status (only `hpw` prints it).
