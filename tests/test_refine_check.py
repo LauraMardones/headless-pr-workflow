@@ -289,7 +289,7 @@ def test_main_exit_1_json(mod, monkeypatch, capsys):
         "type_label", "executor_label", "orchestration_executor", "workflow_classification", "prio_label",
         "hard_dependencies", "required_sections", "open_questions", "parent_refs",
         "spec_record", "feature_criteria", "epic_children_have_feature", "catch_all_sort",
-        "files_affected", "size_split", "haiku_limit", "decision_document_pr"]
+        "files_affected", "shell_size_gate", "size_split", "haiku_limit", "decision_document_pr"]
     assert {c["id"]: c["status"] for c in data["checks"]}["executor_label"] == "fail"
 
 
@@ -1158,3 +1158,113 @@ def test_classification_failure_reaches_exit_code_text_and_json(mod, monkeypatch
     assert mod.main(["--issue", "5", "--repo", REPO, "--json"]) == 1
     data = json.loads(capsys.readouterr().out)
     assert {c["id"]: c["status"] for c in data["checks"]}["workflow_classification"] == "fail"
+
+
+@pytest.mark.parametrize("kind", ["story", "task", "bug"])
+@pytest.mark.parametrize(("section", "statement"), [
+    ("Scope", "- The COUNTED DISPATCHER SHELL FILES DO NOT GROW."),
+    ("Definition of Done", "1. [x] shell lines REMOVED: remove the old branch in Scripts/Dispatcher-Invoke.sh."),
+])
+def test_shell_size_gate_accepts_a_plan(mod, kind, section, statement):
+    text = f"## Files affected\n\n- `scripts/dispatcher-invoke.sh`\n\n## {section}\n\n{statement}"
+    issue = mod.Issue(5, f"{kind}: x", text, (f"type:{kind}", "executor:claude-code-sonnet"), "OPEN")
+    assert Env(mod, issue).run()["shell_size_gate"].status == "pass"
+
+
+@pytest.mark.parametrize(("extra", "files", "kind", "status"), [
+    ("## Technical Notes\ncounted dispatcher shell files do not grow", ("scripts/dispatcher-invoke.sh",), "story", "fail"),
+    ("## Scope\n- Shell lines removed: delete stale rule in scripts/dispatcher-poll.sh", ("scripts/dispatcher-invoke.sh",), "story", "fail"),
+    ("## Scope\n- Shell lines removed: delete stale rule in scripts/lib/unsourced.sh", ("scripts/dispatcher-invoke.sh", "scripts/lib/unsourced.sh"), "story", "fail"),
+    ("## Scope\nShell lines removed: delete old rule in other/scripts/dispatcher-invoke.sh", ("scripts/dispatcher-invoke.sh",), "story", "fail"),
+    ("## Scope\nShell lines removed: delete old rule in scripts/dispatcher-invoke.sh.bak", ("scripts/dispatcher-invoke.sh",), "story", "fail"),
+    ("## Scope\nShell lines removed: `scripts/dispatcher-invoke.sh`", ("scripts/dispatcher-invoke.sh",), "story", "fail"),
+    ("", ("scripts/dispatcher-invoke.sh", "scripts/*.sh"), "story", "skip"),
+    ("", ("scripts/lib/unsourced.sh",), "story", "skip"),
+    ("", ("scripts/dispatcher-invoke.sh",), "epic", "skip"),
+    ("", ("scripts/dispatcher-invoke.sh",), "feature", "skip"),
+])
+def test_shell_size_gate_requires_a_plan_for_a_listed_counted_file(mod, extra, files, kind, status):
+    text = "## Files affected\n\n" + "\n".join(f"- `{path}`" for path in files) + "\n\n" + extra
+    issue = mod.Issue(5, f"{kind}: x", text, (f"type:{kind}", "executor:claude-code-sonnet"), "OPEN")
+    checks = Env(mod, issue).run()
+    assert checks["shell_size_gate"].status == status
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_shell_size_gate_failure_reaches_cli_output(mod, monkeypatch, capsys, as_json):
+    path = "scripts/dispatcher-invoke.sh"
+    patch_reads(mod, monkeypatch, make_issue(mod, files=(path,)))
+    args = ["--issue", "5", "--repo", REPO] + (["--json"] if as_json else [])
+    assert mod.main(args) == 1
+    output = capsys.readouterr().out
+    if as_json:
+        result = json.loads(output)
+        assert result["exit_code"] == 1
+        check = next(check for check in result["checks"] if check["id"] == "shell_size_gate")
+        assert check["status"] == "fail"
+        detail = check["detail"]
+    else:
+        detail = next(line for line in output.splitlines() if line.startswith("shell_size_gate: fail - "))
+    assert path in detail
+    assert "counted dispatcher shell files do not grow" in detail
+    assert "Shell lines removed:" in detail
+
+
+def test_shell_size_gate_and_ci_discover_a_new_transitive_library(mod, monkeypatch, tmp_path):
+    from headless_pr_workflow.dispatcher import shell_size
+    from tests import test_dispatcher_shell_size as ci
+
+    assert ci.counted_files is shell_size.counted_files
+
+    scripts = tmp_path / "scripts"
+    lib = scripts / "lib"
+    lib.mkdir(parents=True)
+    (scripts / "dispatcher-poll.sh").write_text('source "$SCRIPT_DIR/lib/direct.sh"\n', encoding="utf-8")
+    direct = lib / "direct.sh"
+    direct.write_text("", encoding="utf-8")
+    (lib / "new.sh").write_text("echo x\n" * 503, encoding="utf-8")
+    monkeypatch.setattr(mod, "DISPATCHER_SCRIPTS", scripts)
+
+    def check(path):
+        return Env(mod, make_issue(mod, files=(path,))).run()["shell_size_gate"].status
+
+    assert check("scripts/dispatcher-poll.sh") == "fail"
+    assert check("scripts/lib/direct.sh") == "fail"
+    assert check("scripts/lib/new.sh") == "skip"
+    assert ci.size_violations(scripts) == []
+
+    direct.write_text('. "${SCRIPT_DIR}/lib/new.sh"\n', encoding="utf-8")
+    assert check("scripts/lib/new.sh") == "fail"
+    assert ci.size_violations(scripts) == [
+        "scripts/lib/new.sh has 503 lines, above the limit of 502 for a counted shell file other than dispatcher-invoke.sh"
+    ]
+
+
+@pytest.mark.parametrize("path", [
+    ".claude/commands/refine-story.md",
+    ".claude/commands/refine-task.md",
+    ".claude/commands/refine-bug.md",
+    "docs/REFINEMENT-PIPELINE.md",
+])
+def test_refinement_docs_state_both_shell_size_gate_forms(path):
+    text = (ROOT / path).read_text(encoding="utf-8")
+    for term in ("shell_size_gate", "counted dispatcher shell files do not grow", "Shell lines removed:"):
+        assert term in text
+
+
+def test_shell_size_gate_loads_the_shared_discovery_module(mod, monkeypatch, tmp_path):
+    module = tmp_path / "shell_size.py"
+    module.write_text(
+        'def counted_files(scripts):\n    return [scripts / "lib" / "from-shared-rule.sh"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(mod, "SHELL_SIZE_MODULE", module)
+    issue = make_issue(mod, files=("scripts/lib/from-shared-rule.sh",))
+    assert Env(mod, issue).run()["shell_size_gate"].status == "fail"
+
+
+def test_shell_size_gate_unreadable_module_exits_2(mod, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(mod, "SHELL_SIZE_MODULE", tmp_path / "missing.py")
+    patch_reads(mod, monkeypatch, make_issue(mod, files=("scripts/dispatcher-invoke.sh",)))
+    assert mod.main(["--issue", "5", "--repo", REPO]) == 2
+    assert "dispatcher shell files:" in capsys.readouterr().out

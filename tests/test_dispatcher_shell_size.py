@@ -2,8 +2,8 @@
 
 Lines are counted as ``wc -l`` counts them: every newline, comments and blank lines included
 (#680 → Decisions → Measurement method). The counted set is every ``scripts/dispatcher-*.sh``
-plus every ``scripts/lib/*.sh`` file that one of them sources, read from their ``source`` lines,
-so a new sourced library is counted without a change here.
+plus every ``scripts/lib/*.sh`` file they source directly or transitively. The shared discovery rule
+in ``headless_pr_workflow.dispatcher.shell_size`` also serves the refinement checker.
 
 The two ceilings are the final counts at the head of #686 (first set at #680, lowered by #682, #683, #684, #770, #685, #771, #772, #773, #774, #775, #776, #777, #778 and #779). A later story under Feature #526 may lower
 a ceiling and never raise it. At the head of #686 ``dispatcher-invoke.sh`` is at its target and the
