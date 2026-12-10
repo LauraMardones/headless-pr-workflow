@@ -7,6 +7,8 @@
 
 When the automatic flow stops and the PO must act by hand, the GitHub comment that says so names the PO's next step: the exact command with its issue or PR number, where to run it, and what happens afterwards. Today many such comments say what is wrong but not what to do. On #545 the Session Summary said "Needs PO decision" after the PO had decided, and the next step (a spec change) was not named. On #535 a blocker said "fixed by hand" without a command. The PO then asks an agent to read the issue, which happens very often. After this Epic, the PO acts on the comment alone.
 
+Some notifications concern no issue or PR, for example the Slack message "Dispatcher trigger stopped". Their next step has no number to name, and the PO runs it in a terminal. On 2026-12-10 the PO decided on #591 that such a next step names its command without a number.
+
 ## Scope
 
 In:
@@ -17,22 +19,25 @@ In:
 - The `/verify-closure` comment that asks the PO to confirm.
 - Each of these names three things: the command with its number, where to run it, and what happens afterwards.
 - A decision blocker names the next step for each option.
+- A notification that concerns no issue or PR names its command without a number. A terminal is a place to run a command.
 
 Out:
 
 - When the flow stops, which blocker types exist, and the merge and review gates.
 - The flow acting on the PO's behalf. The comment tells the PO what to do; it does not do it.
+- A standing issue that gives a number to notifications that concern no issue or PR.
+- GitHub settings as a place to run a command. A settings fix follows the command as a link to its documentation.
 
 ## Acceptance Criteria
 
-- **E1:** Every kind of comment in Scope names the PO's command with its issue or PR number, where to run it (Claude Code, Codex, or a reply on GitHub), and what happens afterwards.
-  - **Verified by:** a list of every such comment kind with one real or test example of each, and a test per kind that fails when one of the three parts is missing.
+- **E1:** Every kind of comment in Scope names the PO's command with its issue or PR number, where to run it (Claude Code, Codex, a reply on GitHub, or a terminal), and what happens afterwards. A notification that concerns no issue or PR names its command without a number.
+  - **Verified by:** a list of every such comment kind with one real or test example of each, and a test per kind that fails when one of the three parts is missing. The list marks the kinds that concern no issue or PR. The example for `dispatch_trigger_stopped` names the trigger check command, a terminal, and what happens afterwards.
 - **E2:** A decision blocker names the next step for each of its options.
   - **Verified by:** the #545 case: option a) names `/spec 418` and where to run it.
 - **E3:** When the PO has answered and the next step is still the PO's, the next Session Summary names that step instead of "Needs PO decision".
   - **Verified by:** the #545 case replayed: after `Decision a` and `/unblock`, the summary names `/spec 418`.
-- **E4:** A new comment kind that asks the PO to act cannot be added without the three parts.
-  - **Verified by:** a check in the test suite that fails on a new kind that lacks a part.
+- **E4:** A new comment kind that asks the PO to act cannot be added without the three parts. A kind that concerns an issue or PR cannot leave out its number.
+  - **Verified by:** a check in the test suite that fails on a new kind that lacks a part, and on a kind that concerns an issue or PR whose next step has no number.
 - **E5:** The PO handles manual stops from the comment alone, without asking an agent to read the issue.
   - **Verified by:** the PO's own check of the first 3 manual stops after the last Feature merges.
 
