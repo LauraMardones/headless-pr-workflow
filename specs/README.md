@@ -17,6 +17,7 @@ A spec PR is merged only when every item below holds. The aim is that refinement
 - [ ] **Checked against** names the ADRs, `docs/*.md` and parent-issue decisions the specification was checked against, and states any conflict found, resolved or intentionally superseded (a supersession comes with its own ADR PR).
 - [ ] **Delegated to the tech lead** lists what refinement may decide on its own, such as slicing, technical approach and ordering. Everything not listed and not already decided is a product question.
 - [ ] **Dependencies** on other Epics or external work are listed.
+- [ ] **Pre-mortem** names the risks that could make the Epic fail, each with a mitigation or the reason it is accepted, and the lesson files read. A mitigation that changes scope is a PO decision recorded under Decisions. Specs merged before this section existed are exempt from the heading (a fixed list in `scripts/spec-check`); every later spec needs it, and `scripts/spec-check` checks the heading.
 - [ ] **Open questions: none.** Every question is answered under Decisions or delegated.
 
 The section headings and an empty Open Questions section are checked by `scripts/spec-check`, which `/spec` runs on the pushed `spec.md`. The rest is checked by the PO and the Analyst in the spec session before the PR is opened.

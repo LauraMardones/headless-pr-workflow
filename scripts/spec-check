@@ -10,6 +10,12 @@ the text of `## Open Questions` reads exactly `None.` once leading and trailing
 blank space is removed. Lines inside fenced code blocks are never headings.
 Heading order and spec content are not checked.
 
+The `## Pre-mortem` heading is required for every spec except the folders in
+PRE_MORTEM_EXEMPT, the specs merged before the section existed (#624). For those
+the `heading:Pre-mortem` check passes with `not required`; the match is on the
+folder name of the spec path, so it holds with or without --ref. All other
+checks run unchanged.
+
 --ref <commit> reads the spec and the template as they are at that commit
 (`git show <commit>:<path>`, paths relative to the repository root); without it
 both are read from the working tree. The script reads files and git only.
@@ -39,6 +45,20 @@ from pathlib import Path
 
 DEFAULT_TEMPLATE = "specs/_template/spec.md"
 OPEN_QUESTIONS = "Open Questions"
+PRE_MORTEM = "Pre-mortem"
+# Spec folders merged before the Pre-mortem section; the list is closed.
+PRE_MORTEM_EXEMPT = frozenset({
+    "160-autonomous-story-execution",
+    "306-spec-merge-to-ready-stories",
+    "418-fewer-reviews-reliable-tests",
+    "504-slask-out-of-scope-work",
+    "518-codex-unattended-executor",
+    "519-simpler-dispatcher",
+    "530-standing-slask-epic",
+    "566-next-step-in-comments",
+    "733-code-size-limits",
+    "735-code-atlas",
+})
 H2 = re.compile(r"^##[ \t]+(.*\S)[ \t]*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
@@ -98,12 +118,14 @@ def level2_headings(text: str) -> list[tuple[str, int]]:
     return found
 
 
-def run_checks(spec_text: str, template_headings: list[str]) -> list[Check]:
+def run_checks(spec_text: str, template_headings: list[str], exempt_pre_mortem: bool = False) -> list[Check]:
     headings = level2_headings(spec_text)
     checks: list[Check] = []
     for name in template_headings:
         count = sum(1 for text, _ in headings if text == name)
-        if count == 0:
+        if name == PRE_MORTEM and exempt_pre_mortem:
+            checks.append(Check(f"heading:{name}", "pass", "not required (merged before the Pre-mortem section, #624)"))
+        elif count == 0:
             checks.append(Check(f"heading:{name}", "fail", "missing"))
         elif count > 1:
             checks.append(Check(f"heading:{name}", "fail", f"appears {count} times"))
@@ -140,7 +162,7 @@ def build_report(path: str, ref: str | None, template: str) -> tuple[int, list[C
             names.append(name)
     if not names:
         return 2, [], f"template {template} has no level-2 heading"
-    checks = run_checks(spec_text, names)
+    checks = run_checks(spec_text, names, Path(path).parent.name in PRE_MORTEM_EXEMPT)
     return (1 if any(c.status == "fail" for c in checks) else 0), checks, None
 
 

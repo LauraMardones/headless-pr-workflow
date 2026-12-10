@@ -103,3 +103,26 @@ def test_specs_readme_names_spec_check_in_definition_of_ready() -> None:
 
     assert "`scripts/spec-check`" in readme
     assert "`/spec` runs" in readme
+
+
+def test_spec_command_runs_the_pre_mortem() -> None:
+    command = spec_command()
+
+    assert "Pre-mortem, Open Questions" in command
+    assert "python3 scripts/lessons match --tag spec" in command
+    assert "`unreadable: <reason>` and does not stop the session" in command
+    assert "assume the Epic failed" in command
+    assert "recorded only as the PO's decision under `## Decisions`" in command
+
+
+def test_spec_command_scope_change_runs_the_pre_mortem() -> None:
+    command = spec_command()
+
+    assert "Run the same pre-mortem" in command
+    assert "adding the heading when the spec has none" in command
+
+
+def test_spec_command_checks_the_pre_mortem_item() -> None:
+    command = spec_command()
+
+    assert "`## Pre-mortem` names at least one risk with its mitigation or acceptance reason, and has the `Lessons read:` line." in command
