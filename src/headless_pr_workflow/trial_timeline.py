@@ -37,11 +37,12 @@ _LOG_TIME = re.compile(r"(\d{4}-\d\d-\d\dT[\d:.]+Z)")
 _SESSION_LINE = re.compile(r"\[SESSION\] /implement #(\d+) [^\n]*apiKeySource none[^\n]*")
 
 THREADS_QUERY = """
-query($owner: String!, $name: String!, $number: Int!) {
+query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      reviewThreads(first: 100) {
+      reviewThreads(first: 100, after: $after) {
         nodes { id isResolved resolvedBy { login __typename } }
+        pageInfo { hasNextPage endCursor }
       }
     }
   }
@@ -71,6 +72,11 @@ class Reader:
     def api(self, endpoint: str, *, paginate: bool = False) -> Any:
         args = ["api", *(["--paginate"] if paginate else []), endpoint]
         return self.gh(args)
+
+    def items(self, endpoint: str, key: str) -> list[Any]:
+        """Every item of a paged list endpoint (`{"<key>": [...]}` per page), read across all pages."""
+        pages = self.gh(["api", "--paginate", "--slurp", endpoint]) or []
+        return [item for page in pages for item in (page or {}).get(key) or []]
 
     def graphql(self, query: str, **variables: Any) -> Any:
         if re.match(r"\s*mutation\b", query):
@@ -205,6 +211,21 @@ def _find_pr(reader: Reader, issue: int, events: list[dict[str, Any]]) -> dict[s
     return max(merged, key=lambda pull: str(pull["merged_at"]))
 
 
+def _threads(reader: Reader, owner: str, name: str, number: int) -> list[dict[str, Any]]:
+    """Every review thread of the PR, read page by page with the GraphQL cursor."""
+    nodes: list[dict[str, Any]] = []
+    after: str | None = None
+    while True:
+        cursor = {"after": after} if after else {}
+        data = reader.graphql(THREADS_QUERY, owner=owner, name=name, number=number, **cursor) or {}
+        page = (((data.get("data") or {}).get("repository") or {}).get("pullRequest") or {}).get("reviewThreads") or {}
+        nodes += page.get("nodes") or []
+        info = page.get("pageInfo") or {}
+        if not info.get("hasNextPage") or not info.get("endCursor") or info.get("endCursor") == after:
+            return nodes
+        after = info["endCursor"]
+
+
 def build_timeline(issue: int, *, repo: str, gh: Gh, gh_text: GhText) -> dict[str, Any]:
     reader = Reader(repo, gh, gh_text)
     runs = _Runs(reader)
@@ -228,10 +249,7 @@ def _build(issue: int, reader: Reader, runs: _Runs) -> dict[str, Any]:
     pr_events = reader.api(f"repos/{repo}/issues/{number}/timeline", paginate=True) or []
     reviews = reader.api(f"repos/{repo}/pulls/{number}/reviews", paginate=True) or []
     owner, name = repo.split("/", 1)
-    threads = (
-        (((reader.graphql(THREADS_QUERY, owner=owner, name=name, number=number).get("data") or {}).get("repository") or {})
-         .get("pullRequest") or {}).get("reviewThreads") or {}
-    ).get("nodes") or []
+    threads = _threads(reader, owner, name, number)
     trial_comments = reader.api(f"repos/{repo}/issues/{TRIAL_ISSUE}/comments", paginate=True) or []
 
     ready = next(
@@ -267,10 +285,11 @@ def _build(issue: int, reader: Reader, runs: _Runs) -> dict[str, Any]:
         window = {
             "created": f"{opened.strftime('%Y-%m-%dT%H:%M:%SZ')}..{_time(pull['merged_at']).strftime('%Y-%m-%dT%H:%M:%SZ')}" if opened else ""
         }
-        listing = reader.api(
-            f"repos/{repo}/actions/workflows/{BOOKKEEPING_WORKFLOW.rsplit('/', 1)[-1]}/runs?per_page=100&created={window['created']}"
-        ) or {}
-        logged = _log_resolutions(runs, [str(r["id"]) for r in listing.get("workflow_runs") or []])
+        listing = reader.items(
+            f"repos/{repo}/actions/workflows/{BOOKKEEPING_WORKFLOW.rsplit('/', 1)[-1]}/runs?per_page=100&created={window['created']}",
+            "workflow_runs",
+        )
+        logged = _log_resolutions(runs, [str(r["id"]) for r in listing])
         for thread in resolved:
             by = thread.get("resolvedBy") or {}
             login = by.get("login")
@@ -447,10 +466,10 @@ def _checks(reader: Reader, head: str, base: str) -> dict[str, Any]:
     if not required:
         return _not_found(f"branch {base} has no required checks")
     try:
-        listing = reader.api(f"repos/{reader.repo}/commits/{head}/check-runs?per_page=100") or {}
+        listing = reader.items(f"repos/{reader.repo}/commits/{head}/check-runs?per_page=100", "check_runs")
     except Exception as error:  # noqa: BLE001
         return _not_found(f"check runs on {head} unreadable: {error}")
-    results = {r.get("name"): r.get("conclusion") or r.get("status") for r in listing.get("check_runs") or []}
+    results = {r.get("name"): r.get("conclusion") or r.get("status") for r in listing}
     return {"found": True, "head": head, "checks": [{"name": n, "result": results.get(n, "not found")} for n in required]}
 
 
@@ -474,12 +493,13 @@ def _window_run(reader: Reader, at: str | None, what: str) -> dict[str, Any]:
         return _not_found(f"the {what} event time is unknown")
     day = moment.strftime("%Y-%m-%d")
     try:
-        listing = reader.api(
-            f"repos/{reader.repo}/actions/workflows/{DISPATCHER_WORKFLOW.rsplit('/', 1)[-1]}/runs?per_page=100&created={day}..{day}"
-        ) or {}
+        listing = reader.items(
+            f"repos/{reader.repo}/actions/workflows/{DISPATCHER_WORKFLOW.rsplit('/', 1)[-1]}/runs?per_page=100&created={day}..{day}",
+            "workflow_runs",
+        )
     except Exception as error:  # noqa: BLE001
         return _not_found(f"dispatcher runs unreadable: {error}")
-    for run in listing.get("workflow_runs") or []:
+    for run in listing:
         start, end = _time(run.get("run_started_at") or run.get("created_at")), _time(run.get("updated_at"))
         if start and end and start <= moment <= end:
             return {"found": True, "run": run.get("html_url"), "start": run.get("run_started_at"), "end": run.get("updated_at")}

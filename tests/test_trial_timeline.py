@@ -30,6 +30,10 @@ def marked(run=RUN):
     return f"summary\n{MARKER_PREFIX} action=move-in-merge head={HEAD} -->\nRun: {run}\n"
 
 
+class Pages(list):
+    """The pages one paged endpoint returns, first page first."""
+
+
 class Fake:
     """Routes `gh` reads by endpoint and fails on anything that is not a read."""
 
@@ -88,13 +92,22 @@ class Fake:
         assert "--method" not in args and "-X" not in args, args
         if "graphql" in args:
             assert not any("mutation" in a for a in args)
-            return self.data["graphql"]
+            value = self.data["graphql"]
+            if isinstance(value, Pages):
+                after = next((a.split("=", 1)[1] for a in args if a.startswith("after=")), "c0")
+                return value[int(after[1:])]
+            return value
         endpoint = next(a for a in args if a.startswith("repos/")).split("repos/o/r/", 1)[1]
         if any(endpoint.split("?")[0].endswith(f) for f in self.fail):
             raise RuntimeError("boom")
         key = endpoint.split("?")[0]
         matches = [k for k in self.data if key == k or key.endswith("/" + k)]
-        return self.data[max(matches, key=len)]
+        value = self.data[max(matches, key=len)]
+        if "--slurp" in args:
+            assert "--paginate" in args, args
+            return list(value) if isinstance(value, Pages) else [value]
+        assert not isinstance(value, Pages), f"paged endpoint read as one page: {args}"
+        return value
 
     def text(self, args):
         assert args[:2] == ["run", "view"] and "--log" in args
@@ -228,6 +241,27 @@ def test_evidence_that_cannot_be_found_reads_not_found_with_the_cause():
     fake.logs["900"] = ("[SESSION] /implement #999 on sonnet: success, 3 turns, 5 s, apiKeySource none, y\n"
                         f"[SESSION] /implement #{STORY} on sonnet: success, 3 turns, 5 s, apiKeySource env, y\n")
     assert build(fake)[1]["session_start"]["found"] is False
+
+
+def test_every_page_of_a_list_read_is_searched_before_evidence_reads_not_found():
+    fake = Fake()
+    later = [{"html_url": f"https://x/later{i}", "run_started_at": at(55, i % 60), "updated_at": at(56)} for i in range(100)]
+    fake.data["workflows/dispatcher.yml/runs"] = Pages([{"total_count": 102, "workflow_runs": later},
+                                                        fake.data["workflows/dispatcher.yml/runs"]])
+    fake.data["workflows/codex-review-bookkeeping.yml/runs"] = Pages([{"workflow_runs": [{"id": 9}]}, {"workflow_runs": [{"id": 700}]}])
+    fake.logs["9"] = ""
+    others = [{"name": f"other{i}", "conclusion": "success"} for i in range(100)]
+    fake.data[f"commits/{HEAD}/check-runs"] = Pages([{"check_runs": others}, {"check_runs": [{"name": "pytest", "conclusion": "success"}]}])
+    first = fake.data["graphql"]["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+    fake.data["graphql"] = Pages([
+        {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [{"id": f"X{i}", "isResolved": False} for i in range(100)],
+                                                                   "pageInfo": {"hasNextPage": True, "endCursor": "c1"}}}}}},
+        {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": first, "pageInfo": {"hasNextPage": False, "endCursor": "c1"}}}}}},
+    ])
+    _, report = build(fake)
+    assert report["merge_run"]["run"] == "https://x/merge" and report["cleanup_run"]["run"] == "https://x/clean"
+    assert report["required_checks"]["checks"] == [{"name": "pytest", "result": "success"}]
+    assert by_basis(report)[("review thread resolved T1", "po", at(30, 5))] == ("automatic", f"thread resolution logged in run {RUN}")
 
 
 def test_an_unreadable_run_log_leaves_a_thread_resolution_a_po_action():
