@@ -44,7 +44,7 @@ def test_questions_follow_the_required_order_and_causes():
     positions = [
         questions.index(COMMAND),
         questions.index("shipped and failed its criteria"),
-        questions.index("Which story, acceptance criterion, test or dependency"),
+        questions.index("which story, acceptance criterion, test or dependency"),
         questions.index("Which risks are accepted"),
     ]
     assert positions == sorted(positions)
