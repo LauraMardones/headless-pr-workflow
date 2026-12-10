@@ -15,8 +15,9 @@ describes the measurement and the baselines.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
+
+from headless_pr_workflow.dispatcher.shell_size import counted_files
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO_ROOT / "scripts"
@@ -28,33 +29,9 @@ FILE_LIMIT = 502          # any other counted file
 INVOKE_TARGET = 2895      # F2.5, met at #686
 COMBINED_TARGET = 6976    # the combined count at 41217dc; the Epic ends below it
 
-# `source "$SCRIPT_DIR/lib/x.sh"` or `. "$SCRIPT_DIR/lib/x.sh"`, quoted or not.
-SOURCE_LINE = re.compile(r"""^\s*(?:source|\.)\s+["']?\$\{?SCRIPT_DIR\}?/lib/([\w.-]+\.sh)["']?\s*(?:#.*)?$""")
-
-
 def line_count(path: Path) -> int:
     """Lines as ``wc -l`` counts them: the number of newline bytes."""
     return path.read_bytes().count(b"\n")
-
-
-def sourced_libs(path: Path) -> list[str]:
-    return [m.group(1) for line in path.read_text(encoding="utf-8").splitlines()
-            if (m := SOURCE_LINE.match(line))]
-
-
-def counted_files(scripts: Path) -> list[Path]:
-    """``scripts/dispatcher-*.sh`` and every ``scripts/lib/*.sh`` they source, directly or through a library."""
-    files = sorted(scripts.glob("dispatcher-*.sh"))
-    seen = {path.name for path in files}
-    queue = list(files)
-    while queue:
-        for name in sourced_libs(queue.pop(0)):
-            lib = scripts / "lib" / name
-            if f"lib/{name}" not in seen and lib.is_file():
-                seen.add(f"lib/{name}")
-                files.append(lib)
-                queue.append(lib)
-    return files
 
 
 def size_violations(scripts: Path, invoke_ceiling: int = INVOKE_CEILING,
