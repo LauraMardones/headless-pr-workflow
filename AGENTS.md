@@ -75,8 +75,8 @@ and head SHA.
 
 Shared test infrastructure (`conftest.py`, `tests/dispatcher_fakes.py`, or any other
 shared fixture or helper) needs a wider set: every test file that uses it, or a
-representative subset when that set is too large; the handoff names the set. The full
-CI suite is mandatory in either case.
+representative subset when that set is too large; the handoff names the set.
+The full CI suite is mandatory in either case.
 
 CI also runs the suite on every push to `main`, and `/verify-closure` uses that run for the verified `main` SHA as its full-suite evidence, and for each criterion test file it executes, instead of a local run.
 
