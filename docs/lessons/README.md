@@ -19,7 +19,7 @@ Kind tags:
 
 ## Tags
 
-Topic tags: spec, refine, implement, review, merge, cleanup, verify-closure, unblock, dispatcher
+Topic tags: spec, refine, implement, review, merge, cleanup, verify-closure, unblock, dispatcher, lens-pre-mortem
 
 A lens uses the tag `lens-<lens file stem>`, added to the `Topic tags:` line by the PR that adds the lens. `scripts/lessons` reads the vocabulary from that line only.
 
