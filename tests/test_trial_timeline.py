@@ -196,6 +196,19 @@ def test_independent_review_recognizes_the_documented_paths():
     assert _timeline_with(fake)["found"]
     fake.data[f"pulls/{PR}/reviews"][0]["body"] = "looks fine"
     assert not _timeline_with(fake)["found"]
+    # path 2 from the PR author's own account (solo maintainer) counts; independence is the provider, not the account
+    fake = Fake()
+    fake.data[f"pulls/{PR}"] = {**fake.data[f"pulls/{PR}"], "user": PO}
+    fake.data[f"pulls/{PR}/reviews"] = [{"id": 3, "user": PO, "state": "COMMENTED", "commit_id": HEAD, "body": body,
+                                          "submitted_at": at(21), "html_url": "https://x/sep"}]
+    review = _timeline_with(fake)
+    assert review["found"] and review["reviewer"] == "po" and review["state"] == "COMMENTED"
+    # a formal approval still needs an account other than the PR author
+    fake.data[f"pulls/{PR}/reviews"] = [{"id": 4, "user": PO, "state": "APPROVED", "commit_id": HEAD, "body": "",
+                                          "submitted_at": at(22), "html_url": "https://x/self"}]
+    assert not _timeline_with(fake)["found"]
+    fake.data[f"pulls/{PR}/reviews"][0]["user"] = {"login": "other", "type": "User"}
+    assert _timeline_with(fake)["found"]
 
 
 def test_a_clean_codex_comment_superseded_by_newer_codex_findings_is_not_evidence():

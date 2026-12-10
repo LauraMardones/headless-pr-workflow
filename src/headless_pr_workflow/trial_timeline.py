@@ -371,11 +371,13 @@ def _review(
         found.append(codex)
     for review in reviews:
         login = (review.get("user") or {}).get("login") or ""
-        if review.get("commit_id") != head or login.lower() == author:
+        if review.get("commit_id") != head:
             continue
         state = review.get("state")
         summary = ReviewSummary(author=login, state=state, submitted_at=review.get("submitted_at"), commit_oid=head, body=review.get("body"))
-        if state == "APPROVED" or (state == "COMMENTED" and _separate_session_accepted(summary, head, story, pull)):
+        # Only a formal approval needs another account; path 2 independence is the reviewing provider, judged by the policy.
+        approved = state == "APPROVED" and login.lower() != author
+        if approved or (state == "COMMENTED" and _separate_session_accepted(summary, head, story, pull)):
             found.append({"reviewer": login, "state": state, "time": review.get("submitted_at"), "url": review.get("html_url")})
     if found:
         return {"found": True, **max(found, key=lambda r: str(r["time"]))}
