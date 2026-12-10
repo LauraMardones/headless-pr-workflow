@@ -112,13 +112,22 @@ PO declines, stop and explain that the session cannot be resumed without it.
 
 1. Create `specs/<number>-<slug>/spec.md` from `specs/_template/spec.md`. Keep
    every heading of the template, in order: Goal, Scope, Acceptance Criteria,
-   Decisions, Checked Against, Delegated to the Tech Lead, Dependencies, Open
-   Questions. Fill the header lines with the Epic number and title.
+   Decisions, Checked Against, Delegated to the Tech Lead, Dependencies,
+   Pre-mortem, Open Questions. Fill the header lines with the Epic number and title.
 2. Work through the sections with the PO. After each section the PO agrees
    to, commit it and push the branch, so an interrupted or reclaimed session
    loses at most the section in progress. Sections not yet agreed keep the
    template placeholders.
-3. Write `plan.md` only if the PO wants design (how) recorded at this stage.
+3. Pre-mortem: after Scope, Acceptance Criteria and Decisions are agreed and
+   before section 6, run `python3 scripts/lessons match --tag spec` and read
+   only the lesson files it lists. A failed run is recorded as
+   `unreadable: <reason>` and does not stop the session. Work through the
+   pre-mortem with the PO: assume the Epic failed, what caused it, and what
+   mitigates each cause. Record each risk with its mitigation in
+   `## Pre-mortem`, plus the `Lessons read:` line. A mitigation that changes
+   scope or a criterion is recorded only as the PO's decision under
+   `## Decisions`.
+4. Write `plan.md` only if the PO wants design (how) recorded at this stage.
    It follows the same push-per-agreed-section rule.
 
 ### Artifacts
@@ -145,6 +154,8 @@ item 5).
 - Add new `## Decisions` entries for each change, with rejected alternatives.
   Never rewrite or delete earlier `## Decisions` entries; a reversed decision
   gets a new entry that names the one it replaces.
+- Run the same pre-mortem (section 4 step 3) for the changed scope and record
+  it under `## Pre-mortem`, adding the heading when the spec has none.
 - Push after each agreed change, as in section 4, then run section 6.
 
 ## Analyst stance
@@ -182,6 +193,8 @@ stops the PR. Check the other items by reading the files:
       or superseded (a supersession comes with its own ADR PR).
 - [ ] Delegated to the Tech Lead lists what refinement may decide on its own.
 - [ ] Dependencies are listed, or say "None".
+- [ ] `## Pre-mortem` names at least one risk with its mitigation or
+      acceptance reason, and has the `Lessons read:` line.
 - [ ] `## Open Questions` reads exactly `None.`
 - [ ] The branch changes only files under `specs/<number>-<slug>/`
       (`git diff --name-only origin/main...HEAD`), and no `tasks.md` exists.

@@ -13,6 +13,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "spec-check"
 TEMPLATE_HEADINGS = ["Goal", "Scope", "Dependencies", "Open Questions"]
+PM_HEADINGS = ["Goal", "Pre-mortem", "Open Questions"]
 
 
 @pytest.fixture
@@ -266,3 +267,53 @@ def test_every_merged_spec_passes(mod, spec, monkeypatch, capsys):
     code = mod.main([str(spec.relative_to(ROOT))])
     out = capsys.readouterr().out
     assert code == 0, out
+
+
+def pre_mortem_repo(tmp_path, folder):
+    git(tmp_path, "init", "-q")
+    (tmp_path / "specs" / folder).mkdir(parents=True)
+    (tmp_path / "specs" / "template.md").write_text(make_spec(PM_HEADINGS), encoding="utf-8")
+    spec = tmp_path / "specs" / folder / "spec.md"
+    spec.write_text(make_spec(["Goal", "Open Questions"]), encoding="utf-8")
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-q", "-m", "c")
+    return ["--template", "specs/template.md"], f"specs/{folder}/spec.md"
+
+
+@pytest.mark.parametrize("use_ref", [False, True])
+def test_new_spec_without_pre_mortem_fails(mod, tmp_path, monkeypatch, capsys, use_ref):
+    extra, path = pre_mortem_repo(tmp_path, "999-new")
+    monkeypatch.chdir(tmp_path)
+    ref = ["--ref", "HEAD"] if use_ref else []
+    assert mod.main([path, *extra, *ref]) == 1
+    assert "heading:Pre-mortem: fail - missing" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("use_ref", [False, True])
+def test_listed_folder_passes_pre_mortem_check(mod, tmp_path, monkeypatch, capsys, use_ref):
+    extra, path = pre_mortem_repo(tmp_path, "735-code-atlas")
+    monkeypatch.chdir(tmp_path)
+    ref = ["--ref", "HEAD"] if use_ref else []
+    assert mod.main([path, *extra, *ref]) == 0
+    assert ("heading:Pre-mortem: pass - not required (merged before the Pre-mortem section, #624)"
+            in capsys.readouterr().out)
+
+
+def test_new_spec_with_pre_mortem_passes(mod, files, capsys):
+    template, spec = files
+    template.write_text(make_spec(PM_HEADINGS), encoding="utf-8")
+    spec.write_text(make_spec(PM_HEADINGS), encoding="utf-8")
+    code, out = run(mod, spec, template, capsys=capsys)
+    assert code == 0
+    assert "heading:Pre-mortem: pass - present" in out
+
+
+def test_exemption_list_names_existing_folders(mod):
+    for name in mod.PRE_MORTEM_EXEMPT:
+        assert (ROOT / "specs" / name).is_dir(), name
+
+
+def test_every_spec_without_pre_mortem_is_exempt(mod):
+    missing = {p.parent.name for p in MERGED_SPECS
+               if "Pre-mortem" not in [h for h, _ in mod.level2_headings(p.read_text(encoding="utf-8"))]}
+    assert missing == set(mod.PRE_MORTEM_EXEMPT)

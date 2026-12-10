@@ -418,7 +418,8 @@ def _command_and_script_files() -> list[Path]:
 @pytest.mark.parametrize("number", [catch_all.CATCH_ALL_EPIC, catch_all.CATCH_ALL_FEATURE])
 def test_no_command_file_or_script_holds_a_catch_all_number(number: int) -> None:
     # A citation of the spec the Epic was written from (`spec #<n>`) names the spec, not the issue the helpers check.
-    pattern = re.compile(rf"(?<!spec #)(?<![0-9]){number}(?![0-9])")
+    # The spec folder name `530-standing-slask-epic` (scripts/spec-check exemption list) is a name too.
+    pattern = re.compile(rf"(?<!spec #)(?<![0-9]){number}(?![0-9])(?!-standing-slask-epic)")
     offenders = []
     for path in _command_and_script_files():
         try:
