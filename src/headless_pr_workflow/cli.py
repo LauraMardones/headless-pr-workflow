@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 from .approval_check import summarize_approval_check
 from .branch_cleanup import summarize_branch_cleanup
-from .catch_all_issue import CatchAllIssueError, create_catch_all_issue, link_catch_all_issue
+from .catch_all_issue import KINDS, CatchAllIssueError, create_catch_all_issue, link_catch_all_issue
 from .catch_all_thread import resolve_catch_all_thread
 from .catalog import COMMANDS, find_command
 from .ci_summary import summarize_ci
@@ -142,7 +142,12 @@ def build_parser() -> argparse.ArgumentParser:
             command_parser.add_argument("--origin", help="https link to the finding in this repository (create).")
             command_parser.add_argument("--title", help="Issue title (create).")
             command_parser.add_argument("--reason", help="Short reason text for the issue body (create).")
-            command_parser.add_argument("--kind", choices=("story", "bug"), default="story", help="`bug` for a defect (create).")
+            command_parser.add_argument(
+                "--kind",
+                choices=KINDS,
+                default="story",
+                help="Issue kind for create: bug for a defect, task for technical work that needs no user story, story by default.",
+            )
         if command.name == "resolve-catch-all-thread":
             command_parser.add_argument("--thread", help="Review thread node id.")
             command_parser.add_argument("--issue", type=int, help="Catch-all issue number named in the thread reply.")
