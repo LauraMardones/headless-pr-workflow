@@ -109,6 +109,21 @@ This decision replaces, for #787 alone, the earlier option-a routing recorded in
 
 **Rejected:** Option b of #886 — keep the rule that no marker comes from the PO's account, and merge each Codex PR by Merge Takeover. Every Codex PR would stop at merge-owner-missing and need the PO, so #543 could not show an unattended merge. Feature #522 as the owner — it owns claim and recovery, but the marker records the hand-off that #523 delivers. A new Epic criterion E5 — E4 already covers "the same merge requirements as Claude work"; a new id would add a criterion without a new outcome. A marker for any head on a Codex branch, or for a head the PO pushed — it would make a merge owner of a head no Codex session produced, which the 2026-12-04 rule of spec #530 (#724) forbids.
 
+**Pre-mortem for decision F (2026-12-11):** Assume this change failed. The risks, each with its mitigation or the reason it is accepted:
+
+- **Risk:** A head that no Codex session produced gets a merge-owner marker, for example when the PO pushes to the Codex branch after the worker's `done`, and the dispatcher merges it.
+  **Mitigation:** The worker writes the marker only when its own `codex-end result=done` record names exactly the PR's current head. A deterministic test shows that a head pushed by anyone else gets no marker.
+- **Risk:** The worker and the PO write with the same account, so the dispatcher cannot tell a worker marker from one written by hand.
+  **Mitigation:** Accepted. The dispatcher already trusts that account (#666), no workflow command writes the marker from a manual session, and the worker's `done` record on the issue is the evidence for each marker.
+- **Risk:** A lost response on the marker write leaves the head with no marker, or a retry writes it twice.
+  **Mitigation:** The catch-up case writes a missing marker on a later run. A second marker for the same head names the same owner and is harmless.
+- **Risk:** The live proof (#543) finds further defects, so the Epic still does not close.
+  **Mitigation:** Accepted. #543's existing rule for defects found during the proof applies unchanged.
+
+Lessons read: none matched
+
+The pre-mortem is recorded here and not under a `## Pre-mortem` heading, because this spec is on the exemption list in `scripts/spec-check` and the test of that list fails when an exempt spec gains the heading. The PO chose this on 2026-12-11; #897 fixes the test for all exempt specs.
+
 ## Checked Against
 
 - ADR-006, ADR-007 and `docs/MERGE-POLICY.md` require independent Claude review of Codex PRs at the current head SHA and the existing merge gates.
@@ -145,21 +160,6 @@ This decision replaces, for #787 alone, the earlier option-a routing recorded in
 - External operating conditions are the PO's ChatGPT Plus and Claude subscriptions, the PO logged on to an awake Windows laptop with Task Scheduler and WSL 2 Ubuntu available, and GitHub access for the required checks and evidence.
 - Coordinate with the session, refinement and review contracts of Epics #160 and #306. Their closure is not a hard dependency.
 - There is no hard dependency on Epic #519.
-
-## Pre-mortem
-
-Assume the Epic failed. Name each risk that could make it fail, with its mitigation (or the reason it is accepted). Recorded for the decision F scope change, 2026-12-11.
-
-- **Risk:** A head that no Codex session produced gets a merge-owner marker, for example when the PO pushes to the Codex branch after the worker's `done`, and the dispatcher merges it.
-  **Mitigation:** The worker writes the marker only when its own `codex-end result=done` record names exactly the PR's current head (decision F). A deterministic test shows that a head pushed by anyone else gets no marker.
-- **Risk:** The worker and the PO write with the same account, so the dispatcher cannot tell a worker marker from one written by hand.
-  **Mitigation:** Accepted. The dispatcher already trusts that account (#666), no workflow command writes the marker from a manual session, and the worker's `done` record on the issue is the evidence for each marker.
-- **Risk:** A lost response on the marker write leaves the head with no marker, or a retry writes it twice.
-  **Mitigation:** The catch-up case writes a missing marker on a later run. A second marker for the same head names the same owner and is harmless.
-- **Risk:** The live proof (#543) finds further defects, so the Epic still does not close.
-  **Mitigation:** Accepted. #543's existing rule for defects found during the proof applies unchanged.
-
-Lessons read: none matched
 
 ## Open Questions
 
