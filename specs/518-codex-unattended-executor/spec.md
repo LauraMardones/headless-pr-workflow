@@ -19,6 +19,7 @@ In:
 - Codex uses the same tests, PR evidence, Session Summary and review of the current head SHA as Claude. Codex PRs go to independent Claude review and pass the existing merge gates.
 - Codex reserve checks apply before every start, including a resume or fix round. New refinement and implementation attempts also require confirmed Claude review capacity, including the review queue limit. Refused or unreadable checks and timeouts leave work in a named, resumable wait.
 - A live proof on real stories demonstrates unattended refinement, implementation, review and handoff, with evidence of a fix round and a wait followed by a resume.
+- The Codex worker writes the merge-owner marker (`action=merge-owner pr=<pr> head=<sha>`) on a Codex PR itself, so the PR reaches the dispatcher's script-only `/merge` without a PO merge (#886, decision F). It writes the marker in two cases only: at hand-off with `result=done`, for the head that record names; and on a later run, for a handed-off PR whose current head has no marker, only when the worker's own `codex-end result=done` record names exactly that head. A head that the PO, a manual session or any other account pushed gets no marker. The worker writes with the PO's `GH_TOKEN`, which the dispatcher already trusts as the `CODEX_BOOKKEEPING_LOGIN` account. Feature #523 owns this capability (serves E1 and E4).
 
 Out:
 
@@ -29,6 +30,7 @@ Out:
 - Changes to independent review, merge, PO decision or personal approval rules.
 - Changes to the general PO one-off route under Epic #530, its Feature #805, or M9. #805 remains open work for the general rule; moving #787 does not change or close it.
 - Deployment and maintenance of apps developed through HPW.
+- A merge-owner marker for a head the PO or a manual session pushed, and any change to the merge gate, to `decide_merge_owner` or to the accounts the dispatcher trusts. The rule in `docs/MERGE-POLICY.md` that a head pushed by a human or a manual session gets no marker stays (spec #530, #724).
 
 ## Acceptance Criteria
 
@@ -39,7 +41,7 @@ Out:
 - **E3:** An interruption, an unavailable laptop or WSL worker, or a reserve or usage limit leaves work waiting and resumable without a duplicate start, lost pushed commits or automatic transfer to Claude.
   - **Verified by:** A later scheduled WSL run resumes a proof attempt on the same branch and PR after an interruption or limit clears. The proof may use a naturally occurring interruption, an interruption induced by stopping the WSL worker or turning off the laptop, or a reserve or usage-limit wait. The record shows the wait reason and resumed attempt. Deterministic tests cover reserve and usage limits, repeated runs and a lost response after a GitHub write. This covers F3.1–F3.3 and F3.6.
 - **E4:** Codex work meets the same test, PR evidence, handoff and merge requirements as Claude work and incurs no separate API billing.
-  - **Verified by:** ADR-012 contains the dated scheduled WSL 2 amendment from decisions A–D, and #787's separate decision-document PR shows the PO's personal merge before implementation of the revised route. Focused and CI tests are green on the proof PRs' current head SHAs, including the required `pytest` check. GitHub carries the handoff evidence and the proof PRs pass the existing merge gates. The F3.7 record maps the proof to E1–E4 and F3.4–F3.7 and names the proof period. The PO confirms during closure that the period incurred no OpenAI API usage.
+  - **Verified by:** ADR-012 contains the dated scheduled WSL 2 amendment from decisions A–D, and #787's separate decision-document PR shows the PO's personal merge before implementation of the revised route. Focused and CI tests are green on the proof PRs' current head SHAs, including the required `pytest` check. GitHub carries the handoff evidence and the proof PRs pass the existing merge gates. The proof PRs merge through the dispatcher's script-only `/merge` on a merge-owner marker that the Codex worker wrote for the merged head, with no PO merge and no Merge Takeover. The F3.7 record maps the proof to E1–E4 and F3.4–F3.7 and names the proof period. The PO confirms during closure that the period incurred no OpenAI API usage.
 
 ## Decisions
 
@@ -100,6 +102,12 @@ Decisions A–D are final and unchanged. #787 remains a separate ADR-only decisi
 This decision replaces, for #787 alone, the earlier option-a routing recorded in #787's Decisions ("M9 one-off route for an ADR amendment", "Sort outcome for a PO one-off" and the associated resume entries, 2026-12-06), and the specific #787 example and dependency in spec #530's 2026-12-06 one-off change. The general PO one-off outcome approved by spec PR #804 remains in force. #805 remains the general rule for one-offs and is neither changed nor closed by this decision.
 
 **Rejected:** Continuing #787 as a PO one-off under #538 and waiting for #805 — the amendment is now explicitly owned by this Epic's worker Feature, so it needs no catch-all check exception. Changing or closing #805 — the general one-off rule still has its own purpose. Reopening decisions A–D or merging the ADR amendment together with #788 — the content is already decided, and the ADR must retain its separate PO-merged decision-document PR.
+
+### F. The Codex worker writes the merge-owner marker — 2026-12-11
+
+**Chosen:** The PO chose option a of the Blocked Declaration on #886 ([declaration](https://github.com/LauraMardones/headless-pr-workflow/issues/886#issuecomment-7594343187); [PO reply](https://github.com/LauraMardones/headless-pr-workflow/issues/886#issuecomment-7594417043), 2026-12-10). The Codex worker writes `action=merge-owner pr=<pr> head=<sha>` on the PR in two cases only: (1) at hand-off with `result=done`, for the head that record names; (2) on a later run, for a handed-off PR whose current head has no marker, only when the worker's own `codex-end result=done` record names exactly that head. A head that the PO, a manual session or any other account pushed gets no marker. The merge gate, `decide_merge_owner` and the accounts the dispatcher trusts do not change. Feature #523 owns the capability, because it owns the hand-off to Claude review and the `finish --result done` record; refinement adds a Feature criterion and moves #886 from catch-all Feature #538 to #523 after this spec change merges. E4's **Verified by** line now requires that the proof PRs merge through the dispatcher's script-only `/merge` on the worker's marker. The wording of E1–E4 is unchanged and no Epic criterion is added. Confirmed by the PO in this session on 2026-12-11.
+
+**Rejected:** Option b of #886 — keep the rule that no marker comes from the PO's account, and merge each Codex PR by Merge Takeover. Every Codex PR would stop at merge-owner-missing and need the PO, so #543 could not show an unattended merge. Feature #522 as the owner — it owns claim and recovery, but the marker records the hand-off that #523 delivers. A new Epic criterion E5 — E4 already covers "the same merge requirements as Claude work"; a new id would add a criterion without a new outcome. A marker for any head on a Codex branch, or for a head the PO pushed — it would make a merge owner of a head no Codex session produced, which the 2026-12-04 rule of spec #530 (#724) forbids.
 
 ## Checked Against
 
