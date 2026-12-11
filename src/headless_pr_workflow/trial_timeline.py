@@ -14,7 +14,7 @@ import json
 import re
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from .codex_review_bookkeeping import MARKER_PREFIX
@@ -27,6 +27,8 @@ PO_ACTION = "PO action"
 BOOKKEEPING_WORKFLOW = ".github/workflows/codex-review-bookkeeping.yml"
 DISPATCHER_WORKFLOW = ".github/workflows/dispatcher.yml"
 TRIAL_ISSUE = 160
+# How far before a merge or cleanup event a dispatcher run holding it may have been created (runs last hours, not days).
+RUN_LOOKBACK = timedelta(days=1)
 # Not the literal summary line: it would register this module as a next-action producer.
 READY_POINT = re.compile(r"Next\s+action\s*:\s*Ready\s+for\s+impl")
 
@@ -282,8 +284,10 @@ def _build(issue: int, reader: Reader, runs: _Runs) -> dict[str, Any]:
     resolved = [t for t in threads if t.get("isResolved")]
     if resolved:
         opened = _time(pull.get("created_at"))
+        # Runs created up to the branch deletion: a resolution logged after the merge still falls in the timeline.
+        closed = end_time or _time(pull["merged_at"])
         window = {
-            "created": f"{opened.strftime('%Y-%m-%dT%H:%M:%SZ')}..{_time(pull['merged_at']).strftime('%Y-%m-%dT%H:%M:%SZ')}" if opened else ""
+            "created": f"{opened.strftime('%Y-%m-%dT%H:%M:%SZ')}..{closed.strftime('%Y-%m-%dT%H:%M:%SZ')}" if opened and closed else ""
         }
         listing = reader.items(
             f"repos/{repo}/actions/workflows/{BOOKKEEPING_WORKFLOW.rsplit('/', 1)[-1]}/runs?per_page=100&created={window['created']}",
@@ -493,10 +497,12 @@ def _window_run(reader: Reader, at: str | None, what: str) -> dict[str, Any]:
     moment = _time(at)
     if moment is None:
         return _not_found(f"the {what} event time is unknown")
-    day = moment.strftime("%Y-%m-%d")
+    # A run that holds the event was created before it, possibly on an earlier UTC day.
+    since = (moment - RUN_LOOKBACK).strftime("%Y-%m-%dT%H:%M:%SZ")
+    until = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
     try:
         listing = reader.items(
-            f"repos/{reader.repo}/actions/workflows/{DISPATCHER_WORKFLOW.rsplit('/', 1)[-1]}/runs?per_page=100&created={day}..{day}",
+            f"repos/{reader.repo}/actions/workflows/{DISPATCHER_WORKFLOW.rsplit('/', 1)[-1]}/runs?per_page=100&created={since}..{until}",
             "workflow_runs",
         )
     except Exception as error:  # noqa: BLE001

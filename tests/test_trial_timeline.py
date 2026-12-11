@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -28,6 +29,16 @@ def comment(actor, minute, body, **extra):
 
 def marked(run=RUN):
     return f"summary\n{MARKER_PREFIX} action=move-in-merge head={HEAD} -->\nRun: {run}\n"
+
+
+def _created_in(run, low, high):
+    """GitHub's `created=<low>..<high>` filter: a bare date covers its whole UTC day."""
+    stamp = run.get("created_at") or run.get("run_started_at")
+    if not stamp:
+        return True
+    low = low if "T" in low else f"{low}T00:00:00Z"
+    high = high if "T" in high else f"{high}T23:59:59Z"
+    return low <= stamp <= high
 
 
 class Pages(list):
@@ -103,6 +114,9 @@ class Fake:
         key = endpoint.split("?")[0]
         matches = [k for k in self.data if key == k or key.endswith("/" + k)]
         value = self.data[max(matches, key=len)]
+        created = re.search(r"[?&]created=([^&]+)\.\.([^&]+)", endpoint)
+        if created and isinstance(value, dict) and "workflow_runs" in value:
+            value = {**value, "workflow_runs": [r for r in value["workflow_runs"] if _created_in(r, *created.groups())]}
         if "--slurp" in args:
             assert "--paginate" in args, args
             return list(value) if isinstance(value, Pages) else [value]
@@ -275,6 +289,22 @@ def test_every_page_of_a_list_read_is_searched_before_evidence_reads_not_found()
     assert report["merge_run"]["run"] == "https://x/merge" and report["cleanup_run"]["run"] == "https://x/clean"
     assert report["required_checks"]["checks"] == [{"name": "pytest", "result": "success"}]
     assert by_basis(report)[("review thread resolved T1", "po", at(30, 5))] == ("automatic", f"thread resolution logged in run {RUN}")
+
+
+def test_a_dispatcher_run_that_crosses_midnight_utc_holds_the_merge_and_cleanup():
+    fake = Fake()
+    merged, deleted = "2026-12-02T00:05:00Z", "2026-12-02T00:10:00Z"
+    fake.data[f"pulls/{PR}"] = {**fake.data[f"pulls/{PR}"], "merged_at": merged}
+    fake.data[f"issues/{PR}/timeline"] = [
+        {"event": "merged", "actor": PO, "created_at": merged},
+        {"event": "head_ref_deleted", "actor": BOT, "created_at": deleted},
+    ]
+    fake.data["workflows/dispatcher.yml/runs"] = {"workflow_runs": [
+        {"html_url": "https://x/night", "created_at": "2026-12-01T23:55:00Z",
+         "run_started_at": "2026-12-01T23:55:00Z", "updated_at": "2026-12-02T00:15:00Z"}]}
+    _, report = build(fake)
+    assert report["merge_run"]["run"] == "https://x/night"
+    assert report["cleanup_run"]["run"] == "https://x/night"
 
 
 def test_an_unreadable_run_log_leaves_a_thread_resolution_a_po_action():
