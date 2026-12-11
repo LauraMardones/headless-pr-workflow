@@ -114,10 +114,10 @@ echo "Manual follow-up:"; [[ ${#manual[@]} -gt 0 ]] && printf '  %s\n' "${manual
 
 # Closing comment on the issue.
 if [[ ${#failed[@]} -gt 0 ]]; then blockers="${failed[*]}"; else blockers="none"; fi
-checks="hpw post-merge-sync --execute, hpw branch-cleanup --execute"
-[[ ${#kept[@]} -gt 0 ]] && checks+="; kept: ${#kept[@]} item(s), reported in the dispatcher log"
-# Durable evidence: retried, and a failure to post fails the phase (the
-# dispatcher logs it as a warning; the story is already Done) with the text logged.
+checks="hpw post-merge-sync --execute, hpw branch-cleanup --execute"; [[ ${#kept[@]} -gt 0 ]] && checks+="; kept: ${#kept[@]} item(s), reported in the dispatcher log"
+# Post-mortem facts (#870): a failed read is a line in the comment, never a failure.
+pm=$("$HPW_BIN" post-mortem story --issue "$ISSUE" --pr "$PR" --repo "$REPO" --when-required 2>"$branch_err") || pm="Post-mortem: unreadable — $(one_line "$(head -n1 "$branch_err")")"; pm=${pm:+$'\n\n'$pm}
+# Durable evidence: retried; a failed post fails the phase (a warning; the story is Done), text logged.
 if summary=$(bash "$SESSION_SUMMARY_SCRIPT" --command cleanup --issue "$ISSUE" --pr "$PR" \
         --checks "$checks" --blockers "$blockers" --next done); then
     # The verified write (ADR-014 → Block 1, issue #432): up to 3 attempts, read
@@ -125,7 +125,7 @@ if summary=$(bash "$SESSION_SUMMARY_SCRIPT" --command cleanup --issue "$ISSUE" -
     # evidence-pending comment (issue #348), so a later run posts it once.
     write_rc=0
     if body_file=$(mktemp); then
-        printf '%s' "$summary" > "$body_file"
+        printf '%s' "$summary$pm" > "$body_file"
         "$HPW_BIN" dispatcher write comment --repo "$REPO" --number "$ISSUE" --body-file "$body_file" \
             --evidence-item cleanup-summary --evidence-head - >/dev/null || write_rc=$?
         rm -f "$body_file"
@@ -134,7 +134,7 @@ if summary=$(bash "$SESSION_SUMMARY_SCRIPT" --command cleanup --issue "$ISSUE" -
     fi
     if [[ $write_rc -ne 0 ]]; then
         echo "The closing comment on #$ISSUE could not be posted after 3 attempts. A later dispatcher run posts it; or post it manually:" >&2
-        echo "$summary" >&2
+        echo "$summary$pm" >&2
         failed+=("closing comment not posted")
     fi
 else
