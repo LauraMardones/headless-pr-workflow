@@ -89,7 +89,8 @@ class Fake:
                 {"html_url": "https://x/clean", "run_started_at": at(49), "updated_at": at(52)}]},
             "branches/main/protection/required_status_checks": {"checks": [{"context": "pytest"}]},
             f"commits/{HEAD}/check-runs": {"check_runs": [{"name": "pytest", "conclusion": "success"}]},
-            f"issues/{STORY}": {"labels": [{"name": "type:story"}, {"name": "executor:claude-code-sonnet"}]},
+            f"commits/{HEAD}/status": {"statuses": []},
+            f"issues/{STORY}":{"labels": [{"name": "type:story"}, {"name": "executor:claude-code-sonnet"}]},
         }
         self.data.update(over)
 
@@ -127,6 +128,8 @@ class Fake:
         assert args[:2] == ["run", "view"] and "--log" in args
         if args[2] in self.fail:
             raise RuntimeError("expired")
+        if "--attempt" in args:
+            return self.logs.get(f"{args[2]}#{args[args.index('--attempt') + 1]}", "")
         return self.logs[args[2]]
 
 
@@ -305,6 +308,44 @@ def test_a_dispatcher_run_that_crosses_midnight_utc_holds_the_merge_and_cleanup(
     _, report = build(fake)
     assert report["merge_run"]["run"] == "https://x/night"
     assert report["cleanup_run"]["run"] == "https://x/night"
+
+
+def test_a_re_run_keeps_its_first_attempt_as_evidence():
+    fake = Fake()
+    # re-run: run_started_at moves to attempt 2, after the comment (at 10) and the logged resolution (at 30:05)
+    fake.data["actions/runs/700"] = {**fake.data["actions/runs/700"], "created_at": at(8), "run_started_at": at(33), "run_attempt": 2}
+    fake.logs["700#1"], fake.logs["700#2"] = fake.logs.pop("700"), "attempt two\n"
+    fake.data["workflows/dispatcher.yml/runs"] = {"workflow_runs": [
+        {"html_url": "https://x/rerun", "created_at": at(38), "run_started_at": at(45), "updated_at": at(52)}]}
+    _, report = build(fake)
+    got = by_basis(report)
+    assert got[("commented", "po", at(10))][0] == "automatic"
+    assert got[("review thread resolved T1", "po", at(30, 5))] == ("automatic", f"thread resolution logged in run {RUN}")
+    assert report["merge_run"]["run"] == "https://x/rerun" and report["cleanup_run"]["run"] == "https://x/rerun"
+
+
+def test_a_run_of_a_workflow_whose_name_only_ends_like_bookkeeping_is_not_verified():
+    fake = Fake()
+    fake.data["actions/runs/700"] = {**fake.data["actions/runs/700"], "path": ".github/workflows/x-codex-review-bookkeeping.yml"}
+    _, report = build(fake)
+    assert by_basis(report)[("commented", "po", at(10))] == ("PO action", "bookkeeping marker whose run could not be verified")
+
+
+def test_required_checks_take_the_latest_run_and_commit_statuses():
+    fake = Fake()
+    fake.data["branches/main/protection/required_status_checks"] = {"checks": [{"context": "pytest"}, {"context": "legacy"}]}
+    fake.data[f"commits/{HEAD}/check-runs"] = {"check_runs": [
+        {"name": "pytest", "conclusion": "success", "started_at": at(30)},
+        {"name": "pytest", "conclusion": "failure", "started_at": at(20)}]}
+    fake.data[f"commits/{HEAD}/status"] = {"statuses": [{"context": "legacy", "state": "success"}]}
+    _, report = build(fake)
+    assert report["required_checks"]["checks"] == [{"name": "pytest", "result": "success"}, {"name": "legacy", "result": "success"}]
+
+
+def test_a_closing_keyword_with_the_repository_name_finds_the_pr():
+    fake = Fake()
+    fake.data[f"pulls/{PR}"] = {**fake.data[f"pulls/{PR}"], "body": f"Closes {REPO}#{STORY}"}
+    assert build(fake)[1]["pr"] == PR
 
 
 def test_an_unreadable_run_log_leaves_a_thread_resolution_a_po_action():

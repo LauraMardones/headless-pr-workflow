@@ -88,8 +88,9 @@ class Reader:
             args += ["-F" if isinstance(value, int) else "-f", f"{key}={value}"]
         return self.gh(args)
 
-    def log(self, run_id: str) -> str:
-        return self.gh_text(["run", "view", str(run_id), "--repo", self.repo, "--log"])
+    def log(self, run_id: str, *, attempt: int | None = None) -> str:
+        args = ["run", "view", str(run_id), "--repo", self.repo, "--log"]
+        return self.gh_text(args + (["--attempt", str(attempt)] if attempt else []))
 
 
 def _time(value: str | None) -> datetime | None:
@@ -110,6 +111,12 @@ def _event_time(event: dict[str, Any]) -> str | None:
     return event.get("created_at") or event.get("submitted_at")
 
 
+def _run_window(run: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
+    """A run's start and end. The start is its creation: a re-run moves `run_started_at` to the latest attempt."""
+    starts = [t for t in (_time(run.get("created_at")), _time(run.get("run_started_at"))) if t]
+    return (min(starts) if starts else None), _time(run.get("updated_at"))
+
+
 class _Runs:
     """Verifies bookkeeping runs and reads their logs, each at most once."""
 
@@ -127,9 +134,18 @@ class _Runs:
         return self._runs[run_id]
 
     def log(self, run_id: str) -> str | None:
+        """The log of every attempt of the run: `gh run view --log` alone shows only the latest attempt."""
         if run_id not in self._logs:
+            run = self.run(run_id)
             try:
-                self._logs[run_id] = self.reader.log(run_id)
+                attempts = int((run or {}).get("run_attempt") or 1)
+            except (TypeError, ValueError):
+                attempts = 1
+            try:
+                if attempts > 1:
+                    self._logs[run_id] = "\n".join(self.reader.log(run_id, attempt=k) for k in range(1, attempts + 1))
+                else:
+                    self._logs[run_id] = self.reader.log(run_id)
             except Exception:  # noqa: BLE001
                 self._logs[run_id] = None
         return self._logs[run_id]
@@ -143,9 +159,9 @@ class _Runs:
             return None
         if ((run.get("repository") or {}).get("full_name") or "").lower() != self.reader.repo.lower():
             return None
-        if not str(run.get("path") or "").endswith(BOOKKEEPING_WORKFLOW.rsplit("/", 1)[-1]):
+        if str(run.get("path") or "").split("@", 1)[0] != BOOKKEEPING_WORKFLOW:
             return None
-        start, end = _time(run.get("run_started_at") or run.get("created_at")), _time(run.get("updated_at"))
+        start, end = _run_window(run)
         if start is None or end is None or not start <= at <= end:
             return None
         return str(run.get("html_url") or url)
@@ -205,7 +221,10 @@ def _find_pr(reader: Reader, issue: int, events: list[dict[str, Any]]) -> dict[s
     merged: list[dict[str, Any]] = []
     for number in dict.fromkeys(candidates):
         pull = reader.api(f"repos/{reader.repo}/pulls/{number}")
-        closes = re.search(rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#{issue}\b", str(pull.get("body") or ""), re.IGNORECASE)
+        closes = re.search(
+            rf"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:{re.escape(reader.repo)})?#{issue}\b",
+            str(pull.get("body") or ""), re.IGNORECASE,
+        )  # fmt: skip
         if pull.get("merged_at") and closes:
             merged.append(pull)
     if not merged:
@@ -473,9 +492,18 @@ def _checks(reader: Reader, head: str, base: str) -> dict[str, Any]:
         return _not_found(f"branch {base} has no required checks")
     try:
         listing = reader.items(f"repos/{reader.repo}/commits/{head}/check-runs?per_page=100", "check_runs")
+        statuses = reader.items(f"repos/{reader.repo}/commits/{head}/status?per_page=100", "statuses")
     except Exception as error:  # noqa: BLE001
         return _not_found(f"check runs on {head} unreadable: {error}")
-    results = {r.get("name"): r.get("conclusion") or r.get("status") for r in listing}
+    # A required context may be a commit status; a check run of the same name wins. Of several
+    # runs of one check (a re-run), the latest counts, whatever order GitHub lists them in.
+    results = {s.get("context"): s.get("state") for s in statuses}
+    latest: dict[str, str] = {}
+    for run in listing:
+        name, started = run.get("name"), str(run.get("started_at") or run.get("completed_at") or "")
+        if name is not None and started >= latest.get(name, ""):
+            latest[name] = started
+            results[name] = run.get("conclusion") or run.get("status")
     return {"found": True, "head": head, "checks": [{"name": n, "result": results.get(n, "not found")} for n in required]}
 
 
@@ -508,7 +536,7 @@ def _window_run(reader: Reader, at: str | None, what: str) -> dict[str, Any]:
     except Exception as error:  # noqa: BLE001
         return _not_found(f"dispatcher runs unreadable: {error}")
     for run in listing:
-        start, end = _time(run.get("run_started_at") or run.get("created_at")), _time(run.get("updated_at"))
+        start, end = _run_window(run)
         if start and end and start <= moment <= end:
             return {"found": True, "run": run.get("html_url"), "start": run.get("run_started_at"), "end": run.get("updated_at")}
     return _not_found(f"no dispatcher run's window holds the {what} event at {at}")
