@@ -188,6 +188,8 @@ Humans and assistants should focus on interpretation, architecture, UX, product 
 
 Review churn is measured by `hpw review-rounds`, described in [`REVIEW-ROUNDS.md`](REVIEW-ROUNDS.md).
 
+The post-mortem facts of a merged story and of a Feature or Epic closure are printed by `hpw post-mortem`, described in [`POST-MORTEM.md`](POST-MORTEM.md).
+
 ## Refinement Pipeline
 
 Issue refinement follows the rolling, just-in-time strategy defined in [`REFINEMENT-PIPELINE.md`](REFINEMENT-PIPELINE.md). That document specifies buffer targets, the usage-feedback loop, parent-linking requirements, and escalation triggers.

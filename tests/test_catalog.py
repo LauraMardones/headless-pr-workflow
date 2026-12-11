@@ -19,6 +19,13 @@ def test_review_rounds_is_a_registered_report():
     assert (command.command_type, command.status) == ("report", "implemented")
 
 
+def test_post_mortem_is_a_registered_report():
+    command = find_command("post-mortem")
+
+    assert command is not None
+    assert (command.command_type, command.status) == ("report", "implemented")
+
+
 def test_command_names_are_unique():
     names = command_names()
 
