@@ -31,6 +31,7 @@ from .merge_owner import summarize_merge_owner
 from .merge_pr import MERGE_METHODS, PostMergeVerification, run_github_merge, summarize_merge_pr
 from .next_step import NextStepError, build as build_next_step, parse as parse_next_step
 from .post_merge_sync import fetch_post_merge_pr_state, fetch_pr_changed_paths, summarize_post_merge_sync
+from .post_mortem import PostMortemError, collect_closure, collect_story, format_closure, format_story
 from .pre_merge import summarize_pre_merge
 from .pr_takeover import summarize_pr_takeover
 from .re_review_needed import summarize_re_review_needed
@@ -161,6 +162,10 @@ def build_parser() -> argparse.ArgumentParser:
                 choices=(FLOW_FILTER,),
                 help="Limit the set to PRs whose closing issue is an executable issue labelled flow:orchestration or cp:critical-path.",
             )
+        if command.name == "post-mortem":
+            command_parser.add_argument("--issue", type=int, help="Issue number of the story, task, bug, feature or epic.")
+            command_parser.add_argument("--pr", type=int, help="Merged PR to read instead of the PR that closed the issue (story).")
+            command_parser.add_argument("--when-required", action="store_true", help="Print nothing when no post-mortem is required (story).")
         if command.name == "workflow-status":
             command_parser.add_argument(
                 "--path",
@@ -752,6 +757,29 @@ def _print_review_rounds(args: argparse.Namespace) -> int:
     except GHCommandError as error:
         return _print_gh_error(error, as_json=args.json)
     print(json.dumps(report, indent=2) if args.json else format_report(report))
+    return 0
+
+
+def _print_post_mortem(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    action = args.target
+    if action not in ("story", "closure"):
+        parser.error("post-mortem: the action must be `story` or `closure`")
+    if args.issue is None:
+        print("post-mortem: --issue is required", file=sys.stderr)
+        return 2
+    try:
+        repo = args.repo or gh_json(["repo", "view", "--json", "nameWithOwner"])["nameWithOwner"]
+        if action == "story":
+            facts, _ = collect_story(repo, args.issue, pr=args.pr)
+            if args.when_required and not facts["required"]:
+                return 0
+            print(json.dumps(facts, indent=2) if args.json else format_story(facts))
+        else:
+            report = collect_closure(repo, args.issue)
+            print(json.dumps(report, indent=2) if args.json else format_closure(report))
+    except (PostMortemError, GHCommandError) as error:
+        print(f"post-mortem: {' '.join(str(error).split())}", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -1364,6 +1392,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "review-rounds":
         return _print_review_rounds(args)
+
+    if args.command == "post-mortem":
+        return _print_post_mortem(args, parser)
 
     if args.command == "ci-summary":
         return _print_ci_summary(args.target, repo=args.repo, as_json=args.json)

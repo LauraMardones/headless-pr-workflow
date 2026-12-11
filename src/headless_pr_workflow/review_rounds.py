@@ -217,7 +217,12 @@ def fetch_pr_data(repo: str, number: int, *, fetch: GhJson = gh_json, need_issue
         "pull": {k: pull.get(k) for k in ("number", "title", "body", "created_at", "merged_at", "changed_files", "additions", "deletions")},
         "issue_comments": [{"body": c.get("body")} for c in paged(f"issues/{number}/comments")],
         "reviews": [
-            {"id": r.get("id"), "user": {"login": (r.get("user") or {}).get("login")}, "submitted_at": r.get("submitted_at")}
+            {
+                "id": r.get("id"),
+                "user": {"login": (r.get("user") or {}).get("login")},
+                "submitted_at": r.get("submitted_at"),
+                "state": r.get("state"),
+            }
             for r in paged(f"pulls/{number}/reviews")
         ],
         "review_comments": [
