@@ -146,6 +146,21 @@ This decision replaces, for #787 alone, the earlier option-a routing recorded in
 - Coordinate with the session, refinement and review contracts of Epics #160 and #306. Their closure is not a hard dependency.
 - There is no hard dependency on Epic #519.
 
+## Pre-mortem
+
+Assume the Epic failed. Name each risk that could make it fail, with its mitigation (or the reason it is accepted). Recorded for the decision F scope change, 2026-12-11.
+
+- **Risk:** A head that no Codex session produced gets a merge-owner marker, for example when the PO pushes to the Codex branch after the worker's `done`, and the dispatcher merges it.
+  **Mitigation:** The worker writes the marker only when its own `codex-end result=done` record names exactly the PR's current head (decision F). A deterministic test shows that a head pushed by anyone else gets no marker.
+- **Risk:** The worker and the PO write with the same account, so the dispatcher cannot tell a worker marker from one written by hand.
+  **Mitigation:** Accepted. The dispatcher already trusts that account (#666), no workflow command writes the marker from a manual session, and the worker's `done` record on the issue is the evidence for each marker.
+- **Risk:** A lost response on the marker write leaves the head with no marker, or a retry writes it twice.
+  **Mitigation:** The catch-up case writes a missing marker on a later run. A second marker for the same head names the same owner and is harmless.
+- **Risk:** The live proof (#543) finds further defects, so the Epic still does not close.
+  **Mitigation:** Accepted. #543's existing rule for defects found during the proof applies unchanged.
+
+Lessons read: none matched
+
 ## Open Questions
 
 None.
