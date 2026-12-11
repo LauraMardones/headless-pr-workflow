@@ -128,3 +128,5 @@ Issue / PR: #<issue-number>
 Checks run: <list, or "none">
 Next action: none
 ```
+
+After the Session Summary, the closing comment carries the exact stdout of `hpw post-mortem story --issue <issue> --pr <pr> --repo LauraMardones/headless-pr-workflow --when-required` (nothing when it prints nothing). When the command exits non-zero, the comment carries the line `Post-mortem: unreadable — <first line of stderr>` instead, and the cleanup goes on.
