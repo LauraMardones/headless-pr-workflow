@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from dataclasses import asdict
@@ -37,6 +38,7 @@ from .re_review_needed import summarize_re_review_needed
 from .review_policy import REVIEWER_PROVIDERS, separate_session_review_text
 from .review_delta import comparison_failure_summary, fetch_commit_comparison, select_review_delta_baseline, summarize_review_delta
 from .review_sha import summarize_review_sha
+from .trial_timeline import run_timeline
 from .target_branch import summarize_target_branch
 from .workflow_status import summarize_workflow_status
 from .worktree_status import summarize_worktree_status
@@ -153,6 +155,8 @@ def build_parser() -> argparse.ArgumentParser:
             command_parser.add_argument("--where", help="`Claude Code`, `Codex`, `a reply on GitHub`, or `Claude Code or Codex` (render).")
             command_parser.add_argument("--then", help="What happens afterwards, one sentence (render).")
             command_parser.add_argument("--line", help="A rendered `Next step:` line to read back into its parts (check).")
+        if command.name == "trial":
+            command_parser.add_argument("--issue", type=int, help="The trial story (timeline).")
         if command.name == "review-rounds":
             command_parser.add_argument("--last", type=int, help="Report the N most recently merged PRs.")
             command_parser.add_argument("--prs", help="Comma-separated PR numbers or ranges such as 309-355.")
@@ -737,6 +741,24 @@ def _print_target_branch_check(
     return 0 if summary.hard_gate_passed else 1
 
 
+def _print_trial(args: argparse.Namespace) -> int:
+    if args.target != "timeline" or args.issue is None:
+        print("trial: usage: hpw trial timeline --issue <n> [--repo <owner/repo>] [--json]", file=sys.stderr)
+        return 2
+    try:
+        repo = args.repo or gh_json(["repo", "view", "--json", "nameWithOwner"])["nameWithOwner"]
+    except GHCommandError as error:
+        return _print_gh_error(error, as_json=args.json)
+    return run_timeline(args.issue, repo=repo, gh=gh_json, gh_text=_gh_text, as_json=args.json)
+
+
+def _gh_text(arguments: list[str]) -> str:
+    result = subprocess.run(["gh", *arguments], capture_output=True, encoding="utf-8", check=False)
+    if result.returncode != 0:
+        raise GHCommandError(["gh", *arguments], result.returncode, result.stderr)
+    return result.stdout
+
+
 def _print_review_rounds(args: argparse.Namespace) -> int:
     if (args.last is None) == (args.prs is None):
         print("review-rounds: exactly one of --last and --prs is required", file=sys.stderr)
@@ -816,6 +838,7 @@ def _print_codex_review_bookkeeping(
         if target and not target.isdigit():
             raise BookkeepingError("read arguments", "the PR must be given as a number")
         config = BookkeepingConfig.from_env()
+        run_url = (os.environ.get("RUN_URL") or "").strip() or None
         github = GhCliGateway(repo or "")
         prs = github.list_open_ready_prs() if run_all else (int(target or 0),)
     except BookkeepingError as error:
@@ -823,7 +846,7 @@ def _print_codex_review_bookkeeping(
 
     for pr in prs:
         try:
-            outcome = run_bookkeeping(pr, github=github, now=datetime.now(timezone.utc), config=config, dry_run=dry_run)
+            outcome = run_bookkeeping(pr, github=github, now=datetime.now(timezone.utc), config=config, dry_run=dry_run, run_url=run_url)
         except BookkeepingError as error:
             fail(pr, error)
             continue
@@ -1364,6 +1387,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "review-rounds":
         return _print_review_rounds(args)
+
+    if args.command == "trial":
+        return _print_trial(args)
 
     if args.command == "ci-summary":
         return _print_ci_summary(args.target, repo=args.repo, as_json=args.json)

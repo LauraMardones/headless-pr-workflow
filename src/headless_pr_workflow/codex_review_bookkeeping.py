@@ -15,6 +15,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -367,11 +368,17 @@ def action_marker(action: str, head_sha: str, *, source: str | None = None) -> s
     return f"{MARKER_PREFIX} action={action} head={head_sha}{suffix} -->"
 
 
-def review_request_body(head_sha: str, *, ordinal: int) -> str:
+def run_line(run_url: str | None) -> str:
+    """The `Run: <url>` line after a comment's marker (`hpw trial timeline` reads it); empty without a run URL."""
+
+    return f"Run: {run_url}\n" if run_url else ""
+
+
+def review_request_body(head_sha: str, *, ordinal: int, run_url: str | None = None) -> str:
     """A review request posted by the job: the trigger phrase first, the marker on a later line."""
 
     marker = action_marker(ACTION_REQUEST_REVIEW, head_sha, source=f"request-{ordinal}")
-    return f"{CODEX_REVIEW_TRIGGER_PHRASE}\n\n{marker}\n"
+    return f"{CODEX_REVIEW_TRIGGER_PHRASE}\n\n{marker}\n{run_line(run_url)}"
 
 
 def linked_story_or_reason(context: PullRequestContext) -> tuple[LinkedIssue | None, str | None]:
@@ -618,6 +625,7 @@ def run_bookkeeping(
     now: datetime,
     config: BookkeepingConfig = BookkeepingConfig(),
     dry_run: bool = False,
+    run_url: str | None = None,
 ) -> Outcome:
     """Read one PR fresh, decide and apply the decision.
 
@@ -639,7 +647,7 @@ def run_bookkeeping(
                 f"({second.reason}); nothing was posted or moved",
             )
 
-    return _apply(first, confirm=confirm, github=github, dry_run=dry_run)
+    return _apply(first, confirm=confirm, github=github, dry_run=dry_run, run_url=run_url)
 
 
 def _read(pr: int, *, github: GitHubGateway, now: datetime, config: BookkeepingConfig) -> _Reading:
@@ -673,7 +681,9 @@ def _read(pr: int, *, github: GitHubGateway, now: datetime, config: BookkeepingC
     return _Reading(decision, context, story, story_comments)
 
 
-def _apply(reading: _Reading, *, confirm: Any, github: GitHubGateway, dry_run: bool) -> Outcome:
+def _apply(
+    reading: _Reading, *, confirm: Any, github: GitHubGateway, dry_run: bool, run_url: str | None = None
+) -> Outcome:
     """Apply a decision. `confirm` re-reads and re-decides; it is called right before the first mutation."""
 
     decision, context, story, story_comments = reading.decision, reading.context, reading.story, reading.story_comments
@@ -696,17 +706,23 @@ def _apply(reading: _Reading, *, confirm: Any, github: GitHubGateway, dry_run: b
         # status is written (issue #478); the board writer shows it from the same facts.
         for thread in decision.threads_resolved:
             github.resolve_review_thread(thread.id)
+            # After GitHub confirmed the resolution: `hpw trial timeline` reads this line from the run log.
+            print(
+                f"[THREAD RESOLVED] thread={thread.id} pr={decision.pr} head={decision.head_sha} run={run_url or '-'}",
+                file=sys.stderr,
+                flush=True,
+            )
         urls: tuple[str, ...] = ()
         if not summary_present:
             summary = github.session_summary(_session_summary_arguments(decision))
-            urls = (github.post_comment(decision.pr, f"{summary}\n{decision.marker}\n"),)
+            urls = (github.post_comment(decision.pr, f"{summary}\n{decision.marker}\n{run_line(run_url)}"),)
         return Outcome(decision, APPLIED, urls)
 
     if decision.action == ACTION_REQUEST_REVIEW:
         if dry_run:
             return Outcome(decision, DRY_RUN)
         confirm()
-        body = review_request_body(decision.head_sha, ordinal=decision.requests_posted + 1)
+        body = review_request_body(decision.head_sha, ordinal=decision.requests_posted + 1, run_url=run_url)
         return Outcome(decision, APPLIED, (github.post_comment(decision.pr, body),))
 
     if any(decision.marker in body for body in story_comments):
@@ -714,10 +730,10 @@ def _apply(reading: _Reading, *, confirm: Any, github: GitHubGateway, dry_run: b
     if dry_run:
         return Outcome(decision, DRY_RUN)
     confirm()
-    return Outcome(decision, APPLIED, (github.post_comment(story.number, blocker_body(decision, story)),))
+    return Outcome(decision, APPLIED, (github.post_comment(story.number, blocker_body(decision, story, run_url=run_url)),))
 
 
-def blocker_body(decision: Decision, story: StoryBoard) -> str:
+def blocker_body(decision: Decision, story: StoryBoard, *, run_url: str | None = None) -> str:
     """A Blocked Declaration in the format of `docs/PROJECT-STATUS.md`, posted on the story."""
 
     blocker_type = "resource" if decision.action == ACTION_BLOCKER_RESOURCE else "external"
@@ -738,6 +754,7 @@ def blocker_body(decision: Decision, story: StoryBoard) -> str:
         f"the job acts on the next Codex result for the story. {decision.blocker_detail or decision.reason}\n"
         f"{next_step}\n"
         f"{decision.marker}\n"
+        f"{run_line(run_url)}"
     )
 
 

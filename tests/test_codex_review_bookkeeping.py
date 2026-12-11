@@ -2144,3 +2144,68 @@ def test_another_unknown_reply_after_an_app_request_is_still_an_external_blocker
 
     assert decision.action == ACTION_BLOCKER_EXTERNAL
     assert decision_for(pr(request(SIX_HOURS_AGO), usage_limit(TWO_HOURS_AGO))).action == ACTION_NONE
+
+
+# --- Run provenance (issue #814) -----------------------------------------------------------------
+
+RUN_URL = "https://github.com/LauraMardones/headless-pr-workflow/actions/runs/9001"
+
+
+def test_the_summary_carries_the_run_line_after_the_unchanged_marker(capsys):
+    github = with_threads(thread(1, commit=OLDER_SHA))
+
+    outcome = run_bookkeeping(PR, github=github, now=NOW, run_url=RUN_URL)
+
+    (summary,) = github.pr_comments
+    marker = outcome.decision.marker
+    assert marker.startswith(f"<!-- hpw:codex-review-bookkeeping action={ACTION_MOVE_IN_MERGE} head={HEAD_SHA}")
+    assert summary.endswith(f"{marker}\nRun: {RUN_URL}\n")
+    # One line per resolved thread, after the resolution was confirmed.
+    assert capsys.readouterr().err.splitlines() == [f"[THREAD RESOLVED] thread=PRRT_1 pr={PR} head={HEAD_SHA} run={RUN_URL}"]
+
+
+def test_no_run_line_without_a_run_url_and_the_log_line_reads_a_dash(capsys):
+    github = with_threads(thread(1, commit=OLDER_SHA))
+
+    run_bookkeeping(PR, github=github, now=NOW)
+
+    assert "Run:" not in github.pr_comments[0]
+    assert capsys.readouterr().err.strip().endswith("run=-")
+
+
+def test_a_failed_resolution_logs_no_thread_resolved_line(capsys):
+    github = with_threads(thread(1, commit=OLDER_SHA), thread(2, commit=MIDDLE_SHA))
+    github.fail_resolve_of = "PRRT_2"
+
+    with pytest.raises(BookkeepingError):
+        run_bookkeeping(PR, github=github, now=NOW, run_url=RUN_URL)
+
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1 and "thread=PRRT_1 " in lines[0]
+
+
+def test_the_review_request_and_the_blocker_carry_the_run_line_after_the_marker():
+    request_github = FakeGitHub(pr(request(SIX_HOURS_AGO)))
+    run_bookkeeping(PR, github=request_github, now=NOW, run_url=RUN_URL)
+    (body,) = request_github.pr_comments
+    assert body.endswith(f"{action_marker(ACTION_REQUEST_REVIEW, HEAD_SHA, source='request-1')}\nRun: {RUN_URL}\n")
+    assert body.splitlines()[0] == CODEX_REVIEW_TRIGGER_PHRASE
+
+    blocker_github = FakeGitHub(pr(request(), codex_comment(CODEX_TASK_REPLY_BODY, url=UNKNOWN_URL)))
+    run_bookkeeping(PR, github=blocker_github, now=NOW, run_url=RUN_URL)
+    (blocker,) = blocker_github.story_comments
+    assert blocker.endswith(f"{action_marker(ACTION_BLOCKER_EXTERNAL, HEAD_SHA, source=UNKNOWN_URL)}\nRun: {RUN_URL}\n")
+
+
+def test_the_cli_passes_the_run_url_from_the_environment(monkeypatch):
+    seen = {}
+
+    def fake_run(pr, **kwargs):
+        seen.update(kwargs)
+        raise bookkeeping.BookkeepingError("stop", "stop")
+
+    monkeypatch.setattr(cli, "run_bookkeeping", fake_run)
+    monkeypatch.setattr(cli, "GhCliGateway", lambda repo: object())
+    monkeypatch.setenv("RUN_URL", RUN_URL)
+    cli.main(["codex-review-bookkeeping", "5", "--repo", "o/r"])
+    assert seen["run_url"] == RUN_URL
