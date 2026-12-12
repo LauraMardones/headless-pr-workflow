@@ -12,7 +12,7 @@ from .catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from .github.pr_context import _gh_env
 
 GH_TIMEOUT_SECONDS = 60
-KINDS = ("story", "bug")
+KINDS = ("story", "bug", "task")
 
 EXIT_OK = 0
 EXIT_CHECK_FAILED = 1
@@ -160,5 +160,6 @@ def link_catch_all_issue(*, repo: str, issue: int) -> CatchAllIssueResult:
         if not _header_value(body, key):
             raise CatchAllIssueError(f"issue #{issue} has no `{key}:` line", EXIT_CHECK_FAILED)
         checks.append(f"{key}-present")
-    kind = "bug" if any(isinstance(l, dict) and l.get("name") == "type:bug" for l in data.get("labels") or []) else "story"
+    labels = [label.get("name") for label in data.get("labels") or [] if isinstance(label, dict)]
+    kind = next((kind for kind in ("bug", "task") if f"type:{kind}" in labels), "story")
     return CatchAllIssueResult("link", issue, url, kind, ["open", *checks])

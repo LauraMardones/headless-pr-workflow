@@ -75,9 +75,9 @@ def issue_body(
     return "\n".join(lines) + "\n\nreason\n"
 
 
-def set_view(state: Path, *, body: str, status: str = "OPEN") -> None:
+def set_view(state: Path, *, body: str, status: str = "OPEN", labels: tuple[str, ...] = ()) -> None:
     (state / "view.json").write_text(
-        json.dumps({"number": 33, "state": status, "body": body, "url": f"https://github.com/{REPO}/issues/33", "labels": []}),
+        json.dumps({"number": 33, "state": status, "body": body, "url": f"https://github.com/{REPO}/issues/33", "labels": [{"name": label} for label in labels]}),
         encoding="utf-8",
     )
 
@@ -92,10 +92,19 @@ def run_create(extra: list[str] | None = None, *, found_under: str = str(OTHER_E
 # AC 1 -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("extra", "label"), [([], "type:story"), (["--kind", "story"], "type:story"), (["--kind", "bug"], "type:bug")])
+@pytest.mark.parametrize(
+    ("extra", "label"),
+    [
+        ([], "type:story"),
+        (["--kind", "story"], "type:story"),
+        (["--kind", "bug"], "type:bug"),
+        (["--kind", "task"], "type:task"),
+    ],
+)
 def test_create_builds_the_fixed_body_and_label(gh: Path, extra: list[str], label: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert run_create(extra) == 0
 
+    assert calls(gh) == ["issue create"]
     args = create_args(gh)
     body = args[args.index("--body") + 1]
     assert body.splitlines()[:5] == [
@@ -115,14 +124,30 @@ def test_create_builds_the_fixed_body_and_label(gh: Path, extra: list[str], labe
     assert capsys.readouterr().out.strip() == "catch-all issue #901 created: https://github.com/owner/repo/issues/901"
 
 
-def test_create_json_output(gh: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert run_create(["--json"]) == 0
+@pytest.mark.parametrize(("extra", "kind"), [([], "story"), (["--kind", "task"], "task")])
+def test_create_json_output(gh: Path, capsys: pytest.CaptureFixture[str], extra: list[str], kind: str) -> None:
+    assert run_create(["--json", *extra]) == 0
     assert json.loads(capsys.readouterr().out) == {
         "action": "create",
         "issue": 901,
         "url": "https://github.com/owner/repo/issues/901",
-        "kind": "story",
+        "kind": kind,
     }
+
+
+def test_create_rejects_an_unsupported_kind_before_calling_github(gh: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        run_create(["--kind", "feature"])
+    assert exc.value.code == 2
+    assert "choose from 'story', 'bug', 'task'" in capsys.readouterr().err
+
+    with pytest.raises(catch_all_issue.CatchAllIssueError) as error:
+        catch_all_issue.create_catch_all_issue(
+            repo=REPO, found_under=OTHER_EPIC, origin=ORIGIN, title="Fix thing",
+            reason="Found in review.", kind="feature",
+        )
+    assert error.value.exit_code == 1
+    assert calls(gh) == []
 
 
 # AC 2 -------------------------------------------------------------------
@@ -132,13 +157,31 @@ def run_link(capsys: pytest.CaptureFixture[str] | None = None) -> int:
     return main(["catch-all-issue", "link", "33", "--repo", REPO, "--json"])
 
 
-def test_link_passes_for_an_open_catch_all_issue_and_writes_nothing(gh: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    set_view(gh, body=issue_body())
+@pytest.mark.parametrize(
+    ("labels", "kind"),
+    [
+        ((), "story"),
+        (("type:feature", "type:story"), "story"),
+        (("type:bug",), "bug"),
+        (("type:task", "type:story"), "task"),
+        (("type:task", "type:story", "type:bug"), "bug"),
+    ],
+)
+def test_link_passes_for_an_open_catch_all_issue_and_writes_nothing(
+    gh: Path, capsys: pytest.CaptureFixture[str], labels: tuple[str, ...], kind: str
+) -> None:
+    set_view(gh, body=issue_body(), labels=labels)
 
     assert run_link() == 0
 
     out = json.loads(capsys.readouterr().out)
-    assert out["action"] == "link" and out["issue"] == 33 and out["checks"]
+    assert out == {
+        "action": "link",
+        "issue": 33,
+        "url": f"https://github.com/{REPO}/issues/33",
+        "kind": kind,
+        "checks": ["open", "Parent epic-is-catch-all", "Feature group-is-catch-all", "Found under-present", "Origin-present"],
+    }
     assert [c.split()[:2] for c in calls(gh)] == [["issue", "view"]]
 
 
