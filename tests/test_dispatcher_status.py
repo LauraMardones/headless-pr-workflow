@@ -235,6 +235,7 @@ class StatusGateway(FakeGateway):
         self.files: dict[int, list[str]] = {}
         self.closed: list[dict] = []
         self.gates: dict[int, bool] = {}
+        self.gate_lines: dict[int, str] = {}
 
     def add_pr(self, number, body, draft=False, head=None, files=()):
         self.prs.append({"number": number, "body": body, "draft": draft, "head": {"sha": head or f"{number:040x}"}})
@@ -266,6 +267,10 @@ class StatusGateway(FakeGateway):
         if f"gates {number}" in self.fail:
             raise GatewayError(f"evaluate merge gates of PR #{number}", "HTTP 500")
         return self.gates.get(number, False)
+
+    def merge_gate_line(self, number, head):
+        self.calls.append(f"gate line {number}")
+        return self.gate_lines.get(number)
 
 
 @pytest.fixture(autouse=True)
@@ -341,6 +346,61 @@ def test_unreadable_gate_counts_as_not_passing(gw):
     gw.add_pr(60, "Closes #30")
     gw.fail.add("gates 60")
     assert by_number(read_status(gw, "o/r"))[30]["status"] == "In review"
+
+
+def _gate_log(gw, capsys, number=60):
+    gw.add_issue(30, ["type:story"], story_body())
+    gw.comment(30, summary())
+    gw.add_pr(number, "Closes #30")
+    return gw
+
+
+def _gate_lines(capsys):
+    return [line for line in capsys.readouterr().err.splitlines() if "merge gates of PR" in line]
+
+
+def test_failing_gate_logs_the_pr_head_and_the_merge_gate_line(gw, capsys):
+    _gate_log(gw, capsys)
+    line = "Merge gate: policy=pass(present_required), checks=pass, approval=codex-review, threads=unresolved(1), mergeable=yes, head=16c6d65"
+    gw.gate_lines[60] = line
+    read_status(gw, "o/r")
+    assert _gate_lines(capsys) == [f"[STATUS] merge gates of PR #60 at {60:040x} do not pass: {line}"]
+
+
+def test_unreadable_gates_are_logged_as_unreadable_with_the_reason(gw, capsys):
+    _gate_log(gw, capsys)
+    gw.fail.add("gates 60")
+    read_status(gw, "o/r")
+    assert _gate_lines(capsys) == [f"[STATUS] merge gates of PR #60 at {60:040x} unreadable: evaluate merge gates of PR #60: HTTP 500"]
+    for field in ("checks", "threads"):
+        line = f"Merge gate: policy=pass(x), checks={'warn(unavailable)' if field == 'checks' else 'pass'}, approval=codex-review, threads={'warn(unavailable)' if field == 'threads' else 'none'}, mergeable=yes, head=16c6d65"
+        gw.fail.clear()
+        gw.gate_lines[60] = line
+        read_status(gw, "o/r")
+        [logged] = _gate_lines(capsys)
+        assert logged == f"[STATUS] merge gates of PR #60 at {60:040x} unreadable: {field}=warn(unavailable); {line}"
+        assert "do not pass" not in logged
+
+
+def test_passing_gate_and_draft_pr_log_no_gate_line_and_a_gate_is_read_once(gw, capsys):
+    _gate_log(gw, capsys)
+    gw.add_issue(31, ["type:story"], story_body())
+    gw.comment(31, summary())
+    gw.add_pr(61, "Closes #31", draft=True)
+    gw.gates[60] = True
+    before = read_status(gw, "o/r")
+    assert _gate_lines(capsys) == []
+    assert gw.calls.count("gates 60") == 1 and "gates 61" not in gw.calls
+    assert not any(call.startswith("gate line") for call in gw.calls)
+    assert by_number(before)[30]["status"] == "Mergeable"
+
+
+def test_failing_gate_is_evaluated_once_per_pr_and_head(gw, capsys):
+    _gate_log(gw, capsys)
+    gw.gate_lines[60] = "Merge gate: policy=pass(x), checks=pass, approval=none, threads=none, mergeable=yes, head=abcdef1"
+    result = read_status(gw, "o/r")
+    assert gw.calls.count("gates 60") == 1 and len(_gate_lines(capsys)) == 1
+    assert by_number(result)[30]["status"] == "In review"
 
 
 def test_other_blocker_types_block_until_a_trusted_unblocked_line(gw):
@@ -570,6 +630,10 @@ class _Gate:
         self.policy, self.checks, self.approval, self.mergeable = "pass(required)", "pass", "formal", "yes"
         self.threads, self.head = "none" if passed else "unresolved(1)", head
 
+    def line(self):
+        return (f"Merge gate: policy={self.policy}, checks={self.checks}, approval={self.approval}, "
+                f"threads={self.threads}, mergeable={self.mergeable}, head={self.head}")
+
 
 def test_gh_gateway_merge_gates_use_the_script_evaluation(monkeypatch):
     from headless_pr_workflow.dispatcher import gateway as gateway_module
@@ -592,6 +656,31 @@ def test_gh_gateway_merge_gates_use_the_script_evaluation(monkeypatch):
     with pytest.raises(GatewayError):
         gw.merge_gates_pass(3, "abcdef1")
     assert Module.calls[0] == (1, "o/r")
+
+
+def test_gh_gateway_keeps_the_gate_line_of_the_read_it_made(monkeypatch):
+    from headless_pr_workflow.dispatcher import gateway as gateway_module
+
+    class Gate(_Gate):
+        def line(self):
+            return f"Merge gate: threads={self.threads}, head={self.head}"
+
+    class Module:
+        calls = 0
+
+        @staticmethod
+        def evaluate(pr, repo):
+            Module.calls += 1
+            return Gate(False, "abcdef1")
+
+    monkeypatch.setattr(gateway_module, "_merge_gate_module", lambda: Module)
+    gw = GhGateway("o/r")
+    head = "abcdef1" + "0" * 33
+    assert gw.merge_gate_line(1, head) is None
+    gw.merge_gates_pass(1, head)
+    assert gw.merge_gate_line(1, head) == "Merge gate: threads=unresolved(1), head=abcdef1"
+    assert gw.merge_gate_line(1, "1234567" + "0" * 33) is None and gw.merge_gate_line(2, head) is None
+    assert Module.calls == 1
 
 
 def test_the_merge_gate_script_loads_as_a_module():

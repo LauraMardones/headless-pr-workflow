@@ -31,7 +31,9 @@ One JSON line on stdout: `{"ok", "block": "status", "operation": "read", "result
 - `progress`: `{"epics": {"<n>": {"features_closed", "features_total", "issues_closed", "issues_total"}}, "features": {"<n>": {"closed", "total"}}}`, counted from the `Parent epic: #N` and `Feature group: #N` lines of the open and the closed issues; implementation issues are story, task and bug. A closed issue counts as closed whatever its close reason. `null` when the closed issues could not be read (the statuses are still given).
 - A closed issue with a known type is `Done` from its state alone (`derive_status` with `state: closed`); the reader lists open issues only.
 
-Stderr: one `[STATUS] #<n> <type> <status>: <fact>` line per item. Tokens are masked.
+Stderr: one `[STATUS] #<n> <type> <status>: <fact>` line per item. Tokens are masked. The stdout JSON and the `fact` text are unchanged.
+
+For each non-draft linked PR whose merge gates are read and do not give Mergeable, the run also logs one extra line, once per PR and head, taken from the gate read the run already made (no second read): `[STATUS] merge gates of PR #<n> at <head sha> do not pass: <Merge gate: ... line>`. When the gates could not be read, the line says `unreadable` and the reason instead: `[STATUS] merge gates of PR #<n> at <head sha> unreadable: <step>: <reason>` (a gateway error), or `... unreadable: checks=warn(unavailable); <Merge gate: ... line>` (`checks` or `threads` is `warn(unavailable)`, for example when the REST rate limit is used up). A passing gate and a draft PR log no such line.
 
 ## Statuses
 
