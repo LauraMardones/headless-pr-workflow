@@ -198,6 +198,8 @@ class Gateway(Protocol):
 
     def merge_gates_pass(self, number: int, head: str) -> bool: ...
 
+    def merge_gate_line(self, number: int, head: str) -> str | None: ...
+
     # Board sync (``board_sync.py``, issue #476).
 
     def list_board_items(self) -> BoardSnapshot: ...
@@ -356,6 +358,7 @@ class GhGateway:
         self.gh_command = tuple(gh_command)
         self._login: str | None = None
         self._cache: dict[tuple[str, int | str | None], list[dict[str, Any]]] | None = None
+        self._gate_lines: dict[tuple[int, str], str] = {}
 
     def enable_read_cache(self) -> None:
         """Remember the list reads of this instance (one command invocation); a write drops them."""
@@ -527,7 +530,13 @@ class GhGateway:
         gate, reason = _evaluate_gate(self.repo, number)
         if gate is None:
             raise GatewayError(f"evaluate merge gates of PR #{number}", reason)
+        self._gate_lines[(number, head)] = gate.line()
         return bool(decide_merge_gates(gate, head)["board_mergeable"])
+
+    def merge_gate_line(self, number: int, head: str) -> str | None:
+        """The ``Merge gate:`` line of the read ``merge_gates_pass`` made for ``(number, head)``; ``None`` when it made none. No new read."""
+
+        return self._gate_lines.get((number, head))
 
     def board_item(self, issue: int) -> BoardItem:
         step = "read board"
