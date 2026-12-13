@@ -24,7 +24,9 @@ Fix rounds (#536): an ``implement`` claim whose PR's current head has a blocking
 Codex (``CHANGES_REQUESTED``, or a review Session Summary with blockers and ``Next: implementation``) is a fix
 round on that PR, branch and head. Rounds are counted per PR, one for each reviewed head with blockers; above
 ``CODEX_FIX_ROUND_MAX`` (default ``3``) the worker starts nothing and posts the blocker. Codex Cloud findings
-markers are never counted here.
+markers are never counted here. The board keeps a reviewed, non-draft PR In review, so an In review card is work in
+flight when its PR's current head is this account's handed-off head with a blocking review, or when this account's
+latest attempt is a fix round that has not handed off (#894).
 
 Result words and exit codes: ``claimed``, ``continued``, ``written``, ``already``, ``read``,
 ``dry-run`` (0); ``idle``, ``waiting``, ``lost``, ``ended``, ``refused``, ``not-owner``,
@@ -56,6 +58,7 @@ BLOCK = "codex-worker"
 # Work in flight the worker continues: a card that shows In implementation and has this account's claims or an open
 # linked PR (#712). The card may hold an item back; it never starts new work (ADR-010).
 CONTINUE_STATUS = "In implementation"
+REVIEW_STATUS = "In review"  # a fix round on the handed-off head (#894)
 COMMANDS = ("refine", "implement")
 COMMAND_FILES = {"refine": ".claude/commands/refine.md", "implement": ".claude/commands/implement.md"}
 API_KEY_NAMES = ("OPENAI_API_KEY", "CODEX_API_KEY")
@@ -324,11 +327,11 @@ def derive_state(issue: int, marks: list[Mark], *, now: datetime, config: Config
 # ── reads ─────────────────────────────────────────────────────────────────────
 
 
-def read_queue(gateway: Gateway, new_work: NewWork, login: str) -> list[dict[str, Any]]:
+def read_queue(gateway: Gateway, new_work: NewWork, login: str, po_login: str | None = None) -> list[dict[str, Any]]:
     """The eligible ``executor:codex`` items, in claim order; raises ``GatewayError`` or ``Unreadable``."""
 
     cards = gateway.list_board_items().cards
-    return _queue(cards, new_work(), _in_flight_issues(gateway, cards, login))
+    return _queue(cards, new_work(), _in_flight_issues(gateway, cards, login, po_login))
 
 
 def _codex_issues(cards: list[Any]) -> list[int]:
@@ -361,18 +364,59 @@ def _new_work_card(card: Any, action: Mapping[str, Any]) -> bool:
             and (kind in STORY_TYPES if kind else classify_executable_type(card.labels)[0]))  # fmt: skip
 
 
-def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str) -> set[int]:
-    """The In implementation cards with work in flight on GitHub: this account's claims, or an open linked PR."""
+def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str, po_login: str | None = None) -> set[int]:
+    """The cards with work in flight on GitHub, by number.
 
-    if not any(card.status == CONTINUE_STATUS and _codex_card(card, {card.number}) for card in cards):
+    An In implementation card has work in flight with this account's claims or an open linked PR. An In review card
+    has it only for a fix round (#894): the board keeps a reviewed, non-draft PR In review, so the worker finds the
+    round from the PR's facts (``_review_fix_round``).
+    """
+
+    statuses = (CONTINUE_STATUS, REVIEW_STATUS)
+    if not any(card.status in statuses and _codex_card(card, {card.number}) for card in cards):
         return set()
     # The type is classified as for new work: the type: label, else the issue's native type (Codex finding 3, #712).
     executable = {int(s["number"]) for s in executable_stories(gateway.list_open_issues())}
-    shown = [card.number for card in cards if card.status == CONTINUE_STATUS and _codex_card(card, executable)]
+    shown = {card.number: card.status for card in cards if card.status in statuses and _codex_card(card, executable)}
     if not shown:
         return set()
     open_prs = gateway.list_open_prs()
-    return {n for n in shown if linked_pr(open_prs, n) is not None or _own_marks(gateway, n, login)}
+    found: set[int] = set()
+    for number, status in sorted(shown.items()):
+        pr = linked_pr(open_prs, number)
+        if status == CONTINUE_STATUS:
+            if pr is not None or _own_marks(gateway, number, login):
+                found.add(number)
+        elif pr is not None and _review_fix_round(gateway, pr, _own_marks(gateway, number, login), po_login):
+            found.add(number)
+    return found
+
+
+def _review_fix_round(gateway: Gateway, pr: Mapping[str, Any], marks: list[Mark], po_login: str | None) -> bool:
+    """Whether an In review card with the open linked ``pr`` has a fix round for this account (#894).
+
+    Either this account's latest attempt is a fix round that has not handed off (an interrupted or waiting round
+    resumes), or the PR's current head is the head of this account's latest ``done`` end and a blocking review names
+    it (``blocking_heads``, the rule of ``fix_round_for``). A head that someone else pushed starts no round. Raises
+    ``GatewayError`` when the reviews cannot be read.
+    """
+
+    attempts: dict[str, Mark] = {}
+    for mark in marks:
+        if mark.action == "claim" and re.fullmatch(r"[1-9][0-9]*", mark.fields.get("attempt", "")):
+            attempts.setdefault(mark.fields["attempt"], mark)
+    if attempts:
+        number = max(attempts, key=int)
+        latest = attempts[number]
+        handed = any(m.action == "end" and m.fields.get("attempt") == number and m.fields.get("run") == latest.get("run")
+                     and m.fields.get("result") == "done" for m in marks)  # fmt: skip
+        if latest.get("fix") and not handed:
+            return True
+    done = [m.get("head") for m in marks if m.action == "end" and m.fields.get("result") == "done"]
+    head = str((pr.get("head") or {}).get("sha") or "").lower()
+    if not (done and done[-1] and head and done[-1].lower() == head):
+        return False
+    return head in blocking_heads(gateway, int(pr["number"]), po_login)
 
 
 def _queue(cards: list[Any], new_work: list[dict[str, Any]], in_flight: set[int]) -> list[dict[str, Any]]:
@@ -803,7 +847,7 @@ def claim(
     try:
         login = resolve_logins(gateway, "dispatcher", env)
         cards = gateway.list_board_items().cards
-        queue = _queue(cards, new_work(), _in_flight_issues(gateway, cards, login))
+        queue = _queue(cards, new_work(), _in_flight_issues(gateway, cards, login, settings.po_login))
         # A named run also reads every other executor:codex issue: its claimed item may have left the queue (for
         # example to In review, or closed), and a replay must find that claim rather than claim a second item.
         numbers = _codex_issues(cards) if named else [item["issue"] for item in queue]
@@ -1137,7 +1181,8 @@ def status(
         login = resolve_logins(gateway, "dispatcher", env)
         items = [{**item, **derive_state(item["issue"], _own_marks(gateway, item["issue"], login), now=clock(),
                                          config=config or Config()).to_dict()}
-                 for item in read_queue(gateway, new_work or scheduler_new_work(gateway, repo, env), login)]  # fmt: skip
+                 for item in read_queue(gateway, new_work or scheduler_new_work(gateway, repo, env), login,
+                                        Settings.from_env(env).po_login)]  # fmt: skip
     except (GatewayError, Unreadable) as exc:
         return WorkerResult("status", "unreadable", error=str(exc), fields={"items": []})
     return WorkerResult("status", "read", fields={"items": items})
