@@ -754,3 +754,101 @@ def test_841_a_conflict_or_a_turn_budget_hand_off_keeps_its_blocker_over_a_pendi
     budget = {"outcome": "none", "turn_budget": {"limit": 110, "handoff": 73}}
     out = posted(pr=DRAFT, check_runs=pending, session=budget)
     assert out["outcome"] == "draft" and "turn limit 110" in out["blocker"]["reason"]
+
+
+# ── a stopped dispatcher draft names the PO's /unblock (issue #880) ──────────
+
+UNBLOCK_NEXT = ["/unblock", "7", "a reply on GitHub", "the dispatcher continues /implement 7 on draft PR #9 on its next run"]
+UNBLOCK_WHEN = "the PO replies /unblock on #7; the dispatcher then continues /implement 7 on the same branch and PR #9"
+
+
+def _declared(blocker: dict[str, Any]) -> dict[str, Any]:
+    """The declaration ``post_mid_cycle_blocker`` posts for a ``_post_for`` blocker (``post_blocker mid-cycle``)."""
+
+    return blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="implement", marker=blocker["marker"],
+                               reason=blocker["reason"], unblocked_when=blocker["unblocked_when"],
+                               state=blocker["state"], next_step=tuple(blocker["next"]))
+
+
+def assert_unblock_blocker(declaration: dict[str, Any]) -> None:
+    """AC 1, AC 3: the /unblock next step, and /implement named only as what the dispatcher continues."""
+
+    body = declaration["body"]
+    assert declaration["type"] == "external" and declaration["register"] is True
+    assert "Declared by: dispatcher" in body and f"Unblocked when: {UNBLOCK_WHEN}" in body
+    assert declaration["next_step"] == ("Next step: reply `/unblock` on #7 on GitHub; then the dispatcher continues "
+                                        "/implement 7 on draft PR #9 on its next run.")
+    assert "`/implement" not in body and "run `/" not in body and "Claude Code or Codex" not in body
+    assert "/implement 7" not in body.replace("the dispatcher continues /implement 7", "").replace(
+        "the dispatcher then continues /implement 7", "")
+
+
+@pytest.mark.parametrize("executor", ["claude-code-opus", "claude-code-sonnet"])
+def test_880_ac1_a_stopped_draft_names_the_unblock_reply(executor: str) -> None:
+    out = posted(pr=DRAFT, session={"outcome": "none"}, executor=executor, push_state="1 commit(s) pushed; branch b")
+    blocker = out["blocker"]
+    assert out["outcome"] == "draft" and out["error"] == "Error: PR #9 for #7 is still a draft after /implement."
+    assert blocker["next"] == UNBLOCK_NEXT and blocker["unblocked_when"] == UNBLOCK_WHEN
+    assert blocker["failed"] is False and blocker["reason"] == "" and blocker["state"] == "1 commit(s) pushed; branch b"
+    assert_unblock_blocker(_declared(blocker))
+
+
+def test_880_ac1_a_conflicting_draft_keeps_its_cause_and_names_the_unblock_reply() -> None:
+    out = posted(pr=DRAFT, conflicts=True, executor="claude-code-opus")
+    blocker = out["blocker"]
+    assert out["outcome"] == "draft_conflict" and "conflicts with main" in out["error"]
+    assert blocker["reason"].startswith("PR #9 conflicts with main (merge conflict with main); GitHub starts no CI run")
+    assert blocker["next"] == UNBLOCK_NEXT and blocker["unblocked_when"] == UNBLOCK_WHEN and blocker["failed"] is False
+    assert_unblock_blocker(_declared(blocker))
+
+
+@pytest.mark.parametrize("executor", [None, "", "codex", "claude-code", "x-claude-code-opus", 7])
+def test_880_ac4_a_draft_of_another_executor_keeps_the_implement_step(executor: Any) -> None:
+    draft = _declared(posted(pr=DRAFT, executor=executor)["blocker"])
+    assert "run `/implement 7` in Claude Code or Codex" in draft["next_step"] and "reply `/unblock`" not in draft["next_step"]
+    conflict = posted(pr=DRAFT, conflicts=True, executor=executor)["blocker"]
+    assert conflict["next"][:3] == ["/implement", "7", "Claude Code or Codex"]
+    assert conflict["unblocked_when"] == "the PR branch is merged with main and the conflict resolved"
+
+
+def test_880_ac4_the_other_outcomes_keep_their_text_for_a_claude_code_executor(monkeypatch: pytest.MonkeyPatch) -> None:
+    claude = {"executor": "claude-code-opus"}
+    no_pr = _declared(posted(session={"outcome": "none"}, **claude)["blocker"])
+    assert "run `/implement 7` in Claude Code or Codex" in no_pr["next_step"]
+    budget = posted(pr=DRAFT, session={"outcome": "none", "turn_budget": {"limit": 110, "handoff": 73}}, **claude)["blocker"]
+    assert budget["next"] == ["/unblock", "7", "a reply on GitHub", "/implement 7 continues on the same branch and PR #9"]
+    assert "turn limit 110, hand-off at 73" in budget["reason"]
+    pending = posted(pr=DRAFT, check_runs=_runs(("queued", None, "2026-12-06T10:00:00Z")), **claude)
+    assert pending["outcome"] == "draft_pending" and pending["blocker"] is None
+    nothing = posted(monkeypatch, {"expected": False, "missing_request": False, "reason": ""}, pr=PR, head_before=HEAD,
+                     due=True, **claude)
+    assert nothing["outcome"] == "pushed_nothing"
+    assert "run `/implement 7` in Claude Code or Codex" in _declared(nothing["blocker"])["next_step"]
+    missing = posted(monkeypatch, {"expected": False, "missing_request": True, "reason": ""}, pr=PR, head_before=HEAD,
+                     due=True, **claude)
+    assert missing["outcome"] == "missing_request" and missing["blocker"]["next"][:3] == ["/implement", "7", "Claude Code or Codex"]
+
+
+def test_880_ac2_a_failed_session_on_a_draft_declares_the_unblock_reply() -> None:
+    out = blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="implement", marker="<!-- m -->", state="s",
+                              draft_pr="9", executor="claude-code-opus")
+    assert_unblock_blocker(out)
+    assert out["state"] == "s" and out["body"].endswith("\n\n<!-- m -->")
+
+
+@pytest.mark.parametrize("draft_pr,executor", [("", "claude-code-opus"), ("9", ""), ("9", "codex")])
+def test_880_ac4_a_failed_session_without_a_draft_or_claude_executor_keeps_the_implement_step(draft_pr: str,
+                                                                                               executor: str) -> None:
+    out = blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="implement", draft_pr=draft_pr, executor=executor)
+    assert out["next_step"] == ("Next step: run `/implement 7` in Claude Code or Codex; then the PO replies /unblock "
+                                "on #7 and the dispatcher resumes the story.")
+    assert out["unblocked_when"] == "/implement completes successfully for #7 with exit code 0"
+
+
+def test_880_declare_passes_the_draft_pr_and_executor_through_the_cli(capsys: pytest.CaptureFixture[str]) -> None:
+    code = dispatcher_main(["session-blocker", "declare", "--kind", "mid-cycle", "--issue", "7", "--title", "T",
+                            "--declared-by", "dispatcher", "--step", "implement", "--draft-pr", "9",
+                            "--executor", "claude-code-opus"])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["unblocked_when"] == UNBLOCK_WHEN
+    assert out["next_step"].startswith("Next step: reply `/unblock` on #7 on GitHub")
