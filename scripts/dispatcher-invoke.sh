@@ -1416,9 +1416,9 @@ pause_facts() {
         --argjson dirty "$PAUSE_DIRTY" --argjson conflict "$($CONFLICT_ROUND_SESSION && echo true || echo false)" \
         --argjson fix "$($FIX_ROUND_SESSION && echo true || echo false)" --arg start_head "${FIX_ROUND_START_HEAD:-}" \
         --arg push_text "$($SESSION_PUSH_RAN && echo "$SESSION_PUSH_TEXT")" --arg pushed "${SESSION_PUSH_PUSHED:-0}" \
-        --argjson handed_off "$PAUSE_HANDED_OFF" '{
+        --argjson handed_off "$PAUSE_HANDED_OFF" --argjson cont "${CONTINUE_PAUSE:-false}" '{
             step: $step, target: $target, issue: $issue, branch: $branch, reset_ts: $reset, unpushed: ($unpushed | tonumber? // 0),
-            dirty: $dirty, conflict_round: $conflict, fix_round: $fix, fix_round_start_head: $start_head,
+            dirty: $dirty, conflict_round: $conflict, fix_round: $fix, fix_round_start_head: $start_head, continue_session: $cont,
             pr_number: ($pr.number // ""), pr_head: ($pr.head.sha // ""), pr_draft: ($pr.draft // false),
             push_text: $push_text, push_pushed: ($pushed | tonumber? // 0), handed_off: $handed_off}'
 }
@@ -2199,7 +2199,7 @@ resume_continue_draft() {
     # An executor with no provider row is never started here (executor:codex stays with its own worker).
     [[ -n "${EXECUTOR_PROVIDER[$EXECUTOR_LABEL]:-}" && -n "${EXECUTOR_MODEL[$EXECUTOR_LABEL]:-}" ]] || {
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: executor '$EXECUTOR_LABEL' has no provider entry"; return 0; }
-    [[ "$reason" != "silent" ]] || why="silent stop after ${minutes:-$CONTINUE_DRAFT_AFTER_MINUTES} minutes"
+    case "$reason" in silent) why="silent stop after ${minutes:-$CONTINUE_DRAFT_AFTER_MINUTES} minutes" ;; paused) why="paused at a provider usage limit" ;; esac
     resume_implement "$issue_num" "$pr_number" "$pr_head" "$(continue_attempt_marker "$pr_number" "$pr_head")" \
         continue "continue /implement on PR #$pr_number ($why)"
 }
@@ -2223,7 +2223,7 @@ resume_implement() {
     [[ $session_rc -eq 0 || "$what" != continue ]] || push_stopped_session_commits "$issue_num"
     if [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]]; then
         [[ "$what" != continue || "$SESSION_PUSH_PUSHED" -le 0 ]] || record_failed_session_owner "$issue_num" "$pr_head"
-        pause_at_usage_limit "implement" "$issue_num" "$issue_num"
+        [[ "$what" != continue ]] || CONTINUE_PAUSE=true; pause_at_usage_limit "implement" "$issue_num" "$issue_num"  # #798: continue_session fact
     fi
     if [[ $session_rc -ne 0 ]]; then
         notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
