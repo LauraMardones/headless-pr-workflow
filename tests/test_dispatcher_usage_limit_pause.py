@@ -175,6 +175,30 @@ def test_story_starts_again_with_the_normal_prompt_after_the_stop(d):
     assert first["stdin"].startswith(f"Implement issue #{STORY}")
 
 
+def test_a_continued_session_that_pauses_again_is_continued_after_the_next_reset(d):
+    """Issue #798: a continued /implement that pushes a new head and stops at the limit again records an
+    /implement pause (not a fix round's) for the new head, so the next resume pass continues the draft again."""
+
+    d.run_issue(STORY)
+    push_new_head_once(d)  # the continued session pushes NEW_HEAD, then stops at the limit again
+
+    second = d.resume()
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert f"[RESUME] #{STORY}: continue /implement on PR #{PR} (paused at a provider usage limit)" in second.stdout
+    pauses = [c for c in d.posted(STORY) if c.startswith(PAUSE)]
+    assert len(pauses) == 2 and f"PR: #{PR}, head `{NEW_HEAD}`" in pauses[1]
+    assert f"Next: /implement starts again for #{STORY} on a later poll" in pauses[1]
+    assert "fix round" not in pauses[1]
+    assert "[HANDOFF]" not in second.stdout
+    d.claude_stream(*OK)
+
+    third = d.resume()
+
+    assert third.returncode == 0, third.stdout + third.stderr
+    assert f"[RESUME] #{STORY}: continue /implement on PR #{PR} (paused at a provider usage limit)" in third.stdout
+    assert d.sessions == [f"implement {STORY}"] * 3
+
 def test_second_stop_at_the_same_step_and_head_posts_no_new_record(d):
     d.run_issue(STORY)
     d.run_issue(STORY)

@@ -2223,7 +2223,7 @@ resume_implement() {
     [[ $session_rc -eq 0 || "$what" != continue ]] || push_stopped_session_commits "$issue_num"
     if [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]]; then
         [[ "$what" != continue || "$SESSION_PUSH_PUSHED" -le 0 ]] || record_failed_session_owner "$issue_num" "$pr_head"
-        pause_at_usage_limit "implement" "$issue_num" "$issue_num"
+        [[ "$what" != continue ]] || FIX_ROUND_SESSION=false; pause_at_usage_limit "implement" "$issue_num" "$issue_num"  # #798: a continue pauses as /implement
     fi
     if [[ $session_rc -ne 0 ]]; then
         notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
