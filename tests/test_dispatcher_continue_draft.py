@@ -78,6 +78,21 @@ def test_ac2_a_silent_stop_is_continued_with_no_po_action(d):
     assert f"[RESUME] #{STORY}: continue /implement on PR #{PR} (silent stop after 60 minutes)" in proc.stdout
 
 
+def test_798_a_paused_draft_with_a_red_check_is_continued_and_logs_the_pause(d):
+    """Issue #798 (AC 4): the paused row starts /implement on the existing PR and names the pause, not a failed session."""
+
+    d.set_pytest(HEAD, "failure")
+    d.add_comment(STORY, (f"## Paused at a provider usage limit\n\n- Step: `/implement {STORY}` for #{STORY}\n"
+                          f"- Branch: story-{STORY}\n- PR: #{PR}, head `{HEAD}`\n- Resets: 2026-10-13T09:00Z\n\n"
+                          f"Next: /implement starts again for #{STORY} on a later poll, once the usage limit and the "
+                          "allowance check allow it, and continues on the existing branch and PR.\n\nNo PO action is needed.\n"))
+    proc = d.resume()
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(d.sessions) == 1 and len(d.pull_requests) == 1
+    assert f"[RESUME] #{STORY}: continue /implement on PR #{PR} (paused at a provider usage limit)" in proc.stdout
+    assert "failed session after /unblock" not in proc.stdout
+
+
 @pytest.mark.parametrize("check", ["failure", "pending", "absent"])
 def test_ac2_a_draft_pr_without_a_green_check_is_not_continued(d, check):
     d.set_pytest(HEAD, check)

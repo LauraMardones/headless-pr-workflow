@@ -2199,7 +2199,7 @@ resume_continue_draft() {
     # An executor with no provider row is never started here (executor:codex stays with its own worker).
     [[ -n "${EXECUTOR_PROVIDER[$EXECUTOR_LABEL]:-}" && -n "${EXECUTOR_MODEL[$EXECUTOR_LABEL]:-}" ]] || {
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: executor '$EXECUTOR_LABEL' has no provider entry"; return 0; }
-    [[ "$reason" != "silent" ]] || why="silent stop after ${minutes:-$CONTINUE_DRAFT_AFTER_MINUTES} minutes"
+    case "$reason" in silent) why="silent stop after ${minutes:-$CONTINUE_DRAFT_AFTER_MINUTES} minutes" ;; paused) why="paused at a provider usage limit" ;; esac
     resume_implement "$issue_num" "$pr_number" "$pr_head" "$(continue_attempt_marker "$pr_number" "$pr_head")" \
         continue "continue /implement on PR #$pr_number ($why)"
 }

@@ -59,6 +59,7 @@ from .marker import decide_holds, dispatcher_marker
 from .scheduler import spec_record_gate
 from .session_blocker import open_session_finding
 from .status import other_blocker_open
+from .usage_gate import PAUSE_HEADING
 from .write import Result, _author, _by, _po_unblocked_after
 
 BLOCK = "in-flight"
@@ -266,6 +267,24 @@ def failed_session_unblocked(story_comments: list[dict[str, Any]], dispatcher: s
     return _po_unblocked_after(story_comments, po, max(str(c.get("created_at") or "") for c in found))
 
 
+def paused_at_usage_limit(story_comments: list[dict[str, Any]], number: int, pr: int, head: str,
+                          dispatcher: str) -> bool:
+    """The story's newest ``## Paused at a provider usage limit`` comment is the dispatcher's pause of ``/implement``
+    (issue #798): step ``/implement <n>`` with no round, the ``/implement starts again`` next step (not a fix round's,
+    whose step line is the same) and the PR ``pr`` at ``head``. A pause for another step or an older head, or a newest
+    pause record by another account, is not one."""
+
+    pauses = [(str(c.get("created_at") or ""), i, c) for i, c in enumerate(story_comments)
+              if str(c.get("body") or "").startswith(PAUSE_HEADING)]  # fmt: skip
+    if not pauses or not dispatcher:
+        return False
+    newest = max(pauses)[2]
+    lines = [line.strip() for line in str(newest.get("body") or "").splitlines()]
+    return (_by(newest, dispatcher) and f"- Step: `/implement {number}` for #{number}" in lines
+            and f"- PR: #{pr}, head `{head}`" in lines
+            and any(line.startswith(f"Next: /implement starts again for #{number} ") for line in lines))
+
+
 def green_completed_at(check_runs: Any) -> str | None:
     """The one green-time selection (issue #745): the ``completed_at`` of the newest ``pytest`` check run on a
     head, by ``started_at``, when that run completed with success; else ``None`` (red, pending, absent or no
@@ -283,10 +302,12 @@ def green_completed_at(check_runs: Any) -> str | None:
 
 def continue_reason(row: Mapping[str, Any], *, dispatcher: str, po: str, trust: _Facts,
                     after_minutes: int, now: datetime) -> str | None:
-    """``"failed"`` or ``"silent"`` when the draft PR of ``row`` is continued, else ``None`` (issue #578, E10).
+    """``"failed"``, ``"paused"`` or ``"silent"`` when the draft PR of ``row`` is continued, else ``None`` (issue #578, E10).
 
     Failed session: the newest dispatcher ``Type: external`` declaration is lifted by the PO's ``/unblock``.
-    Silent stop: the newest ``pytest`` check run on the head completed with success at least ``after_minutes``
+    Paused (issue #798): the story's newest pause record is the dispatcher's pause of ``/implement`` on this PR head
+    (``paused_at_usage_limit``), whatever the head's ``pytest`` check; no timer, the usage limit and the allowance
+    check refuse every start before the reset. Silent stop: the newest ``pytest`` check run on the head completed with success at least ``after_minutes``
     ago (``green_completed_at``). Both need no other open blocker (decision or not) and no ``continue-attempt``
     marker for this PR head that no later ``/unblock`` lifted.
     """
@@ -305,6 +326,8 @@ def continue_reason(row: Mapping[str, Any], *, dispatcher: str, po: str, trust: 
         return None
     if failed_session_unblocked(comments, dispatcher, po):
         return "failed"
+    if paused_at_usage_limit(comments, int(row["number"]), int(pr["number"]), head, dispatcher):
+        return "paused"
     # A row that carries ``green_completed_at`` keeps it; else the time comes from the row's check-runs document.
     given = row.get("green_completed_at") if "green_completed_at" in row else green_completed_at(row.get("check_runs"))
     green = _parse_time(given)
@@ -346,7 +369,7 @@ def continue_branch(entry: Mapping[str, Any], reason: str, minutes: int) -> dict
     ``/implement`` again on the existing branch and PR (#578, E10); the step writes one ``continue-attempt``
     marker per head after a session that ran, never before the start, so a start refused by the usage limit or
     the allowance, or a pause at a provider limit, leaves the draft eligible. ``args``: the branch, the PR, its
-    head, the reason (``failed`` or ``silent``) and the minutes of ``CONTINUE_DRAFT_AFTER_MINUTES``.
+    head, the reason (``failed``, ``paused`` or ``silent``) and the minutes of ``CONTINUE_DRAFT_AFTER_MINUTES``.
     """
 
     branch = "start" if len(entry["executors"]) == 1 else "no-executor"
