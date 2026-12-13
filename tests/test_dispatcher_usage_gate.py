@@ -214,6 +214,21 @@ def test_pause_of_a_fix_round_whose_pr_is_still_a_draft_hands_off_nothing():
     assert out["handoff_due"] is False and "the PR is still a draft" in out["next"]
 
 
+
+@pytest.mark.parametrize("start,head", [("aaa", "aaa"), ("aaa", "bbb")])
+def test_pause_of_a_continue_session_on_a_draft_pr_is_an_implement_pause(start, head):
+    """Issue #798: a continued /implement on a draft PR pauses as /implement, so the in-flight plan continues it again."""
+    out = pause(step="implement", fix_round=True, continue_session=True, fix_round_start_head=start, pr_head=head,
+                pr_draft=True)
+    assert out["handoff_due"] is False and out["next"].startswith("/implement starts again for #500 on a later poll")
+    assert "fix round" not in out["comment"]
+
+
+def test_pause_of_a_continue_session_that_left_the_pr_ready_owes_the_hand_off():
+    out = pause(step="implement", fix_round=True, continue_session=True, fix_round_start_head="aaa", pr_head="bbb",
+                pr_draft=False)
+    assert out["handoff_due"] is True and out["post"] is False
+
 @pytest.mark.parametrize("start,head", [("", "bbb"), ("aaa", ""), ("ABC", "abc")])
 def test_pause_of_a_fix_round_with_the_same_or_unknown_head_is_tried_again(start, head):
     out = pause(step="implement", fix_round=True, fix_round_start_head=start, pr_head=head)

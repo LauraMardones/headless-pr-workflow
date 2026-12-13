@@ -284,9 +284,12 @@ def decide_pause(facts: Mapping[str, Any], gateway: Gateway | None = None, *,
 
     ``facts``: ``step``, ``target``, ``issue``, ``conflict_round``, ``fix_round``, ``fix_round_start_head``, ``pr_number``,
     ``pr_head``, ``pr_draft``, ``branch``, ``reset_ts``, ``unpushed``, ``dirty``, ``push_text`` and ``push_pushed`` (empty
-    when no push ran) and ``handed_off`` (true once the shim ran the hand-off ``handoff_due`` asked for).
+    when no push ran), ``handed_off`` (true once the shim ran the hand-off ``handoff_due`` asked for) and
+    ``continue_session`` (true when the stopped session continued a draft PR, issue #798).
 
     * a conflict round is never resumed: the record is for information only (#449);
+    * a continued ``/implement`` whose PR is still a draft pauses as ``/implement`` (#798), so the in-flight plan
+      continues it again after the reset; once its PR is Ready for review it is handed off as a fix round;
     * a fix round that pushed a new head before the stop (#446) owes the merge-owner record and the hand-off
       (``handoff_due``), unless its PR is still a draft: then the head is not ready for review and nothing is handed off;
     * no board status is named (#478); the comment is not posted again when it is already the story's newest for the
@@ -303,7 +306,8 @@ def decide_pause(facts: Mapping[str, Any], gateway: Gateway | None = None, *,
         next_text = ("the story stays where it is. The next run decides from the PR as it is then: a fresh conflict round "
                      "while the PR still conflicts with main, or one blocker when the PR is clean but its head has no "
                      "merge-owner evidence.")
-    elif step == "implement" and facts.get("fix_round") is True:
+    elif (step == "implement" and facts.get("fix_round") is True
+          and not (facts.get("continue_session") is True and facts.get("pr_draft") is True)):
         next_text = "the fix round is tried again on a later poll, once the usage limit and the allowance check allow it."
         if start_head and pr_head and pr_head.lower() != start_head.lower():
             if facts.get("pr_draft") is True:
