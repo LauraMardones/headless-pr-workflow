@@ -996,10 +996,17 @@ def claim(
         except GatewayError as exc:
             return WorkerResult("claim", "unreadable", error=str(exc), fields={**base, "skipped": skipped})
         # A blocking review on the current head of the PR makes the implementation a fix round on it (#536).
+        # A fix round that did not hand off (interrupted, or ended with a wait) keeps the round its claim named, even
+        # after its session pushed a new head, so the recovery claim stays a fix round until it hands off (#894).
         fix: FixRound | None = None
+        prior = st.attempt
+        carried = (prior.claim.get("fix") if prior is not None and prior.command == "implement"
+                   and (prior.end is None or prior.end.fields["result"] != "done") else None)  # fmt: skip
         if item["command"] == "implement":
             try:
                 fix = fix_round_for(gateway, resume.pr, resume.head, config, settings)
+                if fix is None and carried:
+                    fix = fix_round_for(gateway, resume.pr, carried, config, settings)
             except GatewayError as exc:
                 return WorkerResult("claim", "unreadable", error=str(exc), fields={**base, "skipped": skipped})
         # Only an implementation handoff suppresses: a finished refinement neither blocks the first implementation

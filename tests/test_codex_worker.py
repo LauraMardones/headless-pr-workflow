@@ -1227,6 +1227,7 @@ def test_894_ac3_an_open_fix_round_on_an_in_review_card_is_resumed_and_ends_idle
     later = do_claim(gh, settings, run="r3", at=T0 + timedelta(minutes=30 + 241))
     assert later.result == "claimed" and later.fields["invocation"]["attempt"] == 3
     assert later.fields["invocation"]["resume"] == {"pr": 12, "branch": BRANCH, "head": H2}
+    assert later.fields["invocation"]["fix_round"] == {"round": 1, "max": 3, "pr": 12, "reviewed_head": H1}
     record_progress(gh, REPO, 5, 3, "r3", branch=BRANCH, head=H2, pr=12, settings=settings, env={}, config=CONFIG,
                     now=lambda: gh.at)
     finish(gh, REPO, 5, 3, "r3", result="done", reason="handoff", head=H2, settings=settings, env={}, config=CONFIG,
@@ -1248,6 +1249,38 @@ def test_894_ac3_a_fix_round_that_waits_on_an_in_review_card_resumes_after_its_w
     assert early.result == "waiting" and early.fields["skipped"][0]["reason"] == "retry-later"
     later = do_claim(gh, settings, run="r4", at=datetime(2026, 11, 13, 15, 1, tzinfo=timezone.utc))
     assert later.result == "claimed" and later.fields["invocation"]["fix_round"]["reviewed_head"] == H1
+
+
+@pytest.mark.parametrize("stop", ["lease", "wait"])
+def test_894_ac3_a_recovered_fix_round_that_pushed_keeps_its_round_until_it_hands_off(gh, settings, stop):
+    # Codex finding on PR #901: a fix round for H1 pushes H2 and stops without a handoff; every recovery claim keeps
+    # the round of H1, so the card stays in flight and its replays continue instead of stranding the work.
+    handed_off(gh, status="In review")
+    gh.review(12, H1)
+    assert do_claim(gh, settings, run="r2").result == "claimed"
+    gh.branches[BRANCH] = H2
+    gh.ancestors.add((H1, H2))
+    gh.prs[12]["head"]["sha"] = H2
+    record_progress(gh, REPO, 5, 2, "r2", branch=BRANCH, head=H2, pr=12, settings=settings, env={}, config=CONFIG,
+                    now=lambda: gh.at)
+    at = T0 + timedelta(minutes=241)
+    if stop == "wait":
+        finish(gh, REPO, 5, 2, "r2", result="wait", reason="usage-limit", until="2026-11-13T15:00:00Z",
+               settings=settings, env={}, config=CONFIG, now=lambda: gh.at)
+        at = datetime(2026, 11, 13, 15, 1, tzinfo=timezone.utc)
+    round1 = {"round": 1, "max": 3, "pr": 12, "reviewed_head": H1}
+    for attempt, run in ((3, "r3"), (4, "r4")):
+        recovered = do_claim(gh, settings, run=run, at=at)
+        assert recovered.result == "claimed" and recovered.fields["invocation"]["attempt"] == attempt
+        assert recovered.fields["invocation"]["fix_round"] == round1 and claims(gh)[-1].fields["fix"] == H1
+        assert recovered.fields["invocation"]["resume"] == {"pr": 12, "branch": BRANCH, "head": H2}
+        replay = do_claim(gh, settings, run=run, at=at + timedelta(minutes=30))
+        assert replay.result == "continued" and replay.fields["invocation"]["fix_round"] == round1
+        at += timedelta(minutes=30 + 241)  # the recovery is interrupted too
+    finish(gh, REPO, 5, 4, "r4", result="done", reason="handoff", head=H2, settings=settings, env={}, config=CONFIG,
+           now=lambda: gh.at)
+    assert do_claim(gh, settings, run="r5", at=at).result == "idle"
+    assert sorted(gh.prs) == [12] and sorted(gh.branches) == [BRANCH]
 
 
 def test_894_ac4_above_the_maximum_an_in_review_card_starts_nothing_and_posts_one_resource_blocker(gh, settings):
