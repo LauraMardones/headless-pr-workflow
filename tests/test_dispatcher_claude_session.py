@@ -8,11 +8,15 @@ replaced per test. The allowance script is stubbed to ``start``.
 
 from __future__ import annotations
 
+import itertools
+import os
+import signal
+import subprocess
 import time
 
 import pytest
 
-from tests.dispatcher_fakes import REPO_ROOT, Dispatcher, needs_tools
+from tests.dispatcher_fakes import BASH, INVOKE, REPO_ROOT, Dispatcher, needs_tools
 
 pytestmark = needs_tools
 
@@ -32,8 +36,12 @@ def result(subtype="success", is_error=False, text="done", **extra):
                       "cache_read_input_tokens": 1000, "output_tokens": 7}, **extra}
 
 
+_message_ids = itertools.count(1)
+
+
 def tool_use(name, tool_input):
-    return {"type": "assistant", "message": {"content": [
+    """One assistant message (its own id, so its own turn) with a text block and one tool call."""
+    return {"type": "assistant", "message": {"id": f"msg_{next(_message_ids)}", "content": [
         {"type": "text", "text": "working"},
         {"type": "tool_use", "id": "t", "name": name, "input": tool_input}]}}
 
@@ -240,7 +248,7 @@ def test_token_never_appears_in_the_log(d):
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert token not in proc.stdout + proc.stderr
-    assert "[session tool] Bash: echo [redacted]" in proc.stderr
+    assert "[turn 1/61] Bash: echo [redacted]" in proc.stderr
 
 
 # ── Result handling (AC10–AC12) ─────────────────────────────────────────────
@@ -384,11 +392,11 @@ def test_log_has_one_line_per_tool_call_and_the_summary(d):
     proc = d.run_issue(STORY)
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    tool_lines = [line for line in proc.stderr.splitlines() if line.startswith("[session tool] ")]
+    tool_lines = [line for line in proc.stderr.splitlines() if line.startswith("[turn ")]
     assert tool_lines == [
-        "[session tool] Bash: git status",
-        '[session tool] Read: {"file_path":"README.md"}',
-        "[session tool] Bash: " + "x" * 200,
+        "[turn 1/61] Bash: git status",
+        '[turn 2/61] Read: {"file_path":"README.md"}',
+        "[turn 3/61] Bash: " + "x" * 200,
     ]
     assert (f"[SESSION] /implement #{STORY} on sonnet: success, 4 turns, 12 s, apiKeySource none, "
             "input 1110 / output 7 tokens") in proc.stderr
@@ -434,3 +442,80 @@ jq '. + {{"ITEM_{STORY}": "In review"}}' "$MOCK_DIR/state.json" > "$MOCK_DIR/s.t
     assert d.session_providers == ["implement claude-code"]  # /merge and /cleanup start no session (#264)
     assert d.phases == ["merge 960", "cleanup 600"]
     assert [call["argv"] for call in d.claude_calls] == [expected_argv("sonnet")]
+
+
+# ── Live tool lines (#717) ──────────────────────────────────────────────────
+
+
+def message(msg_id, *calls):
+    return {"type": "assistant", "message": {"id": msg_id, "content": [
+        {"type": "tool_use", "id": f"t{i}", "name": name, "input": tool_input}
+        for i, (name, tool_input) in enumerate(calls)]}}
+
+
+def test_717_tool_line_arrives_while_the_session_still_runs(d):
+    d.claude_stream(INIT, message("m1", ("Bash", {"command": "pytest -q"})), result())
+    d.claude_holds()
+    proc = subprocess.Popen([BASH, INVOKE.as_posix(), "--repo", "o/r", "--issue", str(STORY)],
+                            env=d.run_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, encoding="utf-8", start_new_session=True)
+    seen = []
+    try:
+        deadline = time.monotonic() + 120
+        for line in proc.stderr:
+            seen.append(line)
+            if line.startswith("[turn 1/61] Bash: pytest -q"):
+                break
+            assert time.monotonic() < deadline, "".join(seen)
+        else:
+            pytest.fail("the live line never came\n" + "".join(seen))
+        assert proc.poll() is None, "the line came only after the session ended"
+        d.claude_release()
+        rest = proc.stderr.read()
+        proc.wait(timeout=120)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+    assert proc.returncode == 0
+    assert "[turn 1/61]" not in rest, "the tool line was printed twice"
+    assert "[SESSION] " in rest
+
+
+def test_717_two_calls_of_one_message_share_a_turn_number(d):
+    d.claude_stream(
+        INIT,
+        message("m1", ("Bash", {"command": "a"}), ("Read", {"file_path": "f"})),
+        message("m1", ("Bash", {"command": "same message again"})),
+        message("m2", ("Bash", {"command": "b"})),
+        result())
+
+    proc = d.run_issue(STORY)
+
+    assert [line for line in proc.stderr.splitlines() if line.startswith("[turn ")] == [
+        "[turn 1/61] Bash: a", '[turn 1/61] Read: {"file_path":"f"}',
+        "[turn 1/61] Bash: same message again", "[turn 2/61] Bash: b"]
+
+
+@pytest.mark.parametrize("events,exit_code", [
+    ([INIT, result("error_max_turns", True)], 0),
+    ([INIT, {"type": "result", "subtype": "error_during_execution", "is_error": True}], 1),
+])
+def test_717_each_tool_line_is_printed_once_when_the_session_fails(d, events, exit_code):
+    d.claude_stream(INIT, message("m1", ("Bash", {"command": "once"})), *events[1:], exit_code=exit_code)
+
+    proc = d.run_issue(STORY)
+
+    assert proc.returncode != 0
+    assert proc.stderr.count("[turn 1/61] Bash: once") == 1
+    assert "[SESSION ERROR]" in proc.stderr
+
+
+def test_717_timeout_leaves_no_follower_and_prints_the_tool_line_once(d):
+    d.claude_stream(INIT, message("m1", ("Bash", {"command": "before the stop"})))
+    d.claude_sleeps(0)
+    d.claude_holds()
+
+    proc = d.run_issue(STORY, env={"AGENT_MAX_WALLCLOCK_SECONDS": "60"})
+
+    assert proc.stderr.count("[turn 1/61] Bash: before the stop") == 1
+    assert "stopped by the wall-clock bound" in proc.stderr

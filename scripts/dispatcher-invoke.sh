@@ -1102,8 +1102,8 @@ retry_pending_cleanup_summaries() {
 # --max-turns AGENT_MAX_TURNS and a `timeout` of the wall-clock time left of
 # AGENT_MAX_WALLCLOCK_SECONDS since DISPATCH_JOB_START_TS.
 #
-# After the session ends, logs one "[session tool]" line per tool call and one
-# "[SESSION]" summary line (stderr). Returns 0 with the result text on stdout
+# While it runs, logs a "[turn <n>/<AGENT_MAX_TURNS>] <tool>: <input>" line per tool call (#717);
+# after it ends, one "[SESSION]" summary line (stderr). Returns 0 with the result text on stdout
 # only when the stream has a `result` with subtype "success" and is_error
 # false, and Claude Code exited 0. Every other outcome returns non-zero with a
 # "[SESSION ERROR]" line on stderr; a provider usage limit stop returns
@@ -1149,17 +1149,16 @@ _claude_code_session() {
     ( cd "$REPO_ROOT" && claude_scrubbed_exec "$token" \
           timeout "$remaining" "$CLAUDE_BIN" "${CLAUDE_SESSION_ARGS[@]}" \
           --model "$alias" --max-turns "$AGENT_MAX_TURNS" \
-          < "$work/prompt.md" > "$work/stream.jsonl" 2> "$work/stderr.txt" ) || session_rc=$?
-
+          < "$work/prompt.md" > "$work/stream.jsonl" 2> "$work/stderr.txt" ) &
+    local claude_pid=$!
+    # Follower (#717): live "[turn <n>/<limit>]" tool lines; tail ends with the session, so waiting drains it.
+    ( tail -n +1 -F --pid="$claude_pid" "$work/stream.jsonl" 2>/dev/null \
+        | jq -nrR --unbuffered --arg tok "$token" --arg max "$AGENT_MAX_TURNS" \
+            -f "$SCRIPT_DIR/lib/session-tool-lines.jq" >&2 2>/dev/null ) &
+    local follower_pid=$!
+    wait "$claude_pid" || session_rc=$?
+    wait "$follower_pid" 2>/dev/null || true
     jq -cR 'fromjson? // empty | select(type == "object")' "$work/stream.jsonl" > "$work/events.jsonl" 2>/dev/null || : > "$work/events.jsonl"
-
-    # One line per tool call, the input cut to 200 characters.
-    jq -r --arg tok "$token" '
-        select(.type == "assistant") | .message.content[]? | select(type == "object" and .type == "tool_use")
-        | (if (.input | type) == "object" and (.input.command | type) == "string"
-           then .input.command else (.input | tojson) end) as $in
-        | "[session tool] \(.name // "unknown"): \($in | split($tok) | join("[redacted]") | gsub("[\r\n]+"; " ") | .[0:200])"
-        ' "$work/events.jsonl" >&2 2>/dev/null || true
 
     local init result api_key_source
     init=$(jq -c 'select(.type == "system" and .subtype == "init")' "$work/events.jsonl" | tail -1)

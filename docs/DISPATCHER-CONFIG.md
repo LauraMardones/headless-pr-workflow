@@ -325,16 +325,17 @@ The stream-json output is written to a temporary file, parsed by message type (n
 | No `result` message | `[SESSION ERROR] /<command> #<n>: the stream has no result message` |
 | `subtype` other than `success` (for example `error_max_turns`), or `is_error` `true` | `[SESSION ERROR] /<command> #<n>: result subtype <subtype>, is_error <bool>; not treating as success` |
 
-After every session the job log also has one line per tool call and, when the stream has a `result`, one summary line:
+While a session runs, the job log gets one line per tool call as the stream grows, and when the stream has a `result`, one summary line after the session:
 
 ```
-[session tool] Bash: git status
+[turn 12/60] Bash: git status
 [SESSION] /implement #314 on opus: success, 11 turns, 45 s, apiKeySource none, input 120345 / output 8123 tokens
 ```
 
-- A tool line shows the tool name and the first 200 characters of its input: the `command` for `Bash`, the input as JSON for other tools, line breaks replaced by spaces.
+- A tool line is `[turn <n>/<AGENT_MAX_TURNS>] <tool>: <input>`. `<n>` is the number of assistant turns started so far (the distinct `message.id` values of the `assistant` events up to and including that one, the count the `[SESSION]` line reports as turns); two tool calls of one assistant message show the same `<n>`. `<input>` is the first 200 characters of the tool's input: the `command` for `Bash`, the input as JSON for other tools, line breaks replaced by spaces.
+- A follower reads the stream while `claude` runs and is drained and stopped when it ends, also when `timeout` stops the session or `claude` exits non-zero. Every tool call is printed once; no after-session pass repeats it.
 - `input` is the sum of `input_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens` from the result's `usage`; `output` is `output_tokens`.
-- The token, the full stream and the `init` message (which carries account fields) are never printed. The token value is masked as `[redacted]` in tool lines, in the result text and in the stderr lines shown after a failed exit.
+- The token, the full stream and the `init` message (which carries account fields) are never printed. The token value is masked as `[redacted]` in the live tool lines, in the result text and in the stderr lines shown after a failed exit.
 
 Under `--dry-run` a Claude-provider call logs `[DRY RUN] Would start Claude Code (<alias>) on the subscription for /<command> <target>` and starts nothing.
 
