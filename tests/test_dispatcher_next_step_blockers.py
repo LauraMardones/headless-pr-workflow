@@ -77,17 +77,17 @@ def test_mid_cycle_blocker_names_the_failed_command_and_the_unblock_reply(d):
     assert po_context(d)["next_step"] == step.text.removeprefix("Next step: ")
 
 
-def test_mid_cycle_blocker_with_its_own_condition_passes_its_own_next_step(d):
+def test_mid_cycle_blocker_on_a_conflicting_draft_keeps_its_cause_and_names_the_unblock_reply(d):
+    """Issue #880 AC 1: ``draft_conflict`` of a claude-code- story; the cause stays, the next step is /unblock."""
     d.add_story(STORY, "Ready to implement")
     d.add_pr(PR, STORY, draft=True, **CONFLICTING)
 
     d.run_issue(STORY)
 
     [body] = blockers(d)
-    step = step_of(body)
     assert "merge conflict with main" in body
-    assert (step.command, step.number, step.where) == ("/implement", STORY, SESSION)
-    assert "conflict with main" in step.then and "/unblock" in step.then
+    assert_unblock_blocker(body)
+    assert po_context(d)["next_step"] == step_of(body).text.removeprefix("Next step: ")
 
 
 def test_fix_round_maximum_blocker_names_a_command_never_fixed_by_hand(d):
@@ -219,3 +219,93 @@ def test_684_every_path_posts_the_same_failed_session_blocker(tmp_path, entry, s
     assert (next_step.command, next_step.number, next_step.where) == (f"/{step}", STORY, SESSION)
     assert next_step.then == f"the PO replies /unblock on #{STORY} and the dispatcher resumes the story"
     assert po_context(d)["next_step"] == next_step.text.removeprefix("Next step: ")
+
+
+# ── A stopped dispatcher draft names the PO's /unblock reply (issue #880) ────
+
+
+def set_draft(draft: bool = True) -> str:
+    """A session script that adds or updates PR #900 for the story as a draft (or not), as /implement leaves it."""
+    return (f"jq --argjson d {str(draft).lower()} '[.[] | select(.number != {PR})] + [{{number: {PR}, body: \"Closes #{STORY}\", "
+            f"state: \"open\", draft: $d, merged_at: null, updated_at: \"2026-09-27T00:00:00Z\", "
+            f"head: {{ref: \"branch\", sha: \"{HEAD}\"}}, mergeable: true, mergeable_state: \"clean\"}}]' "
+            f"\"$MOCK_DIR/pulls.json\" > \"$MOCK_DIR/p.tmp\" && mv \"$MOCK_DIR/p.tmp\" \"$MOCK_DIR/pulls.json\"\n")
+
+
+def assert_unblock_blocker(body: str) -> None:
+    """AC 1 to AC 3: the /unblock reply; /implement named only as what the dispatcher continues."""
+    step = step_of(body)
+    assert (step.command, step.number, step.where) == ("/unblock", STORY, "a reply on GitHub")
+    assert step.then == f"the dispatcher continues /implement {STORY} on draft PR #{PR} on its next run"
+    assert (f"Unblocked when: the PO replies /unblock on #{STORY}; the dispatcher then continues /implement {STORY} "
+            f"on the same branch and PR #{PR}") in body
+    assert "Type: external" in body and "Declared by: dispatcher" in body
+    assert "`/implement" not in body and SESSION not in body
+
+
+def assert_implement_blocker(d: Dispatcher) -> None:
+    """AC 4: the failed-session blocker keeps its manual /implement next step."""
+    [body] = blockers(d)
+    step = step_of(body)
+    assert (step.command, step.number, step.where) == ("/implement", STORY, SESSION)
+    assert f"Unblocked when: /implement completes successfully for #{STORY} with exit code 0" in body
+
+
+UNREADABLE = 'echo "not json" > "$MOCK_DIR/pulls.json"\n'  # the PR list read when the blocker is posted fails
+
+
+def _fails_first_start(d: Dispatcher, script: str | None) -> None:
+    d.add_story(STORY, "Ready to implement")
+    d.fail("implement")
+    if script is not None:
+        d.on_failed_session("implement", script)
+    assert d.run_issue(STORY).returncode == 1
+
+
+def _fails_fix_round(d: Dispatcher, script: str | None) -> None:
+    d.add_story(STORY, "In implementation")
+    d.add_pr(PR, STORY)
+    d.add_comment(PR, f"<!-- hpw:dispatcher action=merge-owner pr={PR} head={HEAD} -->")
+    d.add_findings(PR, HEAD)
+    d.fail("implement")
+    if script is not None:
+        d.on_failed_session("implement", script)  # a review-fix run re-drafts the PR before it pushes
+    assert d.resume().returncode == 1
+
+
+def _fails_continue_step(d: Dispatcher, script: str | None) -> None:
+    d.add_story(STORY, "In implementation")
+    d.add_pr(PR, STORY, draft=True)
+    d.set_pytest(HEAD, "success", completed_at="2026-10-13T10:05:00Z")  # a silent stop: the draft is continued
+    d.fail("implement")
+    if script is not None:
+        d.on_failed_session("implement", script)
+    proc = d.resume()
+    assert proc.returncode == 1 and f"continue /implement on PR #{PR}" in proc.stdout
+
+
+FAILED_PATHS = [_fails_first_start, _fails_fix_round, _fails_continue_step]
+
+
+@pytest.mark.parametrize("entry", FAILED_PATHS)
+def test_880_ac2_ac3_a_failed_session_on_a_draft_pr_names_the_unblock_reply(tmp_path, entry):
+    d = Dispatcher(tmp_path)
+    entry(d, set_draft(True))
+
+    [body] = blockers(d)
+    assert_unblock_blocker(body)
+    assert "<!-- hpw:dispatcher action=session-failed " in body  # the failure-stop marker stays
+    assert po_context(d)["next_step"] == step_of(body).text.removeprefix("Next step: ")
+
+
+@pytest.mark.parametrize("entry", FAILED_PATHS)
+@pytest.mark.parametrize("script", [set_draft(False), UNREADABLE], ids=["ready-pr", "unreadable-pr-read"])
+def test_880_ac4_a_failed_session_on_a_ready_pr_or_a_failed_pr_read_keeps_the_implement_step(tmp_path, entry, script):
+    d = Dispatcher(tmp_path)
+    entry(d, script)
+    assert_implement_blocker(d)
+
+
+def test_880_ac4_a_failed_first_start_without_a_pr_keeps_the_implement_step(d):
+    _fails_first_start(d, None)
+    assert_implement_blocker(d)

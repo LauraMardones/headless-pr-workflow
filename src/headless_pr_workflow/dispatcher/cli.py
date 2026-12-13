@@ -186,7 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
     sb_declare.add_argument("--title", required=True)
     sb_declare.add_argument("--declared-by", required=True)
     for part in ("type", "step", "marker", "reason", "unblocked-when", "state", "ns-command", "ns-number", "ns-where",
-                 "ns-then"):
+                 "ns-then", "draft-pr", "executor"):  # draft-pr, executor: a stopped dispatcher draft (#880)
         sb_declare.add_argument(f"--{part}", default="")
     for sb_rule in (sb_decide, sb_open):
         sb_rule.add_argument("--type", action="append", dest="types", default=None)  # repeatable; none: all five
@@ -1070,7 +1070,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _emit(blocker_declaration_result(
             args.kind, args.issue, args.title, args.declared_by, type_=args.type, step=args.step, marker=args.marker,
             reason=args.reason, unblocked_when=args.unblocked_when, state=args.state,
-            next_step=(args.ns_command, args.ns_number, args.ns_where, args.ns_then)))
+            next_step=(args.ns_command, args.ns_number, args.ns_where, args.ns_then), draft_pr=args.draft_pr,
+            executor=args.executor))
     if args.block == "session-blocker" and args.operation == "outcome":
         try:
             facts = json.loads(sys.stdin.read())

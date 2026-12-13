@@ -709,9 +709,9 @@ post_conflict_blocker() {
 
 # ─── Utility: post a mid-cycle blocker comment (optional marker, cause, condition, state, next-step parts; #293, #381, #502, #606) ──
 
-post_mid_cycle_blocker() {
+post_mid_cycle_blocker() {  # FAILED_SESSION_DRAFT_PR: set by post_failed_session_blocker (#880)
     post_blocker mid-cycle "$1" "$2" --step="$3" --marker="${4:-}" --reason="${5:-}" --unblocked-when="${6:-}" \
-        --state="${7:-}" --ns-command="${8:-}" --ns-number="${9:-}" --ns-where="${10:-}" --ns-then="${11:-}"
+        --state="${7:-}" --ns-command="${8:-}" --ns-number="${9:-}" --ns-where="${10:-}" --ns-then="${11:-}" --draft-pr="${FAILED_SESSION_DRAFT_PR:-}" --executor="${EXECUTOR_LABEL:-}"
 }
 
 # ─── Utility: the failure stop (issue #503, #770) ────────────────────────────
@@ -773,7 +773,8 @@ notify_failure_stop() {
 # post_failed_session_blocker <issue> <title> <step> [<marker> [<reason> [<unblocked-when>]]]
 # The failure blocker of post_mid_cycle_blocker with the failure-stop markers added.
 post_failed_session_blocker() {
-    local issue="$1" title="$2" step="$3" marker="${4:-}"
+    local issue="$1" title="$2" step="$3" marker="${4:-}" FAILED_SESSION_DRAFT_PR=""  # #880: the linked draft PR, read now
+    [[ "$step" != implement ]] || FAILED_SESSION_DRAFT_PR=$(find_linked_pr_json "$issue" 2>/dev/null | jq -r 'select(.draft == true) | .number' 2>/dev/null) || true
     record_failed_session "$issue" "$step"
     if [[ -n "$FAILED_SESSION_MARKER" && -n "$marker" ]]; then
         marker+=$'\n'"$FAILED_SESSION_MARKER"
@@ -2035,8 +2036,8 @@ hand_off_to_codex_review_loop() {
             if $due; then no_push=$(no_push_round_facts "$blocker_before" "$pr_number"); fi
         fi
     fi
-    out=$(printf '{"issue":%s,"reviewer":%s,"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s,"push_state":%s,"check_runs":%s}' \
-            "$ISSUE_NUMBER" "$(jq -Rn --arg r "$reviewer" '$r')" "$pr_fact" "$(jq -Rn --arg h "$head_before" '$h')" \
+    out=$(printf '{"issue":%s,"reviewer":%s,"executor":%s,"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s,"push_state":%s,"check_runs":%s}' \
+            "$ISSUE_NUMBER" "$(jq -Rn --arg r "$reviewer" '$r')" "$(jq -Rn --arg e "${EXECUTOR_LABEL:-}" '$e')" "$pr_fact" "$(jq -Rn --arg h "$head_before" '$h')" \
             "$session" "$conflicts" "$due" "$no_push" "$(jq -Rn --arg p "$push_state" '$p')" "${check_runs:-null}" \
         | "$HPW_BIN" dispatcher session-blocker outcome 2>/dev/null) || true
     post=$(jq -cen 'inputs | select(.ok == true) | .post' <<< "$out" 2>/dev/null) \

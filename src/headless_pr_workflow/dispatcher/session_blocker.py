@@ -327,6 +327,24 @@ def _blocker_post(*, failed: bool = False, marker: str = "", reason: str = "", u
             "next": [command, number, where, then]}
 
 
+def continues_draft(executor: Any) -> bool:
+    """Whether the dispatcher's continue step starts for the story's executor (``in_flight.continue_reason``: only a
+    ``claude-code-`` label); an absent or unreadable executor keeps the manual ``/implement`` text (issue #880)."""
+
+    return isinstance(executor, str) and executor.startswith("claude-code-")
+
+
+def draft_continue_parts(issue: Any, pr: Any) -> dict[str, Any]:
+    """The unblock condition and next step of a mid-cycle blocker on a stopped dispatcher draft (issue #880): the PO's
+    ``/unblock`` reply, after which the dispatcher continues ``/implement`` on the same branch and draft PR. The PO is
+    never told to run ``/implement``: a manual session leaves a head with no merge owner (#724)."""
+
+    return {"unblocked_when": f"the PO replies /unblock on #{issue}; the dispatcher then continues /implement {issue} "
+                              f"on the same branch and PR #{pr}",
+            "next_step": ("/unblock", str(issue), "a reply on GitHub",
+                          f"the dispatcher continues /implement {issue} on draft PR #{pr} on its next run")}
+
+
 def _post_for(outcome: str, facts: Mapping[str, Any], fields: Mapping[str, Any]) -> dict[str, Any]:
     """What the dispatcher posts for ``outcome`` (issue #777): ``log`` (stdout lines), ``error`` (a stderr line),
     ``note`` (a story comment recording the fix-round attempt, or ``null``) and ``blocker`` (``null``, or the parts of
@@ -351,13 +369,16 @@ def _post_for(outcome: str, facts: Mapping[str, Any], fields: Mapping[str, Any])
     elif outcome == "draft_conflict":
         post["error"] = (f"Error: PR #{n} for #{issue} is still a draft after /implement: it conflicts with main, "
                          "so no CI run can start.")
-        post["blocker"] = _blocker_post(
-            reason=f"PR #{n} conflicts with main (merge conflict with main); GitHub starts no CI run for a conflicting PR, "
-                   "so the required pytest check cannot run until it is resolved",
-            unblocked_when="the PR branch is merged with main and the conflict resolved",
-            next_step=("/implement", str(issue), CLAUDE_OR_CODEX,
-                       f"the PR conflict with main is resolved on the PR branch; the PO then replies /unblock on #{issue} "
-                       "and the dispatcher resumes the story"))
+        reason = (f"PR #{n} conflicts with main (merge conflict with main); GitHub starts no CI run for a conflicting PR, "
+                  "so the required pytest check cannot run until it is resolved")
+        if continues_draft(facts.get("executor")):
+            post["blocker"] = _blocker_post(reason=reason, **draft_continue_parts(issue, n))
+        else:
+            post["blocker"] = _blocker_post(
+                reason=reason, unblocked_when="the PR branch is merged with main and the conflict resolved",
+                next_step=("/implement", str(issue), CLAUDE_OR_CODEX,
+                           f"the PR conflict with main is resolved on the PR branch; the PO then replies /unblock on #{issue} "
+                           "and the dispatcher resumes the story"))
     elif outcome == "draft_pending":
         post["log"] = [f"[HANDOFF] #{issue}: /implement completed; draft PR #{n} waits for pytest on head {short}; "
                        "no dispatcher blocker, the silent-stop rule continues it"]
@@ -371,6 +392,8 @@ def _post_for(outcome: str, facts: Mapping[str, Any], fields: Mapping[str, Any])
                 unblocked_when=f"the PO replies /unblock on #{issue}; /implement then continues on the same branch and PR #{n}",
                 next_step=("/unblock", str(issue), "a reply on GitHub",
                            f"/implement {issue} continues on the same branch and PR #{n}"))
+        elif continues_draft(facts.get("executor")):
+            post["blocker"] = _blocker_post(**draft_continue_parts(issue, n))
         else:
             post["blocker"] = _blocker_post()
     elif outcome in ("waits_for_po", "hand_off"):
@@ -419,7 +442,8 @@ def post_implement_outcome(facts: Mapping[str, Any]) -> dict[str, Any]:
 def _outcome(facts: Mapping[str, Any]) -> dict[str, Any]:
     """What the end of an /implement session leads to, for a story handed to the Codex review loop (issue #709).
 
-    ``facts``: ``issue`` and ``reviewer`` (named in the log lines of ``post``), ``pr`` (the linked open PR ``{number, draft, head}``, or ``null``), ``head_before`` (its head before
+    ``facts``: ``issue`` and ``reviewer`` (named in the log lines of ``post``), ``executor`` (the story's executor
+    label: a ``claude-code-`` one gives a draft blocker the ``/unblock`` next step, issue #880), ``pr`` (the linked open PR ``{number, draft, head}``, or ``null``), ``head_before`` (its head before
     the session, or empty), ``session`` (``session-blocker read`` output, ``null`` when unreadable), ``conflicts``
     (the draft PR conflicts with main), ``due`` (a fix round is due on the head) and ``no_push`` (the inputs of
     ``no_push_round_expected``, or ``null``). ``outcome`` is one of ``OUTCOMES``:
@@ -491,13 +515,17 @@ def _next_step_line(command: str, number: str, where: str, then: str) -> str:
 
 def blocker_declaration(kind: str, issue: int, title: str, declared_by: str, *, type_: str = "", step: str = "",
                         marker: str = "", reason: str = "", unblocked_when: str = "", state: str = "",
-                        next_step: tuple[str, str, str, str] = ("", "", "", "")) -> dict[str, Any]:
+                        next_step: tuple[str, str, str, str] = ("", "", "", ""), draft_pr: str = "",
+                        executor: str = "") -> dict[str, Any]:
     """The Blocked Declaration the dispatcher posts after a failed step, as ``{body, type, unblocked_when, state, ...}``.
 
     One rule for the three paths that post one (issue #684): ``conflict`` (a WIP limit or file overlap: type
     ``conflict``, no PO event), ``mid-cycle`` (a failed or stopped session: type ``external``, defaults from the
     failed ``step``) and ``once`` (a caller-named ``type_``). An empty part takes the kind's default. ``next_step``
     is ``(command, number, where, then)``. ``register`` says whether the caller queues the ``po_blocker`` event.
+    ``draft_pr`` (a failed ``/implement`` session whose linked open PR, read when the blocker is posted, is a draft) with
+    a ``claude-code-`` ``executor`` gives a mid-cycle ``/implement`` blocker with no caller-named next step (the
+    conflict round names its own) the ``/unblock`` condition and next step (issue #880).
     """
 
     n = str(issue)
@@ -508,6 +536,9 @@ def blocker_declaration(kind: str, issue: int, title: str, declared_by: str, *, 
         log_line = f"BLOCKED: posting conflict blocker on #{n}"
     elif kind == "mid-cycle":
         type_ = "external"
+        if draft_pr and step == "implement" and not next_step[0] and continues_draft(executor):
+            parts = draft_continue_parts(n, draft_pr)
+            unblocked_when, next_step = parts["unblocked_when"], parts["next_step"]
         unblocked_when = unblocked_when or f"/{step} completes successfully for #{n} with exit code 0"
         state = state or f"execution loop halted after /{step} failed; board reflects last successful state"
         command, number, where, then = next_step

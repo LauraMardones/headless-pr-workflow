@@ -381,12 +381,13 @@ def test_ac3_no_open_pr_or_draft_pr_blocks_after_implement(d, draft):
     assert d.board_writes == []
     blockers = d.posted(STORY)
     assert len(blockers) == 1
-    assert "## Blocked Declaration" in blockers[0] and "/implement completes successfully" in blockers[0]
+    # Issue #880: a draft PR of a claude-code- story names the PO's /unblock reply, no PR keeps /implement.
+    assert "## Blocked Declaration" in blockers[0] and (DRAFT_UNBLOCK if draft else "/implement completes successfully") in blockers[0]
     assert d.slack_calls == []
 
 
 CONFLICT_PHRASE = "merge conflict with main"
-UNBLOCK_PHRASE = "Unblocked when: the PR branch is merged with main and the conflict resolved"
+DRAFT_UNBLOCK = f"Unblocked when: the PO replies /unblock on #{STORY}; the dispatcher then continues /implement {STORY} on the same branch and PR #{PR}"
 
 
 @needs_tools
@@ -407,7 +408,7 @@ def test_381_conflicting_draft_pr_gets_the_conflict_blocker(d, extra):
     assert len(blockers) == 1
     assert "## Blocked Declaration" in blockers[0]
     assert CONFLICT_PHRASE in blockers[0] and f"PR #{PR}" in blockers[0]
-    assert "no CI run" in blockers[0] and UNBLOCK_PHRASE in blockers[0]
+    assert "no CI run" in blockers[0] and DRAFT_UNBLOCK in blockers[0]  # issue #880: the cause stays, /unblock
     assert "/implement completes successfully" not in blockers[0]
     assert d.board_writes == []
 
@@ -428,7 +429,7 @@ def test_381_clean_or_unknown_draft_pr_keeps_the_generic_blocker(d, extra):
     assert "conflicts with main" not in proc.stderr
     blockers = d.posted(STORY)
     assert len(blockers) == 1
-    assert "/implement completes successfully" in blockers[0] and CONFLICT_PHRASE not in blockers[0]
+    assert DRAFT_UNBLOCK in blockers[0] and CONFLICT_PHRASE not in blockers[0]
 
 
 @needs_tools
@@ -442,7 +443,7 @@ def test_381_unreadable_mergeability_keeps_the_generic_blocker_and_fails(d):
     assert proc.returncode != 0
     blockers = d.posted(STORY)
     assert len(blockers) == 1
-    assert "/implement completes successfully" in blockers[0] and CONFLICT_PHRASE not in blockers[0]
+    assert DRAFT_UNBLOCK in blockers[0] and CONFLICT_PHRASE not in blockers[0]
 
 
 @needs_tools

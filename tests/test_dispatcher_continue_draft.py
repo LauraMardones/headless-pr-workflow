@@ -201,3 +201,24 @@ def test_813_a_turn_budget_handoff_waits_for_the_unblock_then_continues_on_the_s
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert len(d.sessions) == 1 and len(d.pull_requests) == 1
     assert f"continue /implement on PR #{PR}" in proc.stdout
+
+
+def test_880_the_unblock_blocker_on_a_failed_draft_is_lifted_by_the_po_unblock_and_continues_the_draft(d):
+    """Issue #880 AC 3: the draft-case blocker names /unblock and stays a dispatcher Type: external declaration,
+    so the PO's /unblock makes ``continue_reason`` answer ``failed`` and the same draft PR is continued."""
+
+    d.fail("implement")
+    assert d.resume().returncode == 1  # the silent-stop continuation fails and leaves PR #900 a draft
+    [blocker] = [c for c in d.posted(STORY) if c.startswith("## Blocked Declaration")]
+    assert "Type: external\nDeclared by: dispatcher" in blocker and "action=session-failed " in blocker
+    assert f"Next step: reply `/unblock` on #{STORY} on GitHub; then the dispatcher continues /implement {STORY} on draft PR #{PR}" in blocker
+    assert "`/implement" not in blocker
+    assert d.resume().returncode == 0 and len(d.sessions) == 1  # nothing starts before the PO's reply
+
+    d.fail("implement", failing=False)
+    d.add_comment(STORY, "/unblock", login=PO)
+    proc = d.resume()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"[RESUME] #{STORY}: continue /implement on PR #{PR} (failed session after /unblock)" in proc.stdout
+    assert len(d.sessions) == 2 and len(d.pull_requests) == 1
