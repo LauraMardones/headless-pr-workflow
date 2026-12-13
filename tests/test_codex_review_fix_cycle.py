@@ -5,7 +5,8 @@ One story runs the whole cycle: the Codex worker (``codex_worker``, #536) hands 
 claims a bounded fix round on the same PR and branch, the new head gets its own review, and a review without
 blockers leaves the story to merge. The worker side uses the fakes of ``tests/test_codex_worker.py``, the
 dispatcher side those of ``tests/dispatcher_fakes.py``; each side keeps its own board and PR facts, which the
-test sets to what GitHub would show between the two. No model session runs. The cycle is described in
+test sets to what GitHub would show between the two. The worker's board status at each step is the board rule's
+(``status.derive_status``) for that step's PR facts, never one a fake session sets (#894). No model session runs. The cycle is described in
 ``docs/DISPATCHER-CONFIG.md`` and ``docs/HEADLESS-PR-WORKFLOW.md``; a production defect found here belongs to #536 or #574.
 """
 
@@ -14,6 +15,7 @@ from __future__ import annotations
 import pytest
 
 from headless_pr_workflow.dispatcher.codex_worker import finish, record_progress
+from headless_pr_workflow.dispatcher.status import derive_status
 from tests.dispatcher_fakes import Dispatcher, needs_tools
 from tests.test_codex_worker import (
     BRANCH, CONFIG, H1, H2, H3, REPO, REVIEW_SUMMARY, Gate, WorkerGitHub, blockers, claims, do_claim, gh, handed_off,
@@ -33,13 +35,24 @@ def d(tmp_path):
     return Dispatcher(tmp_path)
 
 
-def worker_hands_off(gh, settings, head, *, attempt, run, fix=False):
+def board_status(draft: bool | None = None, gates_pass: bool = False) -> str:
+    """The board rule's status of the refined, ready story for its PR facts: no PR (``draft`` ``None``) or PR #12."""
+    prs = [] if draft is None else [{"number": PR, "draft": draft, "gates_pass": gates_pass}]
+    status, _fact = derive_status({"type": "story", "state": "open", "refined": True, "ready": True,
+                                   "spec_merged": True, "parent_open_epic": True, "prs": prs})
+    return status
+
+
+def show(gh, status):
+    """The worker's board shows ``status`` for the story."""
+    gh.cards.clear()
+    gh.story(STORY, status)
+
+
+def worker_hands_off(gh, settings, head, *, attempt, run):
     """One worker attempt: claim, push ``head`` on PR #12, record it and end with ``done``."""
-    if fix:
-        gh.cards.clear()
-        gh.story(STORY, "In implementation")
-    else:
-        gh.story(STORY, "Ready to implement")
+    show(gh, board_status())
+    assert gh.cards[0].status == "Ready to implement"
     claimed = do_claim(gh, settings, run=run)
     assert claimed.result == "claimed", claimed
     assert claimed.fields["invocation"]["attempt"] == attempt
@@ -63,22 +76,23 @@ def dispatcher_marks(d, head, attempt):
 
 @needs_tools
 def test_ac1_the_cycle_from_worker_done_to_merge_with_one_review_per_head(gh, settings, d):
-    # 1. The worker implements and hands off head H1; the board moves the story to In review.
+    # 1. The worker implements and hands off head H1 on a PR that is not draft; the board shows In review.
     worker_hands_off(gh, settings, H1, attempt=1, run="r1")
-    d.add_story(STORY, "In review", executor="codex")
+    reviewed = board_status(draft=False)
+    assert reviewed == "In review"
+    d.add_story(STORY, reviewed, executor="codex")
     d.add_pr(PR, STORY, head=H1, draft=False, owned=True)
     dispatcher_marks(d, H1, 1)
 
-    # 2. The dispatcher reviews H1 with Claude, once; the review finds blockers and returns the story.
-    d.session_sets_status("review", STORY, "In implementation")
+    # 2. The dispatcher reviews H1 with Claude, once; the review finds blockers. No session changes the board, and
+    #    the PR stays not draft with failing gates, so the board rule keeps the story In review.
     first = d.resume()
     assert first.returncode == 0, first.stdout + first.stderr
-    assert d.sessions == [f"review {PR}"] and d.status(STORY) == "In implementation"
+    assert d.sessions == [f"review {PR}"] and d.board_writes == []
     assert f"action=review-attempt pr={PR} head={H1}" in d.posted(STORY)[-1]
 
-    # 3. The blocking review on H1 gives the worker a fix round on the same PR and branch.
-    gh.cards.clear()
-    gh.story(STORY, "In implementation")
+    # 3. The blocking review on H1 gives the worker a fix round on the same PR and branch, from In review (#894).
+    show(gh, board_status(draft=False))
     gh.review(PR, H1)
     gate = Gate()
     fix = do_claim(gh, settings, run="r2", gate=gate)
@@ -96,15 +110,14 @@ def test_ac1_the_cycle_from_worker_done_to_merge_with_one_review_per_head(gh, se
     finish(gh, REPO, STORY, 2, "r2", result="done", reason="handoff", head=H2, settings=settings, env={},
            config=CONFIG, now=lambda: gh.at)
     assert sorted(gh.prs) == [PR] and sorted(gh.branches) == [BRANCH]
-    gh.cards.clear()
-    gh.story(STORY, "In review")
+    show(gh, board_status(draft=False))
     assert do_claim(gh, settings, run="r3").result == "idle"  # the new head waits for its own review
 
     # 5. The dispatcher reviews the new head H2 once; no blockers leaves the story to merge, and merge runs.
-    d.set_status(STORY, "In review")
+    d.set_status(STORY, board_status(draft=False))
     d.add_pr(PR, STORY, head=H2, draft=False, owned=True)
     dispatcher_marks(d, H2, 2)
-    d.session_sets_status("review", STORY, "Mergeable")
+    d.session_sets_status("review", STORY, board_status(draft=False, gates_pass=True))  # the approval passes the gates
     second = d.resume()
     assert second.returncode == 0, second.stdout + second.stderr
     assert d.sessions == [f"review {PR}", f"review {PR}"]
