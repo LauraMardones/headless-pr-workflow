@@ -524,7 +524,8 @@ def blocker_declaration(kind: str, issue: int, title: str, declared_by: str, *, 
     failed ``step``) and ``once`` (a caller-named ``type_``). An empty part takes the kind's default. ``next_step``
     is ``(command, number, where, then)``. ``register`` says whether the caller queues the ``po_blocker`` event.
     ``draft_pr`` (a failed ``/implement`` session whose linked open PR, read when the blocker is posted, is a draft) with
-    a ``claude-code-`` ``executor`` gives a mid-cycle blocker the ``/unblock`` condition and next step (issue #880).
+    a ``claude-code-`` ``executor`` gives a mid-cycle ``/implement`` blocker with no caller-named next step (the
+    conflict round names its own) the ``/unblock`` condition and next step (issue #880).
     """
 
     n = str(issue)
@@ -535,7 +536,7 @@ def blocker_declaration(kind: str, issue: int, title: str, declared_by: str, *, 
         log_line = f"BLOCKED: posting conflict blocker on #{n}"
     elif kind == "mid-cycle":
         type_ = "external"
-        if draft_pr and continues_draft(executor):
+        if draft_pr and step == "implement" and not next_step[0] and continues_draft(executor):
             parts = draft_continue_parts(n, draft_pr)
             unblocked_when, next_step = parts["unblocked_when"], parts["next_step"]
         unblocked_when = unblocked_when or f"/{step} completes successfully for #{n} with exit code 0"

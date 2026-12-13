@@ -852,3 +852,12 @@ def test_880_declare_passes_the_draft_pr_and_executor_through_the_cli(capsys: py
     out = json.loads(capsys.readouterr().out)
     assert code == 0 and out["unblocked_when"] == UNBLOCK_WHEN
     assert out["next_step"].startswith("Next step: reply `/unblock` on #7 on GitHub")
+
+
+def test_880_a_caller_named_next_step_or_another_step_keeps_its_text() -> None:
+    """The conflict round names its own /implement step; a failed /review is no draft continuation."""
+    own = blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="implement", draft_pr="9", executor="claude-code-opus",
+                              next_step=("/implement", "7", "Claude Code or Codex", "the conflict is resolved"))
+    assert own["next_step"].startswith("Next step: run `/implement 7` in Claude Code or Codex; then the conflict is resolved")
+    review = blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="review", draft_pr="9", executor="claude-code-opus")
+    assert "`/review 7`" in review["next_step"]
