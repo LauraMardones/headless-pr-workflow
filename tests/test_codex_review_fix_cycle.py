@@ -74,6 +74,12 @@ def dispatcher_marks(d, head, attempt):
                          f"result=done reason= head={head} until= by= -->")
 
 
+def pr_comments_to_dispatcher(gh, d):
+    """What the worker posted on PR #12 (its merge-owner markers, #886), as the dispatcher reads the PR."""
+    for comment in gh.comments.get(PR, []):
+        d.add_comment(PR, comment["body"], login=comment["user"]["login"])
+
+
 @needs_tools
 def test_ac1_the_cycle_from_worker_done_to_merge_with_one_review_per_head(gh, settings, d):
     # 1. The worker implements and hands off head H1 on a PR that is not draft; the board shows In review.
@@ -113,9 +119,12 @@ def test_ac1_the_cycle_from_worker_done_to_merge_with_one_review_per_head(gh, se
     show(gh, board_status(draft=False))
     assert do_claim(gh, settings, run="r3").result == "idle"  # the new head waits for its own review
 
-    # 5. The dispatcher reviews the new head H2 once; no blockers leaves the story to merge, and merge runs.
+    # 5. The dispatcher reviews the new head H2 once; no blockers leaves the story to merge, and merge runs on the
+    #    worker's own merge-owner marker for H2 (#886): the fake PR carries no other merge-owner evidence.
+    assert [c["body"].count("action=merge-owner") for c in gh.comments[PR]] == [1, 1]
     d.set_status(STORY, board_status(draft=False))
-    d.add_pr(PR, STORY, head=H2, draft=False, owned=True)
+    d.add_pr(PR, STORY, head=H2, draft=False, owned=False)
+    pr_comments_to_dispatcher(gh, d)
     dispatcher_marks(d, H2, 2)
     d.session_sets_status("review", STORY, board_status(draft=False, gates_pass=True))  # the approval passes the gates
     second = d.resume()
