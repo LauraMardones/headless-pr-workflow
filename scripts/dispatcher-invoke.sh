@@ -709,9 +709,11 @@ post_conflict_blocker() {
 
 # ─── Utility: post a mid-cycle blocker comment (optional marker, cause, condition, state, next-step parts; #293, #381, #502, #606) ──
 
+# A 12th argument, the story's draft PR (linked_draft_pr), gives a claude-code- executor the /unblock next step (#880).
 post_mid_cycle_blocker() {
     post_blocker mid-cycle "$1" "$2" --step="$3" --marker="${4:-}" --reason="${5:-}" --unblocked-when="${6:-}" \
-        --state="${7:-}" --ns-command="${8:-}" --ns-number="${9:-}" --ns-where="${10:-}" --ns-then="${11:-}"
+        --state="${7:-}" --ns-command="${8:-}" --ns-number="${9:-}" --ns-where="${10:-}" --ns-then="${11:-}" \
+        --draft-pr="${12:-}" --executor="${EXECUTOR_LABEL:-}"
 }
 
 # ─── Utility: the failure stop (issue #503, #770) ────────────────────────────
@@ -1543,6 +1545,12 @@ find_linked_pr_json() {
     jq -c --arg n "$issue_num" '.linked[$n] // empty' <<< "$links"
 }
 
+# linked_draft_pr <issue> prints the linked open PR's number when it is a draft, read now (#880); no PR, a
+# non-draft PR and a failed read print nothing, so the failed-session blocker keeps its /implement next step.
+linked_draft_pr() {
+    find_linked_pr_json "$1" 2>/dev/null | jq -r 'select(.draft == true) | .number // empty' 2>/dev/null || true
+}
+
 find_merged_linked_pr() {
     local issue_num="$1" open_pr="${2:-}" closed links merged out
     closed=$(gh api "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100") || return 1
@@ -2035,8 +2043,8 @@ hand_off_to_codex_review_loop() {
             if $due; then no_push=$(no_push_round_facts "$blocker_before" "$pr_number"); fi
         fi
     fi
-    out=$(printf '{"issue":%s,"reviewer":%s,"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s,"push_state":%s,"check_runs":%s}' \
-            "$ISSUE_NUMBER" "$(jq -Rn --arg r "$reviewer" '$r')" "$pr_fact" "$(jq -Rn --arg h "$head_before" '$h')" \
+    out=$(printf '{"issue":%s,"reviewer":%s,"executor":%s,"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s,"push_state":%s,"check_runs":%s}' \
+            "$ISSUE_NUMBER" "$(jq -Rn --arg r "$reviewer" '$r')" "$(jq -Rn --arg e "${EXECUTOR_LABEL:-}" '$e')" "$pr_fact" "$(jq -Rn --arg h "$head_before" '$h')" \
             "$session" "$conflicts" "$due" "$no_push" "$(jq -Rn --arg p "$push_state" '$p')" "${check_runs:-null}" \
         | "$HPW_BIN" dispatcher session-blocker outcome 2>/dev/null) || true
     post=$(jq -cen 'inputs | select(.ok == true) | .post' <<< "$out" 2>/dev/null) \
@@ -2208,7 +2216,7 @@ resume_continue_draft() {
 # failed /implement session ends. A continue session writes its attempt marker after it ran (in_flight.py
 # continue_branch); a fix round is a review-loop story's, so it always has a hand-off reviewer.
 resume_implement() {
-    local issue_num="$1" pr_number="$2" pr_head="$3" marker="$4" what="$5" blocker_before session_rc=0 state=()
+    local issue_num="$1" pr_number="$2" pr_head="$3" marker="$4" what="$5" blocker_before session_rc=0 state=""
     echo ""
     echo "${LOG_PREFIX}[RESUME] #$issue_num: $6"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
@@ -2226,8 +2234,9 @@ resume_implement() {
     fi
     if [[ $session_rc -ne 0 ]]; then
         notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
-        [[ "$what" != continue ]] || state=("" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE")
-        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$marker" ${state[@]+"${state[@]}"}
+        [[ "$what" != continue ]] || state="execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
+        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$marker" "" "" "$state" "" "" "" "" \
+            "$(linked_draft_pr "$issue_num")"
         record_failed_session_owner "$issue_num" "$pr_head"
         DISPATCH_HANDLED=true
         exit 1
@@ -2845,7 +2854,8 @@ if [[ $SESSION_RC -eq $CLAUDE_LIMIT_STOP_RC ]]; then
 fi
 if [[ $SESSION_RC -ne 0 ]]; then
     notify_decision_blocker scan "$ISSUE_NUMBER" "$TARGET_TITLE"
-    post_failed_session_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" "" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
+    post_failed_session_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" "" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE" \
+        "" "" "" "" "$(linked_draft_pr "$ISSUE_NUMBER")"
     record_failed_session_owner "$ISSUE_NUMBER" "$HEAD_BEFORE_IMPLEMENT"
     DISPATCH_HANDLED=true
     exit 1
