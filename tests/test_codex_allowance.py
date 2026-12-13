@@ -259,8 +259,11 @@ def make_old(target):
     write_allowance(target, age=901)
 
 
+FUTURE_MARGIN_SECONDS = 120  # well beyond the 60 s tolerance, whatever the delay before print reads the file
+
+
 def make_future(target):
-    write_allowance(target, read_at=future(61))
+    write_allowance(target, read_at=future(FUTURE_MARGIN_SECONDS))
 
 
 def make_no_read_at(target):
@@ -304,6 +307,17 @@ def test_print_accepts_a_slightly_future_file_and_a_longer_max_age(target, capsy
     assert ca.main(["print"], env_for(target)) == 1
     assert ca.main(["print"], env_for(target, CODEX_ALLOWANCE_MAX_AGE_SECONDS="1800")) == 0
     assert ca.main(["print"], env_for(target, CODEX_ALLOWANCE_MAX_AGE_SECONDS="")) == 1  # empty is the default
+
+
+def test_more_than_60_seconds_ahead_case_survives_a_start_up_delay(target, capsys):
+    delay = 5  # subprocess start-up on a loaded runner: the file is read this much later
+    write_allowance(target, read_at=future(61 - delay))  # the old value, as seen after the delay
+    assert ca.main(["print"], env_for(target)) == 0  # accepted: this is the flake
+    write_allowance(target, read_at=future(FUTURE_MARGIN_SECONDS - delay))  # the new value, same delay
+    capsys.readouterr()
+    assert ca.main(["print"], env_for(target)) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err.startswith("codex-allowance: ") and len(err.splitlines()) == 1
 
 
 @pytest.fixture
