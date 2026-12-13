@@ -135,6 +135,17 @@ def test_merge_conflict_blocker_names_the_resolution_and_the_unblock_reply(d):
     assert "Unblocked when: the PR branch is merged with main and the conflict resolved, or the PO posts /unblock" in body
 
 
+def assert_merge_owner_cause(body: str) -> None:
+    """Issue #724: one Cause: line keeps the PO off /unblock and /implement for an ownerless head."""
+    causes = [line for line in body.splitlines() if line.startswith("Cause: ")]
+    assert len(causes) == 1, body
+    [cause] = causes
+    assert "has no dispatcher merge owner, so the dispatcher does not merge it" in cause
+    assert "a draft a dispatcher session left stopped is continued by the dispatcher after the PO's /unblock" in cause
+    assert "this head is not one, so the Merge Takeover applies" in cause
+    assert "/implement" not in body, body
+
+
 def test_in_merge_owner_blocker_matches_merge_takeover_merge_then_cleanup(d):
     d.add_story(STORY, "Mergeable")
     d.add_pr(PR, STORY, head="b" * 40, owned=False)
@@ -146,6 +157,7 @@ def test_in_merge_owner_blocker_matches_merge_takeover_merge_then_cleanup(d):
     assert (step.command, step.number, step.where) == ("/merge", PR, SESSION)
     assert f"/cleanup {PR}" in step.then and "Merge Takeover" in step.then
     assert f"/merge {PR} and then runs /cleanup {PR}" in body  # the unchanged Unblocked when
+    assert_merge_owner_cause(body)
     assert po_context(d)["next_step"] == step.text.removeprefix("Next step: ")
 
 
@@ -160,6 +172,7 @@ def test_other_merge_owner_blocker_names_pr_takeover(d):
     assert (step.command, step.number, step.where) == ("hpw pr-takeover", PR, SESSION)
     assert "Merge Takeover" in step.then and "Type: resource" in body
     assert f"Unblocked when: the PO follows docs/TAKEOVER-RULES.md → Merge Takeover for PR #{PR}" in body
+    assert_merge_owner_cause(body)
 
 
 def test_a_declaration_without_a_part_fails_the_shared_parser():

@@ -2383,7 +2383,7 @@ head_merge_owner_evidence() {
 # on the same head: only a new head, or the PO's merge takeover, changes what
 # the dispatcher can do.
 block_ownerless_head() {
-    local issue_num="$1" pr_number="$2" pr_head="$3" where="${4:-}" marker own unblocked_when state ns_command ns_then
+    local issue_num="$1" pr_number="$2" pr_head="$3" where="${4:-}" marker own unblocked_when state ns_command ns_then cause
     marker=$(merge_owner_missing_marker "$pr_number" "$pr_head")
     if ! own=$(bot_comments_json "$issue_num"); then
         echo "Warning: could not read the comments of #$issue_num; the missing merge owner on PR #$pr_number is checked again on the next run" >&2
@@ -2395,8 +2395,8 @@ block_ownerless_head() {
     fi
     unblocked_when="the PO follows docs/TAKEOVER-RULES.md → Merge Takeover for PR #$pr_number, or pushes a new head and posts /unblock"
     state="the merge owner is missing for head ${pr_head:0:7} on PR #$pr_number: a session stopped after its push, before the hand-off finished; the dispatcher starts no session for this head"
-    # docs/TAKEOVER-RULES.md → Merge Takeover (issue #606).
-    ns_command="hpw pr-takeover"; ns_then="the PO follows Merge Takeover for PR #$pr_number and the merge continues"
+    cause="head ${pr_head:0:7} on PR #$pr_number has no dispatcher merge owner, so the dispatcher does not merge it; a draft a dispatcher session left stopped is continued by the dispatcher after the PO's /unblock, but this head is not one, so the Merge Takeover applies"
+    ns_command="hpw pr-takeover"; ns_then="the PO follows Merge Takeover for PR #$pr_number and the merge continues"  # docs/TAKEOVER-RULES.md → Merge Takeover (#606, #724)
     if [[ "$where" == "in-merge" ]]; then
         ns_command="/merge"
         ns_then="the PO runs /cleanup $pr_number (Merge Takeover)"
@@ -2404,7 +2404,7 @@ block_ownerless_head() {
         state="the merge owner is missing for head ${pr_head:0:7} on PR #$pr_number: no dispatcher merge-owner record exists for this head (for example a manual fix round, or a failed record write the run could not report), so the dispatcher cannot show that its own session pushed it and does not merge it"
     fi
     if ! post_blocker once "$issue_num" "$TARGET_TITLE" --type=resource --marker="$marker" --unblocked-when="$unblocked_when" \
-            --state="$state" --ns-command="$ns_command" --ns-number="$pr_number" --ns-where="Claude Code or Codex" --ns-then="$ns_then"; then
+            --state="$state" --reason="$cause" --ns-command="$ns_command" --ns-number="$pr_number" --ns-where="Claude Code or Codex" --ns-then="$ns_then"; then
         echo "Warning: could not post the merge-owner blocker on #$issue_num; the next run tries again." >&2
         return 0
     fi
