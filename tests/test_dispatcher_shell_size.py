@@ -2,8 +2,8 @@
 
 Lines are counted as ``wc -l`` counts them: every newline, comments and blank lines included
 (#680 → Decisions → Measurement method). The counted set is every ``scripts/dispatcher-*.sh``
-plus every ``scripts/lib/*.sh`` file that one of them sources, read from their ``source`` lines,
-so a new sourced library is counted without a change here.
+plus every ``scripts/lib/*.sh`` file they source directly or transitively. The shared discovery rule
+in ``headless_pr_workflow.dispatcher.shell_size`` also serves the refinement checker.
 
 The two ceilings are the final counts at the head of #686 (first set at #680, lowered by #682, #683, #684, #770, #685, #771, #772, #773, #774, #775, #776, #777, #778 and #779). A later story under Feature #526 may lower
 a ceiling and never raise it. At the head of #686 ``dispatcher-invoke.sh`` is at its target and the
@@ -15,8 +15,9 @@ describes the measurement and the baselines.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
+
+from headless_pr_workflow.dispatcher.shell_size import counted_files
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO_ROOT / "scripts"
@@ -28,33 +29,9 @@ FILE_LIMIT = 502          # any other counted file
 INVOKE_TARGET = 2895      # F2.5, met at #686
 COMBINED_TARGET = 6976    # the combined count at 41217dc; the Epic ends below it
 
-# `source "$SCRIPT_DIR/lib/x.sh"` or `. "$SCRIPT_DIR/lib/x.sh"`, quoted or not.
-SOURCE_LINE = re.compile(r"""^\s*(?:source|\.)\s+["']?\$\{?SCRIPT_DIR\}?/lib/([\w.-]+\.sh)["']?\s*(?:#.*)?$""")
-
-
 def line_count(path: Path) -> int:
     """Lines as ``wc -l`` counts them: the number of newline bytes."""
     return path.read_bytes().count(b"\n")
-
-
-def sourced_libs(path: Path) -> list[str]:
-    return [m.group(1) for line in path.read_text(encoding="utf-8").splitlines()
-            if (m := SOURCE_LINE.match(line))]
-
-
-def counted_files(scripts: Path) -> list[Path]:
-    """``scripts/dispatcher-*.sh`` and every ``scripts/lib/*.sh`` they source, directly or through a library."""
-    files = sorted(scripts.glob("dispatcher-*.sh"))
-    seen = {path.name for path in files}
-    queue = list(files)
-    while queue:
-        for name in sourced_libs(queue.pop(0)):
-            lib = scripts / "lib" / name
-            if f"lib/{name}" not in seen and lib.is_file():
-                seen.add(f"lib/{name}")
-                files.append(lib)
-                queue.append(lib)
-    return files
 
 
 def size_violations(scripts: Path, invoke_ceiling: int = INVOKE_CEILING,

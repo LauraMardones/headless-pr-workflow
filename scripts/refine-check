@@ -12,7 +12,8 @@ Exit codes:
   1  one or more checks fail; each failure is named.
   2  the issue, its labels, the repository label list, a dependency or the
      recorded spec could not be read (a spec read that fails for a
-     reason other than not found), or the arguments are invalid. Never a pass.
+     reason other than not found), the local shell-size inputs could not be read,
+     or the arguments are invalid. Never a pass.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import json
 import os
 import posixpath
 import re
+import runpy
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -89,6 +91,8 @@ CLASSIFICATION_LINE = re.compile(r"^[ \t]*(Workflow orchestration|Critical path)
 CLASSIFICATION_VALUE = re.compile(r"[ \t]*([^\s\u2014]*)[ \t]*(.*)$")
 KEEP_TOGETHER = re.compile(r"^[ \t]*(?:[-*]\s+)?Split decision:\s*keep together because[ \t]+\S", re.I | re.M)
 VERBATIM_DECLARATION = re.compile(r"verbatim|word[- ]for[- ]word|read exactly", re.I)
+DISPATCHER_SCRIPTS = Path(__file__).resolve().parent
+SHELL_SIZE_MODULE = DISPATCHER_SCRIPTS.parent / "src/headless_pr_workflow/dispatcher/shell_size.py"
 TESTS_DIR = Path(__file__).resolve().parent.parent / "tests"
 TEST_SOURCE_SUFFIXES = (".py", ".sh")
 
@@ -421,8 +425,51 @@ def read_test_sources() -> dict[str, str]:
         raise ReadError(f"test sources: {error}") from error
 
 
+def shell_size_gate(sections: dict[str, str], paths: list[str]) -> Check:
+    check_id = "shell_size_gate"
+    candidates = {path for path in paths if path.endswith(".sh")}
+    if not candidates:
+        return Check(check_id, "skip", "no counted dispatcher shell files listed")
+    try:
+        counted_files = runpy.run_path(str(SHELL_SIZE_MODULE))["counted_files"]
+        counted = {f"scripts/{path.relative_to(DISPATCHER_SCRIPTS).as_posix()}"
+                   for path in counted_files(DISPATCHER_SCRIPTS)}
+    except (OSError, UnicodeError) as error:
+        raise ReadError(f"dispatcher shell files: {error}") from error
+    matched = sorted(candidates & counted)
+    if not matched:
+        return Check(check_id, "skip", "no counted dispatcher shell files listed")
+
+    no_growth = "counted dispatcher shell files do not grow"
+    # Allow punctuation after a filename, including a sentence-ending period.
+    names = "|".join(re.escape(path.casefold()) for path in matched)
+    path_pattern = re.compile(r"(?<![\w./\\-])(?:" + names + r")(?![\w/\\-]|\.[\w./\\-])")
+    for section in ("Scope", "Definition of Done"):
+        fenced = False
+        for line in sections.get(section, "").splitlines():
+            if line.lstrip().startswith("```"):
+                fenced = not fenced
+                continue
+            if fenced:
+                continue
+            statement = re.sub(r"^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ x]\]\s+)?)?", "", line.casefold())
+            if no_growth in statement:
+                return Check(check_id, "pass", f"{section} records a no-growth plan")
+            prefix, _, removal = statement.partition(":")
+            if (prefix == "shell lines removed" and path_pattern.search(removal)
+                    and re.search(r"\w", path_pattern.sub("", removal))):
+                return Check(check_id, "pass", f"{section} records a line-removal plan")
+
+    return Check(
+        check_id, "fail",
+        f"counted files listed: {', '.join(matched)}. In Scope or Definition of Done, include "
+        f"'{no_growth}' or start a line with 'Shell lines removed:' and describe what is removed "
+        "from at least one of the listed counted files.",
+    )
+
+
 def size_checks(issue: Issue, effective: str | None, test_reader) -> list[Check]:
-    ids = ("files_affected", "size_split", "haiku_limit")
+    ids = ("files_affected", "size_split", "haiku_limit", "shell_size_gate")
     if effective not in EXECUTABLE_TYPES:
         return [Check(i, "skip", "issue type unknown" if effective is None else f"not applicable to type:{effective}") for i in ids]
     sections = parse_sections(issue.body)
@@ -431,10 +478,11 @@ def size_checks(issue: Issue, effective: str | None, test_reader) -> list[Check]
         reason = ("entries that are not individual repository-relative file paths: " + ", ".join(f"'{b}'" for b in bad)
                   if bad else "no '## Files affected' list of individual file paths")
         return [Check("files_affected", "fail", reason),
-                Check("size_split", "skip", "no usable file inventory"), Check("haiku_limit", "skip", "no usable file inventory")]
+                *(Check(i, "skip", "no usable file inventory") for i in ids[1:])]
     paths = [path for path, _ in entries]
     tests = [path for path in paths if path.startswith("tests/")]
-    checks = [Check("files_affected", "pass", f"{len(paths)} files, {len(tests)} test files")]
+    checks = [Check("files_affected", "pass", f"{len(paths)} files, {len(tests)} test files"),
+              shell_size_gate(sections, paths)]
     haiku = HAIKU_LABEL in issue.labels
     sonnet_plus = not haiku
     over = []

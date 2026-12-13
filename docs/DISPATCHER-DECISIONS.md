@@ -217,7 +217,7 @@ Before any orchestration rule moves under Feature #526, two tests hold today's d
 
 A pointer row runs nothing; a test fails when the parity case it names is gone.
 
-**Shell size.** `tests/test_dispatcher_shell_size.py` counts physical lines as `wc -l` does, comments and blank lines included (#680 → Decisions → Measurement method), for `scripts/dispatcher-invoke.sh` and for the counted set: every `scripts/dispatcher-*.sh` plus every `scripts/lib/*.sh` that one of them sources. The set is read from the `source` lines, so a new sourced library is counted without a test change.
+**Shell size.** `tests/test_dispatcher_shell_size.py` counts physical lines as `wc -l` does, comments and blank lines included (#680 → Decisions → Measurement method), for `scripts/dispatcher-invoke.sh` and for the counted set: every `scripts/dispatcher-*.sh` plus every `scripts/lib/*.sh` that one of them sources. The CI test and the `shell_size_gate` refinement check share `src/headless_pr_workflow/dispatcher/shell_size.py`. It discovers libraries from the `source` lines in dispatcher scripts and their sourced libraries, so both checks pick up newly sourced libraries automatically.
 
 | Measure | Baseline at `41217dc` | Final ceiling (count at #686) | Target |
 |---|---|---|---|
