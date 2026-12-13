@@ -1277,10 +1277,11 @@ def _run(started: int, conclusion: str | None, *, completed: int | None = None, 
             if conclusion else None}  # fmt: skip
 
 
-def _continuation_categories(runs: list[dict[str, Any]], tmp: Path, env: dict[str, str] | None = None) -> tuple[str, str]:
+def _continuation_categories(runs: list[dict[str, Any]], tmp: Path, env: dict[str, str] | None = None,
+                             comments: list | None = None) -> tuple[str, str]:
     """``(worker, shell)``: the story's list for the same draft PR on the Claude story and the same check runs."""
 
-    f = {**facts(open_prs=[pr(draft=True)]), "check_runs": runs}
+    f = {**facts(open_prs=[pr(draft=True)], comments=comments), "check_runs": runs}
     from headless_pr_workflow.dispatcher.codex_worker import in_flight_lists
 
     lists = in_flight_lists(FakeGateway(f), {"issues": [{"number": STORY, "type": "story"}]},  # type: ignore[arg-type]
@@ -1317,6 +1318,20 @@ def test_745_worker_and_shell_give_the_same_list_for_the_same_check_runs(case, r
 def test_745_the_threshold_is_read_from_the_environment_by_both(tmp_path):
     runs = [_run(200, "success", completed=120)]
     assert _continuation_categories(runs, tmp_path, {"CONTINUE_DRAFT_AFTER_MINUTES": "180"}) == ("in flight", "in flight")
+
+
+PAUSED = (f"## Paused at a provider usage limit\n\n- Step: `/implement {STORY}` for #{STORY}\n- Branch: claude/issue-500-x\n"
+          f"- PR: #{PR}, head `{HEAD}`\n- Resets: 2026-12-05T23:00Z\n\nNext: /implement starts again for #{STORY} on a "
+          "later poll, once the usage limit and the allowance check allow it, and continues on the existing branch and PR.\n\n"
+          "No PO action is needed.\n")
+
+
+@pytest.mark.parametrize("runs", [[_run(200, "failure", completed=120)], [_run(30, "success", completed=10)], []],
+                         ids=["red", "green-within-the-threshold", "absent"])
+def test_798_worker_and_shell_both_count_a_paused_draft_as_implementing(runs, tmp_path):
+    """AC 5: the Codex worker's ``in_flight_lists`` and the Actions plan give a paused draft the same WIP place."""
+
+    assert _continuation_categories(runs, tmp_path, comments=[comment(BOT, PAUSED)]) == ("implementing", "implementing")
 
 
 def test_745_check_runs_that_cannot_be_read_hold_a_wip_place_and_log_the_pr(tmp_path, capsys):

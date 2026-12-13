@@ -451,6 +451,120 @@ def test_unread_comments_continue_nothing_and_hold_no_wip_place():
     assert continued(result) == [] and result["in_implementation"] == [] and result["in_flight"] == [3]
 
 
+# ── The paused continue reason (issue #798) ──────────────────────────────────
+
+
+def pause(*, step: str = "`/implement 3` for #3", pr: int = 93, head: str = HEAD, login: str = BOT,
+          at: str = "2026-11-26T11:00:00Z", next_: str = "/implement starts again for #3 on a later poll, once the usage "
+          "limit and the allowance check allow it, and continues on the existing branch and PR.") -> dict:
+    """The dispatcher's pause record as ``usage_gate.paused_comment`` writes it."""
+
+    return comment(f"## Paused at a provider usage limit\n\n- Step: {step}\n- Branch: claude/issue-3-x\n"
+                   f"- PR: #{pr}, head `{head}`\n- Resets: 2026-11-26T11:30Z\n- Pushed when the session stopped: 1 "
+                   f"commit(s), no uncommitted changes\n\nNext: {next_}\n\nNo PO action is needed.\n", login=login, at=at)
+
+
+FIX_ROUND_NEXT = "the fix round is tried again on a later poll, once the usage limit and the allowance check allow it."
+
+
+@pytest.mark.parametrize("green", [
+    pytest.param(None, id="red-pending-or-absent"),
+    pytest.param("2026-11-26T11:59:00Z", id="green-within-the-wait"),
+    pytest.param("2026-11-26T08:00:00Z", id="green-past-the-wait"),
+])
+def test_798_a_paused_draft_is_continued_whatever_its_pytest_check(green):
+    """AC 1, AC 4, AC 5: the pause alone is the fact; no wait, a WIP place and the continue branch."""
+
+    result = plan_at(draft_row(story=[pause()], green=green))
+    assert continued(result) == [3] and result["continue"][0]["reason"] == "paused"
+    assert result["in_implementation"] == [3] and result["in_flight"] == []
+    assert result["continue"][0]["args"] == ["start", "93", HEAD, "paused", "60"]
+    assert [r for r in result["resume"] if r["step"] == "continue"][0]["args"] == ["start", "93", HEAD, "paused", "60"]
+
+
+def test_798_a_paused_draft_with_a_red_check_is_continued_from_the_row_check_runs():
+    """AC 6, the regression: a red ``pytest`` run on the head, as the poll reads it, no longer hides the pause."""
+
+    runs = {"check_runs": [{"name": "pytest", "status": "completed", "conclusion": "failure",
+                            "started_at": "2026-11-26T10:00:00Z", "completed_at": "2026-11-26T10:10:00Z"}]}
+    row_ = {k: v for k, v in draft_row(story=[pause()]).items() if k != "green_completed_at"}
+    result = plan_at({**row_, "check_runs": runs})
+    assert continued(result) == [3] and result["continue"][0]["reason"] == "paused"
+
+
+@pytest.mark.parametrize("story", [
+    pytest.param([pause(head="b" * 40)], id="older-head"),
+    pytest.param([pause(pr=94)], id="another-pr"),
+    pytest.param([pause(login="someone")], id="another-account"),
+    pytest.param([pause(login=PO)], id="the-po-account"),
+    pytest.param([pause(step="`/implement 3` for #3 (conflict round)")], id="conflict-round"),
+    pytest.param([pause(next_=FIX_ROUND_NEXT)], id="fix-round"),
+    pytest.param([pause(step="`/review 93` for #3")], id="review"),
+    pytest.param([pause(step="`/refine 3` for #3")], id="refine"),
+    pytest.param([pause(step="`/implement 4` for #4", next_="/implement starts again for #4 on a later poll.")],
+                 id="another-story"),
+    pytest.param([pause(), pause(step="`/review 93` for #3", at="2026-11-26T11:30:00Z")], id="not-the-newest-record"),
+    pytest.param([pause(), pause(login="someone", at="2026-11-26T11:30:00Z")], id="newest-record-by-another-account"),
+])
+def test_798_paused_is_not_listed_without_its_facts(story):
+    """AC 2: the existing rules decide; here neither ``failed`` nor ``silent`` holds."""
+
+    result = plan_at(draft_row(story=story))
+    assert continued(result) == [] and result["in_implementation"] == [] and result["in_flight"] == [3]
+
+
+def test_798_paused_falls_back_to_the_existing_rules():
+    """AC 2: a pause for an older head leaves the green check to ``silent`` and the lifted blocker to ``failed``."""
+
+    old = pause(head="b" * 40)
+    assert plan_at(draft_row(story=[old], green="2026-11-26T08:00:00Z"))["continue"][0]["reason"] == "silent"
+    assert plan_at(draft_row(story=[old, EXTERNAL, UNBLOCK]))["continue"][0]["reason"] == "failed"
+    # ``failed`` comes first, then ``paused``, then ``silent``.
+    assert plan_at(draft_row(story=[EXTERNAL, UNBLOCK, pause()]))["continue"][0]["reason"] == "failed"
+    assert plan_at(draft_row(story=[pause()], green="2026-11-26T08:00:00Z"))["continue"][0]["reason"] == "paused"
+
+
+def test_798_a_paused_pr_that_is_not_a_draft_is_never_continued():
+    result = plan_at({**row(3, pr=93, review_loop=False, story=[pause()]), "green_completed_at": None})
+    assert continued(result) == []
+
+
+@pytest.mark.parametrize("blocker", ["external", "dependency", "decision", "resource"])
+def test_798_paused_is_not_listed_while_a_blocker_of_any_type_waits(blocker):
+    """AC 3: an open blocker of any type."""
+
+    declaration = comment(f"## Blocked Declaration\nType: {blocker}\nDeclared by: dispatcher\nBlocks: #3",
+                          at="2026-11-26T11:10:00Z", author_association="OWNER")
+    result = plan_at(draft_row(story=[pause(), declaration]))
+    assert continued(result) == [] and result["in_flight"] == [3]
+
+
+def test_798_paused_holds_one_attempt_per_head():
+    """AC 3: a ``continue-attempt`` marker for the head holds until a later PO ``/unblock`` lifts it."""
+
+    attempt = comment(continue_attempt_marker(93, HEAD), at="2026-11-26T11:20:00Z")
+    assert continued(plan_at(draft_row(story=[pause(), attempt]))) == []
+    later = comment("/unblock", login=PO, at="2026-11-26T11:40:00Z")
+    assert continued(plan_at(draft_row(story=[pause(), attempt, later]))) == [3]
+    other = comment(continue_attempt_marker(93, "b" * 40), at="2026-11-26T11:20:00Z")
+    assert continued(plan_at(draft_row(story=[pause(), other]))) == [3]
+
+
+@pytest.mark.parametrize("executors", [["codex"], ["claude-code-sonnet", "codex"]])
+def test_798_paused_is_not_listed_for_an_executor_other_than_claude_code(executors):
+    """AC 3: ``executor:codex`` stories stay with their own worker."""
+
+    result = plan_at({**draft_row(story=[pause()]), "executors": executors})
+    assert continued(result) == [] and result["in_flight"] == [3]
+
+
+def test_798_a_fix_round_due_takes_precedence_over_the_pause():
+    """AC 3: a fix round due is the fix-round step, not a continue row."""
+
+    result = plan_at({**draft_row(review_loop=True, story=[pause()]), "pr_comments": [FINDINGS]})
+    assert steps(result)["fix_round"] == [3] and continued(result) == [] and result["in_implementation"] == [3]
+
+
 # ── The one green-time selection (issue #745) ────────────────────────────────
 
 
