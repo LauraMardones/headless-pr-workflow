@@ -18,6 +18,7 @@ import pytest
 from headless_pr_workflow.dispatcher import cli, codex_worker
 from headless_pr_workflow.dispatcher.codex_worker import Config, claim, finish, parse_marks, record_progress, status
 from headless_pr_workflow.dispatcher.gateway import BoardCard, BoardSnapshot, GatewayError
+from headless_pr_workflow.dispatcher.marker import decide_merge_owner, merge_owner_evidence, merge_owner_marker
 from headless_pr_workflow.dispatcher.write import Settings
 
 from tests.script_tools import find_bash, host_env, requires
@@ -1129,8 +1130,12 @@ REVIEW_SUMMARY = ("## Session Summary\nCommand: review\nIssue/PR: #5 / #12\nHead
                   "Blockers: {blockers}\nNext: {next}\n")
 
 
-def handed_off(gh: WorkerGitHub, head: str = H1, *, status: str = "In implementation", fix: str | None = None) -> None:
-    """A Codex attempt that pushed ``head`` on PR #12 and handed it off; ``fix`` names the head it was to fix."""
+def handed_off(gh: WorkerGitHub, head: str = H1, *, status: str = "In implementation", fix: str | None = None,
+               owner: bool = True) -> None:
+    """A Codex attempt that pushed ``head`` on PR #12 and handed it off; ``fix`` names the head it was to fix.
+
+    With ``owner`` the hand-off's merge-owner marker is on the PR (#886), so the catch-up writes nothing more.
+    """
 
     gh.story(5, status)
     gh.branches[BRANCH] = head
@@ -1143,6 +1148,8 @@ def handed_off(gh: WorkerGitHub, head: str = H1, *, status: str = "In implementa
         f"action=codex-progress issue=5 attempt=1 run=r1 pr=12 branch={BRANCH} head={head}"))
     gh.add(5, codex_worker.dispatcher_marker(
         f"action=codex-end issue=5 attempt=1 run=r1 result=done reason=handoff head={head}"))
+    if owner:
+        gh.add(12, merge_owner_marker(12, head))
 
 
 def blockers(gh, number=5):
@@ -1209,6 +1216,7 @@ def _moved_and_handed_off(gh):
         f"head={H1} fix={H1}"))
     gh.add(5, codex_worker.dispatcher_marker(
         f"action=codex-end issue=5 attempt=2 run=r2 result=done reason=handoff head={H2}"))
+    gh.add(12, merge_owner_marker(12, H2))  # the hand-off's merge-owner marker (#886)
 
 
 def test_894_ac3_an_open_fix_round_on_an_in_review_card_is_resumed_and_ends_idle(gh, settings):
