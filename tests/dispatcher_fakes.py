@@ -496,6 +496,10 @@ fi
 [[ -f "$MOCK_DIR/on_$command.sh" ]] && bash "$MOCK_DIR/on_$command.sh"
 if [[ -f "$MOCK_DIR/claude_stream.jsonl" ]]; then
     cat "$MOCK_DIR/claude_stream.jsonl"
+    # claude_hold (#717): the session stays running until the test creates claude_release.
+    if [[ -f "$MOCK_DIR/claude_hold" ]]; then
+        while [[ ! -f "$MOCK_DIR/claude_release" ]]; do sleep 0.1; done
+    fi
     exit "$(cat "$MOCK_DIR/claude_exit" 2>/dev/null || echo 0)"
 fi
 echo '{"type":"system","subtype":"init","apiKeySource":"none","model":"fake"}'
@@ -775,12 +779,26 @@ class Dispatcher:
                                                        encoding="utf-8", newline="\n")
         (self.mock / "claude_exit").write_text(str(exit_code))
 
+    def claude_holds(self) -> None:
+        """Keep the fake session running after its stream until ``claude_release`` exists."""
+        (self.mock / "claude_hold").write_text("1")
+
+    def claude_release(self) -> None:
+        (self.mock / "claude_release").write_text("1")
+
     def claude_sleeps(self, seconds: int) -> None:
         (self.mock / "claude_sleep").write_text(str(seconds))
 
     # ── running ─────────────────────────────────────────────────────────────
 
     def run(self, *args: str, seq: str = "0", env: dict[str, str] | None = None):
+        full_env = self.run_env(seq=seq, env=env)
+        return run_tree(
+            [BASH, INVOKE.as_posix(), "--repo", "o/r", *args],
+            env=full_env, encoding="utf-8", timeout=300,
+        )
+
+    def run_env(self, seq: str = "0", env: dict[str, str] | None = None) -> dict[str, str]:
         full_env = {
             "HOME": self.tmp.as_posix(),
             "PATH": script_path(self.bin.as_posix()),
@@ -812,10 +830,7 @@ class Dispatcher:
         full_env.update(windows_env())
         full_env.update(env or {})
         (self.mock / "allowance.count").unlink(missing_ok=True)  # ALLOWANCE_SEQ counts per run
-        return run_tree(
-            [BASH, INVOKE.as_posix(), "--repo", "o/r", *args],
-            env=full_env, encoding="utf-8", timeout=300,
-        )
+        return full_env
 
     def run_issue(self, number: int, *args: str, **kwargs):
         return self.run("--issue", str(number), *args, **kwargs)
