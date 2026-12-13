@@ -2395,9 +2395,8 @@ block_ownerless_head() {
     fi
     unblocked_when="the PO follows docs/TAKEOVER-RULES.md → Merge Takeover for PR #$pr_number, or pushes a new head and posts /unblock"
     state="the merge owner is missing for head ${pr_head:0:7} on PR #$pr_number: a session stopped after its push, before the hand-off finished; the dispatcher starts no session for this head"
-    # docs/TAKEOVER-RULES.md → Merge Takeover (issue #606); the Cause: line keeps the PO off /unblock here (issue #724).
     cause="head ${pr_head:0:7} on PR #$pr_number has no dispatcher merge owner, so the dispatcher does not merge it; a draft a dispatcher session left stopped is continued by the dispatcher after the PO's /unblock, but this head is not one, so the Merge Takeover applies"
-    ns_command="hpw pr-takeover"; ns_then="the PO follows Merge Takeover for PR #$pr_number and the merge continues"
+    ns_command="hpw pr-takeover"; ns_then="the PO follows Merge Takeover for PR #$pr_number and the merge continues"  # docs/TAKEOVER-RULES.md → Merge Takeover (#606, #724)
     if [[ "$where" == "in-merge" ]]; then
         ns_command="/merge"
         ns_then="the PO runs /cleanup $pr_number (Merge Takeover)"
