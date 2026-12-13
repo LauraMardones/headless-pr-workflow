@@ -1149,14 +1149,170 @@ def blockers(gh, number=5):
     return [c for c in gh.comments.get(number, []) if "## Blocked Declaration" in c["body"]]
 
 
-@pytest.mark.parametrize("status", ["In review", "In merge"])
-def test_ac1_a_story_in_review_or_in_merge_is_not_claimed(gh, settings, status):
+@pytest.mark.parametrize("status", ["Mergeable", "Done"])
+def test_ac1_a_story_in_mergeable_or_done_is_not_claimed(gh, settings, status):
     handed_off(gh, status=status)
-    gh.review(12, H1)  # even a blocking review does not claim while the board shows the story reviewed
+    gh.review(12, H1)  # even a blocking review on the handed-off head does not claim a merged or mergeable story
     gate = Gate()
     result = do_claim(gh, settings, run="r2", gate=gate)
     assert result.result == "idle" and gate.calls == [] and gh.writes() == []
     assert do_claim(gh, settings, run="r1").result in ("ended", "waiting") and gh.writes() == []
+
+
+# ── #894: a fix round from a card the board keeps In review ──────────────────
+
+
+def test_894_ac1_a_blocking_review_on_the_handed_off_head_claims_a_fix_round_from_in_review(gh, settings):
+    handed_off(gh, status="In review")
+    gh.review(12, H1)
+    assert codex_worker.read_queue(gh, lambda: [], BOT, PO) == [{"issue": 5, "status": "In review",
+                                                                  "command": "implement"}]  # fmt: skip
+    gate = Gate()
+    result = do_claim(gh, settings, run="r2", gate=gate)
+    assert result.result == "claimed" and gate.calls == [(REPO, 5, "implement")]
+    call = result.fields["invocation"]
+    assert call["command"] == "implement" and call["attempt"] == 2
+    assert call["resume"] == {"pr": 12, "branch": BRANCH, "head": H1}
+    assert call["fix_round"] == {"round": 1, "max": 3, "pr": 12, "reviewed_head": H1}
+    assert claims(gh)[-1].fields["fix"] == H1
+    assert all(c.startswith("post ") for c in gh.writes())  # a claim comment only: no board status, no label
+
+
+def _moved_by_someone_else(gh):
+    gh.branches[BRANCH] = H2
+    gh.prs[12]["head"]["sha"] = H2
+    gh.review(12, H2)
+
+
+@pytest.mark.parametrize("facts", [
+    pytest.param(lambda gh: None, id="no-review"),
+    pytest.param(lambda gh: gh.review(12, H1, "APPROVED"), id="approving-review"),
+    pytest.param(lambda gh: (gh.review(12, H1), _moved_and_handed_off(gh)), id="blockers-only-on-an-older-head"),
+    pytest.param(_moved_by_someone_else, id="head-not-handed-off"),
+    pytest.param(lambda gh: gh.review(12, H1, login="chatgpt-codex-connector", association="NONE"), id="codex-bot"),
+    pytest.param(lambda gh: gh.review(12, H1, login="stranger", association="NONE"), id="untrusted"),
+])
+def test_894_ac2_an_in_review_card_without_a_fix_round_is_not_claimed(gh, settings, facts):
+    handed_off(gh, status="In review")
+    facts(gh)
+    gate = Gate()
+    result = do_claim(gh, settings, run="r3", gate=gate)
+    assert result.result == "idle" and result.fields["skipped"] == [] and gate.calls == [] and gh.writes() == []
+
+
+def _moved_and_handed_off(gh):
+    """A later attempt handed off H2 on the same PR; the blockers name only H1."""
+    gh.branches[BRANCH] = H2
+    gh.prs[12]["head"]["sha"] = H2
+    gh.add(5, codex_worker.dispatcher_marker(
+        f"action=codex-claim issue=5 attempt=2 owner=po-laptop run=r2 command=implement pr=12 branch={BRANCH} "
+        f"head={H1} fix={H1}"))
+    gh.add(5, codex_worker.dispatcher_marker(
+        f"action=codex-end issue=5 attempt=2 run=r2 result=done reason=handoff head={H2}"))
+
+
+def test_894_ac3_an_open_fix_round_on_an_in_review_card_is_resumed_and_ends_idle(gh, settings):
+    handed_off(gh, status="In review")
+    gh.review(12, H1)
+    assert do_claim(gh, settings, run="r2").result == "claimed"
+    # The session pushes before it records anything, so the PR head is no longer the handed-off head.
+    gh.branches[BRANCH] = H2
+    gh.ancestors.add((H1, H2))
+    gh.prs[12]["head"]["sha"] = H2
+    replay = do_claim(gh, settings, run="r2", at=T0 + timedelta(minutes=30))
+    assert replay.result == "continued" and replay.fields["invocation"]["fix_round"]["reviewed_head"] == H1
+    assert replay.fields["invocation"]["resume"] == {"pr": 12, "branch": BRANCH, "head": H2}
+
+    # After the lease a new run records the interruption and claims the next attempt on the same PR and branch.
+    later = do_claim(gh, settings, run="r3", at=T0 + timedelta(minutes=30 + 241))
+    assert later.result == "claimed" and later.fields["invocation"]["attempt"] == 3
+    assert later.fields["invocation"]["resume"] == {"pr": 12, "branch": BRANCH, "head": H2}
+    assert later.fields["invocation"]["fix_round"] == {"round": 1, "max": 3, "pr": 12, "reviewed_head": H1}
+    record_progress(gh, REPO, 5, 3, "r3", branch=BRANCH, head=H2, pr=12, settings=settings, env={}, config=CONFIG,
+                    now=lambda: gh.at)
+    finish(gh, REPO, 5, 3, "r3", result="done", reason="handoff", head=H2, settings=settings, env={}, config=CONFIG,
+           now=lambda: gh.at)
+    assert sorted(gh.prs) == [12] and sorted(gh.branches) == [BRANCH]  # no second PR or branch
+
+    # H2 has no review yet: nothing is in flight and nothing is written.
+    before = len(gh.writes())
+    assert do_claim(gh, settings, run="r4").result == "idle" and len(gh.writes()) == before
+
+
+def test_894_ac3_a_fix_round_that_waits_on_an_in_review_card_resumes_after_its_wait(gh, settings):
+    handed_off(gh, status="In review")
+    gh.review(12, H1)
+    assert do_claim(gh, settings, run="r2").result == "claimed"
+    finish(gh, REPO, 5, 2, "r2", result="wait", reason="usage-limit", until="2026-11-13T15:00:00Z",
+           settings=settings, env={}, config=CONFIG, now=lambda: gh.at)
+    early = do_claim(gh, settings, run="r3")
+    assert early.result == "waiting" and early.fields["skipped"][0]["reason"] == "retry-later"
+    later = do_claim(gh, settings, run="r4", at=datetime(2026, 11, 13, 15, 1, tzinfo=timezone.utc))
+    assert later.result == "claimed" and later.fields["invocation"]["fix_round"]["reviewed_head"] == H1
+
+
+@pytest.mark.parametrize("stop", ["lease", "wait"])
+def test_894_ac3_a_recovered_fix_round_that_pushed_keeps_its_round_until_it_hands_off(gh, settings, stop):
+    # Codex finding on PR #901: a fix round for H1 pushes H2 and stops without a handoff; every recovery claim keeps
+    # the round of H1, so the card stays in flight and its replays continue instead of stranding the work.
+    handed_off(gh, status="In review")
+    gh.review(12, H1)
+    assert do_claim(gh, settings, run="r2").result == "claimed"
+    gh.branches[BRANCH] = H2
+    gh.ancestors.add((H1, H2))
+    gh.prs[12]["head"]["sha"] = H2
+    record_progress(gh, REPO, 5, 2, "r2", branch=BRANCH, head=H2, pr=12, settings=settings, env={}, config=CONFIG,
+                    now=lambda: gh.at)
+    at = T0 + timedelta(minutes=241)
+    if stop == "wait":
+        finish(gh, REPO, 5, 2, "r2", result="wait", reason="usage-limit", until="2026-11-13T15:00:00Z",
+               settings=settings, env={}, config=CONFIG, now=lambda: gh.at)
+        at = datetime(2026, 11, 13, 15, 1, tzinfo=timezone.utc)
+    round1 = {"round": 1, "max": 3, "pr": 12, "reviewed_head": H1}
+    for attempt, run in ((3, "r3"), (4, "r4")):
+        recovered = do_claim(gh, settings, run=run, at=at)
+        assert recovered.result == "claimed" and recovered.fields["invocation"]["attempt"] == attempt
+        assert recovered.fields["invocation"]["fix_round"] == round1 and claims(gh)[-1].fields["fix"] == H1
+        assert recovered.fields["invocation"]["resume"] == {"pr": 12, "branch": BRANCH, "head": H2}
+        replay = do_claim(gh, settings, run=run, at=at + timedelta(minutes=30))
+        assert replay.result == "continued" and replay.fields["invocation"]["fix_round"] == round1
+        at += timedelta(minutes=30 + 241)  # the recovery is interrupted too
+    finish(gh, REPO, 5, 4, "r4", result="done", reason="handoff", head=H2, settings=settings, env={}, config=CONFIG,
+           now=lambda: gh.at)
+    assert do_claim(gh, settings, run="r5", at=at).result == "idle"
+    assert sorted(gh.prs) == [12] and sorted(gh.branches) == [BRANCH]
+
+
+def test_894_ac4_above_the_maximum_an_in_review_card_starts_nothing_and_posts_one_resource_blocker(gh, settings):
+    handed_off(gh, H4, status="In review", fix=H3)
+    for head in (H1, H2, H3, H4):
+        gh.review(12, head)
+    gate = Gate()
+    for run in ("r2", "r3"):
+        result = do_claim(gh, settings, run=run, gate=gate)
+        assert result.result == "waiting" and result.fields["skipped"][0]["reason"] == "fix-round-max"
+    [blocker] = blockers(gh)
+    assert "Type: resource" in blocker["body"] and "<!-- hpw:dispatcher action=fix-round-max pr=12 -->" in blocker["body"]
+    assert len(claims(gh)) == 1 and gate.calls == []
+    assert not any(c.startswith(("set ", "add-label", "remove-label")) for c in gh.calls)
+
+
+def test_894_unreadable_reviews_of_an_in_review_card_start_nothing(gh, settings, monkeypatch):
+    handed_off(gh, status="In review")
+    gh.story(6)  # new work that must not start in its place
+    monkeypatch.setattr(gh, "pr_reviews", lambda _n: (_ for _ in ()).throw(GatewayError("read reviews", "HTTP 502")))
+    gate = Gate()
+    result = do_claim(gh, settings, run="r2", gate=gate)
+    assert result.result == "unreadable" and gate.calls == [] and gh.writes() == []
+
+
+def test_894_reviews_are_read_only_for_in_review_codex_cards_with_an_open_linked_pr(gh, settings):
+    handed_off(gh, status="In implementation")
+    gh.story(7, "In review")  # no linked PR
+    gh.story(8, "In review", "type:story", "executor:claude-code-opus")
+    gh.add_pr(14, "claude/issue-8-x", H3, body="Closes #8")
+    codex_worker.read_queue(gh, lambda: [], BOT, PO)
+    assert not any(c.startswith(("reviews ", "list ")) for c in gh.calls)
 
 
 def test_ac2_a_claude_review_with_blockers_claims_a_fix_round_on_the_same_pr_and_branch(gh, settings):
