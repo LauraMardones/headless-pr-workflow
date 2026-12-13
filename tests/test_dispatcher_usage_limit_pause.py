@@ -165,9 +165,10 @@ def test_story_starts_again_with_the_normal_prompt_after_the_stop(d):
     d.run_issue(STORY)
     d.claude_stream(*OK)
 
-    proc = d.run_issue(STORY)
+    proc = d.resume()  # the resume pass continues the paused draft PR (issue #798)
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"[RESUME] #{STORY}: continue /implement on PR #{PR} (paused at a provider usage limit)" in proc.stdout
     assert d.sessions == [f"implement {STORY}"] * 2
     first, second = d.claude_calls
     assert first["stdin"] == second["stdin"]
@@ -250,7 +251,7 @@ def test_restart_after_the_stop_makes_no_destructive_call(tmp_path):
     assert d.git_calls, "the fake git was not reached"
     d.claude_stream(*OK)
 
-    proc = d.run_issue(STORY)
+    proc = d.resume()  # the resume pass continues the paused draft PR (issue #798)
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert d.sessions == [f"implement {STORY}"] * 2
