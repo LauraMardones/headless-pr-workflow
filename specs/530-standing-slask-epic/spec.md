@@ -121,6 +121,124 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
 
 ## Decisions
 
+### This Epic is a container only, and it owns the sort rules (E12, E14) — 2026-12-13
+
+Scope change. The PO's choices in this session (options O1 and A2). It adds a rule for all later scope changes of this spec. It reverses no earlier entry; the entries of 2026-11-21 to 2026-12-09 that added E4–E11 stand as history, and the next entry decides what happens to those criteria.
+
+Problem: the PO meant this Epic to hold the catch-all Feature and the maintenance list, nothing else. No rule said so. From 2026-11-21 on, each PO answer to a catch-all decision blocker that changed scope became a scope change of this spec, so this Epic gained eight product criteria (E4–E11) and their Features. They are never checked at the closure of the Epic that owns their area. Each such scope change also made every refined open issue under this Epic stale (22 open issues on 2026-12-13). Meanwhile the answers on #738 and #823 already point to the specs of #418 and #519, and wait there.
+
+**Chosen:**
+- This Epic holds the catch-all Feature #538, the closure-exception Feature #539, the maintenance list M1–M11, the catch-all sort rules and the Features that deliver those rules, and nothing else. A container criterion is about how a catch-all finding arrives, is sorted, waits or leaves.
+- The sort rules live in this spec from now on (option O1). Spec #504 delivers the mechanism and then closes, so a later change to the sort needs a standing home. Spec #504 is not changed; where this spec changes the sort, this spec applies.
+- A fixed list in `src/headless_pr_workflow/catch_all.py` names the Epic criteria this spec may have. A test in the required `pytest` check fails when this spec names an Epic criterion that is not on the list (option A2). Adding a criterion therefore needs a code PR that changes the list, on purpose.
+- A PO answer to a catch-all decision blocker that changes scope goes into the spec of the chosen open Epic or of a new Epic, never into this spec. The catch-all issue moves to that Epic when its spec PR has merged.
+
+**Rejected:**
+- The sort rules stay in spec #504, and its scope changes carry C, D and E (option O2) — #504 closes, so later sort changes would have no home; #504 is P2, so the sort work would wait behind every P1 Epic.
+- The rule as text only, in this spec and in `/spec` (option A1) — nothing would stop the next answer from becoming a criterion here, which is how E4–E11 arrived.
+- `scripts/refine-check` fails a new Feature under this Epic that is not on an allowed list (option A3) — it acts only after the spec has merged and the Feature exists, which is too late.
+- No rule; the PO watches each scope change — that is today's situation.
+
+**Pre-mortem for the scope change of 2026-12-13:** Assume this change failed. The risks, each with its mitigation or the reason it is accepted:
+
+- **Risk:** answers that go to another Epic's spec wait for good. Nobody runs `/spec` on the target Epic (#738 and #823 today), and the scheduler does not lift the `last-refinement-failed` gate when another Epic's spec merges (#872).
+  **Mitigation:** E16 shows every answer that has waited more than 5 days for a spec PR, in the run log and in Slack. #872 is a dependency of E14 (see Dependencies).
+- **Risk:** the eager sort spends the allowance on sort sessions ahead of delivery, for example after a review that files many findings.
+  **Mitigation:** a sort-only session writes the outcome and nothing else, and the usage limit, the failure stop and the allowance reserve apply to it as to any session. A long run of findings is accepted: they are the debt this Epic exists to pay.
+- **Risk:** the sort chooses a wrong home. It moves a finding to an unrefined Feature that does not really cover it, or it proposes draft criteria that read as a product decision.
+  **Mitigation:** a Moved entry names the spec section that covers the finding, so the move can be checked. Options (a) and (b) are proposals; the PO chooses, and the scope enters only through the spec PR the PO merges. The target Feature's refinement still raises a decision blocker when the finding does not fit (ADR-009 item 4).
+- **Risk:** the guard list in code is extended in a code PR without the PO seeing it.
+  **Mitigation:** accepted. The list makes a new criterion a deliberate, visible change in a PR, and a spec PR still needs the PO's merge. It is not meant to make a new criterion impossible.
+- **Risk:** this scope change makes every refined open issue under this Epic stale once more, also #880 and #724, which are in progress.
+  **Mitigation:** accepted, as the last such round for product work. E8 keeps their PRs visible on the board, and the scheduler re-refines a stale issue first. After this change, scope changes of this spec touch only container rules.
+- **Risk:** E11, Feature #876 and bug #824 have no owner between this merge and the scope change of spec #306.
+  **Mitigation:** #876 is not refined and has no children, so no work in flight is lost. The scope change of spec #306 is a dependency, and the PO may merge it first.
+- **Risk:** spec #504 and this spec disagree about the sort, and a session follows the wrong one.
+  **Mitigation:** Checked Against names each line of #504 that this change touches and says which applies. The refine commands and `docs/REFINEMENT-PIPELINE.md` name this spec as the owner of the sort.
+
+Lessons read: none matched
+
+The pre-mortem is recorded here and not under a `## Pre-mortem` heading, because this spec is on the exemption list in `scripts/spec-check`, and the test of that list fails when an exempt spec gains the heading. The PO chose this on 2026-12-13, as for spec PR #895; #897 fixes the test for all exempt specs.
+
+### The product criteria already here: finished in place, E11 moves to Epic #306 — 2026-12-13
+
+Scope change. The PO's choice in this session (option B as recommended). It replaces, for E11 alone, "The scheduler re-refines a story in flight after `/unblock` (E11) — 2026-12-09" in one point: E11 and its Feature leave this Epic. The content of that entry stands and moves with it.
+
+Problem: E4 and E6–E11 are product criteria in a container Epic. Moving a Feature to another Epic costs a spec PR on that Epic. It also makes every refined open child of that Epic stale. And it changes the Feature's `F<k>` prefix, so the `AC <n> serves F<k>.<m>` lines of its closed stories no longer match; `scripts/criteria-check` checks closed issues created on or after 2026-11-07 in full, so the target Epic's `/verify-closure` would report findings. State on 2026-12-13: all children of #633, #697, #784, #785 and #794 are closed; #793 has two open stories (#880, #724); #876 is not refined and has no children; #693 (E5) is closed.
+
+**Chosen:**
+- As a one-time exception, #633 (E4), #697 (E6), #784 (E7), #785 (E8), #793 (E9) and #794 (E10) are finished and closed under this Epic. Each criterion is verified at its own Feature's closure, as before. E4 and E6–E10 are a closed list.
+- E11 is retired here and moves to Epic #306, which owns the scheduler's refinement rules (Feature #460). Feature #876 and bug #824 move with it once a scope change of spec #306 takes it over. The id E11 is not used again.
+
+**Rejected:**
+- Move every product Feature to the Epic of its area (#633, #794 to #519; #697 to #518; #784, #785 to #306; #793 to #566) — the work of five is done, and each move costs a spec PR, stale children and criterion-id findings at the target's closure, for no new outcome.
+- Move #793 to #566 too — #880 and #724 are in progress; a move would re-refine them and five open children of #566.
+- Keep E11 and #876 here — #876 is not refined, and #306 has a single open child (#856, also not refined), so the move costs almost nothing now and more later.
+
+### The sort runs as a step of its own (E13) — 2026-12-13
+
+Scope change. The PO's choice in this session (option C1). It replaces the rule of `docs/REFINEMENT-PIPELINE.md` → Catch-all sort "The scheduler needs no change: a catch-all issue is an ordinary step-6 refinement candidate".
+
+Problem: the sort runs only inside `/refine-story` and `/refine-bug`, when the scheduler picks the catch-all issue as an ordinary step-6 candidate. It waits in the same queue, ready buffer and Epic priority as all refinement, with no time bound. `/refine-task` has no sort step, but `scripts/refine-check` runs `catch_all_sort` on every type, so a catch-all task fails every refinement (#877).
+
+**Chosen:**
+- A catch-all issue is unsorted while it has no sort entry and no decision blocker from a sort.
+- The scheduler sorts each unsorted catch-all issue in a step of its own, ahead of all refinement and implementation steps, outside the ready buffer and outside Epic priority.
+- A sort-only session writes the sort outcome and nothing else. It sorts every issue type, `type:task` included.
+- The refinement of a Maintenance or PO one-off issue still waits in the normal refinement queue.
+
+**Rejected:**
+- The session that finds the work sorts it when it files the issue (option C2) — it mixes roles, and that session is busy with its own story.
+- Catch-all issues first within step 6 (option C3) — they would still wait for room in the ready buffer.
+- Keep the sort inside refinement — it waits with no time bound, which is the problem.
+
+### A decision blocker names a home for the finding (E14) — 2026-12-13
+
+Scope change. The PO's choice in this session (option D1). It widens the outcome Decision of spec #504 ("Anything else becomes a decision blocker"); the rest of #504's sort decision stands.
+
+Problem: a Decision blocker today asks an open question and proposes no home. The PO's answer then becomes a scope change, and until now that was a scope change of this spec.
+
+**Chosen:**
+- When the sort outcome is Decision, the blocker offers concrete options. (a) An existing open Epic with a merged spec, with a proposed new Feature title and draft Feature criteria. (b) A new Epic, with a working title and a goal paragraph. (c) Close the issue as not planned. When a merged spec already decides the content, the PO one-off is also an option.
+- The blocker recommends one option. Each option names its next step: `/spec <epic>`, `/spec "<working title>"`, a `Decision` reply for a one-off, or closing the issue.
+- The PO runs `/spec`. No automation writes a spec.
+
+**Rejected:**
+- After the PO's answer, the next refinement opens the spec PR for the chosen home (option D2) — it needs the `/spec` rule "never headless or from the dispatcher" changed, and it would write a spec without the dialogue the Analyst holds with the PO.
+- The sort opens a draft spec PR before the PO answers (option D3) — it drafts product scope before any PO choice (ADR-009 item 4), and for a new Epic, ADR-008 item 3 creates the Epic issue only after the PO decides.
+
+### Moved also to a Feature that is not refined yet (E15) — 2026-12-13
+
+Scope change. The PO's choice in this session (option E1). It widens the outcome Moved of spec #504 (its Checked Against: "Sorting moves a finding only to an existing criterion").
+
+Problem (#699): the merged spec of Epic #306 decides #699's content (spec PR #845), and its Feature #856 exists. But Moved needs a refined Feature with criteria, and #856 waits for the just-in-time breakdown. So #699 waits in the catch-all with no blocker and no end.
+
+**Chosen:**
+- Moved may also target an open Feature that is not refined, under an open Epic, when that Epic's merged spec covers the finding. The sort entry names the spec section that covers it.
+- The issue then waits under that Feature, and the Feature is broken down when the ready buffer needs it, as any other Feature.
+
+**Rejected:**
+- The move also starts the Feature's refinement at once (option E2) — it breaks the just-in-time breakdown of ADR-009 item 6 and would need an ADR change.
+- Keep Moved for refined Features only — #699 and later findings like it stay in the catch-all.
+
+### An age signal replaces "No periodic maintenance round" (E16) — 2026-12-13
+
+Scope change. The PO's choices in this session (option F2, with 2 and 5 days, covering also answers that wait for a spec PR). It replaces "No periodic maintenance round for now — 2026-11-13". Its revisit condition is met: on 2026-12-13 the blocker on #738 had waited 8 days, and those on #823 and #824 5 days.
+
+Problem: the 2026-11-13 entry lets decision blockers wait ("the PO batches them by leaving the decision blockers unanswered"). That contradicts the PO's intent that findings leave the catch-all soon. Nothing shows how long a catch-all issue has waited.
+
+**Chosen:**
+- Every dispatcher run log lists, oldest first: each catch-all issue unsorted for more than 2 days; each open decision blocker on a catch-all issue unanswered for more than 5 days; and each catch-all issue whose PO answer has waited more than 5 days for a spec PR to merge.
+- When an item first passes 5 days, the dispatcher sends one Slack event for it.
+- Ages come from GitHub timestamps: the issue's creation, the blocker comment and the PO's answer.
+
+**Rejected:**
+- The run log only, with no Slack event (option F1) — the PO does not read the run log every day.
+- A board field, a label or a board status for age — it needs a change to `docs/PROJECT-STATUS.md` and a status value that ADR-010 does not have.
+- The signal for every decision blocker, not only on catch-all issues — not chosen; this Epic owns only the catch-all.
+- Unanswered blockers only, without answers that wait for a spec PR — #738 and #823 would stay invisible.
+- Keep "No periodic maintenance round" — findings would keep waiting as they do now.
+
 ### The scheduler re-refines a story in flight after `/unblock` (E11) — 2026-12-09
 
 Scope change. It answers the decision blocker on #824 with option a (the PO's reply `Decision A` with `/unblock`, 2026-12-08), with the PO's choice in this session that a test and the scheduler doc are the evidence. No earlier decision is reversed. Feature #785's out-of-scope case "a Session Summary before `/unblock`" keeps Not refined on the board; this entry adds no board rule.
