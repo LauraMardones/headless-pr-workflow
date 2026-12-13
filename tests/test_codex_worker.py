@@ -1615,6 +1615,26 @@ def test_886_ac3_a_head_no_done_record_of_this_account_names_gets_no_marker(gh, 
     assert result.fields["merge_owner"] == [] and gh.comments.get(12, []) == []
 
 
+def test_886_ac3_a_done_that_landed_after_another_runs_recovery_gets_no_marker(gh, settings):
+    """Codex finding on PR #907: the late ``done`` stays on the issue, but it ends nothing, so no catch-up marks it."""
+
+    gh.story(5)
+    do_claim(gh, settings, run="r1")
+    gh.branches[BRANCH] = H1
+    gh.add_pr(12, BRANCH, H1, body="Closes #5")
+    gh.at = T0 + timedelta(hours=5)
+    seen = {}
+    # The owner read its attempt as open; another run's interruption and new claim reach GitHub first.
+    gh.before_post = lambda: seen.setdefault("recovery", do_claim(gh, settings, run="r2", at=gh.at))
+    late = do_finish(gh, settings)
+    gh.before_post = None
+    assert seen["recovery"].result == "claimed" and late.result == "not-owner"
+    assert [m.get("result") for m in gh.marks(5) if m.action == "end" and m.get("run") == "r1"] == ["wait", "done"]
+    later = do_claim(gh, settings, run="r3")
+    assert later.fields["merge_owner"] == [] and merge_owner_comments(gh) == []
+    assert merge_owner_evidence(gh, 12, H1, env={}).result == "absent"
+
+
 def test_886_ac3_a_head_pushed_after_the_hand_off_keeps_only_the_handed_off_heads_marker(gh, settings):
     hand_off(gh, settings)
     _pushed_by_someone_else(gh)
