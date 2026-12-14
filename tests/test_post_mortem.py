@@ -224,7 +224,8 @@ def run_cli(monkeypatch, capsys, gh, *argv):
     monkeypatch.setattr("headless_pr_workflow.post_mortem.gh_json", gh)
     import headless_pr_workflow.post_mortem as pm
 
-    real_story, real_closure = pm.collect_story, pm.collect_closure
+    real_story, real_closure, real_retro = pm.collect_story, pm.collect_closure, pm.render_retro
+    monkeypatch.setattr(cli, "render_retro", lambda *a, **k: real_retro(*a, fetch=gh, **k))
     monkeypatch.setattr(cli, "collect_story", lambda *a, **k: real_story(*a, fetch=gh, **k))
     monkeypatch.setattr(cli, "collect_closure", lambda *a, **k: real_closure(*a, fetch=gh, **k))
     code = cli.main(["post-mortem", *argv, "--repo", REPO])
@@ -348,3 +349,89 @@ def test_doc_names_the_four_reasons_and_the_fact_headings():
     for reason in DEVIATION_REASONS:
         assert f"`{reason}`" in DOC
     assert "## Facts" in DOC and "## Deviation test" in DOC
+
+
+# Issue #871: hpw post-mortem retro.
+
+
+def closure_summary(number, facts="| #1 | type:story |", proposals="none", created="2026-12-01T00:00:00Z"):
+    body = (
+        f"## Technical Closure Verification\n<!-- verify-closure:issue={number};main={'a' * 40} -->\n\n"
+        f"### Checks\n| Check | Result |\n\n### Post-mortem facts\n{facts}\n\n### Lesson proposals\n{proposals}\n\n"
+        "### Blockers\nnone\n"
+    )
+    return {"body": body, "created_at": created, "html_url": f"https://example.test/{number}#{created}"}
+
+
+def retro_gh():
+    gh = Gh()
+    gh.add_issue(200, label="type:epic", state="closed")
+    gh.issues[200].update(title="Learning loop", closed_at="2026-12-10T09:00:00Z")
+    gh.issue_comments[200] = [{"body": "unrelated"}, closure_summary(200, "Totals: 2 children")]
+    gh.issue_comments[100] = [
+        closure_summary(100, "old", created="2026-11-01T00:00:00Z"),
+        closure_summary(100, "| #1 | type:story |", "#### A lesson\n\nTags: workflow\n\n##### Lesson\n\nDo it."),
+    ]
+    gh.issue_comments[101] = [closure_summary(101)]
+    gh.search_items["Parent%20epic"] = [
+        dict(item(101, "type:feature", body="Parent epic: #200"), title="Second"),
+        dict(item(100, "type:feature", body="Parent epic: #200"), title="First"),
+        item(5, body="Parent epic: #200"),
+    ]
+    return gh
+
+
+def test_retro_renders_epic_and_feature_sections():
+    from headless_pr_workflow.post_mortem import render_retro
+
+    gh = retro_gh()
+    text = render_retro(REPO, 200, fetch=gh)
+    lines = text.splitlines()
+    assert lines[0] == "# Retro: Epic #200 — Learning loop"
+    assert "Closed: 2026-12-10" in lines
+    headings = [line for line in lines if line.startswith("## ")]
+    assert headings == ["## Epic #200", "## Feature #100 — First", "## Feature #101 — Second"]
+    assert "Summary: https://example.test/100#2026-12-01T00:00:00Z" in lines
+    assert "old" not in lines and "Totals: 2 children" in lines
+    assert "##### Lesson" in lines and "### Blockers" not in text
+    assert text.count("### Post-mortem facts") == 3 and text.count("### Lesson proposals") == 3
+    assert all(c[0] == "api" for c in gh.calls)
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (lambda gh: gh.issues[200].update(state="open"), "Epic #200 is open"),
+        (lambda gh: gh.search_items["Parent%20epic"][0].update(state="open"), "Feature #101 is open"),
+        (lambda gh: gh.issue_comments.update({101: [{"body": "no summary"}]}), "#101 has no Technical Closure Verification summary"),
+        (lambda gh: gh.issue_comments.update({101: [{"body": closure_summary(101)["body"].replace("### Lesson proposals", "### Other")}]}), "no Lesson proposals section"),
+        (lambda gh: gh.issue_comments.update({200: [closure_summary(200, facts="")]}), "no Post-mortem facts section"),
+        (lambda gh: gh.issues[200].update(labels=[{"name": "type:feature"}]), "is not type:epic"),
+    ],
+)
+def test_retro_exit_2_cases(monkeypatch, capsys, change, reason):
+    gh = retro_gh()
+    change(gh)
+    code, out, err = run_cli(monkeypatch, capsys, gh, "retro", "--epic", "200")
+    assert code == 2 and out == "" and reason in err and len(err.strip().splitlines()) == 1
+
+
+def test_retro_cli_prints_the_retro_and_requires_epic(monkeypatch, capsys):
+    code, out, err = run_cli(monkeypatch, capsys, retro_gh(), "retro", "--epic", "200")
+    assert code == 0 and out.startswith("# Retro: Epic #200") and err == ""
+    code, out, err = run_cli(monkeypatch, capsys, retro_gh(), "retro")
+    assert code == 2 and out == "" and "--epic is required" in err
+
+
+def test_doc_states_the_retro_rule():
+    section = DOC.split("## retro.md")[1].split("\n## ")[0]
+    for phrase in (
+        "After an Epic closes, the Tech Lead opens one PR that adds `specs/<n>-<slug>/retro.md`",
+        "`hpw post-mortem retro --epic <n>`",
+        "the lesson proposals the Tech Lead accepts",
+        "The PO merges that PR",
+        "ADR-011",
+        "#862",
+        "`/verify-closure` writes neither file",
+    ):
+        assert phrase in section, phrase

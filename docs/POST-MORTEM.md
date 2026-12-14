@@ -5,6 +5,7 @@
 ```text
 hpw post-mortem story --issue <n> --repo <owner/repo> [--pr <n>] [--when-required] [--json]
 hpw post-mortem closure --issue <n> --repo <owner/repo> [--json]
+hpw post-mortem retro --epic <n> --repo <owner/repo>
 ```
 
 ## Who records a post-mortem, and when
@@ -13,7 +14,7 @@ hpw post-mortem closure --issue <n> --repo <owner/repo> [--json]
 - A `type:story` or `type:task`: only after a deviation (see Deviation test), at `/cleanup`.
 - A Feature or an Epic: in `/verify-closure` phase 1.
 
-The commands that call `hpw post-mortem` are separate stories (#870 `/cleanup`, #871 `/verify-closure`); this document and the command define the facts.
+The commands that call `hpw post-mortem` are separate stories (#870 `/cleanup`, #871 `/verify-closure`); this document and the command define the facts. `/verify-closure` runs `closure` as a required check and records its stdout under `### Post-mortem facts` in its summary.
 
 ## Facts
 
@@ -48,6 +49,12 @@ The result is `Deviation: none` or `Deviation: <reasons>`, the reasons in the or
 
 `closure` for a `type:feature` lists every Story, Task and Bug whose body names `Feature group: #<n>`; for a `type:epic`, every Feature whose body names `Parent epic: #<n>` and every Story, Task and Bug under them or directly under the Epic. It prints the table `| Child | Type | Deviation | P1 findings | Fix rounds | Failed pytest heads | Reopened | Residual risks |` with one row per closed child that has a merged PR (an Epic adds a `Feature` column; a closed child without a merged PR is a row with `no merged PR`), then `Totals:`, `Decision blockers declared:` (`## Blocked Declaration` comments with `Type: decision` on the target and its children) and `Elapsed:` (first child PR's creation to last child PR's merge). `--json` has the keys `target`, `type`, `children`, `totals`, `decision_blockers` and `elapsed_hours`.
 
+`retro` reads the latest `## Technical Closure Verification` comment (marker `<!-- verify-closure:issue=<n>;main=`) of the closed Epic and of each Feature whose body names `Parent epic: #<n>`, and prints a `retro.md`: `# Retro: Epic #<n> — <title>`, `Closed: <date>`, then `## Epic #<n>` and one `## Feature #<k> — <title>` per Feature, each with `Summary: <comment URL>` and the `### Post-mortem facts` and `### Lesson proposals` content of that summary. It has no `--json`.
+
+## retro.md
+
+After an Epic closes, the Tech Lead opens one PR that adds `specs/<n>-<slug>/retro.md`, next to the Epic's `spec.md`, with the output of `hpw post-mortem retro --epic <n>`, and adds as lesson files under `docs/lessons/` the lesson proposals the Tech Lead accepts. The PO merges that PR, as a `specs/` and `docs/lessons/` change (ADR-011, #862). `/verify-closure` writes neither file: phase 1 records the facts and proposals in its one evidence comment, and the Epic's `## Closure Evidence` names this step on its `- Retro:` line. A Feature has no spec folder; its part is a section of its Epic's retro. A Feature closed before its summary carried these sections makes `retro` exit `2`; the Tech Lead then writes that part by hand in the retro PR.
+
 ## Exit codes
 
-`0` on success, also when `--when-required` prints nothing. `2` with a one-line reason on stderr and nothing on stdout when the issue, its labels, the PR or any fact cannot be read, when no merged PR closes the issue, or when the issue is not of a type the subcommand accepts (`story`: `type:story`, `type:task`, `type:bug`; `closure`: `type:feature`, `type:epic`).
+`0` on success, also when `--when-required` prints nothing. `2` with a one-line reason on stderr and nothing on stdout when the issue, its labels, the PR or any fact cannot be read, when no merged PR closes the issue, or when the issue is not of a type the subcommand accepts (`story`: `type:story`, `type:task`, `type:bug`; `closure`: `type:feature`, `type:epic`; `retro`: `type:epic`). `retro` also exits `2` when the Epic or one of its Features is open, or a summary or one of its two sections is missing or unreadable.
