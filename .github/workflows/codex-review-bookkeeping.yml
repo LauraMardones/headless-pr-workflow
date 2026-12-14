@@ -85,6 +85,7 @@ jobs:
           PR_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number || inputs.pr_number }}
           REPOSITORY: ${{ github.repository }}
           ERRORS_FILE: ${{ runner.temp }}/bookkeeping-errors.json
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CODEX_REVIEW_RETRY_HOURS: ${{ vars.CODEX_REVIEW_RETRY_HOURS }}
           CODEX_REVIEW_MAX_REQUESTS: ${{ vars.CODEX_REVIEW_MAX_REQUESTS }}
         # Before the command first lands on the default branch (the PR that

@@ -196,3 +196,8 @@ def test_workflow_doc_and_known_limits_describe_the_same_rule():
     assert "`Type: external` blocker on the story naming each remaining thread" in loop
     assert "can move a story to `In merge` while Codex review threads" not in config
     assert "`resolveReviewThread`" in config
+
+
+def test_the_workflow_passes_the_run_url_to_the_bookkeeping_step():
+    step = _step("Run Codex review bookkeeping")
+    assert "RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" in step
