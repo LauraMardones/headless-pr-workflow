@@ -27,6 +27,9 @@
 #
 # The job runs with the PROJECT_TOKEN secret. The scopes that token needs are
 # listed in docs/DISPATCHER-CONFIG.md -> "GitHub Token — `PROJECT_TOKEN`".
+# The thread resolution alone runs with the GitHub App's installation token
+# (issue #893), handed to the bookkeeping step as HPW_THREAD_RESOLVE_TOKEN, so
+# GitHub records the App as the resolver. See docs/DISPATCHER-CONFIG.md -> "GitHub App".
 
 name: Codex review bookkeeping
 
@@ -79,9 +82,19 @@ jobs:
         with:
           python-version: "3.11"
 
+      # No token means no thread resolution: a failure here fails the run and the
+      # notify step runs. The job never falls back to PROJECT_TOKEN for it.
+      - name: Create installation token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
       # Event payload values reach the script only through environment variables.
       - name: Run Codex review bookkeeping
         env:
+          HPW_THREAD_RESOLVE_TOKEN: ${{ steps.app-token.outputs.token }}
           PR_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number || inputs.pr_number }}
           REPOSITORY: ${{ github.repository }}
           ERRORS_FILE: ${{ runner.temp }}/bookkeeping-errors.json
