@@ -7,6 +7,7 @@ import pytest
 
 from headless_pr_workflow import catch_all
 from headless_pr_workflow.catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
+from headless_pr_workflow.next_step import NextStep, parse_declaration
 from headless_pr_workflow.closure_verification import (
     CATCH_ALL_CHOICE,
     CATCH_ALL_HEADING,
@@ -1536,3 +1537,36 @@ def test_871_command_text_names_the_retro_line() -> None:
         in COMMAND_TEXT
     )
     assert "`parse_technical_summary`" in COMMAND_TEXT
+
+
+# Issue #891: the closure request names the PO's next step.
+
+
+def _template_next_steps(text: str) -> dict[str | None, NextStep]:
+    template = text.split("## 9. Post the single successful summary")[1]
+    block = template[template.index("### Next action") :].split("```")[0]
+    return parse_declaration(block.replace("<n>", "891"))
+
+
+def test_891_template_next_steps_parse_with_reply_number_place_and_outcome() -> None:
+    steps = _template_next_steps(COMMAND_TEXT)
+
+    assert set(steps) == {"a", "b"}
+    assert [(s.command, s.number, s.where) for s in steps.values()] == [
+        ("yes", 891, "a reply on GitHub"),
+        ("no", 891, "a reply on GitHub"),
+    ]
+    assert "/verify-closure 891" in steps["a"].then and "close" in steps["a"].then
+    assert steps["b"].then
+
+
+def test_891_po_check_variant_keeps_the_same_next_steps() -> None:
+    assert "The two `Next step` lines stay the same in both variants" in COMMAND_TEXT
+
+
+@pytest.mark.parametrize("missing", ["reply `yes` on #<n> on GitHub", "on GitHub; then run /verify-closure <n>", "#<n>"])
+def test_891_a_template_missing_a_part_fails_the_parse(missing: str) -> None:
+    broken = COMMAND_TEXT.replace(missing, "", 1) if missing != "#<n>" else COMMAND_TEXT.replace("reply `yes` on #<n>", "reply `yes`", 1)
+    with pytest.raises(Exception):
+        steps = _template_next_steps(broken)
+        assert set(steps) == {"a", "b"}

@@ -33,9 +33,6 @@ CONCERNS = {"yes", "no"}
 # `converted` in the inventory.
 PENDING_KINDS = frozenset({
     # Feature #591
-    "verify-closure-request",
-    "slack-feature-closure-confirmation",
-    "slack-epic-closure-approval",
 })
 
 # A string literal that starts a comment with the heading: the heading right

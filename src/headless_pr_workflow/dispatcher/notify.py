@@ -28,7 +28,7 @@ import re
 from typing import Any, Mapping
 
 from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
-from ..next_step import LABEL as NEXT_STEP_LABEL
+from ..next_step import CLAUDE_CODE, CODEX, LABEL as NEXT_STEP_LABEL, render as render_next_step
 from .facts import _Facts
 from .gateway import BoardCard, Gateway, GatewayError, mask_tokens
 from .session_blocker import decide_open_blocker
@@ -172,7 +172,15 @@ def _title(gateway: Gateway, number: int, kind: str) -> str:
 
 
 def _event(gateway: Gateway, repo: str, event: str, number: int, kind: str) -> dict[str, Any]:
-    context = {f"{kind.lower()}_title": _title(gateway, number, kind), "summary_url": f"https://github.com/{repo}/issues/{number}"}
+    next_step = render_next_step(
+        "/verify-closure", number, f"{CLAUDE_CODE} or {CODEX}",
+        "the PO's reply yes closes the issue and no sends it back")  # fmt: skip
+    context = {
+        f"{kind.lower()}_title": _title(gateway, number, kind),
+        "summary_url": f"https://github.com/{repo}/issues/{number}",
+        "issue": number,
+        "next_step": next_step,
+    }
     return {"event": event, "issue": number, "context": context}
 
 
