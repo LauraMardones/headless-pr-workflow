@@ -38,6 +38,24 @@ Examples:
 
 Repo adapters may add gates to pre-review or pre-merge flows. They must not weaken core gates.
 
+### File-size adapter
+
+Keeps files from growing past 1,000 lines and lists files over 500 lines. The module is `src/headless_pr_workflow/file_size.py` (stdlib-only, loadable by path).
+
+- Name: `file-size`.
+- Type: `repo`.
+- Inputs: the repository's `.hpw/file-size.json` (`include` and `exclude` patterns, and the `over_limit` record of each counted file over 1,000 lines with its exact line count) and `git ls-files`.
+- Commands: `python -m headless_pr_workflow.file_size check`, `python -m headless_pr_workflow.file_size report` (both take `--root DIR` and `--config PATH`) and the pytest helper `assert_within_limits(root)`.
+- Core gate it depends on: the required check (the repository's required `pytest` check in HPW).
+- Gate it adds: a counted file over 1,000 lines fails unless the record holds its exact count, and the record can only shrink; a file over 500 lines gives a warning that never fails.
+- Blocking or advisory: blocking for the 1,000-line ratchet and for an unreadable config or file list; advisory for the 500-line warning.
+
+Switch-on steps for another repository:
+
+1. Install HPW (`pip install` the package) so `headless_pr_workflow.file_size` is importable.
+2. Add `.hpw/file-size.json` with `include`, `exclude` and `over_limit`; run `python -m headless_pr_workflow.file_size report` to list the files to record.
+3. Run the check in that repository's required check, as a pytest test that calls `assert_within_limits(root)` or as a CI step running `python -m headless_pr_workflow.file_size check`.
+
 ## Assistant Adapters
 
 Assistant adapters provide optional session guidance for tools such as Claude, Codex, Gemini, Copilot, or future assistants.
