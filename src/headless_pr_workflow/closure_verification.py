@@ -32,6 +32,12 @@ CATCH_ALL_EVIDENCE_PREFIX = "- Catch-all issues listed:"
 _FOUND_UNDER = re.compile(r"^Found under: #(\d+)[ \t]*$", re.MULTILINE)
 _FEATURE_GROUP = re.compile(r"^Feature group: #(\d+)[ \t]*$", re.MULTILINE)
 _ORIGIN = re.compile(r"^Origin:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
+SUMMARY_HEADING = "## Technical Closure Verification"
+POST_MORTEM_HEADING = "### Post-mortem facts"
+LESSON_PROPOSALS_HEADING = "### Lesson proposals"
+RETRO_DOC = "docs/POST-MORTEM.md"
+_SUMMARY_MARKER = re.compile(r"<!-- verify-closure:issue=(\d+);main=([0-9a-f]{40}) -->")
+_SECTION_END = re.compile(r"^#{1,3} ")
 
 
 class VerificationBlocked(ValueError):
@@ -172,6 +178,46 @@ class TechnicalSummary:
     checks: tuple[str, ...] = ()
     po_check_criteria: tuple[str, ...] = ()
     catch_all_issues: tuple[int, ...] = ()
+    spec_path: str | None = None
+
+
+@dataclass(frozen=True)
+class LessonProposal:
+    """A lesson proposed at closure, in the lesson file format of docs/lessons/README.md."""
+
+    title: str
+    tags: tuple[str, ...]
+    epic: int
+    source: str  # the fact row and child issue the proposal comes from
+    lesson: str
+    why: str
+    how_to_apply: str
+
+    @property
+    def block(self) -> str:
+        """The lesson file text, its title one level below the section heading."""
+
+        return "\n".join(
+            (
+                f"#### {self.title}",
+                "",
+                f"Tags: {', '.join(self.tags)}",
+                f"Seen in: #{self.epic}",
+                f"Source: {self.source}",
+                "",
+                "##### Lesson",
+                "",
+                self.lesson,
+                "",
+                "##### Why",
+                "",
+                self.why,
+                "",
+                "##### How to apply",
+                "",
+                self.how_to_apply,
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -222,6 +268,14 @@ class VerificationResult:
                 *rows,
             )
         )
+
+    @property
+    def post_mortem_section(self) -> str:
+        """The exact stdout of the post-mortem check under its heading."""
+
+        command = post_mortem_check_command(self.target.number)
+        facts = next(check.detail for check in self.checks if check.command == command)
+        return f"{POST_MORTEM_HEADING}\n{facts}"
 
     @property
     def should_post_summary(self) -> bool:
@@ -414,6 +468,80 @@ def criteria_check_result(
 
     outcome = {0: "PASS", 1: "FAIL"}.get(exit_code, "BLOCKED")
     return CheckResult(criteria_check_command(number, sha), outcome, output.strip())
+
+
+def post_mortem_check_command(number: int) -> str:
+    return f"hpw post-mortem closure --issue {number} --repo {REPOSITORY}"
+
+
+def post_mortem_check_result(number: int, exit_code: int, output: str) -> CheckResult:
+    """A required check: exit 0 is PASS with its stdout as detail, any other exit BLOCKED."""
+
+    outcome = "PASS" if exit_code == 0 else "BLOCKED"
+    return CheckResult(post_mortem_check_command(number), outcome, output.strip())
+
+
+def lesson_proposals_section(proposals: Sequence[LessonProposal]) -> str:
+    """The summary section after the post-mortem facts; ``none`` without a proposal."""
+
+    if not proposals:
+        return f"{LESSON_PROPOSALS_HEADING}\nnone"
+    return "\n\n".join((LESSON_PROPOSALS_HEADING, *(p.block for p in proposals)))
+
+
+def summary_section(body: str, heading: str) -> str | None:
+    """The text under ``heading`` up to the next level 1-3 heading, or ``None``."""
+
+    lines = body.splitlines()
+    if heading not in lines:
+        return None
+    start = lines.index(heading) + 1
+    end = next(
+        (i for i in range(start, len(lines)) if _SECTION_END.match(lines[i])),
+        len(lines),
+    )
+    return "\n".join(lines[start:end]).strip()
+
+
+def parse_technical_summary(body: str, created_at: str, url: str) -> TechnicalSummary:
+    """Read the fields the continuation uses from a posted summary comment.
+
+    Each field is read only from its own section, so the post-mortem facts and
+    lesson proposals (which hold ``| #<n> |`` rows) change no field.
+    """
+
+    marker = _SUMMARY_MARKER.search(body)
+    target_type = re.search(r"^- Type: `(type:\w+)`", body, re.MULTILINE)
+    if SUMMARY_HEADING not in body.splitlines() or not marker or not target_type:
+        raise VerificationBlocked("technical summary marker, target or type is unreadable")
+    spec = re.search(r"^- Spec: (\S+) @ ", body, re.MULTILINE)
+    checks = summary_section(body, "### Checks") or ""
+    po_checks = summary_section(body, "### PO hands-on checks") or ""
+    catch_all = summary_section(body, CATCH_ALL_HEADING) or ""
+    return TechnicalSummary(
+        issue_number=int(marker.group(1)),
+        target_type=target_type.group(1),
+        main_sha=marker.group(2),
+        created_at=created_at,
+        url=url,
+        checks=tuple(
+            m.group(1).strip()
+            for m in re.finditer(r"^\| (.+?) \| (?:PASS|FAIL|BLOCKED) \|$", checks, re.MULTILINE)
+        ),
+        po_check_criteria=tuple(re.findall(r"^\d+\. `(E\d+)`", po_checks, re.MULTILINE)),
+        catch_all_issues=tuple(
+            int(n) for n in re.findall(r"^\| #(\d+) \|", catch_all, re.MULTILINE)
+        ),
+        spec_path=spec.group(1) if spec else None,
+    )
+
+
+def retro_path(number: int, spec_path: str | None) -> str:
+    """The Epic's ``retro.md`` next to its spec, or with a ``<slug>`` placeholder."""
+
+    if spec_path and spec_path.endswith("/spec.md"):
+        return spec_path[: -len("spec.md")] + "retro.md"
+    return f"specs/{number}-<slug>/retro.md"
 
 
 def _inventory(github: GitHubEvidence, target: Issue) -> tuple[InventoryItem, ...]:
@@ -624,7 +752,7 @@ def verify_closure(
         frozenset({criteria_check_command(number, main_sha)})
         if spec
         else frozenset()
-    )
+    ) | {post_mortem_check_command(number)}
     po_checkable = (
         frozenset(c.label for c in spec.criteria if c.po_may_check)
         if spec
@@ -709,6 +837,14 @@ def _closing_body(
         if target_type == "type:epic"
         else ()
     )
+    retro_line = (
+        (
+            f"- Retro: {retro_path(target.number, summary.spec_path)} through a later PR"
+            f" — hpw post-mortem retro --epic {target.number} ({RETRO_DOC})",
+        )
+        if target_type == "type:epic"
+        else ()
+    )
     return "\n".join(
         (
             "## Closure Evidence",
@@ -724,6 +860,7 @@ def _closing_body(
             f"- Checks: {checks}",
             *po_line,
             *catch_all_line,
+            *retro_line,
             "- Blockers: none",
             "- Close result: closed",
         )

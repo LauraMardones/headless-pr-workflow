@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
+from .closure_verification import LESSON_PROPOSALS_HEADING, POST_MORTEM_HEADING, SUMMARY_HEADING, summary_section
 from .github import GHCommandError
 from .review_rounds import GhJson, _ts, count_pr, fetch_pr_data, gh_json
 
@@ -340,4 +341,49 @@ def format_closure(report: dict[str, Any]) -> str:
     lines.append(f"Decision blockers declared: {report['decision_blockers']}")
     elapsed = report["elapsed_hours"]
     lines.append("Elapsed: " + ("unknown" if elapsed is None else f"{elapsed} hours from the first child PR's creation to the last child PR's merge"))
+    return "\n".join(lines)
+
+
+def _closure_summary(fetch: GhJson, repo: str, number: int) -> dict[str, Any]:
+    marker = f"<!-- verify-closure:issue={number};main="
+    found = [
+        c
+        for c in _paged(fetch, repo, f"issues/{number}/comments")
+        if SUMMARY_HEADING in (c.get("body") or "").splitlines() and marker in c["body"]
+    ]
+    if not found:
+        raise PostMortemError(f"#{number} has no Technical Closure Verification summary")
+    return max(found, key=lambda c: c.get("created_at") or "")
+
+
+def _retro_part(fetch: GhJson, repo: str, number: int, heading: str) -> list[str]:
+    comment = _closure_summary(fetch, repo, number)
+    lines = [heading, "", f"Summary: {comment.get('html_url', '')}"]
+    for section in (POST_MORTEM_HEADING, LESSON_PROPOSALS_HEADING):
+        text = summary_section(comment["body"], section)
+        if not text:
+            raise PostMortemError(f"the summary of #{number} has no {section.lstrip('# ')} section")
+        lines += ["", section, text]
+    return lines
+
+
+def render_retro(repo: str, epic: int, *, fetch: GhJson = gh_json) -> str:
+    """The retro.md text of a closed Epic from its and its Features' closure summaries."""
+
+    target = _read(fetch, ["api", f"repos/{repo}/issues/{epic}"])
+    if not target or target.get("pull_request") or "type:epic" not in _labels(target):
+        raise PostMortemError(f"#{epic} is not type:epic")
+    if target.get("state") != "closed":
+        raise PostMortemError(f"Epic #{epic} is open")
+    features = sorted(
+        (i for i in _search(fetch, repo, "Parent epic:", epic) if "type:feature" in _labels(i)),
+        key=lambda i: i["number"],
+    )
+    still_open = [f"#{i['number']}" for i in features if i.get("state") != "closed"]
+    if still_open:
+        raise PostMortemError(f"Feature {', '.join(still_open)} is open")
+    lines = [f"# Retro: Epic #{epic} — {target.get('title', '')}", "", f"Closed: {(target.get('closed_at') or '')[:10]}", ""]
+    lines += _retro_part(fetch, repo, epic, f"## Epic #{epic}")
+    for feature in features:
+        lines += ["", *_retro_part(fetch, repo, feature["number"], f"## Feature #{feature['number']} — {feature.get('title', '')}")]
     return "\n".join(lines)
