@@ -31,7 +31,7 @@ from .merge_owner import summarize_merge_owner
 from .merge_pr import MERGE_METHODS, PostMergeVerification, run_github_merge, summarize_merge_pr
 from .next_step import NextStepError, build as build_next_step, parse as parse_next_step
 from .post_merge_sync import fetch_post_merge_pr_state, fetch_pr_changed_paths, summarize_post_merge_sync
-from .post_mortem import PostMortemError, collect_closure, collect_story, format_closure, format_story
+from .post_mortem import PostMortemError, collect_closure, collect_story, format_closure, format_story, render_retro
 from .pre_merge import summarize_pre_merge
 from .pr_takeover import summarize_pr_takeover
 from .re_review_needed import summarize_re_review_needed
@@ -164,6 +164,7 @@ def build_parser() -> argparse.ArgumentParser:
             )
         if command.name == "post-mortem":
             command_parser.add_argument("--issue", type=int, help="Issue number of the story, task, bug, feature or epic.")
+            command_parser.add_argument("--epic", type=int, help="Closed Epic whose retro.md to print (retro).")
             command_parser.add_argument("--pr", type=int, help="Merged PR to read instead of the PR that closed the issue (story).")
             command_parser.add_argument("--when-required", action="store_true", help="Print nothing when no post-mortem is required (story).")
         if command.name == "workflow-status":
@@ -762,9 +763,12 @@ def _print_review_rounds(args: argparse.Namespace) -> int:
 
 def _print_post_mortem(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     action = args.target
-    if action not in ("story", "closure"):
-        parser.error("post-mortem: the action must be `story` or `closure`")
-    if args.issue is None:
+    if action not in ("story", "closure", "retro"):
+        parser.error("post-mortem: the action must be `story`, `closure` or `retro`")
+    if action == "retro" and args.epic is None:
+        print("post-mortem: --epic is required", file=sys.stderr)
+        return 2
+    if action != "retro" and args.issue is None:
         print("post-mortem: --issue is required", file=sys.stderr)
         return 2
     try:
@@ -774,6 +778,8 @@ def _print_post_mortem(args: argparse.Namespace, parser: argparse.ArgumentParser
             if args.when_required and not facts["required"]:
                 return 0
             print(json.dumps(facts, indent=2) if args.json else format_story(facts))
+        elif action == "retro":
+            print(render_retro(repo, args.epic))
         else:
             report = collect_closure(repo, args.issue)
             print(json.dumps(report, indent=2) if args.json else format_closure(report))

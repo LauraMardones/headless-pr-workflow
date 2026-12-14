@@ -35,6 +35,14 @@ from headless_pr_workflow.closure_verification import (
     continue_closure,
     parse_issue_number,
     verify_closure,
+    LESSON_PROPOSALS_HEADING,
+    POST_MORTEM_HEADING,
+    LessonProposal,
+    lesson_proposals_section,
+    parse_technical_summary,
+    post_mortem_check_command,
+    post_mortem_check_result,
+    summary_section,
 )
 
 
@@ -42,6 +50,7 @@ SHA = "a" * 40
 RUN_URL = "https://example.test/actions/runs/1"
 SUMMARY_TIME = "2026-08-09T10:00:00Z"
 CONFIRMATION_TIME = "2026-08-09T10:01:00Z"
+FACTS = "| Child | Type |\n|---|---|\n| #11 | type:story |\nTotals: 1 children"
 
 
 @pytest.fixture
@@ -77,6 +86,7 @@ def local() -> Mock:
     ]
     checkout.check_results.return_value = [
         CheckResult("python -m pytest tests/test_verify_closure_command.py", "PASS"),
+        post_mortem_check_result(10, 0, FACTS),
     ]
     return checkout
 
