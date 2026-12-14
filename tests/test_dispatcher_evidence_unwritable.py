@@ -13,6 +13,9 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from headless_pr_workflow import next_step
+from headless_pr_workflow.dispatcher.write import unwritable_alert
+
 from tests.dispatcher_fakes import BASH, HAVE_TOOLS, REPO_ROOT, Dispatcher
 
 pytestmark = pytest.mark.skipif(not HAVE_TOOLS, reason="requires bash, jq and timeout")
@@ -216,3 +219,20 @@ def test_685_the_retry_maximum_has_one_reading_in_python(value, runs_before_bloc
 
     env = {} if value is None else {"EVIDENCE_RETRY_MAX": value}
     assert Settings.from_env(env).evidence_retry_max == runs_before_blocker
+
+
+# Issue #892: the queued context carries the PO's next step and the token documentation link.
+@pytest.mark.parametrize("kind,command,target", [
+    ("merge-gate", "post the merge confirmation", 900),
+    ("cleanup-summary", "post the cleanup closing summary", 500),
+    ("payload", "post the text of the evidence-pending comment", 900),
+])
+def test_892_the_alert_context_carries_a_next_step_per_item_kind(kind, command, target):
+    result = unwritable_alert(STORY, "T", "item-x", f"ref{target}", target, ago(30), kind, "text", "o/r")
+    ctx = result.fields["context"]
+    step = next_step.parse(f"Next step: {ctx['next_step']}")
+    assert step.command == command and step.number == target
+    assert step.where == "a reply on GitHub" and step.then
+    assert ctx["docs_url"] == "https://github.com/o/r/blob/main/docs/DISPATCHER-CONFIG.md#github-token--project_token"
+    for part in (command, str(target), "GitHub"):  # a missing part would change the text
+        assert part in ctx["next_step"]

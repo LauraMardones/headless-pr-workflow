@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Mapping
 
+from ..next_step import GITHUB_REPLY, LABEL as NEXT_STEP_LABEL, NextStepError, render as render_next_step
 from .gateway import BoardItem, Gateway, GatewayError, mask_tokens
 
 BLOCK = "write"
@@ -637,6 +638,26 @@ def retry_pending(
     return result
 
 
+# The PO's next step for each missing item kind (issue #892): the command, the target number, and what follows.
+# The evidence is posted by hand on its target, so the step is a reply on GitHub (docs/TAKEOVER-RULES.md).
+_UNWRITABLE_COMMANDS = {
+    "merge-gate": "post the merge confirmation",
+    "cleanup-summary": "post the cleanup closing summary",
+    "payload": "post the text of the evidence-pending comment",
+}
+UNWRITABLE_DOCS_ANCHOR = "docs/DISPATCHER-CONFIG.md#github-token--project_token"
+
+
+def unwritable_next_step(kind: str, target: int) -> str:
+    """The rendered next step text (without its label) of an ``evidence_unwritable`` alert; "" when it cannot render."""
+    command = _UNWRITABLE_COMMANDS.get(kind, _UNWRITABLE_COMMANDS["payload"])
+    try:
+        return render_next_step(command, target, GITHUB_REPLY,
+                                f"the evidence is on #{target} and the alert stops").removeprefix(f"{NEXT_STEP_LABEL}: ")
+    except NextStepError:  # an alert without a next step still goes out and shows (unknown)
+        return ""
+
+
 def unwritable_alert(
     story: int,
     title: str,
@@ -677,6 +698,8 @@ def unwritable_alert(
     context = {"story_title": title, "story_number": str(story), "issue_url": f"https://github.com/{repo}/issues/{story}",
                "item": item, "ref": ref, "target_number": str(target), "target_url": f"https://github.com/{repo}/issues/{target}",
                "minutes": minutes, "has_pending_text": text != "", "resolve_kind": kind, "resolve_text": text,
-               "gave_up_marker": evidence_gave_up_marker(item, ref)}  # fmt: skip
+               "gave_up_marker": evidence_gave_up_marker(item, ref),
+               "next_step": unwritable_next_step(kind, target),
+               "docs_url": f"https://github.com/{repo}/blob/main/{UNWRITABLE_DOCS_ANCHOR}"}  # fmt: skip
     return Result("unwritable-alert", "queued", fields={**base, "minutes": minutes, "context": context,
                                                         "event_key": f"{since}:{item}:{ref}"})  # fmt: skip

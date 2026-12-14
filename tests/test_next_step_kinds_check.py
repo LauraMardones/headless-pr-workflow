@@ -34,7 +34,6 @@ CONCERNS = {"yes", "no"}
 PENDING_KINDS = frozenset({
     # Feature #591
     "verify-closure-request",
-    "slack-evidence-unwritable",
     "slack-feature-closure-confirmation",
     "slack-epic-closure-approval",
 })
@@ -297,18 +296,18 @@ def test_session_blocker_kinds_and_the_decision_message_are_converted() -> None:
 
 
 def test_check_fails_when_a_pending_kind_is_not_listed_by_name() -> None:
-    failures = check_inventory(ROOT, _inventory(), PENDING_KINDS - {"slack-evidence-unwritable"})
+    failures = check_inventory(ROOT, _inventory(), PENDING_KINDS - {"slack-feature-closure-confirmation"})
 
-    assert failures == ["pending kind slack-evidence-unwritable is not named in the check's pending list"]
+    assert failures == ["pending kind slack-feature-closure-confirmation is not named in the check's pending list"]
 
 
 def test_check_fails_when_the_pending_list_names_a_converted_kind() -> None:
-    text = _inventory().replace("| slack-evidence-unwritable | slack:evidence_unwritable | `scripts/slack-notify.sh` | #591 | yes | pending | `tests/test_slack_notify_evidence_unwritable.sh` |",
-                                f"| slack-evidence-unwritable | slack:evidence_unwritable | `scripts/slack-notify.sh` | #591 | yes | converted | {_GOOD_STEP} |")
+    text = _inventory().replace("| slack-feature-closure-confirmation | slack:feature_closure_confirmation | `scripts/slack-notify.sh` | #591 | yes | pending | the request to confirm a Feature closure |",
+                                f"| slack-feature-closure-confirmation | slack:feature_closure_confirmation | `scripts/slack-notify.sh` | #591 | yes | converted | {_GOOD_STEP} |")
 
     failures = check_inventory(ROOT, text, PENDING_KINDS)
 
-    assert failures == [f"the pending list names slack-evidence-unwritable, which is not a pending kind of {INVENTORY}"]
+    assert failures == [f"the pending list names slack-feature-closure-confirmation, which is not a pending kind of {INVENTORY}"]
 
 
 _SESSION_BLOCKER_PRODUCER = "# ── The blocker after a failed step (issue #684)"

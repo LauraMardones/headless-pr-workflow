@@ -20,7 +20,10 @@
 #                                     "(unknown)" is shown when it is absent, e.g. a queued event)
 #   evidence_unwritable       fields: story_title, story_number, issue_url, item, target_number,
 #                                     target_url, minutes, has_pending_text (merge or cleanup evidence
-#                                     missing and the story cannot be written, issue #372)
+#                                     missing and the story cannot be written, issue #372;
+#                                     next_step is the rendered "Next step:" text and docs_url the
+#                                     token documentation, issue #892; "(unknown)" is shown when
+#                                     next_step is absent, e.g. a queued event)
 #   feature_closure_confirmation  fields: feature_title, summary_url
 #   epic_closure_approval     fields: epic_title, summary_url
 #   red_flow_health           fields: signal, wip_count, blocked_count, board_url
@@ -175,7 +178,8 @@ build_payload() {
                 | ($c.target_number | tostring | clean) as $tn
                 | ($c.target_url | clean) as $tu
                 | (if ($c.minutes | type) == "number" then ($c.minutes | tostring) else "" end) as $min
-                | ($c.has_pending_text == true) as $pending
+                | ($c.next_step | clean) as $next
+                | ($c.docs_url | clean) as $docs
                 | {blocks: [
                     {type: "section", text: {type: "mrkdwn", text: ":warning: *Evidence missing — the dispatcher cannot write to the story*"}},
                     {type: "section", text: {type: "mrkdwn", text: (
@@ -184,10 +188,11 @@ build_payload() {
                         + "\n*Belongs on:* " + (if $tu != "" then "<" + $tu + "|#" + $tn + ">" else "#" + ($tn | or_unknown(20)) end)
                         + "\n*Missing for:* " + (if $min == "" then "(unknown)" else $min + " min" end))}},
                     {type: "section", text: {type: "mrkdwn", text: ("*Issue:* " + (if $url != "" then "<" + $url + "|View story>" else "(no URL)" end))}},
+                    {type: "section", text: {type: "mrkdwn", text: ("*Next step:* " + (if $next == "" then "(unknown)" else $next end))}},
                     {type: "section", text: {type: "mrkdwn", text: (
-                        "What you can do: fix the cause of the failed GitHub write (for example the token permission)"
-                        + (if $pending then ", or post the text by hand from the evidence-pending comment on the target." else "." end)
-                        + " This alert stops once the evidence is posted.")}}
+                        "*Write fix:* "
+                        + (if $docs != "" then "<" + $docs + "|GitHub token and its permissions>" else "see the GitHub Token section of docs/DISPATCHER-CONFIG.md" end)
+                        + "\nThis alert stops once the evidence is posted.")}}
                   ]}'
             ;;
 
