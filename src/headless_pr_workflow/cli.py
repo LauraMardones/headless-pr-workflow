@@ -150,8 +150,8 @@ def build_parser() -> argparse.ArgumentParser:
             command_parser.add_argument("--head", help="PR head SHA the session classified; refused when the PR head differs.")
         if command.name == "next-step":
             command_parser.add_argument("--command", dest="step_command", help="The PO's command, for example `/spec` (render).")
-            command_parser.add_argument("--number", help="Issue or PR number the command names (render).")
-            command_parser.add_argument("--where", help="`Claude Code`, `Codex`, `a reply on GitHub`, or `Claude Code or Codex` (render).")
+            command_parser.add_argument("--number", help="Issue or PR number the command names; omit it only with `a terminal` (render).")
+            command_parser.add_argument("--where", help="`Claude Code`, `Codex`, `a reply on GitHub`, `a terminal`, or `Claude Code or Codex` (render).")
             command_parser.add_argument("--then", help="What happens afterwards, one sentence (render).")
             command_parser.add_argument("--line", help="A rendered `Next step:` line to read back into its parts (check).")
         if command.name == "review-rounds":
@@ -1513,7 +1513,7 @@ def _print_next_step(args: argparse.Namespace, parser: argparse.ArgumentParser) 
         if args.target == "check":
             step = parse_next_step(args.line or "")
         else:
-            step = build_next_step(args.step_command or "", args.number or "", args.where or "", args.then or "")
+            step = build_next_step(args.step_command or "", args.number, args.where or "", args.then or "")
     except NextStepError as exc:
         print(f"next-step: {exc}", file=sys.stderr)
         return 1

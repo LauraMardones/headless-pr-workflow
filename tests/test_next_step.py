@@ -13,6 +13,7 @@ import pytest
 from headless_pr_workflow.cli import main as hpw_main
 from headless_pr_workflow.next_step import (
     PLACES,
+    TERMINAL,
     NextStep,
     NextStepError,
     build,
@@ -58,14 +59,15 @@ def test_render_rejects_each_missing_part(part: str, value: object, message: str
 
 @pytest.mark.parametrize("where", list(PLACES) + ["Claude Code or Codex", "Codex or Claude Code"])
 def test_allowed_places(where: str) -> None:
-    assert build(**{**PARTS, "where": where}).where == where
+    parts = {**PARTS, "number": None} if where == TERMINAL else PARTS
+    assert build(**{**parts, "where": where}).where == where
 
 
 @pytest.mark.parametrize(
     "where",
-    ["Slack", "a terminal", "Claude Code or a reply on GitHub", "Codex or Codex", "Claude Code, Codex or a reply on GitHub"],
+    ["Slack", "a terminal window", "Claude Code or a reply on GitHub", "Codex or Codex", "Claude Code, Codex or a reply on GitHub"],
 )
-def test_a_place_outside_the_allowed_three_is_rejected(where: str) -> None:
+def test_a_place_outside_the_allowed_places_is_rejected(where: str) -> None:
     with pytest.raises(NextStepError, match="where to run it must be one of"):
         render(**{**PARTS, "where": where})
 
@@ -325,3 +327,69 @@ def test_decision_blocker_context_options_stop_before_a_plain_next_step_line(tmp
 
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["options"] == "a) one — x\nb) two — y"
+
+
+# --- Issue #890: a next step without a number, in a terminal --------------------
+
+CHECK = "gh run list --workflow dispatcher.yml --branch main --limit 5"
+TERMINAL_PARTS = {"command": CHECK, "number": None, "where": TERMINAL, "then": "the PO sees whether the trigger runs"}
+TERMINAL_LINE = f"Next step: run `{CHECK}` in a terminal; then the PO sees whether the trigger runs."
+
+
+def test_render_without_a_number_in_a_terminal_returns_the_number_less_line() -> None:
+    assert render(**TERMINAL_PARTS) == TERMINAL_LINE
+    assert render(**{**TERMINAL_PARTS, "number": ""}) == TERMINAL_LINE
+
+
+def test_parse_reads_the_number_less_line_back_with_a_command_that_ends_in_a_number() -> None:
+    step = parse(TERMINAL_LINE)
+
+    assert (step.command, step.number, step.where, step.then) == (CHECK, None, TERMINAL, TERMINAL_PARTS["then"])
+    assert step.as_dict().keys() == {"command", "where", "then", "text"}
+    assert parse(render(**{**TERMINAL_PARTS, "option": "b"})).option == "b"
+    assert parse_declaration(f"Question: x\n{TERMINAL_LINE}\n")[None].number is None
+
+
+@pytest.mark.parametrize("part", ["command", "then"])
+def test_the_number_less_form_rejects_a_missing_part(part: str) -> None:
+    with pytest.raises(NextStepError, match="missing"):
+        render(**{**TERMINAL_PARTS, part: ""})
+    with pytest.raises(NextStepError, match="where to run it is missing"):
+        render(**{**TERMINAL_PARTS, "where": ""})
+
+
+@pytest.mark.parametrize("part", ["command", "then"])
+def test_the_number_less_form_rejects_the_codex_review_trigger_phrase(part: str) -> None:
+    with pytest.raises(NextStepError, match="never its trigger phrase"):
+        render(**{**TERMINAL_PARTS, part: f"post {CODEX_REVIEW_TRIGGER_PHRASE}"})
+
+
+@pytest.mark.parametrize("where", ["Claude Code", "Codex", "Claude Code or Codex", "a reply on GitHub"])
+def test_only_the_terminal_may_omit_the_number(where: str) -> None:
+    with pytest.raises(NextStepError, match="the issue or PR number is missing"):
+        render(**{**TERMINAL_PARTS, "where": where})
+
+
+def test_a_terminal_step_with_a_number_is_rejected() -> None:
+    with pytest.raises(NextStepError, match="names no issue or PR number"):
+        render(**{**TERMINAL_PARTS, "number": 5})
+
+
+def test_cli_without_a_number_prints_the_number_less_line(capsys: pytest.CaptureFixture[str]) -> None:
+    args = _render_args(**{"--number": None, "--command": CHECK, "--where": TERMINAL, "--then": TERMINAL_PARTS["then"]})
+
+    assert hpw_main(args) == 0
+    assert capsys.readouterr().out == TERMINAL_LINE + "\n"
+    assert hpw_main(args + ["--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert "number" not in data and data["text"] == TERMINAL_LINE and data["where"] == TERMINAL
+
+
+def test_cli_numbered_output_is_unchanged(capsys: pytest.CaptureFixture[str]) -> None:
+    assert hpw_main(_render_args()) == 0
+    assert capsys.readouterr().out == "Next step: run `/implement 605` in Claude Code or Codex; then the story starts.\n"
+
+
+def test_cli_check_reads_the_number_less_line(capsys: pytest.CaptureFixture[str]) -> None:
+    assert hpw_main(["next-step", "check", "--line", TERMINAL_LINE, "--json"]) == 0
+    assert "number" not in json.loads(capsys.readouterr().out)
