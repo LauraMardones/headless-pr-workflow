@@ -63,10 +63,10 @@ The Concerns column is `yes` when the kind concerns an issue or PR, so its next 
 | refine-spec-pr-open-summary | next-action | `.claude/commands/refine.md`, `.claude/commands/refine-epic.md`, `.claude/commands/refine-feature.md`, `.claude/commands/refine-story.md`, `.claude/commands/refine-task.md`, `.claude/commands/refine-bug.md` | #590 | yes | converted | Next step: reply `review and merge the spec PR` on #640 on GitHub; then the next `/refine 545` resumes. |
 | implement-session-summary | next-action | `scripts/session-summary.sh` | #590 | yes | converted | Next step: reply `/unblock` on #608 on GitHub; then the dispatcher resumes /implement 608 with Decision A. |
 | review-session-summary | next-action | `scripts/session-summary.sh` | #590 | yes | converted | Next step: reply `/unblock` on #620 on GitHub; then the dispatcher resumes /review 620 with Decision A. |
-| verify-closure-request | closure-request | `.claude/commands/verify-closure.md` | #591 | yes | pending | the technical-evidence comment that asks the PO for "yes" or "no" |
+| verify-closure-request | closure-request | `.claude/commands/verify-closure.md` | #591 | yes | converted | ``Next step a: reply `yes` on #891 on GitHub; then run /verify-closure 891 again in Claude Code or Codex to close the issue.`` |
 | slack-evidence-unwritable | slack:evidence_unwritable | `scripts/slack-notify.sh` | #591 | yes | pending | `tests/test_slack_notify_evidence_unwritable.sh` |
-| slack-feature-closure-confirmation | slack:feature_closure_confirmation | `scripts/slack-notify.sh` | #591 | yes | pending | the request to confirm a Feature closure |
-| slack-epic-closure-approval | slack:epic_closure_approval | `scripts/slack-notify.sh` | #591 | yes | pending | the request to approve an Epic closure |
+| slack-feature-closure-confirmation | slack:feature_closure_confirmation | `scripts/slack-notify.sh` | #591 | yes | converted | ``Next step: run `/verify-closure 891` in Claude Code or Codex; then the PO's reply yes closes the issue and no sends it back.`` |
+| slack-epic-closure-approval | slack:epic_closure_approval | `scripts/slack-notify.sh` | #591 | yes | converted | ``Next step: run `/verify-closure 566` in Claude Code or Codex; then the PO's reply yes closes the issue and no sends it back.`` |
 | slack-dispatch-trigger-stopped | slack:dispatch_trigger_stopped | `scripts/slack-notify.sh` | #591 | no | converted | ``Next step: run `gh run list --workflow dispatcher.yml --branch main --event workflow_dispatch --limit 5` in a terminal; then you see whether the trigger runs; if not, fix the GitHub setting or token named in the link and the alert clears once a newer dispatched run exists.`` |
 
 ## Not in scope

@@ -21,8 +21,9 @@
 #   evidence_unwritable       fields: story_title, story_number, issue_url, item, target_number,
 #                                     target_url, minutes, has_pending_text (merge or cleanup evidence
 #                                     missing and the story cannot be written, issue #372)
-#   feature_closure_confirmation  fields: feature_title, summary_url
-#   epic_closure_approval     fields: epic_title, summary_url
+#   feature_closure_confirmation  fields: feature_title, summary_url, next_step (issue #891;
+#                                     "(unknown)" is shown when next_step is absent, e.g. a queued event)
+#   epic_closure_approval     fields: epic_title, summary_url, next_step (as above)
 #   red_flow_health           fields: signal, wip_count, blocked_count, board_url
 #   dispatcher_error          fields: error_description, last_action
 #   usage_limit_reached       fields: sessions_today, limit, settings_url
@@ -192,12 +193,14 @@ build_payload() {
             ;;
 
         feature_closure_confirmation)
-            local feature_title summary_url
+            local feature_title summary_url next_step
             feature_title=$(echo "$ctx" | jq -r '.feature_title // "(unknown)"')
             summary_url=$(echo "$ctx" | jq -r '.summary_url // ""')
+            next_step=$(echo "$ctx" | jq -r '(.next_step // "") | if type == "string" then . else "" end | gsub("^\\s+|\\s+$"; "")')
             jq -n \
                 --arg feature_title "$feature_title" \
                 --arg summary_url "$summary_url" \
+                --arg next_step "$next_step" \
                 '{
                     blocks: [
                         {
@@ -211,18 +214,24 @@ build_payload() {
                         {
                             type: "section",
                             text: { type: "mrkdwn", text: ("*Summary:* " + (if $summary_url != "" then "<" + $summary_url + "|View summary>" else "(no URL)" end)) }
+                        },
+                        {
+                            type: "section",
+                            text: { type: "mrkdwn", text: ("*Next step:* " + (if $next_step == "" then "(unknown)" else $next_step end)) }
                         }
                     ]
                 }'
             ;;
 
         epic_closure_approval)
-            local epic_title summary_url
+            local epic_title summary_url next_step
             epic_title=$(echo "$ctx" | jq -r '.epic_title // "(unknown)"')
             summary_url=$(echo "$ctx" | jq -r '.summary_url // ""')
+            next_step=$(echo "$ctx" | jq -r '(.next_step // "") | if type == "string" then . else "" end | gsub("^\\s+|\\s+$"; "")')
             jq -n \
                 --arg epic_title "$epic_title" \
                 --arg summary_url "$summary_url" \
+                --arg next_step "$next_step" \
                 '{
                     blocks: [
                         {
@@ -236,6 +245,10 @@ build_payload() {
                         {
                             type: "section",
                             text: { type: "mrkdwn", text: ("*Summary:* " + (if $summary_url != "" then "<" + $summary_url + "|View summary>" else "(no URL)" end)) }
+                        },
+                        {
+                            type: "section",
+                            text: { type: "mrkdwn", text: ("*Next step:* " + (if $next_step == "" then "(unknown)" else $next_step end)) }
                         }
                     ]
                 }'
