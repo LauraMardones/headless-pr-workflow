@@ -345,7 +345,8 @@ def test_feature_closure_is_due_when_every_story_is_done_or_just_finished():
     result = closure(FakeBoard(stories("Done", "In implementation"), BODIES))
     assert result["ok"] is True and events(result) == [("feature_closure_confirmation", FEATURE)]
     assert result["events"][0]["context"] == {"feature_title": "Feature: Notifications",
-                                              "summary_url": f"https://github.com/o/r/issues/{FEATURE}"}
+                                              "summary_url": f"https://github.com/o/r/issues/{FEATURE}",
+                                              "issue": FEATURE, "next_step": f"Next step: run `/verify-closure {FEATURE}` in Claude Code or Codex; then the PO's reply yes closes the issue and no sends it back."}
     assert "Feature #10: all 2 stories Done. Queuing Slack notification (feature_closure_confirmation)." in result["log"]
 
 
@@ -364,7 +365,8 @@ def test_epic_closure_is_due_when_every_feature_of_the_epic_is_complete():
     board = FakeBoard([*stories("Done", "In implementation"), card(FEATURE, f"Parent epic: #{EPIC}\n")], BODIES)
     result = closure(board)
     assert events(result) == [("feature_closure_confirmation", FEATURE), ("epic_closure_approval", EPIC)]
-    assert result["events"][1]["context"] == {"epic_title": "Epic: Dispatcher", "summary_url": f"https://github.com/o/r/issues/{EPIC}"}
+    assert result["events"][1]["context"] == {"epic_title": "Epic: Dispatcher", "summary_url": f"https://github.com/o/r/issues/{EPIC}",
+        "issue": EPIC, "next_step": f"Next step: run `/verify-closure {EPIC}` in Claude Code or Codex; then the PO's reply yes closes the issue and no sends it back."}
 
 
 def test_epic_closure_waits_for_a_sibling_feature_with_an_open_story():
@@ -517,4 +519,18 @@ def test_the_shim_through_real_hpw_notifies_once_for_the_last_two_stories_of_a_f
     assert "feature_closure_confirmation" not in first
     assert second.count("feature_closure_confirmation|10|") == 1
     assert json.loads(second.split("|", 2)[2].splitlines()[0]) == {
-        "feature_title": "Feature: Notifications", "summary_url": f"https://github.com/o/r/issues/{FEATURE}"}
+        "feature_title": "Feature: Notifications", "summary_url": f"https://github.com/o/r/issues/{FEATURE}",
+                                              "issue": FEATURE, "next_step": f"Next step: run `/verify-closure {FEATURE}` in Claude Code or Codex; then the PO's reply yes closes the issue and no sends it back."}
+
+
+def test_closure_events_carry_the_issue_number_and_a_next_step_that_parses():
+    """Issue #891: both closure events name ``/verify-closure <n>`` in Claude Code or Codex."""
+
+    from headless_pr_workflow.next_step import parse
+
+    board = FakeBoard(stories("Done", "In implementation"), BODIES)
+    result = closure(board)
+    for event in result["events"]:
+        step = parse(event["context"]["next_step"])
+        assert event["context"]["issue"] == event["issue"] == step.number
+        assert step.command == "/verify-closure" and step.where == "Claude Code or Codex" and step.then

@@ -351,6 +351,8 @@ none
 
 ### Next action
 Reply with exactly "yes" to confirm and close, or "no" to send it back.
+Next step a: reply `yes` on #<n> on GitHub; then run /verify-closure <n> again in Claude Code or Codex to close the issue.
+Next step b: reply `no` on #<n> on GitHub; then the issue goes back for rework and stays open.
 ```
 
 `### Post-mortem facts` holds the check's stdout unchanged and changes no
@@ -365,7 +367,11 @@ change; both sections live only in this one comment.
 
 When a row is `PO CHECK`, the next action reads instead: "Do the PO checks
 below; reply `yes` only if every check gave the expected result, otherwise
-`no`."
+`no`." The two `Next step` lines stay the same in both variants. Write them
+with `hpw next-step render` (`--command yes` or `--command no`, `--number <n>`,
+`--where "a reply on GitHub"`, `--then` as in the template; the option letters
+`a` and `b` prefix the lines), never by hand, with `<n>` the issue number. The
+accepted replies and the continuation do not change.
 
 After posting, return only a concise human-readable result containing the issue
 URL, full verified SHA, `PASS`, the new comment URL, and the exact reply
