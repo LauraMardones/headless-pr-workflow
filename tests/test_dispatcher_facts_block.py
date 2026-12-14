@@ -70,6 +70,7 @@ class FakeGateway:
         self.fail: set[str] = set()
         self.calls: list[str] = []
         self.clock = 0
+        self.spec_prs: dict[int, str | None] = {}  # PR number -> merged_at (#872)
 
     def add_issue(self, number, labels, body="", title=None, **extra):
         issue = {"number": number, "title": title or f"T{number}", "body": body,
@@ -118,6 +119,14 @@ class FakeGateway:
         if "history" in self.fail:
             raise GatewayError(f"read newest commit of {path}", "HTTP 500")
         return self.commits.get(path)
+
+    def pull_request(self, number):
+        self.calls.append(f"pr {number}")
+        if f"pr {number}" in self.fail:
+            raise GatewayError(f"read PR #{number}", "HTTP 500")
+        if number not in self.spec_prs:
+            raise GatewayError(f"read PR #{number}", "Not Found (HTTP 404)", not_found=True)
+        return {"number": number, "head": {"sha": "c" * 40}, "merged_at": self.spec_prs[number]}
 
     def compare_commits(self, base, head):
         self.calls.append(f"compare {base[:7]} {head}")
@@ -298,6 +307,51 @@ def test_refine_check_found_after_other_checks(gw, capsys, checks, expected):
     _, out, _ = run(capsys, gw)
     assert facts_of(out, 30)["refinement"]["refine_check"] == expected
     assert facts_of(out, 30)["refined"] is (expected == "pass")
+
+
+def waiting_summary(next_action, result="fail: spec_record"):
+    return f"{summary(result)}\nNext action: {next_action}"
+
+
+SPEC_STEP = "run `/spec 504` in Claude Code or Codex; then the PO merges the spec PR and the next `/refine 30` resumes."
+PR_STEP = "reply `review and merge the spec PR` on #640 on GitHub; then the next `/refine 30` resumes."
+
+
+@pytest.mark.parametrize("next_action, expected", [
+    (SPEC_STEP, {"epic": 504, "pr": None, "state": "merged", "merged_at": "2026-11-05T00:00:00Z"}),
+    (PR_STEP, {"epic": None, "pr": 640, "state": "merged", "merged_at": "2026-11-06T00:00:00Z"}),
+    ("Needs PO decision — reply `/unblock` on #30 on GitHub; then the dispatcher's next run starts `/refine 30`.", None),
+    ("Refine Feature #858, then rerun `/refine 30` against its written criteria.", None),
+])  # fmt: skip
+def test_waits_for_spec_is_read_from_the_next_action_line(gw, capsys, next_action, expected):
+    gw.dirs.append("504-other")
+    gw.commits["specs/504-other/spec.md"] = {"sha": "d" * 40, "date": "2026-11-05T00:00:00Z"}
+    gw.spec_prs[640] = "2026-11-06T00:00:00Z"
+    story(gw, summary_text=waiting_summary(next_action))
+    _, out, _ = run(capsys, gw)
+    assert facts_of(out, 30)["refinement"]["waits_for_spec"] == expected
+
+
+def test_waits_for_spec_ignores_next_step_lines_and_passing_summaries(gw, capsys):
+    story(gw, summary_text=f"{summary('fail: x')}\nNext step b: {SPEC_STEP}\nNext action: Needs PO decision")
+    story(gw, 31, summary_text=waiting_summary(SPEC_STEP, result="pass"))
+    _, out, _ = run(capsys, gw)
+    assert [facts_of(out, n)["refinement"]["waits_for_spec"] for n in (30, 31)] == [None, None]
+    assert not any(c.startswith(("pr ", "commit specs/504")) for c in gw.calls)
+
+
+def test_waits_for_spec_not_merged_and_unreadable_keep_the_issue_readable(gw, capsys):
+    gw.spec_prs[640] = None
+    gw.fail.add("pr 641")
+    story(gw, summary_text=waiting_summary(SPEC_STEP))  # no specs/504-*/spec.md on main
+    story(gw, 31, summary_text=waiting_summary(PR_STEP))
+    story(gw, 32, summary_text=waiting_summary(PR_STEP.replace("#640", "#641")))
+    rc, out, _ = run(capsys, gw)
+    assert rc == 0
+    got = {n: facts_of(out, n) for n in (30, 31, 32)}
+    assert [(g["refinement"]["waits_for_spec"]["state"], g["refinement"]["waits_for_spec"]["merged_at"]) for g in got.values()] == [
+        ("not-merged", None), ("not-merged", None), ("unreadable", None)]  # fmt: skip
+    assert not any(str(r).startswith("unreadable") for g in got.values() for r in g["reasons"])
 
 
 def test_latest_summary_counts(gw, capsys):

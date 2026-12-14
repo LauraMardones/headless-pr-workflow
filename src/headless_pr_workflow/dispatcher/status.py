@@ -180,7 +180,10 @@ def _epic_refined(entry: Mapping[str, Any]) -> bool:
 
 
 def _refinement_failed(entry: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
-    """The scheduler's ``last-refinement-failed`` gate, with the Epic's spec merged (the rule is the scheduler's)."""
+    """The scheduler's ``last-refinement-failed`` gate, with the Epic's spec merged (the rule is the scheduler's).
+
+    The gate also reads ``refinement.waits_for_spec``, so the merge of the spec a summary waits for lifts both (#872).
+    """
 
     return spec.get("state") == "merged" and _refine_gate(dict(entry), dict(spec)) == "last-refinement-failed"
 
