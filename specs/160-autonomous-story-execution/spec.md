@@ -83,7 +83,7 @@ Out:
 - **E5:** Autonomous work stays within limits: at most two stories in implementation with no file overlap; a usage limit the PO sets, which pauses work and notifies the PO; a reserve of the PO's five-hour and weekly subscription allowance below which no new session starts; and a switch that stops new work. The PO can change the usage limit and the reserve without a code change.
   - **Verified by:** setting `DISPATCHER_ENABLED=false` and seeing no session start on the next poll; setting the usage limit below current usage and receiving the pause notification; and changing the reserve without a code change and seeing a session start refused below the new value.
 - **E6:** Autonomous sessions start without the PO and run on the PO's existing subscriptions. No autonomous work uses a metered API, and a session that hits a provider limit pauses cleanly.
-  - **Verified by:** the ADR from #289 is on `main` with `Status: Accepted`; the same three eligible proof stories from E1 were started by its mechanism; and the API-key secrets are removed from the repository, with no API usage on the provider billing pages for that trial period. Provider-limit pauses are checked separately from the normal-flow trial and still have to satisfy this criterion and E5.
+  - **Verified by:** ADR-012 (#289) is accepted on `main`. The repository secret inventory shows that the model-provider API keys have been removed. For each of the same three eligible stories from E1, the configuration used by the run and its session logs together show that each autonomous session started through the subscription mechanism in ADR-012 without a metered API key. Provider-limit pauses are checked separately from the normal-flow trial and still have to satisfy this criterion and E5.
 - **E7:** Merge and cleanup use no model.
   - **Verified by:** the run logs of the same three eligible proof stories from E1 show no model invocation for merge and cleanup.
 - **E8:** After repeated failed sessions, the dispatcher starts no new session and sends the PO one Slack message that names the failed sessions, their stories and links to their runs. It starts again only after a PO action, and never on its own, also not when its saved state is lost. The PO can change how many failures stop it without a code change. A session stopped by a provider usage limit does not count as a failure.
@@ -323,6 +323,11 @@ Out:
 **Chosen:** A new criterion E13. It is verified on the first three ready stories whose `/implement` starts after the limit is set to 110, recorded before they start; at least two of them finish in a single `/implement` session. #774–#779 are used while they are open.
 **Rejected:** Exactly #774–#779 — some of them may be implemented before the spec is merged and the variable is set, and then the criterion could not be verified.
 
+### Verify subscription use from the runs themselves — 2026-12-14
+
+**Chosen:** For E6, use the configuration and run logs for the three E1 stories together with evidence of API-key removal. This replaces the provider billing page check and the PO's billing comment in #792. The decision "No metered API usage" of 2026-10-01 still applies. After the interruption on #892 ([record 40](https://github.com/LauraMardones/headless-pr-workflow/issues/160#issuecomment-7710307592)), use the next three consecutive eligible stories under the published trial and restart rules. Earlier attempts and exclusions stay in the record.
+**Rejected:** Require the PO to inspect provider billing pages for each trial. Account-wide activity can include unrelated work and does not identify how a particular dispatcher session started.
+
 ## Checked Against
 
 - ADR-001 (runner integration) — no conflict; superseded by ADR-002.
@@ -377,6 +382,10 @@ Out:
 - E5 and ADR-012 (the subscription reserve), checked 2026-12-06 — no conflict. The reserve is checked before a session starts; a longer session can use more of the five-hour window after its start. The cap of 150 bounds that use; no new check is added.
 - E12, checked 2026-12-06 — no conflict. The turn-budget hand-off proof applies at whatever limit is configured.
 
+- ADR-012, `docs/DISPATCHER-CONFIG.md`, `.github/workflows/dispatcher.yml` and `scripts/dispatcher-invoke.sh`, checked 2026-12-14 — the Claude workflow supplies subscription authentication and the session logs report `apiKeySource`. The start mechanism is unchanged.
+- `docs/NORMAL-FLOW-TRIAL.md` and #814, checked 2026-12-14 — the order of eligible starts, interruptions and proof of automated actions still apply. The change to E6 does not qualify older comments missing their run links.
+- The implementation index on #160 and F2.2 in #792 still require a billing observation. The 2026-12-14 E6 decision supersedes "Billing observation" in #792 (2026-12-06). After the spec merges, refinement updates both records under ADR-009.
+
 ## Delegated to the Tech Lead
 
 - For the normal-flow trial: apply the existing readiness and size rules to the current session bounds, choose and record the fit and capacity evidence before each candidate starts, and collect the complete ordered attempt inventory. Publish the eligibility rules before the first start. The Tech Lead may choose suitable input stories and the evidence format, but may not choose successes afterwards, omit a failed attempt, waive a flow defect or change a restart authority.
@@ -405,6 +414,13 @@ Not delegated: if #289 finds that a script cannot read the remaining subscriptio
 
 - The normal-flow proof needs suitable ready stories under the existing session bounds and available GitHub and subscription capacity at their starts. The related improvements in #418, #530, #733 and #735 remain with those Epics; #160 does not acquire a hard dependency on their full completion. Capacity and size stops still need the separate E12 evidence.
 - E13 adds no hard dependency. The ADR-012 amendment is a PO merge (ADR-011), and its verification needs three ready stories after the limit is set; #774–#779 (Feature #526) are the intended candidates while they are open.
+
+## Pre-mortem
+
+- **Risk:** The dispatcher configuration changed after the trial. Reading today's workflow could hide a metered path used during a run.
+  **Mitigation:** For each E1 story, match the session logs to the configuration at the revision used by that run. For Claude Code, check both the subscription login and `apiKeySource none`. Missing or conflicting evidence leaves E6 unproven.
+
+Lessons read: none matched
 
 ## Open Questions
 
