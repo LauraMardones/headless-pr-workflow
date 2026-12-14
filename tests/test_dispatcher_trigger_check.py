@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from headless_pr_workflow.next_step import TERMINAL, parse
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "dispatcher.yml"
 BASH = shutil.which("bash")
@@ -125,6 +127,24 @@ def test_stale_run_queues_exactly_one_event_keyed_by_creation_time(sb):
     assert ctx["age"].endswith("minutes")
     assert "gh run list --workflow dispatcher.yml --branch main --event workflow_dispatch --limit 5" == ctx["check_command"]
     assert ctx["docs_url"].endswith("docs/DISPATCHER-CONFIG.md#dispatcher-trigger")
+    # Issue #890: the context carries the rendered next step without its label.
+    step = parse("Next step: " + ctx["next_step"])
+    assert (step.command, step.number, step.where) == (ctx["check_command"], None, TERMINAL)
+    assert step.then
+
+
+def test_the_alert_is_still_queued_when_the_next_step_cannot_be_rendered(sb):
+    sb.set_runs(40)
+    broken = sb.root / "broken-hpw"
+    real = REPO_ROOT / "scripts" / "hpw"
+    broken.write_text(f"#!/usr/bin/env bash\n[[ \"$1\" == next-step ]] && {{ echo 'next-step: boom' >&2; exit 1; }}\nexec {real} \"$@\"\n")
+    broken.chmod(0o755)
+    sb.env["HPW_BIN"] = str(broken)
+    r = sb.check()
+    assert r.returncode == 0
+    assert "cannot render the next step" in r.stderr
+    ctx = json.loads(sb.events()[0]["context"])
+    assert ctx["next_step"] == "" and ctx["check_command"]
 
 
 def test_stale_run_seen_twice_is_one_event_and_one_message(sb):
@@ -265,6 +285,29 @@ def test_persistent_delivery_failure_is_red_without_issue_comment(sb):
 # ─── scripts/slack-notify.sh ─────────────────────────────────────────────────
 
 
+def render_next_step(command: str) -> str:
+    from headless_pr_workflow.next_step import render
+
+    return render(command, None, TERMINAL, "the PO sees whether the trigger runs").removeprefix("Next step: ")
+
+
+def _payload_texts(tmp_path, ctx):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "curl").write_text(
+        '#!/usr/bin/env bash\nwhile [[ $# -gt 0 ]]; do [[ "$1" == --data ]] && printf %s "$2" > "$OUT"; shift; done\n'
+    )
+    (bin_dir / "curl").chmod(0o755)
+    out = tmp_path / "payload.json"
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "SLACK_WEBHOOK_URL": "https://hooks.test/x", "OUT": str(out)}
+    r = subprocess.run(
+        [BASH, str(REPO_ROOT / "scripts" / "slack-notify.sh"), "dispatch_trigger_stopped", json.dumps(ctx)],
+        env=env, capture_output=True, text=True,
+    )
+    assert r.returncode == 0, r.stderr
+    return [b["text"]["text"] for b in json.loads(out.read_text())["blocks"]]
+
+
 def test_slack_payload_for_dispatch_trigger_stopped(tmp_path):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -278,6 +321,7 @@ def test_slack_payload_for_dispatch_trigger_stopped(tmp_path):
         "check_command": "gh run list --workflow dispatcher.yml --branch main --event workflow_dispatch --limit 5",
         "docs_url": "https://example.test/docs#dispatcher-trigger",
     }
+    ctx["next_step"] = render_next_step(ctx["check_command"])
     out = tmp_path / "payload.json"
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "SLACK_WEBHOOK_URL": "https://hooks.test/x", "OUT": str(out)}
     r = subprocess.run(
@@ -288,6 +332,26 @@ def test_slack_payload_for_dispatch_trigger_stopped(tmp_path):
     text = json.dumps(json.loads(out.read_text()))
     for needle in ("40 minutes", "2026-10-16T10:00:00Z", "--event workflow_dispatch", "https://example.test/docs#dispatcher-trigger"):
         assert needle in text
+    # Issue #890: the payload carries the next step that the shared parser reads
+    # (command, terminal place, outcome) and the link to the setup documentation.
+    texts = [b["text"]["text"] for b in json.loads(out.read_text())["blocks"]]
+    line = next(t for t in texts if t.startswith("*Next step:* "))
+    step = parse("Next step: " + line.removeprefix("*Next step:* "))
+    assert (step.command, step.number, step.where) == (ctx["check_command"], None, TERMINAL) and step.then
+    assert any("<https://example.test/docs#dispatcher-trigger|" in t for t in texts)
+
+
+@pytest.mark.parametrize("missing", ["next_step", "docs_url"])
+def test_slack_payload_names_the_missing_part_instead_of_hiding_it(tmp_path, missing):
+    ctx = {"age": "40 minutes", "last_created_at": "x", "check_command": "gh run list --limit 5",
+           "docs_url": "https://example.test/docs", "next_step": render_next_step("gh run list --limit 5")}
+    del ctx[missing]
+    texts = _payload_texts(tmp_path, ctx)
+    if missing == "next_step":
+        assert not any(t.startswith("*Next step:* ") for t in texts)
+        assert any("*Manual check:* `gh run list --limit 5`" in t for t in texts)
+    else:
+        assert any("see the trigger section of docs/DISPATCHER-CONFIG.md" in t for t in texts)
 
 
 # ─── .github/workflows/dispatcher.yml contract ───────────────────────────────

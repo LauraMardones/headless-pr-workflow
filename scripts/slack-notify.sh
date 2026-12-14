@@ -29,8 +29,11 @@
 #   failure_stop              fields: threshold, window_hours, sessions (each issue, title,
 #                                     issue_url, step, run_url), settings_url, issue_url, restart (issue #503: the
 #                                     dispatcher stopped after repeated failed sessions)
-#   dispatch_trigger_stopped  fields: age, last_created_at, check_command, docs_url (issue #339;
-#                                     age is "none" when no dispatched run exists)
+#   dispatch_trigger_stopped  fields: age, last_created_at, next_step, docs_url (issue #339;
+#                                     age is "none" when no dispatched run exists; next_step is the
+#                                     number-less terminal line of `hpw next-step render` without its
+#                                     "Next step: " label, issue #890; check_command is the older
+#                                     field and is shown only when next_step is absent)
 #
 # Exit codes:
 #   0  — message sent successfully, or unrecognised event type (warning logged, no request made)
@@ -331,13 +334,16 @@ build_payload() {
                 ($c.age | clean) as $age
                 | ($c.last_created_at | clean) as $at
                 | ($c.check_command | clean) as $cmd
+                | ($c.next_step | clean) as $next
                 | ($c.docs_url | clean) as $url
                 | {blocks: [
                     {type: "section", text: {type: "mrkdwn", text: ":rotating_light: *Dispatcher trigger stopped*"}},
                     {type: "section", text: {type: "mrkdwn", text: (
                         "*Age of the newest dispatched run:* " + ($age | or_unknown)
                         + "\n*Created:* " + ($at | or_unknown))}},
-                    {type: "section", text: {type: "mrkdwn", text: ("*Manual check:* `" + ($cmd | or_unknown) + "`")}},
+                    {type: "section", text: {type: "mrkdwn", text: (
+                        if $next != "" then "*Next step:* " + $next
+                        else "*Manual check:* `" + ($cmd | or_unknown) + "`" end)}},
                     {type: "section", text: {type: "mrkdwn", text: ("*Fix:* " + (if $url != "" then "<" + $url + "|Setup and token rotation>" else "see the trigger section of docs/DISPATCHER-CONFIG.md" end))}}
                   ]}'
             ;;

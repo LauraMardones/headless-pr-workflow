@@ -75,8 +75,19 @@ if [[ -n "$created" && "$age_min" -le "$THRESHOLD" ]]; then
     exit 0
 fi
 
-ctx=$(jq -nc --arg age "$age_text" --arg at "${created:-none}" --arg cmd "$CHECK_COMMAND" --arg url "$DOCS_URL" \
-    '{age:$age, last_created_at:$at, check_command:$cmd, docs_url:$url}')
+# The PO's next step comes from the shared source (issue #890). When it cannot
+# be rendered the alert is still queued: the message falls back to the check command.
+next_step=""
+if line=$("${HPW_BIN:-$SCRIPT_DIR/hpw}" next-step render --command "$CHECK_COMMAND" --where "a terminal" \
+        --then "you see whether the trigger runs; if not, fix the GitHub setting or token named in the link and the alert clears once a newer dispatched run exists" 2>&1) \
+    && [[ "$line" == "Next step: "* ]]; then
+    next_step="${line#Next step: }"
+else
+    echo "[TRIGGER] Warning: cannot render the next step; the message names the check command only: $(head -c 300 <<< "$line" | tr '\n' ' ')" >&2
+fi
+
+ctx=$(jq -nc --arg age "$age_text" --arg at "${created:-none}" --arg cmd "$CHECK_COMMAND" --arg next "$next_step" --arg url "$DOCS_URL" \
+    '{age:$age, last_created_at:$at, check_command:$cmd, next_step:$next, docs_url:$url}')
 
 if $DRY_RUN; then
     echo "[TRIGGER] Would queue: dispatch trigger stopped, newest dispatched run age $age_text (dispatch_trigger_stopped:0:$key)" >&2

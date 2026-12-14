@@ -4,8 +4,10 @@ to act is registered in ``docs/NEXT-STEP-KINDS.md`` and names its next step.
 The check scans ``scripts/``, ``src/`` and ``.claude/commands/`` for the
 producers named by the inventory's markers. It fails when a producer is not
 registered, when a ``converted`` kind's example lacks one of the three parts
-(read by the shared parser of ``headless_pr_workflow.next_step``), and when
-the pending kinds below and the inventory's ``pending`` rows differ.
+(read by the shared parser of ``headless_pr_workflow.next_step``), when a kind
+is not marked as concerning an issue or PR or when a kind marked so has a next
+step without a number (issue #890), and when the pending kinds below and the
+inventory's ``pending`` rows differ.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ INVENTORY = "docs/NEXT-STEP-KINDS.md"
 # #560 owns slack-failure-stop (issue #503): a Slack message that waits for the PO, outside Epic #566.
 FEATURES = {"#560", "#589", "#590", "#591"}
 STATUSES = {"converted", "pending"}
+CONCERNS = {"yes", "no"}
 
 # Kinds whose producer is not converted yet. A converting story (#606, #607,
 # #608, #607, #612, #613, Feature #591) removes its kinds here and marks them
@@ -34,9 +37,6 @@ PENDING_KINDS = frozenset({
     "slack-evidence-unwritable",
     "slack-feature-closure-confirmation",
     "slack-epic-closure-approval",
-    "slack-dispatch-trigger-stopped",
-    "slack-dispatcher-error",
-    "slack-red-flow-health",
 })
 
 # A string literal that starts a comment with the heading: the heading right
@@ -57,6 +57,7 @@ class Kind:
     marker: str
     producers: tuple[str, ...]
     feature: str
+    concerns: str
     status: str
     example: str
 
@@ -117,9 +118,9 @@ def _paths(cell: str) -> tuple[str, ...]:
 def parse_inventory(text: str) -> tuple[list[Kind], set[tuple[str, str]]]:
     kinds = []
     for cells in _section_rows(text, "Kinds"):
-        assert len(cells) == 6, f"a Kinds row needs six cells: {cells}"
-        name, marker, producers, feature, status, example = cells
-        kinds.append(Kind(name, marker, _paths(producers), feature, status, example))
+        assert len(cells) == 7, f"a Kinds row needs seven cells: {cells}"
+        name, marker, producers, feature, concerns, status, example = cells
+        kinds.append(Kind(name, marker, _paths(producers), feature, concerns, status, example))
     excluded = set()
     for cells in _section_rows(text, "Not in scope"):
         assert len(cells) == 3, f"a Not in scope row needs three cells: {cells}"
@@ -142,6 +143,8 @@ def check_inventory(root: Path, text: str, pending: frozenset[str]) -> list[str]
             failures.append(f"kind {kind.name} names no producer")
         if kind.feature not in FEATURES:
             failures.append(f"kind {kind.name} has feature {kind.feature}, not one of {sorted(FEATURES)}")
+        if kind.concerns not in CONCERNS:
+            failures.append(f"kind {kind.name} has no marking: concerns {kind.concerns!r}, not yes or no")
         if kind.status not in STATUSES:
             failures.append(f"kind {kind.name} has status {kind.status}, not converted or pending")
         if not kind.example:
@@ -154,6 +157,8 @@ def check_inventory(root: Path, text: str, pending: frozenset[str]) -> list[str]
             else:
                 if not steps:
                     failures.append(f"converted kind {kind.name}: the example has no next step")
+                elif kind.concerns == "yes" and any(step.number is None for step in steps.values()):
+                    failures.append(f"converted kind {kind.name} concerns an issue or PR: its next step has no number")
     for marker, path in sorted(registered):
         if not (root / path).is_file():
             failures.append(f"registered producer {path} ({marker}) does not exist")
@@ -250,8 +255,8 @@ def test_check_fails_on_each_other_synthetic_marker(tmp_path: Path, line: str) -
 _GOOD_STEP = render("/implement", 605, "Claude Code or Codex", "the story starts")
 
 
-def _with_converted_kind(example: str) -> str:
-    row = f"| synthetic-kind | blocker | `scripts/dispatcher-invoke.sh` | #589 | converted | {example} |\n"
+def _with_converted_kind(example: str, concerns: str = "yes") -> str:
+    row = f"| synthetic-kind | blocker | `scripts/dispatcher-invoke.sh` | #589 | {concerns} | converted | {example} |\n"
     text = _inventory()
     anchor = text.index("\n## Not in scope")
     return text[:anchor].rstrip("\n") + "\n" + row + text[anchor:]
@@ -292,20 +297,18 @@ def test_session_blocker_kinds_and_the_decision_message_are_converted() -> None:
 
 
 def test_check_fails_when_a_pending_kind_is_not_listed_by_name() -> None:
-    failures = check_inventory(ROOT, _inventory(), PENDING_KINDS - {"slack-dispatcher-error"})
+    failures = check_inventory(ROOT, _inventory(), PENDING_KINDS - {"slack-evidence-unwritable"})
 
-    assert failures == ["pending kind slack-dispatcher-error is not named in the check's pending list"]
+    assert failures == ["pending kind slack-evidence-unwritable is not named in the check's pending list"]
 
 
 def test_check_fails_when_the_pending_list_names_a_converted_kind() -> None:
-    text = _inventory().replace("| slack-dispatcher-error | slack:dispatcher_error | `scripts/slack-notify.sh` | #591 | pending |",
-                                "| slack-dispatcher-error | slack:dispatcher_error | `scripts/slack-notify.sh` | #591 | converted |")
-    text = text.replace('"Dispatcher Error" with the last action',
-                        _GOOD_STEP)
+    text = _inventory().replace("| slack-evidence-unwritable | slack:evidence_unwritable | `scripts/slack-notify.sh` | #591 | yes | pending | `tests/test_slack_notify_evidence_unwritable.sh` |",
+                                f"| slack-evidence-unwritable | slack:evidence_unwritable | `scripts/slack-notify.sh` | #591 | yes | converted | {_GOOD_STEP} |")
 
     failures = check_inventory(ROOT, text, PENDING_KINDS)
 
-    assert failures == [f"the pending list names slack-dispatcher-error, which is not a pending kind of {INVENTORY}"]
+    assert failures == [f"the pending list names slack-evidence-unwritable, which is not a pending kind of {INVENTORY}"]
 
 
 _SESSION_BLOCKER_PRODUCER = "# ── The blocker after a failed step (issue #684)"
@@ -340,3 +343,42 @@ def test_declaration_readers_do_not_read_the_changed_field(path: str) -> None:
         labels = ("Resume instruction",) if file.name == "dispatcher-notify-retry.sh" else ("Resume instruction", "Next step")
         for label in labels:
             assert label not in text, f"{file.relative_to(ROOT)} reads {label}"
+
+
+# --- Issue #890: the number guard and the marking ------------------------------
+
+_TERMINAL_STEP = render("gh run list --limit 5", None, "a terminal", "the PO sees the runs")
+
+
+def test_check_fails_on_a_synthetic_kind_that_concerns_an_issue_or_pr_without_a_number() -> None:
+    failures = check_inventory(ROOT, _with_converted_kind(_TERMINAL_STEP, "yes"), PENDING_KINDS)
+
+    assert failures == ["converted kind synthetic-kind concerns an issue or PR: its next step has no number"]
+
+
+def test_check_passes_on_a_synthetic_kind_that_concerns_none_without_a_number() -> None:
+    assert check_inventory(ROOT, _with_converted_kind(_TERMINAL_STEP, "no"), PENDING_KINDS) == []
+
+
+@pytest.mark.parametrize("concerns", ["", "maybe", "-"])
+def test_check_fails_on_a_row_without_the_marking(concerns: str) -> None:
+    failures = check_inventory(ROOT, _with_converted_kind(_GOOD_STEP, concerns), PENDING_KINDS)
+
+    assert failures == [f"kind synthetic-kind has no marking: concerns {concerns!r}, not yes or no"]
+
+
+def test_every_kind_is_marked_and_the_trigger_kind_concerns_none() -> None:
+    kinds, _ = parse_inventory(_inventory())
+    by_name = {kind.name: kind for kind in kinds}
+
+    assert {kind.concerns for kind in kinds} <= CONCERNS
+    assert by_name["slack-dispatch-trigger-stopped"].concerns == "no"
+    assert by_name["slack-dispatch-trigger-stopped"].status == "converted"
+
+
+def test_dispatcher_error_and_red_flow_health_are_not_in_scope_and_not_pending() -> None:
+    kinds, excluded = parse_inventory(_inventory())
+
+    assert {"slack:dispatcher_error", "slack:red_flow_health"} <= {marker for marker, _ in excluded}
+    assert not {"slack-dispatcher-error", "slack-red-flow-health"} & {kind.name for kind in kinds}
+    assert not {"slack-dispatcher-error", "slack-red-flow-health", "slack-dispatch-trigger-stopped"} & PENDING_KINDS

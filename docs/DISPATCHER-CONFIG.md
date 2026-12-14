@@ -573,6 +573,12 @@ The dispatcher workflow passes this secret to the shell environment automaticall
 
 For local development, copy `.env.example` to `.env` and set your webhook URL there. `.env` is listed in `.gitignore` and must not be committed.
 
+### Dispatcher trigger
+
+The decision is ADR-013: a hosted scheduler starts `dispatcher.yml` every five minutes through `workflow_dispatch` on `main`, with a fine-grained token of the PO limited to this repository and **Actions: Read and write**; the cron in the workflow is the backup. `scripts/dispatcher-trigger-check.sh` queues `dispatch_trigger_stopped` (issue #339) when the newest dispatched run is more than 15 minutes old or none exists.
+
+The Slack message "Dispatcher trigger stopped" carries the PO's next step (issue #890), rendered by `hpw next-step render` in its number-less terminal form, because the event concerns no issue or PR: `Next step: run `gh run list --workflow dispatcher.yml --branch main --event workflow_dispatch --limit 5` in a terminal; then <what the result shows and when the alert clears>.` The message links here for the fix: check that the scheduler is running and that its token has not expired or lost the **Actions: Read and write** permission, then rotate the token or change the setting. When the next step cannot be rendered, the alert is still queued and the message names the check command only.
+
 ### Dispatcher state cache
 
 GitHub-hosted runners are ephemeral, so `.github/workflows/dispatcher.yml` persists `.dispatcher-state/` (the `actionable-events` state above and `red-flow-notified`, which keeps `dispatcher-poll.sh` from repeating `red_flow_health` while the board stays Red) with `actions/cache`. The step names come from issue #257, when the cache held the retired refinement-notification state (issue #474):
