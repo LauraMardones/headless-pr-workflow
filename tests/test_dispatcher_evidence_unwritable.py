@@ -222,17 +222,19 @@ def test_685_the_retry_maximum_has_one_reading_in_python(value, runs_before_bloc
 
 
 # Issue #892: the queued context carries the PO's next step and the token documentation link.
-@pytest.mark.parametrize("kind,command,target", [
-    ("merge-gate", "post the merge confirmation", 900),
-    ("cleanup-summary", "post the cleanup closing summary", 500),
-    ("payload", "post the text of the evidence-pending comment", 900),
+@pytest.mark.parametrize("kind,outcome,target", [
+    ("merge-gate", "posts the merge confirmation", 900),
+    ("cleanup-summary", "posts the cleanup closing summary", 500),
+    ("payload", "posts the text of the evidence-pending comment", 900),
 ])
-def test_892_the_alert_context_carries_a_next_step_per_item_kind(kind, command, target):
+def test_892_the_alert_context_carries_a_next_step_per_item_kind(kind, outcome, target):
     result = unwritable_alert(STORY, "T", "item-x", f"ref{target}", target, ago(30), kind, "text", "o/r")
     ctx = result.fields["context"]
     step = next_step.parse(f"Next step: {ctx['next_step']}")
-    assert step.command == command and step.number == target
-    assert step.where == "a reply on GitHub" and step.then
+    # Only the dispatcher's own account resolves the alert, so the step is the PO's `/unblock` on the story and
+    # the dispatcher posts the evidence on the target (Codex finding on #918).
+    assert step.command == "/unblock" and step.number == STORY
+    assert step.where == "a reply on GitHub" and outcome in step.then and f"#{target}" in step.then
     assert ctx["docs_url"] == "https://github.com/o/r/blob/main/docs/DISPATCHER-CONFIG.md#github-token--project_token"
-    for part in (command, str(target), "GitHub"):  # a missing part would change the text
+    for part in ("/unblock", str(STORY), str(target), outcome, "GitHub"):  # a missing part would change the text
         assert part in ctx["next_step"]
