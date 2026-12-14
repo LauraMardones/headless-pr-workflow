@@ -33,7 +33,6 @@ CONCERNS = {"yes", "no"}
 # `converted` in the inventory.
 PENDING_KINDS = frozenset({
     # Feature #591
-    "slack-evidence-unwritable",
 })
 
 # A string literal that starts a comment with the heading: the heading right
@@ -293,19 +292,24 @@ def test_session_blocker_kinds_and_the_decision_message_are_converted() -> None:
     assert not converted_by_608 & PENDING_KINDS
 
 
-def test_check_fails_when_a_pending_kind_is_not_listed_by_name() -> None:
-    failures = check_inventory(ROOT, _inventory(), PENDING_KINDS - {"slack-evidence-unwritable"})
+def _with_pending_kind() -> str:
+    # Synthetic fixture: no real kind is pending any more, so the pending row is added here.
+    row = "| synthetic-pending | blocker | `scripts/dispatcher-invoke.sh` | #589 | yes | pending | not converted yet |\n"
+    text = _inventory()
+    anchor = text.index("\n## Not in scope")
+    return text[:anchor].rstrip("\n") + "\n" + row + text[anchor:]
 
-    assert failures == ["pending kind slack-evidence-unwritable is not named in the check's pending list"]
+
+def test_check_fails_when_a_pending_kind_is_not_listed_by_name() -> None:
+    failures = check_inventory(ROOT, _with_pending_kind(), PENDING_KINDS)
+
+    assert failures == ["pending kind synthetic-pending is not named in the check's pending list"]
 
 
 def test_check_fails_when_the_pending_list_names_a_converted_kind() -> None:
-    text = _inventory().replace("| slack-evidence-unwritable | slack:evidence_unwritable | `scripts/slack-notify.sh` | #591 | yes | pending | `tests/test_slack_notify_evidence_unwritable.sh` |",
-                                f"| slack-evidence-unwritable | slack:evidence_unwritable | `scripts/slack-notify.sh` | #591 | yes | converted | {_GOOD_STEP} |")
+    failures = check_inventory(ROOT, _with_converted_kind(_GOOD_STEP), PENDING_KINDS | {"synthetic-kind"})
 
-    failures = check_inventory(ROOT, text, PENDING_KINDS)
-
-    assert failures == [f"the pending list names slack-evidence-unwritable, which is not a pending kind of {INVENTORY}"]
+    assert failures == [f"the pending list names synthetic-kind, which is not a pending kind of {INVENTORY}"]
 
 
 _SESSION_BLOCKER_PRODUCER = "# ── The blocker after a failed step (issue #684)"
