@@ -58,6 +58,7 @@ class FakeGh:
             "url": f"https://github.com/{REPO}/issues/{ISSUE}",
             "labels": [],
         }
+        self.target: dict[str, Any] = {"state": "OPEN", "labels": [{"name": "type:epic"}]}
         self.fail: dict[str, str] = {}  # call kind -> "error" | "timeout" | "garbage"
         self.mutation_response: dict[str, Any] | None = None
         self.mutation_resolves = True
@@ -71,7 +72,7 @@ class FakeGh:
         if args[:2] == ["pr", "view"]:
             kind = "pr"
         elif args[:2] == ["issue", "view"]:
-            kind = "issue"
+            kind = "issue" if args[2] == str(ISSUE) else "target"
         elif args[:2] == ["api", "graphql"] and "resolveReviewThread" in " ".join(args):
             kind = "mutation"
         elif args[:2] == ["api", "graphql"]:
@@ -90,6 +91,8 @@ class FakeGh:
             out: Any = self.pr
         elif kind == "issue":
             out = self.issue
+        elif kind == "target":
+            out = self.target
         elif kind == "thread":
             out = {"data": {"node": self.thread}}
         else:
@@ -122,7 +125,7 @@ def result_json(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
 def test_resolves_once_and_confirms_by_a_re_read(gh: FakeGh, capsys: pytest.CaptureFixture[str]) -> None:
     assert run("--json") == 0
 
-    assert gh.calls == ["pr", "thread", "issue", "mutation", "thread"]
+    assert gh.calls == ["pr", "thread", "issue", "target", "mutation", "thread"]
     assert gh.calls.count("mutation") == 1
     assert gh.thread["isResolved"] is True
     assert set(gh.timeouts) == {60}
@@ -208,6 +211,13 @@ def _issue(**kwargs: object):
     return set_issue
 
 
+def _target(**kwargs: object):
+    def set_target(gh: FakeGh) -> None:
+        gh.target.update(kwargs)
+
+    return set_target
+
+
 def _not_a_thread(gh: FakeGh) -> None:
     gh.thread = None  # type: ignore[assignment]
 
@@ -236,6 +246,8 @@ REFUSED = [
     ("issue-without-origin", _issue(drop="Origin"), "catch-all-issue"),
     ("issue-parent-epic-not-catch-all", _issue(epic=504), "catch-all-issue"),
     ("issue-feature-group-not-catch-all", _issue(feature=513), "catch-all-issue"),
+    ("found-under-is-a-story", _target(labels=[{"name": "type:story"}]), "catch-all-issue"),
+    ("found-under-is-closed", _target(state="CLOSED"), "catch-all-issue"),
 ]
 
 
@@ -279,7 +291,7 @@ def test_a_re_run_after_success_finds_the_thread_resolved_and_writes_nothing(gh:
 # AC 6: unreadable reads, a timeout and an unconfirmed mutation exit 2 and never retry.
 
 
-@pytest.mark.parametrize("kind", ["pr", "thread", "issue"])
+@pytest.mark.parametrize("kind", ["pr", "thread", "issue", "target"])
 @pytest.mark.parametrize("mode", ["error", "garbage", "timeout"])
 def test_an_unreadable_or_timed_out_read_exits_2_without_a_mutation(
     gh: FakeGh, kind: str, mode: str, capsys: pytest.CaptureFixture[str]
@@ -333,7 +345,7 @@ def test_an_unconfirmed_mutation_exits_2_and_is_not_retried(
 
     assert run("--json") == 2
 
-    assert gh.calls == ["pr", "thread", "issue", "mutation"]
+    assert gh.calls == ["pr", "thread", "issue", "target", "mutation"]
     assert result_json(capsys)["checks"]["resolved-confirmed"] == "fail"
 
 
@@ -342,7 +354,7 @@ def test_a_re_read_that_shows_the_thread_unresolved_exits_2(gh: FakeGh, capsys: 
 
     assert run("--json") == 2
 
-    assert gh.calls == ["pr", "thread", "issue", "mutation", "thread"]
+    assert gh.calls == ["pr", "thread", "issue", "target", "mutation", "thread"]
     data = result_json(capsys)
     assert data["resolved"] is False
     assert "re-read" in data["error"]

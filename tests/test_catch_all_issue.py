@@ -16,6 +16,7 @@ from tests.dispatcher_fakes import REPO_ROOT
 REPO = "owner/repo"
 ORIGIN = f"https://github.com/{REPO}/pull/7#discussion_r1"
 OTHER_EPIC = 504
+OPEN_EPIC = {"state": "OPEN", "labels": [{"name": "type:epic"}, {"name": "prio:P2"}]}
 
 class FakeGh:
     """Stands in for the `gh` subprocess boundary, so the tests run on every platform."""
@@ -39,6 +40,14 @@ class FakeGh:
             if (self.state / "create-nourl").exists():
                 return done(0, "created\n")
             return done(0, "https://github.com/owner/repo/issues/901\n")
+        if args[:2] == ["issue", "view"] and args[2] != "33":
+            (self.state / "target-reads.log").open("a").write(f"{args[2]}\n")
+            if (self.state / "target-timeout").exists():
+                raise subprocess.TimeoutExpired(argv, 60)
+            if (self.state / "target-fails").exists():
+                return done(1, err="Could not resolve to an issue\n")
+            target = self.state / "target.json"
+            return done(0, target.read_text(encoding="utf-8") if target.exists() else json.dumps(OPEN_EPIC))
         if args[:2] == ["issue", "view"]:
             if (self.state / "view-fails").exists():
                 return done(1, err="nope\n")
@@ -80,6 +89,15 @@ def set_view(state: Path, *, body: str, status: str = "OPEN") -> None:
         json.dumps({"number": 33, "state": status, "body": body, "url": f"https://github.com/{REPO}/issues/33", "labels": []}),
         encoding="utf-8",
     )
+
+
+def set_target(state: Path, *, status: str = "OPEN", labels: tuple[str, ...] = ("type:epic",)) -> None:
+    (state / "target.json").write_text(json.dumps({"state": status, "labels": [{"name": n} for n in labels]}), encoding="utf-8")
+
+
+def target_reads(state: Path) -> list[str]:
+    log = state / "target-reads.log"
+    return log.read_text(encoding="utf-8").split() if log.exists() else []
 
 
 def run_create(extra: list[str] | None = None, *, found_under: str = str(OTHER_EPIC), origin: str = ORIGIN) -> int:
@@ -139,7 +157,9 @@ def test_link_passes_for_an_open_catch_all_issue_and_writes_nothing(gh: Path, ca
 
     out = json.loads(capsys.readouterr().out)
     assert out["action"] == "link" and out["issue"] == 33 and out["checks"]
-    assert [c.split()[:2] for c in calls(gh)] == [["issue", "view"]]
+    assert "Found under-is-open-epic" in out["checks"]
+    assert [c.split()[:2] for c in calls(gh)] == [["issue", "view"], ["issue", "view"]]
+    assert target_reads(gh) == [str(OTHER_EPIC)]
 
 
 @pytest.mark.parametrize(
@@ -190,8 +210,8 @@ def test_create_makes_exactly_one_call_with_a_60_second_timeout(gh: Path, monkey
     monkeypatch.setattr(catch_all_issue.subprocess, "run", spy)
 
     assert run_create() == 0
-    assert seen == [60]
-    assert len(calls(gh)) == 1
+    assert seen == [60, 60]  # the target read, then the create
+    assert len(calls(gh)) == 2  # the one target read, then the one create
 
 
 def test_a_failed_create_exits_2_reports_no_issue_and_is_not_retried(gh: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -201,7 +221,7 @@ def test_a_failed_create_exits_2_reports_no_issue_and_is_not_retried(gh: Path, c
 
     out = json.loads(capsys.readouterr().out)
     assert "issue" not in out and "gh issue create" in out["error"]
-    assert len(calls(gh)) == 1
+    assert calls(gh) == ["issue view", "issue create"]
 
 
 def test_a_timed_out_create_exits_2_without_a_second_call(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -214,7 +234,7 @@ def test_a_timed_out_create_exits_2_without_a_second_call(monkeypatch: pytest.Mo
     monkeypatch.setattr(catch_all_issue.subprocess, "run", boom)
 
     assert run_create() == 2
-    assert n == [1]
+    assert n == [1]  # the target read timed out; nothing else ran
     assert "timed out" in capsys.readouterr().err
 
 
@@ -223,6 +243,93 @@ def test_create_without_an_issue_url_reports_no_number(gh: Path, capsys: pytest.
 
     assert run_create() == 2
     assert "created" not in capsys.readouterr().out
+
+
+# Found under must be an open type:epic issue (issue #885) ------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "labels", "reason"),
+    [
+        ("CLOSED", ("type:epic",), "is not open"),
+        ("OPEN", ("type:story",), "is not a type:epic issue"),
+        ("OPEN", ("type:task",), "is not a type:epic issue"),
+        ("OPEN", ("type:bug",), "is not a type:epic issue"),
+        ("OPEN", ("type:feature",), "is not a type:epic issue"),
+        ("OPEN", (), "is not a type:epic issue"),
+    ],
+)
+def test_create_refuses_a_target_that_is_not_an_open_epic(
+    gh: Path, status: str, labels: tuple[str, ...], reason: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    set_target(gh, status=status, labels=labels)
+
+    assert run_create(["--json"]) == 1
+
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is False and f"#{OTHER_EPIC}" in out["error"] and reason in out["error"]
+    assert "issue" not in out
+    assert not any(c.startswith("issue create") for c in calls(gh))
+    assert target_reads(gh) == [str(OTHER_EPIC)]
+
+
+def test_create_reads_the_target_before_it_creates(gh: Path) -> None:
+    assert run_create() == 0
+    assert calls(gh) == ["issue view", "issue create"]
+
+
+@pytest.mark.parametrize("mode", ["target-fails", "target-timeout"])
+def test_create_with_an_unreadable_target_exits_2_creates_nothing_and_does_not_retry(
+    gh: Path, mode: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (gh / mode).write_text("")
+
+    assert run_create() == 2
+
+    assert not any(c.startswith("issue create") for c in calls(gh))
+    assert len(target_reads(gh)) == 1
+    assert "issue" not in capsys.readouterr().out
+
+
+def test_create_with_unparsable_target_data_exits_2(gh: Path) -> None:
+    (gh / "target.json").write_text("not json", encoding="utf-8")
+
+    assert run_create() == 2
+    assert not any(c.startswith("issue create") for c in calls(gh))
+
+
+@pytest.mark.parametrize(
+    ("status", "labels"), [("CLOSED", ("type:epic",)), ("OPEN", ("type:story",)), ("OPEN", ())]
+)
+def test_link_refuses_a_found_under_that_is_not_an_open_epic(
+    gh: Path, status: str, labels: tuple[str, ...], capsys: pytest.CaptureFixture[str]
+) -> None:
+    set_view(gh, body=issue_body())
+    set_target(gh, status=status, labels=labels)
+
+    assert run_link() == 1
+
+    assert f"#{OTHER_EPIC}" in json.loads(capsys.readouterr().out)["error"]
+    assert target_reads(gh) == [str(OTHER_EPIC)]
+    assert all(c.startswith("issue view") for c in calls(gh))
+
+
+def test_link_refuses_a_found_under_line_without_an_issue_number(gh: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    set_view(gh, body=issue_body().replace(f"Found under: #{OTHER_EPIC}", "Found under: the epic"))
+
+    assert run_link() == 1
+
+    assert "#<n>" in json.loads(capsys.readouterr().out)["error"]
+    assert target_reads(gh) == []
+
+
+@pytest.mark.parametrize("mode", ["target-fails", "target-timeout"])
+def test_link_with_an_unreadable_target_exits_2_without_a_retry(gh: Path, mode: str) -> None:
+    set_view(gh, body=issue_body())
+    (gh / mode).write_text("")
+
+    assert run_link() == 2
+    assert len(target_reads(gh)) == 1
 
 
 @pytest.mark.parametrize(
@@ -313,7 +420,7 @@ def test_the_found_under_epic_appears_only_on_the_found_under_line(gh: Path) -> 
     assert [l for l in body.splitlines() if "#777" in l] == ["Found under: #777"]
     for key in ("Parent epic", "Feature group", "Parent feature"):
         assert not any(l.startswith(f"{key}:") and "#777" in l for l in body.splitlines())
-    assert [c.split()[:2] for c in calls(gh)] == [["issue", "create"]]
+    assert [c.split()[:2] for c in calls(gh)] == [["issue", "view"], ["issue", "create"]]
     assert not any("sub" in c for c in calls(gh))
     step4 = (REPO_ROOT / ".claude/commands/verify-closure.md").read_text(encoding="utf-8")
     assert "Parent epic" in step4
