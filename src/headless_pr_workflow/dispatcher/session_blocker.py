@@ -54,6 +54,7 @@ from ..next_step import NextStepError, render
 from ..review_policy import is_codex_review_request
 from .facts import _Facts
 from .gateway import Gateway, GatewayError
+from .story_too_large import build_record, record_marker, record_text, unreadable_record
 from .write import Result, _by, _po_unblocked_after, log
 
 BLOCK = "session-blocker"
@@ -137,18 +138,42 @@ def turn_budget_handoff(facts: _Facts, comments: list[dict[str, Any]]) -> dict[s
     return {"limit": int(budget.group(1)), "handoff": int(budget.group(2))}
 
 
+def _story_too_large(gateway: Gateway, facts: _Facts, story: int, pr: int, comments: list[dict[str, Any]],
+                     pr_comments: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """The planned-handoff record (issue #730): a fact that cannot be read is written ``unreadable``."""
+
+    def read(what: Any) -> Any:
+        try:
+            return what()
+        except GatewayError as exc:
+            log(f"[SESSION-BLOCKER] story-too-large fact unreadable: {exc}")
+            return None
+
+    return build_record(story, read(lambda: gateway.issue_body(story)), read(lambda: gateway.pr_files(pr)),
+                        None if pr_comments is None else [*comments, *pr_comments], facts.trusted)
+
+
 def read_session_blocker(gateway: Gateway, story: int, *, env: Mapping[str, str] | None = None,
                          pr: int | None = None) -> Result:
     env = os.environ if env is None else env
+    pr_error: GatewayError | None = None
     try:
         comments = gateway.list_comments(story)
-        pr_comments = gateway.list_comments(pr) if pr else []
     except GatewayError as exc:
         log(f"[SESSION-BLOCKER] unreadable: {exc}")
         return Result(OPERATION, "unreadable", error=str(exc), fields={"outcome": "none"}, block=BLOCK)
+    try:
+        pr_comments: list[dict[str, Any]] | None = gateway.list_comments(pr) if pr else []
+    except GatewayError as exc:
+        pr_error, pr_comments = exc, None
     facts = _Facts(gateway, env)
     if pr:
-        budget = turn_budget_handoff(facts, [*comments, *pr_comments])
+        budget = turn_budget_handoff(facts, [*comments, *(pr_comments or [])])
+        if budget is None and pr_error is not None:
+            log(f"[SESSION-BLOCKER] unreadable: {pr_error}")
+            return Result(OPERATION, "unreadable", error=str(pr_error), fields={"outcome": "none"}, block=BLOCK)
+        if budget:
+            budget["record"] = _story_too_large(gateway, facts, story, pr, comments, pr_comments)
         return Result(OPERATION, "read", fields={"outcome": "none", **({"turn_budget": budget} if budget else {})}, block=BLOCK)
     blocker = open_session_blocker(facts, list(comments))
     if blocker is not None:
@@ -386,9 +411,12 @@ def _post_for(outcome: str, facts: Mapping[str, Any], fields: Mapping[str, Any])
         post["error"] = f"Error: PR #{n} for #{issue} is still a draft after /implement."
         budget = session.get("turn_budget") if isinstance(session.get("turn_budget"), Mapping) else None
         if budget:
+            # Issue #730: a planned handoff carries the "story too large for one session" record and its marker.
+            record = budget.get("record") if isinstance(budget.get("record"), Mapping) else unreadable_record(int(issue) if str(issue).isdigit() else 0)
             post["blocker"] = _blocker_post(
                 reason=f"/implement stopped at its turn budget (turn limit {budget.get('limit')}, hand-off at {budget.get('handoff')}); "
-                       f"PR #{n} stays a draft with the session's pushed work",
+                       f"PR #{n} stays a draft with the session's pushed work; {record_text(record)}",
+                marker=record_marker(record),
                 unblocked_when=f"the PO replies /unblock on #{issue}; /implement then continues on the same branch and PR #{n}",
                 next_step=("/unblock", str(issue), "a reply on GitHub",
                            f"/implement {issue} continues on the same branch and PR #{n}"))
