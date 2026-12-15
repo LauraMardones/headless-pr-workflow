@@ -1,0 +1,305 @@
+"""Queue and in-flight reading of the local Codex worker (#528): the ``executor:codex`` cards it may claim, the
+work it already has in flight, the blocking reviews that make a fix round (#536) and the scheduler's new work
+(#535). Imports only ``codex_worker_state``; ``codex_worker`` re-exports every name.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Mapping
+
+from ..review_policy import CODEX_BOT_LOGIN, CODEX_EXECUTOR_LABEL
+from .admission import classify_executable_type, executable_stories, executor_labels
+from .facts import linked_pr
+from .gateway import Gateway, GatewayError
+from .marker import Unreadable, resolve_login
+from .write import _by, log
+from .codex_worker_state import (COMMANDS, CONTINUE_STATUS, Mark, NewWork, parse_marks, REVIEW_STATUS,
+                                 _SUMMARY_BLOCKERS, _SUMMARY_COMMAND, _SUMMARY_NEXT, TRUSTED_ASSOCIATIONS)
+
+
+# ── reads ─────────────────────────────────────────────────────────────────────
+
+
+def read_queue(gateway: Gateway, new_work: NewWork, login: str, po_login: str | None = None) -> list[dict[str, Any]]:
+    """The eligible ``executor:codex`` items, in claim order; raises ``GatewayError`` or ``Unreadable``."""
+
+    cards = gateway.list_board_items().cards
+    return _queue(cards, new_work(), _in_flight_issues(gateway, cards, login, po_login))
+
+
+def _codex_issues(cards: list[Any]) -> list[int]:
+    """Every board issue that carries ``executor:codex``, whatever its status or state: where a run's claims can be."""
+
+    return sorted({card.number for card in cards if card.number is not None and CODEX_EXECUTOR_LABEL in card.labels})
+
+
+def _codex_card(card: Any, executable: set[int] | None = None) -> bool:
+    """An open card of an executable Story, Task or Bug whose one ``executor:`` label is ``executor:codex``.
+
+    ``executable``: the open issues ``executable_stories`` classifies as a Story, Task or Bug, with the native
+    type (issue #712); without it the labels alone are classified."""
+
+    if not (card.number is not None and card.state == "open"
+            and executor_labels(card.labels) == [CODEX_EXECUTOR_LABEL.split(":", 1)[1]]):  # fmt: skip
+        return False
+    return card.number in executable if executable is not None else classify_executable_type(card.labels)[0]
+
+
+def _new_work_card(card: Any, action: Mapping[str, Any]) -> bool:
+    """The scheduler's new work for this worker: one ``executor:`` label, ``executor:codex``, and the facts' Story,
+    Task or Bug type, as in ``choose_next`` (issue #712). An answer with no type (a test's) is classified by
+    ``classify_executable_type``."""
+
+    from .facts import STORY_TYPES
+
+    kind = action.get("type")  # the facts' type, the one the scheduler decided with
+    return (executor_labels(card.labels) == [CODEX_EXECUTOR_LABEL.split(":", 1)[1]]
+            and (kind in STORY_TYPES if kind else classify_executable_type(card.labels)[0]))  # fmt: skip
+
+
+def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str, po_login: str | None = None) -> set[int]:
+    """The cards with work in flight on GitHub, by number.
+
+    An In implementation card has work in flight with this account's claims or an open linked PR. An In review card
+    has it only for a fix round (#894): the board keeps a reviewed, non-draft PR In review, so the worker finds the
+    round from the PR's facts (``_review_fix_round``).
+    """
+
+    statuses = (CONTINUE_STATUS, REVIEW_STATUS)
+    if not any(card.status in statuses and _codex_card(card, {card.number}) for card in cards):
+        return set()
+    # The type is classified as for new work: the type: label, else the issue's native type (Codex finding 3, #712).
+    executable = {int(s["number"]) for s in executable_stories(gateway.list_open_issues())}
+    shown = {card.number: card.status for card in cards if card.status in statuses and _codex_card(card, executable)}
+    if not shown:
+        return set()
+    open_prs = gateway.list_open_prs()
+    found: set[int] = set()
+    for number, status in sorted(shown.items()):
+        pr = linked_pr(open_prs, number)
+        if status == CONTINUE_STATUS:
+            if pr is not None or _own_marks(gateway, number, login):
+                found.add(number)
+        elif pr is not None and _review_fix_round(gateway, pr, _own_marks(gateway, number, login), po_login):
+            found.add(number)
+    return found
+
+
+def _review_fix_round(gateway: Gateway, pr: Mapping[str, Any], marks: list[Mark], po_login: str | None) -> bool:
+    """Whether an In review card with the open linked ``pr`` has a fix round for this account (#894).
+
+    Either this account's latest attempt is a fix round that has not handed off (an interrupted or waiting round
+    resumes), or the PR's current head is the head of this account's latest ``done`` end and a blocking review names
+    it (``blocking_heads``, the rule of ``fix_round_for``). A head that someone else pushed starts no round. Raises
+    ``GatewayError`` when the reviews cannot be read.
+    """
+
+    attempts: dict[str, Mark] = {}
+    for mark in marks:
+        if mark.action == "claim" and re.fullmatch(r"[1-9][0-9]*", mark.fields.get("attempt", "")):
+            attempts.setdefault(mark.fields["attempt"], mark)
+    if attempts:
+        number = max(attempts, key=int)
+        latest = attempts[number]
+        handed = any(m.action == "end" and m.fields.get("attempt") == number and m.fields.get("run") == latest.get("run")
+                     and m.fields.get("result") == "done" for m in marks)  # fmt: skip
+        if latest.get("fix") and not handed:
+            return True
+    done = [m.get("head") for m in marks if m.action == "end" and m.fields.get("result") == "done"]
+    head = str((pr.get("head") or {}).get("sha") or "").lower()
+    if not (done and done[-1] and head and done[-1].lower() == head):
+        return False
+    return head in blocking_heads(gateway, int(pr["number"]), po_login)
+
+
+def _queue(cards: list[Any], new_work: list[dict[str, Any]], in_flight: set[int]) -> list[dict[str, Any]]:
+    """Work in flight first (the resume pass comes before new work), then the scheduler's new work in its order.
+
+    The worker has no order of its own (#712): ``new_work`` is ``scheduler.codex_queue``, and work in flight is
+    listed by number.
+    """
+
+    by_number = {card.number: card for card in cards if card.number is not None and card.state == "open"}
+    queue = [{"issue": card.number, "status": card.status, "command": "implement"}
+             for card in sorted(cards, key=lambda c: c.number or 0) if card.number in in_flight]  # fmt: skip
+    seen = {item["issue"] for item in queue}
+    for action in new_work:
+        issue = int(action["issue"])
+        card = by_number.get(issue)
+        if card is None or action.get("kind") not in COMMANDS or not _new_work_card(card, action):
+            continue
+        if issue in seen:
+            if action["kind"] == "refine":
+                # A stale spec record is refined before the work in flight continues (Codex finding 1, #712).
+                next(item for item in queue if item["issue"] == issue)["command"] = "refine"
+            continue
+        seen.add(issue)
+        queue.append({"issue": issue, "status": card.status, "command": action["kind"]})
+    return queue
+
+
+def _own_marks(gateway: Gateway, issue: int, login: str) -> list[Mark]:
+    return parse_marks([c for c in gateway.list_comments(issue) if _by(c, login)])
+
+
+def blocking_review(review: Mapping[str, Any], po_login: str | None) -> bool:
+    """A formal review with blockers from a trusted reviewer other than Codex (Codex Cloud findings never count)."""
+
+    user = review.get("user") or {}
+    login = str(user.get("login") or "")
+    if not login or login == CODEX_BOT_LOGIN:
+        return False
+    if not ((po_login and login == po_login) or str(review.get("author_association") or "") in TRUSTED_ASSOCIATIONS):
+        return False
+    if review.get("state") == "CHANGES_REQUESTED":
+        return True
+    body = str(review.get("body") or "")
+    found = _SUMMARY_BLOCKERS.search(body)
+    return bool(_SUMMARY_COMMAND.search(body) and _SUMMARY_NEXT.search(body) and found
+                and found.group(1).lower() not in ("", "none"))  # fmt: skip
+
+
+def blocking_heads(gateway: Gateway, pr: int, po_login: str | None) -> list[str]:
+    """The reviewed heads of ``pr`` with a blocking review, oldest first, each once; raises ``GatewayError``."""
+
+    heads: list[str] = []
+    for review in gateway.pr_reviews(pr):
+        head = str(review.get("commit_id") or "").lower()
+        if head and head not in heads and blocking_review(review, po_login):
+            heads.append(head)
+    return heads
+
+
+# ── refine queue entry (#535) ─────────────────────────────────────────────────
+
+
+def work_in_flight(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str, str]) -> list[int]:
+    """The open stories, tasks and bugs with work in flight: the numbers ``plan_in_flight`` puts in
+    ``in_implementation`` or ``in_flight`` (issue #711)."""
+
+    plan = in_flight_lists(gateway, facts, env)
+    return sorted({*plan["in_implementation"], *plan["in_flight"]})
+
+
+def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str, str]) -> dict[str, list[int]]:
+    """``plan_in_flight``'s ``in_implementation`` and ``in_flight`` lists, the scheduler's inputs (issue #712).
+
+    A shim: it reads the open PRs and the comments of a story with no PR, passes them to the one in-flight rule
+    (``in_flight.plan_in_flight``) and returns its answer. Open PRs or the comments of an open linked PR that
+    cannot be read raise ``GatewayError``; story comments that cannot be read add no blocker for that story, as
+    before. ``CODEX_BOOKKEEPING_LOGIN`` names the bookkeeping account whose findings make a fix round due; unset, it is
+    the authenticated account (``marker.resolve_login``).
+    """
+
+    from .facts import DEFAULT_PO_LOGIN, STORY_TYPES, linked_pr
+    from .in_flight import plan_in_flight
+
+    minutes = continue_after_minutes(env)
+    unread: set[int] = set()
+    open_prs = gateway.list_open_prs()
+    routing = {s["number"]: s for s in executable_stories(gateway.list_open_issues())}
+    try:
+        dispatcher = resolve_login(gateway, "dispatcher", env)
+        # The bookkeeping account defaults to the authenticated account, as everywhere (Codex finding on PR #728).
+        bookkeeping = resolve_login(gateway, "bookkeeping", env)
+    except Unreadable as exc:
+        raise GatewayError("resolve the dispatcher and bookkeeping logins", str(exc)) from exc
+    rows: list[dict[str, Any]] = []
+    for entry in facts.get("issues") or []:
+        number = entry.get("number")
+        if not isinstance(number, int) or entry.get("type") not in STORY_TYPES:
+            continue
+        pr = linked_pr(open_prs, number)
+        route = {k: v for k, v in routing.get(number, {}).items() if k in ("executors", "review_loop")}
+        if pr is not None:
+            # A fix round due on the PR head holds a WIP place (issue #578): the story and PR comments are read,
+            # and a failed read stops new work (fail closed, issue #712) rather than free the place.
+            row = {"number": number, "pr": _plan_pr(pr), **route, "story_comments": gateway.list_comments(number),
+                   "pr_comments": gateway.list_comments(int(pr["number"]))}  # fmt: skip
+            # Only a Claude draft can be continued (continue_reason), so only its head's check runs are read (#745).
+            if row["pr"]["draft"] and row["pr"]["head"] and any(
+                    str(e).startswith("claude-code-") for e in route.get("executors") or []):
+                try:
+                    row["check_runs"] = gateway.check_runs(str(row["pr"]["head"]))
+                except GatewayError as exc:
+                    log(f"[CODEX-WORKER] Warning: could not read the check runs of PR #{pr['number']}; its draft "
+                        f"holds a WIP place: {exc}")  # fmt: skip
+                    unread.add(number)
+            rows.append(row)
+            continue
+        try:
+            comments = gateway.list_comments(number)
+        except GatewayError as exc:
+            log(f"[CODEX-WORKER] Warning: could not read the comments of #{number}; its blockers are not checked: {exc}")
+            continue
+        rows.append({"number": number, "pr": None, **route, "story_comments": comments})
+    po = (env.get("DECISION_BLOCKER_PO_LOGIN") or "").strip() or DEFAULT_PO_LOGIN
+    plan = plan_in_flight(rows, dispatcher=dispatcher, bookkeeping=bookkeeping, po=po, continue_after_minutes=minutes)
+    # A Claude draft whose check runs could not be read holds a WIP and file-overlap place: the worker may start
+    # less than the Actions scheduler, never more (fail closed, issue #745).
+    return {"in_implementation": sorted({*plan["in_implementation"], *unread}),
+            "in_flight": sorted(set(plan["in_flight"]) - unread)}
+
+
+def continue_after_minutes(env: Mapping[str, str]) -> int:
+    """``CONTINUE_DRAFT_AFTER_MINUTES`` (a whole number of 1 or more, default 60); ``ValueError`` names it otherwise."""
+
+    from .in_flight import DEFAULT_CONTINUE_AFTER_MINUTES
+
+    raw = env.get("CONTINUE_DRAFT_AFTER_MINUTES")
+    if raw is None or raw == "":
+        return DEFAULT_CONTINUE_AFTER_MINUTES
+    if not re.fullmatch(r"[1-9][0-9]*", raw):
+        raise ValueError(f"CONTINUE_DRAFT_AFTER_MINUTES must be a whole number of one or more; got '{raw}'")
+    return int(raw)
+
+
+def _plan_pr(pr: Mapping[str, Any]) -> dict[str, Any]:
+    """The linked-PR fields of a ``plan_in_flight`` row."""
+
+    return {"number": pr.get("number"), "draft": bool(pr.get("draft")), "head": (pr.get("head") or {}).get("sha")}
+
+
+def scheduler_new_work(gateway: Gateway, repo: str, env: Mapping[str, str]) -> NewWork:
+    """The new-work source: ``scheduler.codex_queue``, the scheduler's refinement and implementation start of
+    ``executor:codex`` stories in its order (issues #535, #712).
+
+    It reads the facts and the scheduler limits like the Actions scheduler, and the in-implementation and in-flight
+    lists from PR facts (``in_flight_lists``), as ``scripts/dispatcher-invoke.sh::ask_scheduler`` does; the board
+    status counts for neither (ADR-010). Limits that cannot be used queue no new work (fail closed); work in flight
+    is not affected.
+    """
+
+    from .facts import read_facts
+    from .scheduler import InvalidLimits, choose_next, codex_queue, load_limits
+
+    def new_work() -> list[dict[str, Any]]:
+        try:
+            limits = load_limits(env)
+            continue_after_minutes(env)
+        except InvalidLimits as exc:
+            log(f"[CODEX-WORKER] no new work: scheduler limits: {exc}")
+            return []
+        except ValueError as exc:
+            log(f"[CODEX-WORKER] no new work: {exc}")
+            return []
+        read = read_facts(gateway, repo, env=env)
+        if read.result != "read":
+            raise GatewayError("read scheduler facts", read.error or "unreadable")
+        facts = read.to_dict()
+        plan = in_flight_lists(gateway, facts, env)
+        first = choose_next(facts, in_implementation=plan["in_implementation"], in_flight=plan["in_flight"],
+                            limits=limits, executor="codex")  # fmt: skip
+        codex = {i.get("number") for i in facts.get("issues") or [] if i.get("executor") == CODEX_EXECUTOR_LABEL}
+        failed = next((s for s in first.skipped if s.get("issue") in codex
+                       and str(s.get("reason") or "").startswith("unreadable")
+                       and "comments" not in str(s.get("reason"))), None)  # fmt: skip
+        # A story whose spec record or facts cannot be read: report the failed read and start nothing (fail
+        # closed). Comments that cannot be read only skip that story, as on the Actions path.
+        if failed:
+            raise GatewayError(f"read the facts of #{failed['issue']}", str(failed["reason"]))
+        return codex_queue(facts, in_implementation=plan["in_implementation"], in_flight=plan["in_flight"],
+                           limits=limits)  # fmt: skip
+
+    return new_work
