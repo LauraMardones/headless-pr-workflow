@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,6 +31,7 @@ from headless_pr_workflow.codex_review_bookkeeping import (
     BookkeepingConfig,
     BookkeepingError,
     TOKEN_SCOPES_DOC,
+    THREAD_RESOLVE_TOKEN_ENV,
     GhCliGateway,
     RemainingThread,
     ResolvedThread,
@@ -1749,6 +1752,7 @@ def test_gateway_resolves_a_thread_through_the_mutation_and_requires_confirmatio
 
 
 def test_gateway_resolve_failure_names_a_missing_scope(monkeypatch):
+    monkeypatch.delenv(THREAD_RESOLVE_TOKEN_ENV, raising=False)
     stderr = "gh: " + refused("resolveReviewThread", "repo")
     monkeypatch.setattr(bookkeeping.subprocess, "run", lambda command, **kwargs: Completed(returncode=1, stderr=stderr))
 
@@ -1757,6 +1761,97 @@ def test_gateway_resolve_failure_names_a_missing_scope(monkeypatch):
 
     assert error.value.step == "resolve review thread"
     assert "`repo`" in error.value.message and TOKEN_SCOPES_DOC in error.value.message
+
+
+# --- The thread resolution runs with the App's installation token (issue #893) ------------------
+
+RESOLVED_T1 = json.dumps({"data": {"resolveReviewThread": {"thread": {"id": "T1", "isResolved": True}}}})
+APP_TOKEN = "app-installation-token"
+CALLER_TOKEN = "caller-project-token"
+
+
+def gh_token_of(kwargs) -> str | None:
+    """The GH_TOKEN a faked `subprocess.run` call would hand to its child."""
+
+    env = kwargs.get("env")
+    return (env if env is not None else os.environ).get("GH_TOKEN")
+
+
+@pytest.mark.parametrize(
+    ("resolve_token", "expected"),
+    [(APP_TOKEN, APP_TOKEN), (None, CALLER_TOKEN), ("", CALLER_TOKEN)],
+    ids=["set", "unset", "empty"],
+)
+def test_gateway_resolves_a_thread_with_the_app_token_only_when_it_is_set(monkeypatch, resolve_token, expected):
+    monkeypatch.setenv("GH_TOKEN", CALLER_TOKEN)
+    if resolve_token is None:
+        monkeypatch.delenv(THREAD_RESOLVE_TOKEN_ENV, raising=False)
+    else:
+        monkeypatch.setenv(THREAD_RESOLVE_TOKEN_ENV, resolve_token)
+    tokens = []
+
+    def fake_run(command, **kwargs):
+        tokens.append(gh_token_of(kwargs))
+        return Completed(RESOLVED_T1)
+
+    monkeypatch.setattr(bookkeeping.subprocess, "run", fake_run)
+    GhCliGateway("owner/repo").resolve_review_thread("T1")
+
+    assert tokens == [expected]
+    assert os.environ["GH_TOKEN"] == CALLER_TOKEN
+
+
+def test_no_other_gateway_call_receives_the_app_token(monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", CALLER_TOKEN)
+    monkeypatch.setenv(THREAD_RESOLVE_TOKEN_ENV, APP_TOKEN)
+    tokens = {}
+    current = []
+
+    def fake_run(command, **kwargs):
+        tokens[current[0]] = gh_token_of(kwargs)
+        if command[0] == "bash":
+            return SimpleNamespace(stdout=b"## Session Summary\n", stderr=b"", returncode=0)
+        if "comments" in " ".join(command) and "POST" in command:
+            return Completed(json.dumps({"html_url": "https://github.com/owner/repo/pull/123#issuecomment-9"}))
+        return Completed('{"body":"first"}\n' if "comments" in " ".join(command) else "[]")
+
+    monkeypatch.setattr(bookkeeping.subprocess, "run", fake_run)
+    gateway = GhCliGateway("owner/repo")
+    calls = {
+        "read": lambda: gateway.fetch_issue_comments(STORY),
+        "list": gateway.list_open_ready_prs,
+        "comment post": lambda: gateway.post_comment(PR, "body"),
+        "review request": lambda: gateway.post_comment(PR, review_request_body(HEAD_SHA, ordinal=1)),
+        "Session Summary": lambda: gateway.session_summary(("--command", "review")),
+    }
+    for name, call in calls.items():
+        current[:] = [name]
+        call()
+
+    assert tokens == {name: CALLER_TOKEN for name in calls}
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        Completed(returncode=1, stderr="gh: Resource not accessible by integration"),
+        Completed(json.dumps({"data": None, "errors": [{"message": "Resource not accessible by integration"}]})),
+    ],
+    ids=["gh-failure", "graphql-error"],
+)
+def test_a_refused_resolution_under_the_app_token_names_the_app_permission(monkeypatch, refusal):
+    monkeypatch.setenv(THREAD_RESOLVE_TOKEN_ENV, APP_TOKEN)
+    monkeypatch.setattr(bookkeeping.subprocess, "run", lambda command, **kwargs: refusal)
+
+    with pytest.raises(BookkeepingError) as error:
+        GhCliGateway("owner/repo").resolve_review_thread("T1")
+
+    assert error.value.step == "resolve review thread"
+    message = error.value.message
+    assert "`Pull requests: Read and write`" in message and "GitHub App" in message
+    assert "Resource not accessible by integration" in message
+    assert "`repo`" not in message and TOKEN_SCOPES_DOC not in message
+    assert APP_TOKEN not in message
 
 
 # --- Exit code 3 and the errors file (issue #330) ------------------------------------------------
