@@ -20,13 +20,11 @@ from tests.github_scenarios import (
     scenario_separate_session_review,
     scenario_stale_approval,
 )
-
 from tests.test_workflow_status import (
     make_clean_local_state,
     make_dirty_local_state,
     make_failed_local_state,
 )
-
 
 # ---------------------------------------------------------------------------
 # CLI tests
