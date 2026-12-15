@@ -38,6 +38,24 @@ Examples:
 
 Repo adapters may add gates to pre-review or pre-merge flows. They must not weaken core gates.
 
+### Atlas adapter
+
+- Adapter name: atlas.
+- Adapter type: `repo`.
+- Inputs: `.hpw/atlas.json` (`include` and `exclude` patterns, optional `map_name`, `system_map` and `comment_styles`), the files `git ls-files` lists, each counted file's description and each folder map.
+- Commands: `python -m headless_pr_workflow.atlas check`, `generate` and `report`, each with `[--root DIR] [--config PATH]`; the pytest helper `assert_atlas_complete(root)`.
+- Core gate it depends on: the required check (the `pytest` check) of the repository.
+- Gate it adds: every counted file starts with a description of 1-5 lines, each folder map matches the files and the system map links each folder map.
+- Failure: blocking. `check` exits `1` on a gap and `2` when an input cannot be read; the helper never skips.
+
+Switch-on steps for another repository:
+
+1. Install HPW (the module is stdlib-only and loads by file path).
+2. Add `.hpw/atlas.json` with `include` patterns.
+3. Run `python -m headless_pr_workflow.atlas generate` to write the folder maps.
+4. Write the descriptions and the system map.
+5. Run the check in the repository's required check, as a pytest test that calls `assert_atlas_complete` or as a CI step running `python -m headless_pr_workflow.atlas check`.
+
 ## Assistant Adapters
 
 Assistant adapters provide optional session guidance for tools such as Claude, Codex, Gemini, Copilot, or future assistants.
