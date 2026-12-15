@@ -12,6 +12,7 @@ from headless_pr_workflow.dispatcher import codex_worker
 from headless_pr_workflow.dispatcher.codex_worker import Config, claim, finish, record_progress
 from headless_pr_workflow.dispatcher.gateway import GatewayError
 from headless_pr_workflow.dispatcher.marker import merge_owner_marker
+from headless_pr_workflow.dispatcher.write import APP_LOGIN
 from tests.test_dispatcher_write_block import PO
 from tests.test_codex_worker import (  # noqa: F401
     BOT, BRANCH, CONFIG, H1, H2, H3, H4, REPO, REVIEW_SUMMARY, T0, Gate, _env, _scheduler, blockers, claims, do_claim, gh, handed_off, settings,
@@ -226,12 +227,45 @@ def test_ac2_a_replayed_fix_round_claim_keeps_its_round(gh, settings):
     ("CHANGES_REQUESTED", "", "chatgpt-codex-connector", "NONE", False),
     ("CHANGES_REQUESTED", "", "stranger", "NONE", False),
     ("CHANGES_REQUESTED", "", "teammate", "COLLABORATOR", True),
+    # #955: the dispatcher's own Claude /review account counts, though GitHub shows it as a CONTRIBUTOR.
+    ("CHANGES_REQUESTED", "", APP_LOGIN, "CONTRIBUTOR", True),
+    ("COMMENTED", REVIEW_SUMMARY.format(head=H1, blockers="test missing for AC 2", next="implementation"), APP_LOGIN,
+     "CONTRIBUTOR", True),
+    ("COMMENTED", REVIEW_SUMMARY.format(head=H1, blockers="none", next="merge"), APP_LOGIN, "CONTRIBUTOR", False),
+    ("APPROVED", "", APP_LOGIN, "CONTRIBUTOR", False),
+    ("CHANGES_REQUESTED", "", "contributor", "CONTRIBUTOR", False),
+    ("CHANGES_REQUESTED", "", "", "OWNER", False),
 ])
 def test_ac3_only_a_trusted_non_codex_review_with_blockers_starts_a_fix_round(gh, settings, state, body, login,
                                                                                association, blocking):
     handed_off(gh)
     gh.review(12, H1, state, body, login, association)
     result = do_claim(gh, settings, run="r2")
+    if blocking:
+        assert result.result == "claimed" and result.fields["invocation"]["fix_round"]["round"] == 1
+    else:
+        assert result.fields["skipped"] == [{"issue": 5, "reason": "handed-off-on-head"}]
+
+
+def test_955_a_dispatcher_review_with_blockers_on_the_handed_off_head_claims_a_fix_round_from_in_review(gh, settings):
+    handed_off(gh, status="In review")
+    gh.review(12, H1, login=APP_LOGIN, association="CONTRIBUTOR")
+    assert codex_worker.read_queue(gh, lambda: [], BOT, PO) == [{"issue": 5, "status": "In review",
+                                                                  "command": "implement"}]  # fmt: skip
+    result = do_claim(gh, settings, run="r2")
+    assert result.result == "claimed"
+    assert result.fields["invocation"]["resume"] == {"pr": 12, "branch": BRANCH, "head": H1}
+    assert result.fields["invocation"]["fix_round"] == {"round": 1, "max": 3, "pr": 12, "reviewed_head": H1}
+
+
+@pytest.mark.parametrize(("env", "blocking"), [
+    ({"CODEX_BOOKKEEPING_LOGIN": "hpw-bookkeeper"}, True),
+    ({}, False),  # unset: the account is an ordinary CONTRIBUTOR
+])
+def test_955_the_codex_bookkeeping_login_counts_only_when_it_is_set(gh, settings, env, blocking):
+    handed_off(gh)
+    gh.review(12, H1, login="hpw-bookkeeper", association="CONTRIBUTOR")
+    result = do_claim(gh, settings, run="r2", env=env)
     if blocking:
         assert result.result == "claimed" and result.fields["invocation"]["fix_round"]["round"] == 1
     else:
