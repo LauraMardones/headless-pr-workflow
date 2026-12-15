@@ -1,7 +1,7 @@
 """Issue #542: the Codex worker's eligibility command (reserve and Claude review capacity).
 
 Fakes stand in for the Codex allowance reading, the Claude allowance probe and the PR facts; no model session
-runs. Variables and reasons named here are the ones docs/DISPATCHER-CONFIG.md → "Eligibility command" lists.
+runs. Variables and reasons named here are the ones docs/DISPATCHER-CODEX-WORKER.md → "Eligibility command" lists.
 """
 
 from __future__ import annotations
@@ -367,7 +367,7 @@ def test_the_hook_runs_through_an_explicit_bash_command_as_the_docs_set_it_up():
     proc = subprocess.run(argv, capture_output=True, encoding="utf-8", env=host_env(), timeout=60)
     assert proc.returncode == 2 and proc.stdout == ""
     assert codex_worker.command_gate(command)("o/r", 1, "bogus") == (False, "eligibility-unreadable")
-    docs = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
+    docs = (REPO_ROOT / "docs" / "DISPATCHER-CODEX-WORKER.md").read_text(encoding="utf-8")
     # The WSL 2 setup (#788): Ubuntu's bash and an absolute WSL path, no Git Bash and no Windows paths.
     clone = "/home/po/dev/headless-pr-workflow/scripts"
     assert f'CODEX_WORKER_ELIGIBILITY_COMMAND="bash {clone}/codex-eligibility.sh"' in docs
@@ -442,7 +442,7 @@ def test_the_worker_never_reaches_for_claude_work_when_it_waits(gh, settings):
 
 
 def test_the_docs_name_the_same_variables_and_reasons():
-    text = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "docs" / "DISPATCHER-CODEX-WORKER.md").read_text(encoding="utf-8")
     for word in ("CODEX_RESERVE_FIVE_HOUR_PERCENT", "CODEX_RESERVE_WEEKLY_PERCENT", "CODEX_REVIEW_QUEUE_MAX",
                  "CODEX_ALLOWANCE_COMMAND", "CODEX_ALLOWANCE_TIMEOUT", "CLAUDE_ALLOWANCE_COMMAND",
                  "CODEX_CLAUDE_PROBE_TIMEOUT", "codex-reserve", "reserve-config", "claude-reserve", "review-queue",

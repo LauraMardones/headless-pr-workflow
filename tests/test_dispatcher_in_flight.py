@@ -294,8 +294,8 @@ def _section(path, heading: str) -> str:
 
 
 def test_ac12_dispatcher_config_names_the_fact_behind_each_step():
-    flow = _section(DOCS / "DISPATCHER-CONFIG.md", "## Codex review loop hand-off and resume")
-    facts = _section(DOCS / "DISPATCHER-CONFIG.md", "### Work in flight from PR facts")
+    flow = _section(DOCS / "DISPATCHER-REVIEW-LOOP.md", "## Codex review loop hand-off and resume")
+    facts = _section(DOCS / "DISPATCHER-REVIEW-LOOP.md", "### Work in flight from PR facts")
     for needle in ("ignoring the mergeability gate", "`policy`, `checks`, `approval`, `threads` and `head`",
                    "a merged linked PR", "the bookkeeping job's findings marker", "`hand-off-pending` marker",
                    "with no `hand-off-done` marker", "not in the merge step", "`hpw dispatcher in-flight plan`",

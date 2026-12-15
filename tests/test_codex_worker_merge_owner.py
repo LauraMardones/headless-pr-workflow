@@ -245,7 +245,7 @@ def test_886_ac5_ac6_the_dispatchers_merge_owner_read_holds_for_the_workers_mark
 
 def test_886_ac6_the_docs_name_the_worker_as_a_merge_owner_writer():
     policy = (REPO_ROOT / "docs" / "MERGE-POLICY.md").read_text(encoding="utf-8")
-    config = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
+    config = (REPO_ROOT / "docs" / "DISPATCHER-CODEX-WORKER.md").read_text(encoding="utf-8") + "\n## "
     for doc in (policy, config):
         assert "codex-end result=done" in doc and "#886" in doc
     section = config[config.index("## Local Codex worker"):]
