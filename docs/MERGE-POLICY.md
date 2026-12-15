@@ -57,6 +57,8 @@ When `docs/required-check-policy.json` declares `required_status_checks` as `req
 
 A `required` policy never yields `policy_absent` or `absent-ok`. Because of the "no required checks configured" row, `docs/required-check-policy.json` must be switched to `required` only after branch protection actually requires the check; switching it earlier blocks every PR targeting that branch.
 
+The `pytest` check includes the atlas check over the folders named in `.hpw/atlas.json`.
+
 ## Approval Gate: Independent Review
 
 The approval gate is satisfied when a reviewer independent of the implementer found no blockers on the exact current head SHA (ADR-007). A repository with one maintainer is the normal case, not an exception: no second human approver is expected.
