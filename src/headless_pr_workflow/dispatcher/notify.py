@@ -171,10 +171,16 @@ def _title(gateway: Gateway, number: int, kind: str) -> str:
         return f"{kind} #{number}"
 
 
+CLOSURE_THEN = (
+    "the PO replies yes on GitHub once the technical summary appears and runs /verify-closure {n} again to close the issue; "
+    "no sends it back for rework and leaves it open"
+)
+
+
 def _event(gateway: Gateway, repo: str, event: str, number: int, kind: str) -> dict[str, Any]:
     next_step = render_next_step(
         "/verify-closure", number, f"{CLAUDE_CODE} or {CODEX}",
-        "the PO's reply yes closes the issue and no sends it back")  # fmt: skip
+        f"{CLOSURE_THEN.format(n=number)}")  # fmt: skip
     context = {
         f"{kind.lower()}_title": _title(gateway, number, kind),
         "summary_url": f"https://github.com/{repo}/issues/{number}",
