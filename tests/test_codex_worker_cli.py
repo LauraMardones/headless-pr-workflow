@@ -163,7 +163,7 @@ def test_the_scheduled_task_script_passes_through_to_hpw(tmp_path):
 
 
 def test_the_dispatcher_config_documents_the_worker_protocol():
-    doc = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
+    doc = (REPO_ROOT / "docs" / "DISPATCHER-CODEX-WORKER.md").read_text(encoding="utf-8") + "\n## "
     section = doc[doc.index("## Local Codex worker"):]
     section = section[:section.index("\n## ", 3)]
     for word in ("codex-claim", "codex-progress", "codex-renew", "codex-end", "codex-wait", "CODEX_WORKER_ID", "CODEX_WORKER_RUN_ID",

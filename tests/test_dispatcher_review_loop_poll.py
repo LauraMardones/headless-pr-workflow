@@ -492,7 +492,7 @@ def test_ac16_adapters_describes_the_review_loop():
 def test_ac16_dispatcher_config_describes_hand_off_and_resume():
     text = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
     assert "Ready to merge" not in text
-    flow = section("docs/DISPATCHER-CONFIG.md", "## Codex review loop hand-off and resume")
+    flow = section("docs/DISPATCHER-REVIEW-LOOP.md", "## Codex review loop hand-off and resume")
     for needle in ("### Hand-off after `/implement`", "### The merge step", "### Fix round",
                    "### Order", "`CODEX_FIX_ROUND_MAX`", "One merge attempt per head",
                    "`--resume`", "[RESUME SKIP]", "`in_merge`", "`in_implementation`"):

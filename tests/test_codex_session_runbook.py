@@ -16,7 +16,7 @@ from headless_pr_workflow.dispatcher.codex_worker import claim, finish
 from headless_pr_workflow.dispatcher.gateway import GatewayError
 from tests.test_codex_worker import BOT, CONFIG, H1, REPO, Gate, WorkerGitHub, gh, settings  # noqa: F401
 
-DOC = (Path(__file__).resolve().parents[1] / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
+DOC = (Path(__file__).resolve().parents[1] / "docs" / "DISPATCHER-CODEX-WORKER.md").read_text(encoding="utf-8")
 LIMITS = scheduler.Limits(wip=2, buffer_min=2, buffer_max=4)
 
 

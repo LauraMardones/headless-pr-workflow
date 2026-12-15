@@ -7,7 +7,7 @@
 # `finish`. It runs the local
 # Codex worker, `hpw dispatcher codex-worker`, and passes its JSON line and
 # exit code through unchanged. Setup, markers and recovery:
-# docs/DISPATCHER-CONFIG.md → "Local Codex worker".
+# docs/DISPATCHER-CODEX-WORKER.md → "Local Codex worker".
 #
 # Usage:
 #   scripts/codex-worker.sh claim    --repo <owner/repo> [--owner <id>] [--run <id>] [--dry-run]
