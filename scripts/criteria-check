@@ -42,6 +42,12 @@ Inputs:
                     `Delivered by` cell names at least one skipped issue. Every
                     `#<n>` in that cell is a named issue, except `PR #<n>`.
 
+PO check          an Epic criterion that no Feature criterion serves and the coverage
+                    table does not trace, whose **Verified by:** line contains "the PO"
+                    (whole words, any case), is listed as
+                    `E<n>: PO check - no Feature criterion serves it; the PO verifies it at closure`
+                    and gives no finding; `--json` marks it `"po_check": true`.
+
 Findings (each exit 1): spec-no-epic-criteria, epic-criterion-uncovered,
 feature-prefix-missing, feature-prefix-duplicate, feature-criterion-unparsed,
 feature-criterion-wrong-prefix, feature-criterion-no-parent,
@@ -51,7 +57,7 @@ coverage-table-issue-open (a traced row names an open child),
 coverage-table-issue-not-child (a traced row names an issue that is not a child).
 
 Exit codes:
-  0  no finding (skipped issues and traced Epic criteria are not findings).
+  0  no finding (skipped issues, traced Epic criteria and PO checks are not findings).
   1  one or more findings.
   2  a read failed, the issue list may be cut off, the spec is missing or
      ambiguous, the Epic is not type:epic, a closed child issue's creation date
@@ -118,6 +124,8 @@ class Result:
     skipped: list[tuple[int, str]] = field(default_factory=list)
     # Epic criterion -> [(issue, "closed" | "open" | "not a child")] for a criterion traced by the coverage table
     traces: dict[str, list[tuple[int, str]]] = field(default_factory=dict)
+    # Epic criteria that no Feature serves, the coverage table does not trace and the PO verifies
+    po_checks: set[str] = field(default_factory=set)
 
 
 # --- GitHub reads (stubbed in tests) -------------------------------------------------
@@ -235,6 +243,22 @@ def epic_criteria(spec_text: str) -> list[str]:
         if match and f"E{match.group(1)}" not in ids:
             ids.append(f"E{match.group(1)}")
     return ids
+
+
+def epic_po_checks(spec_text: str) -> set[str]:
+    """Epic criteria whose **Verified by:** line names "the PO" (whole words, any case)."""
+    section = parse_sections(spec_text).get("Acceptance Criteria", "")
+    found: set[str] = set()
+    seen: set[str] = set()
+    for item in list_items(section):
+        match = re.match(r"\*\*E(\d+):\*\*", item)
+        if not match or f"E{match.group(1)}" in seen:
+            continue
+        seen.add(f"E{match.group(1)}")
+        verified = re.search(r"\*\*Verified by:?\*\*:?(.*)", item, re.I)
+        if verified and re.search(r"\bthe\s+PO\b", verified.group(1), re.I):
+            found.add(f"E{match.group(1)}")
+    return found
 
 
 def story_criteria(body: str) -> list[Criterion]:
@@ -423,12 +447,16 @@ def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues:
             feature_criteria[feature.number] = success_criteria_ids(feature.body)
 
     child_states = {issue.number: issue.state.upper() for issue in children}
+    po_verified = epic_po_checks(spec_text)
     for epic_id in epic_ids:
         result.coverage.append((epic_id, served[epic_id]))
         if served[epic_id]:
             continue  # covered by a Feature criterion; the coverage table is not read
         named = coverage_table_issues(epic_body, epic_id) or []
         if not any(number in pre_cutoff for number in named):
+            if epic_id in po_verified:
+                result.po_checks.add(epic_id)
+                continue
             add("epic-criterion-uncovered", None, epic_id, "no Feature criterion serves it")
             continue
         trace = []
@@ -479,12 +507,15 @@ def check_epic(epic: int, spec_path: str, spec_ref: str, spec_text: str, issues:
 # --- output --------------------------------------------------------------------------
 
 def coverage_line(epic_id: str, entries: list[tuple[str, int]],
-                  trace: list[tuple[int, str]] | None = None, epic: int | None = None) -> str:
+                  trace: list[tuple[int, str]] | None = None, epic: int | None = None,
+                  po_check: bool = False) -> str:
     if entries:
         return f"{epic_id}: covered by " + ", ".join(f"{cid} (#{num})" for cid, num in entries)
     if trace is not None:
         return (f"{epic_id}: traced by the coverage table of #{epic}: "
                 + ", ".join(f"#{number} ({state})" for number, state in trace))
+    if po_check:
+        return f"{epic_id}: PO check - no Feature criterion serves it; the PO verifies it at closure"
     return f"{epic_id}: not covered"
 
 
@@ -492,7 +523,7 @@ def render_text(epic: int, result: Result) -> list[str]:
     count = len(result.findings)
     verdict = "pass - 0 findings" if not count else f"fail - {count} findings"
     lines = [f"#{epic}: {verdict}", f"spec: {result.spec_path} @ {result.spec_ref}"]
-    lines += [coverage_line(epic_id, entries, result.traces.get(epic_id), epic)
+    lines += [coverage_line(epic_id, entries, result.traces.get(epic_id), epic, epic_id in result.po_checks)
               for epic_id, entries in result.coverage]
     for finding in result.findings:
         issue = f"#{finding.issue}" if finding.issue is not None else "-"
@@ -511,7 +542,8 @@ def render_json(epic: int, repo: str, result: Result | None, error: str | None) 
         "coverage": [
             {"epic_criterion": epic_id, "features": [{"criterion": cid, "issue": num} for cid, num in entries],
              "table_trace": (None if epic_id not in result.traces else
-                             [{"issue": number, "state": state} for number, state in result.traces[epic_id]])}
+                             [{"issue": number, "state": state} for number, state in result.traces[epic_id]]),
+             "po_check": epic_id in result.po_checks}
             for epic_id, entries in (result.coverage if result else [])
         ],
         "findings": [
