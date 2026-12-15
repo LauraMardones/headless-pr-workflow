@@ -393,7 +393,9 @@ with no merged spec is verified from its issue body as before, and the summary
 says `Spec: none found — criteria taken from the issue body`.
 
 For an Epic with a merged spec, `scripts/criteria-check --epic <n> --ref <SHA>`
-is a required check; its output goes under `### Coverage check`. A criterion
+is a required check; its output goes under `### Coverage check`. An uncovered
+Epic criterion whose **Verified by:** line names "the PO" is listed there as a
+PO check, not as a finding. A criterion
 whose **Verified by:** line names "the PO" may get the result `PO CHECK`: the
 verifier cites what it can prove, and the summary's `### PO hands-on checks`
 section gives the PO numbered steps, the exact text to post, the expected
