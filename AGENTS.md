@@ -134,6 +134,10 @@ Quick reference for constraints specific to the Codex Windows sandbox. Each entr
 | pytest temp root outside sandbox | Setup errors on first test run | `conftest.py` sets the temp root to `.pytest_sessions/` above the repo when `PYTEST_DEBUG_TEMPROOT` is unset (#135, #384). If errors persist, set `PYTEST_DEBUG_TEMPROOT=C:\tmp`. See [Running Tests](#running-tests). |
 | `gh` CLI blocked | `gh issue view` and similar commands are denied | Use `mcp__github__*` tools exclusively. `/merge` cannot run there because the merge gate needs GraphQL-capable `gh`. See [GitHub Operations](#github-operations). |
 
+## Catch-all Issues
+
+Follow-up work found outside `/implement` and `/review` is filed as a catch-all issue with `hpw catch-all-issue create --repo <owner/repo> --found-under <epic> --origin <link> --title <text> --reason <text>` (`--kind bug` for a defect). An existing issue is checked with `hpw catch-all-issue link <n> --repo <owner/repo>`. `--found-under` is an open `type:epic` issue, never a Story; the helper refuses any other number. Where `gh` is unavailable, the GitHub plugin creates the issue with the same lines.
+
 ## Branch Naming
 
 Name every branch `<agent>/issue-<number>-<short-slug>`, or

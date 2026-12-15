@@ -283,3 +283,19 @@ def test_workflow_commands_document_codex_review_name_collision() -> None:
     assert "Codex" in collision
     assert "`/review`" in collision
     assert 'say "Follow .claude/commands/review.md for PR <n>"' in collision
+
+
+def test_agents_md_names_the_catch_all_issue_helper() -> None:
+    import re
+
+    from headless_pr_workflow import catch_all
+
+    section = _agents_section("Catch-all Issues")
+    assert "hpw catch-all-issue create" in section
+    assert "hpw catch-all-issue link" in section
+    assert "--found-under" in section
+    assert "open `type:epic` issue" in section
+    assert "`gh` is unavailable" in section and "GitHub plugin" in section
+    text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    for number in (catch_all.CATCH_ALL_EPIC, catch_all.CATCH_ALL_FEATURE):
+        assert re.search(rf"(?<![0-9]){number}(?![0-9])", text) is None
