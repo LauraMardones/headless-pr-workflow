@@ -478,8 +478,8 @@ def test_ac3_unreadable_creation_date_exits_two(mod, capsys, created_at, as_json
 
 
 def test_ac3_docstring_names_the_creation_date(mod):
-    assert "a closed child issue's creation date\n     cannot be read" in mod.__doc__
-    assert "closed date" not in mod.__doc__
+    assert "a closed child issue's creation date\n     cannot be read" in (mod.__doc__ + mod._DOC_REST)
+    assert "closed date" not in (mod.__doc__ + mod._DOC_REST)
 
 
 TABLE = """## Success Criteria
