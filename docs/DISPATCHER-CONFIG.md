@@ -126,6 +126,8 @@ scripts/hpw dispatcher scheduler next --repo <owner/repo> --in-implementation <n
 
 **Codex-assigned stories.** The Actions scheduler never chooses story refinement for an `executor:codex` story, task or bug (`codex-assigned`, a `[SCHEDULER] skip` line): the [local Codex worker](DISPATCHER-CODEX-WORKER.md#local-codex-worker) refines it. Feature and Epic refinement stay here. A story, task or bug with more than one `executor:` label, in any order, is chosen by neither the Actions scheduler nor the Codex worker (`conflicting-executor-labels <labels>`, a `[SCHEDULER] skip` line; issue #712): it needs exactly one.
 
+**Codex proof record.** The live proof of the Codex worker on stories #627 and #840 (issue #543) is recorded in [issue-543-codex-proof.md](issue-543-codex-proof.md).
+
 **Order of actions in a run** (#460 → Decisions "Order of actions in a run"). One model session at a time:
 
 1. work in flight, found from pull request facts (the resume pass: the merge step, fix rounds, pending hand-offs, the review step, conflict rounds; see [Work in flight from PR facts](DISPATCHER-REVIEW-LOOP.md#work-in-flight-from-pr-facts));
