@@ -1,5 +1,5 @@
 {
-  "include": ["src/*", "scripts/*", "tests/test_d*"],
+  "include": ["src/*", "scripts/*", "tests/test_d*", "tests/[!t]*", "tests/test_[!d]*"],
   "exclude": ["tests/fixtures/*"],
   "system_map": null
 }

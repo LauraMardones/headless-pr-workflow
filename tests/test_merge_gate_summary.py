@@ -1,3 +1,5 @@
+"""Tests of scripts/merge-gate-summary: its argument checks, dry-run output and gate lines."""
+
 from __future__ import annotations
 
 import importlib.util

@@ -1,3 +1,5 @@
+"""Builders and named scenarios of pull request facts (reviews, checks, threads, timelines) shared by the gate tests."""
+
 from __future__ import annotations
 
 from dataclasses import replace

@@ -1,3 +1,5 @@
+"""Tests of the pre-merge gate: draft, stale approval, checks and review threads each block a merge."""
+
 import pytest
 
 from headless_pr_workflow.pre_merge import summarize_pre_merge

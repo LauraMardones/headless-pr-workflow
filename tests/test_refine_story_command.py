@@ -1,3 +1,5 @@
+"""Content assertions on .claude/commands/refine-story.md: mapping, follow-ups and catch-all issue rules."""
+
 from pathlib import Path
 import pytest
 
