@@ -1,11 +1,11 @@
 """Facts reader: ``hpw dispatcher facts read`` (issue #283, ADR-010, ADR-014).
-
-Every path runs against a Python fake gateway that records its calls: no network, no real
-``gh``, and the reader must never call a write. The gateway read operations are covered
-against a Python stand-in for ``gh`` in test_dispatcher_facts_block_real_gateway.py; the files-affected
-parser, the Epic's own refinement and the parity with scripts/refine-check are in
-test_dispatcher_facts_block_files_parity.py. This file holds the shared fake gateway and fixtures.
 """
+
+# Every path runs against a Python fake gateway that records its calls: no network, no real
+# ``gh``, and the reader must never call a write. The gateway read operations are covered
+# against a Python stand-in for ``gh`` in test_dispatcher_facts_block_real_gateway.py; the files-affected
+# parser, the Epic's own refinement and the parity with scripts/refine-check are in
+# test_dispatcher_facts_block_files_parity.py. This file holds the shared fake gateway and fixtures.
 
 from __future__ import annotations
 

@@ -1,24 +1,24 @@
 """Parity baseline for the in-flight PR-fact rules (issue #571, Epic #519, Feature #525).
-
-Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
-implementation. For every case below, one set of GitHub facts (open and closed PRs, the story,
-its comments, the merge-gate line) goes through each copy of the rule, as its entry point calls
-it, and the decision of each copy is recorded in ``BASELINE``. Shell copies run for real in bash
-(``scripts/lib/*.sh`` sourced, ``scripts/dispatcher-invoke.sh`` functions extracted) against a
-fake ``gh`` that, like the GitHub REST API, returns only the first 100 items of a list read
-without ``--paginate``. Python copies get a fake gateway that raises ``GatewayError`` for a read
-that fails.
-
-``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class
-of the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose
-copies agree must not be in it, and a divergent case must be. Nothing here changes a decision:
-the tests only record today's behaviour, so #556 and #557 can show that consolidation keeps it.
-
-Decisions are normalised per rule, as named in each rule's ``*_decisions`` function.
-
-The entry-equivalence tests (#649, #650, #773 and #708, #711, #745, #798) live in
-``test_dispatcher_parity_in_flight_entries_blocker_gate.py`` and ``..._entries_plan.py``.
 """
+
+# Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
+# implementation. For every case below, one set of GitHub facts (open and closed PRs, the story,
+# its comments, the merge-gate line) goes through each copy of the rule, as its entry point calls
+# it, and the decision of each copy is recorded in ``BASELINE``. Shell copies run for real in bash
+# (``scripts/lib/*.sh`` sourced, ``scripts/dispatcher-invoke.sh`` functions extracted) against a
+# fake ``gh`` that, like the GitHub REST API, returns only the first 100 items of a list read
+# without ``--paginate``. Python copies get a fake gateway that raises ``GatewayError`` for a read
+# that fails.
+#
+# ``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class
+# of the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose
+# copies agree must not be in it, and a divergent case must be. Nothing here changes a decision:
+# the tests only record today's behaviour, so #556 and #557 can show that consolidation keeps it.
+#
+# Decisions are normalised per rule, as named in each rule's ``*_decisions`` function.
+#
+# The entry-equivalence tests (#649, #650, #773 and #708, #711, #745, #798) live in
+# ``test_dispatcher_parity_in_flight_entries_blocker_gate.py`` and ``..._entries_plan.py``.
 
 from __future__ import annotations
 

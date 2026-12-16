@@ -1,10 +1,10 @@
 """The resume pass finds work in flight from PR facts, not from board statuses (issue #475).
-
-Drives the real ``scripts/dispatcher-invoke.sh --resume`` with the fakes in
-``tests/dispatcher_fakes.py``. Each test sets the board card to a status that does
-not match the step, so only the PR facts can select the story. The rule itself is
-tested in ``tests/test_dispatcher_in_flight.py``.
 """
+
+# Drives the real ``scripts/dispatcher-invoke.sh --resume`` with the fakes in
+# ``tests/dispatcher_fakes.py``. Each test sets the board card to a status that does
+# not match the step, so only the PR facts can select the story. The rule itself is
+# tested in ``tests/test_dispatcher_in_flight.py``.
 
 from __future__ import annotations
 
