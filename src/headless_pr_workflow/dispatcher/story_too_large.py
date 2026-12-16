@@ -1,13 +1,12 @@
-"""The "story too large for one session" record of a planned handoff (issue #730, Epic #733 E7).
+"""The "story too large for one session" record of a planned handoff (issue #730, Epic #733 E7)."""
 
-When an ``/implement`` session stops at its turn budget, the dispatcher's draft blocker (``session_blocker._post_for``)
-carries this record: the story, the number of paths its ``## Files affected`` lists (``facts.files_affected``, the
-count ``refine-check`` uses), the files its PR changed and the number of ``/implement`` sessions so far (trusted
-``Command: implement`` Session Summaries on the story and on its PR). ``build_record`` makes the record from those
-inputs, ``record_text`` and ``record_marker`` write it as one line each, and ``parse_record`` reads the marker back.
-
-A fact that could not be read is passed as ``None`` and written as ``unreadable``. Pure: no gateway, no model, no write.
-"""
+# When an ``/implement`` session stops at its turn budget, the dispatcher's draft blocker (``session_blocker._post_for``)
+# carries this record: the story, the number of paths its ``## Files affected`` lists (``facts.files_affected``, the
+# count ``refine-check`` uses), the files its PR changed and the number of ``/implement`` sessions so far (trusted
+# ``Command: implement`` Session Summaries on the story and on its PR). ``build_record`` makes the record from those
+# inputs, ``record_text`` and ``record_marker`` write it as one line each, and ``parse_record`` reads the marker back.
+#
+# A fact that could not be read is passed as ``None`` and written as ``unreadable``. Pure: no gateway, no model, no write.
 
 from __future__ import annotations
 

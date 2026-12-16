@@ -1,26 +1,25 @@
-"""Whether a decision-blocker, PO-blocker or closure notification is due, and which queued events are drained (issues #771, #772).
+"""Whether a decision-blocker, PO-blocker or closure notification is due, and which queued events are drained (issues #771, #772)."""
 
-The one rule behind the Slack events ``decision_blocker`` and ``po_blocker`` (Epic #519 E1-E3, Feature #526). The Bash
-shims in ``scripts/dispatcher-invoke.sh`` read the story's comments, ask ``hpw dispatcher notify`` and send only what it
-returns, through ``scripts/dispatcher-notify-retry.sh`` and ``scripts/slack-notify.sh``; the Slack payload is built from
-the returned comment body by ``scripts/lib/decision-blocker.sh``.
-
-- ``scan``: after a failed executor session, the story's newest comment that is a ``## Blocked Declaration`` of
-  ``Type: decision`` is due. Conflict and dependency blockers never are.
-- ``open``: after a session that exited 0, the story's latest decision blocker is due while it is open (no standalone PO
-  ``/unblock`` line after it, the one open-blocker rule of ``session_blocker.py``); a lifted one is not announced again.
-  The event state of ``dispatcher-notify-retry.sh`` de-duplicates a blocker already registered.
-- ``po_blocker``: the event for a blocker the dispatcher posted, keyed by its ``created_at``; it carries the declaration's
-  next-step text without its label (``next_step.LABEL``).
-- ``closure``: after a story finishes, whether its Feature (``feature_closure_confirmation``) and that Feature's Epic
-  (``epic_closure_approval``) are complete. The board is read through the gateway when the rule is asked, so stories
-  finished earlier in the same pass count; the stories listed as finished count as Done whatever the board says. The
-  standing catch-all Feature and Epic (``catch_all.py``, issue #550) never get an event.
-- ``drain_due``: queued events are delivered before the script replaces itself with the next story's run, never under
-  ``--dry-run``.
-
-Result words and exit codes: ``read`` (0), ``unreadable`` (3: the input is not a JSON array of comments).
-"""
+# The one rule behind the Slack events ``decision_blocker`` and ``po_blocker`` (Epic #519 E1-E3, Feature #526). The Bash
+# shims in ``scripts/dispatcher-invoke.sh`` read the story's comments, ask ``hpw dispatcher notify`` and send only what it
+# returns, through ``scripts/dispatcher-notify-retry.sh`` and ``scripts/slack-notify.sh``; the Slack payload is built from
+# the returned comment body by ``scripts/lib/decision-blocker.sh``.
+#
+# - ``scan``: after a failed executor session, the story's newest comment that is a ``## Blocked Declaration`` of
+#   ``Type: decision`` is due. Conflict and dependency blockers never are.
+# - ``open``: after a session that exited 0, the story's latest decision blocker is due while it is open (no standalone PO
+#   ``/unblock`` line after it, the one open-blocker rule of ``session_blocker.py``); a lifted one is not announced again.
+#   The event state of ``dispatcher-notify-retry.sh`` de-duplicates a blocker already registered.
+# - ``po_blocker``: the event for a blocker the dispatcher posted, keyed by its ``created_at``; it carries the declaration's
+#   next-step text without its label (``next_step.LABEL``).
+# - ``closure``: after a story finishes, whether its Feature (``feature_closure_confirmation``) and that Feature's Epic
+#   (``epic_closure_approval``) are complete. The board is read through the gateway when the rule is asked, so stories
+#   finished earlier in the same pass count; the stories listed as finished count as Done whatever the board says. The
+#   standing catch-all Feature and Epic (``catch_all.py``, issue #550) never get an event.
+# - ``drain_due``: queued events are delivered before the script replaces itself with the next story's run, never under
+#   ``--dry-run``.
+#
+# Result words and exit codes: ``read`` (0), ``unreadable`` (3: the input is not a JSON array of comments).
 
 from __future__ import annotations
 

@@ -1,13 +1,12 @@
-"""Deterministic follow-up to a Codex review of a Claude-implemented PR (ADR-006).
+"""Deterministic follow-up to a Codex review of a Claude-implemented PR (ADR-006)."""
 
-The job reads the current state of one PR and decides what to do next: post the
-Session Summary that hands the story to merge or back to implementation, post a
-bounded review re-request, or post a blocker. It writes no board status (issue
-#478): the board writer (`hpw dispatcher status sync`) shows the story's status
-from the same facts. No model is involved. The decision is a pure
-function of GitHub facts and the current time; every mutation is idempotent
-through a hidden marker in the comment it posts, so all state lives on GitHub.
-"""
+# The job reads the current state of one PR and decides what to do next: post the
+# Session Summary that hands the story to merge or back to implementation, post a
+# bounded review re-request, or post a blocker. It writes no board status (issue
+# #478): the board writer (`hpw dispatcher status sync`) shows the story's status
+# from the same facts. No model is involved. The decision is a pure
+# function of GitHub facts and the current time; every mutation is idempotent
+# through a hidden marker in the comment it posts, so all state lives on GitHub.
 
 from __future__ import annotations
 

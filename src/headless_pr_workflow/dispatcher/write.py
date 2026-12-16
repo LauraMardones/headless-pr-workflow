@@ -1,18 +1,17 @@
-"""Block 1: the verified GitHub write (ADR-014 → Decision → 3 → Block 1, issue #432).
+"""Block 1: the verified GitHub write (ADR-014 → Decision → 3 → Block 1, issue #432)."""
 
-Each operation writes, reads the result back from GitHub, retries, and fails
-closed. A write that cannot be verified is ``failed`` (exit 1), never "could not
-decide". A comment is posted at most once per call: before a retry, the block
-looks for an identical comment of the dispatcher's own account that was not
-there before the first attempt.
-
-Result words and exit codes:
-
-- ``written``, ``already``, ``dry-run`` → exit 0
-- ``pending`` (the evidence-pending comment was left), ``failed`` → exit 1
-- ``retry-pending`` adds ``none``, ``posted`` (exit 0), ``stale``, ``missing``
-  (exit 1) and ``gave-up`` (exit 4: retrying stopped until the PO's ``/unblock``).
-"""
+# Each operation writes, reads the result back from GitHub, retries, and fails
+# closed. A write that cannot be verified is ``failed`` (exit 1), never "could not
+# decide". A comment is posted at most once per call: before a retry, the block
+# looks for an identical comment of the dispatcher's own account that was not
+# there before the first attempt.
+#
+# Result words and exit codes:
+#
+# - ``written``, ``already``, ``dry-run`` → exit 0
+# - ``pending`` (the evidence-pending comment was left), ``failed`` → exit 1
+# - ``retry-pending`` adds ``none``, ``posted`` (exit 0), ``stale``, ``missing``
+#   (exit 1) and ``gave-up`` (exit 4: retrying stopped until the PO's ``/unblock``).
 
 from __future__ import annotations
 
