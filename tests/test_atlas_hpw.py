@@ -5,6 +5,9 @@ Each folder F2 (#743) covers adds its include pattern to .hpw/atlas.json in the 
 """
 
 import json
+import posixpath
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -61,3 +64,95 @@ def test_valid_config_passes():
 def test_merge_policy_names_the_atlas_check():
     text = (ROOT / "docs" / "MERGE-POLICY.md").read_text(encoding="utf-8")
     assert POLICY_SENTENCE in text
+
+
+AREA_LINKS = (
+    "src/headless_pr_workflow/ATLAS.md",
+    "src/headless_pr_workflow/dispatcher/ATLAS.md",
+    "src/headless_pr_workflow/cli/ATLAS.md",
+    "src/headless_pr_workflow/github/ATLAS.md",
+    "scripts/ATLAS.md",
+    "scripts/lib/ATLAS.md",
+    "tests/ATLAS.md",
+    "docs/ATLAS.md",
+    ".github/workflows",
+    ".claude/commands",
+    "specs",
+    "examples",
+    ".hpw",
+    "AGENTS.md",
+    "pyproject.toml",
+    "conftest.py",
+)
+MAX_SYSTEM_MAP_LINES = 80
+LINK_RE = re.compile(r"\]\(([^)#\s]+)")
+
+
+def system_map_problems(text, links=AREA_LINKS):
+    problems = []
+    if len(text.splitlines()) > MAX_SYSTEM_MAP_LINES:
+        problems.append(f"more than {MAX_SYSTEM_MAP_LINES} lines")
+    targets = set(LINK_RE.findall(text))
+    problems += [f"no link to {link}" for link in links if link not in targets]
+    return problems
+
+
+def docs_map_problems(root, text):
+    """Top-level docs/ files and subfolders the map does not link, and links that do not resolve."""
+    problems = []
+    targets = set(LINK_RE.findall(text))
+    tracked = subprocess.run(
+        ["git", "ls-files", "docs"], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.split()
+    top = {p[len("docs/"):].split("/")[0] + ("/" if "/" in p[len("docs/"):] else "") for p in tracked}
+    for name in sorted(top - {"ATLAS.md"}):
+        if name not in targets and name.rstrip("/") not in targets:
+            problems.append(f"no link to {name}")
+    tracked_set = set(subprocess.run(
+        ["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.split())
+    for target in sorted(targets):
+        if target.startswith("http"):
+            continue
+        path = posixpath.normpath(posixpath.join("docs", target))
+        if path not in tracked_set and not any(t.startswith(path + "/") for t in tracked_set):
+            problems.append(f"link to untracked path {target}")
+    return problems
+
+
+def test_root_system_map_within_limit_and_links_every_area():
+    text = (ROOT / "ATLAS.md").read_text(encoding="utf-8")
+    assert system_map_problems(text) == []
+
+
+def test_system_map_over_80_lines_fails():
+    text = "\n".join(f"[{a}]({a})" for a in AREA_LINKS) + "\n" * 80
+    assert "more than 80 lines" in system_map_problems(text)
+
+
+def test_system_map_missing_area_link_fails():
+    text = "\n".join(f"[{a}]({a})" for a in AREA_LINKS if a != "specs")
+    assert system_map_problems(text) == ["no link to specs"]
+
+
+def test_docs_map_links_every_top_level_entry_and_resolves():
+    text = (ROOT / "docs" / "ATLAS.md").read_text(encoding="utf-8")
+    assert docs_map_problems(ROOT, text) == []
+
+
+def _docs_repo(tmp_path, files):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    for name in files:
+        (tmp_path / "docs").mkdir(exist_ok=True)
+        (tmp_path / "docs" / name).write_text("x\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+
+
+def test_docs_map_unlisted_file_fails(tmp_path):
+    _docs_repo(tmp_path, ["A.md", "B.md"])
+    assert docs_map_problems(tmp_path, "[A](A.md)") == ["no link to B.md"]
+
+
+def test_docs_map_link_to_untracked_path_fails(tmp_path):
+    _docs_repo(tmp_path, ["A.md"])
+    assert docs_map_problems(tmp_path, "[A](A.md) [Z](Z.md)") == ["link to untracked path Z.md"]
