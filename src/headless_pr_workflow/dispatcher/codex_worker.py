@@ -19,12 +19,18 @@ Markers (own account only, ``<!-- hpw:dispatcher action=<action> ... -->``):
 - ``codex-wait issue= attempt= reason=``: the item waits before that attempt could be claimed.
 - ``fix-round-max pr=``: the ``Type: resource`` blocker posted once when a PR is above the fix-round maximum; the
   dispatcher's Codex Cloud review loop posts the same marker.
+- ``merge-owner pr= head=`` (on the PR, #886): the merge-owner evidence ``decide_merge_owner`` reads, posted once for
+  exactly the head an ``implement`` attempt's ``codex-end result=done`` names: by ``finish`` at the hand-off, and by
+  the catch-up at the start of ``claim`` when the PR's current head is that head and has no evidence yet. A head
+  anyone else pushed names no ``done`` record and gets no marker.
 
 Fix rounds (#536): an ``implement`` claim whose PR's current head has a blocking review from someone other than
 Codex (``CHANGES_REQUESTED``, or a review Session Summary with blockers and ``Next: implementation``) is a fix
 round on that PR, branch and head. Rounds are counted per PR, one for each reviewed head with blockers; above
 ``CODEX_FIX_ROUND_MAX`` (default ``3``) the worker starts nothing and posts the blocker. Codex Cloud findings
-markers are never counted here.
+markers are never counted here. The board keeps a reviewed, non-draft PR In review, so an In review card is work in
+flight when its PR's current head is this account's handed-off head with a blocking review, or when this account's
+latest attempt is a fix round that has not handed off (#894).
 
 Result words and exit codes: ``claimed``, ``continued``, ``written``, ``already``, ``read``,
 ``dry-run`` (0); ``idle``, ``waiting``, ``lost``, ``ended``, ``refused``, ``not-owner``,
@@ -48,14 +54,16 @@ from ..review_policy import CODEX_BOT_LOGIN, CODEX_EXECUTOR_LABEL
 from .admission import classify_executable_type, executable_stories, executor_labels
 from .facts import closes_issue, linked_pr
 from .gateway import Gateway, GatewayError
-from .marker import Unreadable, dispatcher_marker, marker_text, resolve_login, resolve_logins, write_marker
-from .write import EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author, _by, log
+from .marker import (Unreadable, decide_merge_owner, dispatcher_marker, marker_text, resolve_login, resolve_logins,
+                     write_marker)
+from .write import EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author, _by, log, logins_of, trusted_logins
 
 BLOCK = "codex-worker"
 
 # Work in flight the worker continues: a card that shows In implementation and has this account's claims or an open
 # linked PR (#712). The card may hold an item back; it never starts new work (ADR-010).
 CONTINUE_STATUS = "In implementation"
+REVIEW_STATUS = "In review"  # a fix round on the handed-off head (#894)
 COMMANDS = ("refine", "implement")
 COMMAND_FILES = {"refine": ".claude/commands/refine.md", "implement": ".claude/commands/implement.md"}
 API_KEY_NAMES = ("OPENAI_API_KEY", "CODEX_API_KEY")
@@ -72,6 +80,7 @@ _EXIT_BY_RESULT = {
 }  # fmt: skip
 _MARK = re.compile(r"<!-- hpw:dispatcher action=codex-(claim|progress|renew|end|wait) ([^<>]*?) -->")
 _WORD = re.compile(r"^[A-Za-z0-9_.-]+$")
+_FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 _SUMMARY_COMMAND = re.compile(r"^Command:\s*review\s*$", re.MULTILINE)
 _SUMMARY_BLOCKERS = re.compile(r"^Blockers:\s*(.*?)\s*$", re.MULTILINE)
 _SUMMARY_NEXT = re.compile(r"^Next:\s*implementation\s*$", re.MULTILINE)
@@ -324,11 +333,12 @@ def derive_state(issue: int, marks: list[Mark], *, now: datetime, config: Config
 # ── reads ─────────────────────────────────────────────────────────────────────
 
 
-def read_queue(gateway: Gateway, new_work: NewWork, login: str) -> list[dict[str, Any]]:
+def read_queue(gateway: Gateway, new_work: NewWork, login: str, po_login: str | None = None,
+               env: Mapping[str, str] | None = None) -> list[dict[str, Any]]:  # fmt: skip
     """The eligible ``executor:codex`` items, in claim order; raises ``GatewayError`` or ``Unreadable``."""
 
     cards = gateway.list_board_items().cards
-    return _queue(cards, new_work(), _in_flight_issues(gateway, cards, login))
+    return _queue(cards, new_work(), _in_flight_issues(gateway, cards, login, po_login, env))
 
 
 def _codex_issues(cards: list[Any]) -> list[int]:
@@ -361,18 +371,61 @@ def _new_work_card(card: Any, action: Mapping[str, Any]) -> bool:
             and (kind in STORY_TYPES if kind else classify_executable_type(card.labels)[0]))  # fmt: skip
 
 
-def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str) -> set[int]:
-    """The In implementation cards with work in flight on GitHub: this account's claims, or an open linked PR."""
+def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str, po_login: str | None = None,
+                      env: Mapping[str, str] | None = None) -> set[int]:  # fmt: skip
+    """The cards with work in flight on GitHub, by number.
 
-    if not any(card.status == CONTINUE_STATUS and _codex_card(card, {card.number}) for card in cards):
+    An In implementation card has work in flight with this account's claims or an open linked PR. An In review card
+    has it only for a fix round (#894): the board keeps a reviewed, non-draft PR In review, so the worker finds the
+    round from the PR's facts (``_review_fix_round``).
+    """
+
+    statuses = (CONTINUE_STATUS, REVIEW_STATUS)
+    if not any(card.status in statuses and _codex_card(card, {card.number}) for card in cards):
         return set()
     # The type is classified as for new work: the type: label, else the issue's native type (Codex finding 3, #712).
     executable = {int(s["number"]) for s in executable_stories(gateway.list_open_issues())}
-    shown = [card.number for card in cards if card.status == CONTINUE_STATUS and _codex_card(card, executable)]
+    shown = {card.number: card.status for card in cards if card.status in statuses and _codex_card(card, executable)}
     if not shown:
         return set()
     open_prs = gateway.list_open_prs()
-    return {n for n in shown if linked_pr(open_prs, n) is not None or _own_marks(gateway, n, login)}
+    found: set[int] = set()
+    for number, status in sorted(shown.items()):
+        pr = linked_pr(open_prs, number)
+        if status == CONTINUE_STATUS:
+            if pr is not None or _own_marks(gateway, number, login):
+                found.add(number)
+        elif pr is not None and _review_fix_round(gateway, pr, _own_marks(gateway, number, login), po_login, env):
+            found.add(number)
+    return found
+
+
+def _review_fix_round(gateway: Gateway, pr: Mapping[str, Any], marks: list[Mark], po_login: str | None,
+                      env: Mapping[str, str] | None = None) -> bool:  # fmt: skip
+    """Whether an In review card with the open linked ``pr`` has a fix round for this account (#894).
+
+    Either this account's latest attempt is a fix round that has not handed off (an interrupted or waiting round
+    resumes), or the PR's current head is the head of this account's latest ``done`` end and a blocking review names
+    it (``blocking_heads``, the rule of ``fix_round_for``). A head that someone else pushed starts no round. Raises
+    ``GatewayError`` when the reviews cannot be read.
+    """
+
+    attempts: dict[str, Mark] = {}
+    for mark in marks:
+        if mark.action == "claim" and re.fullmatch(r"[1-9][0-9]*", mark.fields.get("attempt", "")):
+            attempts.setdefault(mark.fields["attempt"], mark)
+    if attempts:
+        number = max(attempts, key=int)
+        latest = attempts[number]
+        handed = any(m.action == "end" and m.fields.get("attempt") == number and m.fields.get("run") == latest.get("run")
+                     and m.fields.get("result") == "done" for m in marks)  # fmt: skip
+        if latest.get("fix") and not handed:
+            return True
+    done = [m.get("head") for m in marks if m.action == "end" and m.fields.get("result") == "done"]
+    head = str((pr.get("head") or {}).get("sha") or "").lower()
+    if not (done and done[-1] and head and done[-1].lower() == head):
+        return False
+    return head in blocking_heads(gateway, int(pr["number"]), po_login, env)
 
 
 def _queue(cards: list[Any], new_work: list[dict[str, Any]], in_flight: set[int]) -> list[dict[str, Any]]:
@@ -493,14 +546,19 @@ class FixRound:
         return {"round": self.round, "max": self.maximum, "pr": self.pr, "reviewed_head": self.reviewed_head}
 
 
-def blocking_review(review: Mapping[str, Any], po_login: str | None) -> bool:
-    """A formal review with blockers from a trusted reviewer other than Codex (Codex Cloud findings never count)."""
+def blocking_review(review: Mapping[str, Any], po_login: str | None, env: Mapping[str, str] | None = None) -> bool:
+    """A formal review with blockers from a trusted reviewer other than Codex (Codex Cloud findings never count).
+
+    Trusted are the PO, the ``TRUSTED_ASSOCIATIONS`` and the dispatcher's own review accounts (#955): the App and
+    the ``CODEX_BOOKKEEPING_LOGIN`` account of ``trusted_logins``, whose association is ``CONTRIBUTOR``.
+    """
 
     user = review.get("user") or {}
     login = str(user.get("login") or "")
     if not login or login == CODEX_BOT_LOGIN:
         return False
-    if not ((po_login and login == po_login) or str(review.get("author_association") or "") in TRUSTED_ASSOCIATIONS):
+    if not ((po_login and login == po_login) or login in logins_of(trusted_logins("", env))
+            or str(review.get("author_association") or "") in TRUSTED_ASSOCIATIONS):  # fmt: skip
         return False
     if review.get("state") == "CHANGES_REQUESTED":
         return True
@@ -510,24 +568,25 @@ def blocking_review(review: Mapping[str, Any], po_login: str | None) -> bool:
                 and found.group(1).lower() not in ("", "none"))  # fmt: skip
 
 
-def blocking_heads(gateway: Gateway, pr: int, po_login: str | None) -> list[str]:
+def blocking_heads(gateway: Gateway, pr: int, po_login: str | None,
+                   env: Mapping[str, str] | None = None) -> list[str]:  # fmt: skip
     """The reviewed heads of ``pr`` with a blocking review, oldest first, each once; raises ``GatewayError``."""
 
     heads: list[str] = []
     for review in gateway.pr_reviews(pr):
         head = str(review.get("commit_id") or "").lower()
-        if head and head not in heads and blocking_review(review, po_login):
+        if head and head not in heads and blocking_review(review, po_login, env):
             heads.append(head)
     return heads
 
 
 def fix_round_for(gateway: Gateway, pr: int | None, head: str | None, config: Config,
-                  settings: Settings) -> FixRound | None:  # fmt: skip
+                  settings: Settings, env: Mapping[str, str] | None = None) -> FixRound | None:  # fmt: skip
     """The fix round on ``head`` of ``pr``, or ``None`` when no blocking review names that head; raises ``GatewayError``."""
 
     if not (pr and head):
         return None
-    heads = blocking_heads(gateway, pr, settings.po_login)
+    heads = blocking_heads(gateway, pr, settings.po_login, env)
     if head.lower() not in heads:
         return None
     return FixRound(heads.index(head.lower()) + 1, config.fix_round_max, pr, head.lower())
@@ -776,6 +835,124 @@ def _end_fields(issue: int, attempt: int, run: str, result: str, reason: str, he
     return fields
 
 
+# ── merge-owner evidence (#886) ───────────────────────────────────────────────
+
+
+def _same_head(named: str | None, current: str) -> bool:
+    """Whether the ``done`` record's ``named`` head is ``current``, a PR's full head SHA (any case, abbreviated)."""
+
+    named = (named or "").strip().lower()
+    return len(named) >= 7 and _FULL_SHA.match(current) is not None and current.startswith(named)
+
+
+def _latest_done_head(issue: int, marks: list[Mark], *, now: datetime, config: Config) -> str | None:
+    """The head of this account's latest attempt when its counted end is ``result=done`` of an ``implement`` attempt.
+
+    The end is the one ``derive_state`` counts (the attempt's first counted end; an owner's ``done`` that landed after
+    another run's interruption ends nothing), so a hand-off ``finish`` rejected as ``not-owner`` names no head, and
+    neither does an older attempt's ``done`` once a newer attempt is claimed. Malformed markers or a foreign run's
+    record give ``None`` (fail closed). A refinement hand-off names no PR head.
+    """
+
+    st = derive_state(issue, marks, now=now, config=config)
+    return st.done_head if st.done_command == "implement" else None
+
+
+def _post_merge_owner(gateway: Gateway, issue: int, pr: int, head: str, *, login: str, settings: Settings | None,
+                      env: Mapping[str, str], dry_run: bool) -> dict[str, Any]:  # fmt: skip
+    """Post ``action=merge-owner pr=<pr> head=<head>`` on PR ``pr`` once; returns the ``merge_owner`` entry.
+
+    Existing evidence for the head (the marker or its evidence-pending copy, ``decide_merge_owner``) posts nothing.
+    """
+
+    entry: dict[str, Any] = {"issue": issue, "pr": pr, "head": head}
+    try:
+        comments = gateway.list_comments(pr)
+    except GatewayError as exc:
+        return {"result": "failed", **entry, "error": f"read PR #{pr} comments: {exc}"}
+    if decide_merge_owner(comments, login, pr, head)[0] == "holds":
+        return {"result": "already", **entry}
+    outcome = write_marker(gateway, pr, "merge-owner", [("pr", str(pr)), ("head", head)],
+                           body=f"Codex worker: merge owner of PR #{pr} at `{head[:7]}`, the head the Codex session "
+                                f"for #{issue} handed off.",
+                           once=True, dry_run=dry_run, settings=settings, env=env)  # fmt: skip
+    if outcome.result in ("written", "already", "dry-run"):
+        return {"result": outcome.result, **entry}
+    log(f"[CODEX WORKER] #{issue}: merge-owner marker on PR #{pr} not written: {outcome.error}")
+    return {"result": "failed", **entry, "error": outcome.error}
+
+
+def merge_owner_catch_up(gateway: Gateway, login: str, cards: list[Any], *, settings: Settings | None = None,
+                         env: Mapping[str, str] | None = None, dry_run: bool = False, now: datetime | None = None,
+                         config: Config | None = None) -> list[dict[str, Any]]:  # fmt: skip
+    """Post the merge-owner marker a hand-off could not write (#886): one entry per handed-off PR head.
+
+    For each open PR linked to an ``executor:codex`` issue on the board, the marker is posted only when this account's
+    latest attempt ended with a counted ``codex-end result=done`` of an ``implement`` attempt that names exactly the
+    PR's current head; a head anyone else pushed names no such record and gets nothing. A read that fails is a
+    ``failed`` entry; it never stops a claim.
+    """
+
+    env = os.environ if env is None else env
+    now = now or datetime.now(timezone.utc)
+    config = config or Config()
+    issues = _codex_issues(cards)
+    try:
+        open_prs = gateway.list_open_prs() if issues else []
+    except GatewayError as exc:
+        return [{"result": "failed", "error": f"catch-up: {exc}"}]
+    entries: list[dict[str, Any]] = []
+    for issue in issues:
+        pr = linked_pr(open_prs, issue)
+        if pr is None:
+            continue
+        head = str((pr.get("head") or {}).get("sha") or "").strip().lower()
+        try:
+            done = _latest_done_head(issue, _own_marks(gateway, issue, login), now=now, config=config)
+        except GatewayError as exc:
+            entries.append({"result": "failed", "issue": issue, "pr": int(pr["number"]), "error": f"catch-up: {exc}"})
+            continue
+        if _same_head(done, head):
+            entries.append(_post_merge_owner(gateway, issue, int(pr["number"]), head, login=login, settings=settings,
+                                             env=env, dry_run=dry_run))  # fmt: skip
+    return entries
+
+
+def _hand_off_merge_owner(gateway: Gateway, issue: int, attempt: Attempt, head: str | None, *,
+                          settings: Settings | None, env: Mapping[str, str], dry_run: bool) -> dict[str, Any]:  # fmt: skip
+    """The ``merge_owner`` entry of a ``done`` hand-off: the marker for the head the end names, on the attempt's PR.
+
+    The PR is the one the attempt recorded (its newest progress record, else its claim), else the issue's linked PR.
+    """
+
+    if attempt.command != "implement":
+        return {"result": "skipped", "reason": "refine-attempt"}
+    if not (head or "").strip():
+        return {"result": "skipped", "reason": "no-head"}
+    recorded = next((m.get("pr") for m in (*reversed(attempt.progress), attempt.claim) if m.get("pr")), None)
+    try:
+        login = resolve_logins(gateway, "dispatcher", env)
+        data = gateway.pull_request(int(recorded)) if recorded else linked_pr(gateway.list_open_prs(), issue)
+    except GatewayError as exc:
+        if exc.not_found:
+            return {"result": "skipped", "reason": "pr-missing", "pr": int(recorded or 0) or None}
+        return {"result": "failed", "error": f"read PR: {exc}"}
+    except (Unreadable, ValueError) as exc:
+        return {"result": "failed", "error": f"read PR: {exc}"}
+    if data is None:
+        log(f"[CODEX WORKER] #{issue}: no PR recorded or linked; no merge-owner marker for `{head}`")
+        return {"result": "skipped", "reason": "no-pr"}
+    pr = int(data["number"])
+    if data.get("state") != "open":
+        return {"result": "skipped", "reason": "pr-not-open", "pr": pr}
+    current = str((data.get("head") or {}).get("sha") or "").strip().lower()
+    named = head.strip().lower()
+    full = current if _same_head(named, current) else named
+    if not _FULL_SHA.match(full):
+        return {"result": "skipped", "reason": "head-not-full-sha", "pr": pr}
+    return _post_merge_owner(gateway, issue, pr, full, login=login, settings=settings, env=env, dry_run=dry_run)
+
+
 def claim(
     gateway: Gateway, repo: str, *, owner: str, run: str | None = None, eligibility: Eligibility,
     now: Callable[[], datetime] | None = None, config: Config | None = None, settings: Settings | None = None,
@@ -784,26 +961,42 @@ def claim(
     """Claim at most one queued item and return its invocation (exit 0), or start nothing.
 
     ``new_work`` defaults to ``scheduler_new_work``: the scheduler decides the new work and its order (#712).
+    The merge-owner catch-up (#886) runs after the first reads, before any claim; its entries are the result's
+    ``merge_owner`` field and never change the result word.
     """
 
     env = os.environ if env is None else env
     new_work = new_work or scheduler_new_work(gateway, repo, env)
     config = config or Config()
     settings = settings or Settings.from_env(env)
-    clock = now or (lambda: datetime.now(timezone.utc))
     named = bool(run)  # only a named run can be a replay: a fresh name has no claims anywhere
     run = run or uuid.uuid4().hex[:12]
-    base: dict[str, Any] = {"owner": owner, "run": run}
 
     keys = _api_key_names(env)
     if keys:
         # A metered key could bill the session (ADR-012); the subscription path never needs one.
         return WorkerResult("claim", "refused", error=f"check environment: {', '.join(keys)} is set; unset it",
-                            fields={**base, "reason": "api-key-set"})  # fmt: skip
+                            fields={"owner": owner, "run": run, "reason": "api-key-set"})  # fmt: skip
+    caught: list[dict[str, Any]] = []
+    result = _claim(gateway, repo, owner=owner, run=run, named=named, eligibility=eligibility, now=now, config=config,
+                    settings=settings, env=env, dry_run=dry_run, new_work=new_work, caught=caught)  # fmt: skip
+    result.fields["merge_owner"] = caught
+    return result
+
+
+def _claim(
+    gateway: Gateway, repo: str, *, owner: str, run: str, named: bool, eligibility: Eligibility,
+    now: Callable[[], datetime] | None, config: Config, settings: Settings, env: Mapping[str, str], dry_run: bool,
+    new_work: NewWork, caught: list[dict[str, Any]],
+) -> WorkerResult:
+    clock = now or (lambda: datetime.now(timezone.utc))
+    base: dict[str, Any] = {"owner": owner, "run": run}
     try:
         login = resolve_logins(gateway, "dispatcher", env)
         cards = gateway.list_board_items().cards
-        queue = _queue(cards, new_work(), _in_flight_issues(gateway, cards, login))
+        caught.extend(merge_owner_catch_up(gateway, login, cards, settings=settings, env=env, dry_run=dry_run,
+                                           now=clock(), config=config))  # fmt: skip
+        queue = _queue(cards, new_work(), _in_flight_issues(gateway, cards, login, settings.po_login, env))
         # A named run also reads every other executor:codex issue: its claimed item may have left the queue (for
         # example to In review, or closed), and a replay must find that claim rather than claim a second item.
         numbers = _codex_issues(cards) if named else [item["issue"] for item in queue]
@@ -847,7 +1040,7 @@ def claim(
             try:
                 resume = resolve_resume(gateway, issue_no, st.recorded)
                 # A replayed fix round keeps the round its claim named, even after its session pushed a new head.
-                fix = fix_round_for(gateway, resume.pr, current.claim.get("fix"), config, settings)
+                fix = fix_round_for(gateway, resume.pr, current.claim.get("fix"), config, settings, env)
                 eligible, reason = True, ""
             except Waiting as exc:
                 eligible, reason = False, str(exc)
@@ -952,10 +1145,17 @@ def claim(
         except GatewayError as exc:
             return WorkerResult("claim", "unreadable", error=str(exc), fields={**base, "skipped": skipped})
         # A blocking review on the current head of the PR makes the implementation a fix round on it (#536).
+        # A fix round that did not hand off (interrupted, or ended with a wait) keeps the round its claim named, even
+        # after its session pushed a new head, so the recovery claim stays a fix round until it hands off (#894).
         fix: FixRound | None = None
+        prior = st.attempt
+        carried = (prior.claim.get("fix") if prior is not None and prior.command == "implement"
+                   and (prior.end is None or prior.end.fields["result"] != "done") else None)  # fmt: skip
         if item["command"] == "implement":
             try:
-                fix = fix_round_for(gateway, resume.pr, resume.head, config, settings)
+                fix = fix_round_for(gateway, resume.pr, resume.head, config, settings, env)
+                if fix is None and carried:
+                    fix = fix_round_for(gateway, resume.pr, carried, config, settings, env)
             except GatewayError as exc:
                 return WorkerResult("claim", "unreadable", error=str(exc), fields={**base, "skipped": skipped})
         # Only an implementation handoff suppresses: a finished refinement neither blocks the first implementation
@@ -1107,7 +1307,9 @@ def finish(
         return WorkerResult("finish", "unreadable", error=str(exc), fields=base)
     if owns and st.attempt and st.attempt.end is not None:
         if marker in st.attempt.end.body:
-            return WorkerResult("finish", "already", fields=base)
+            # A replay still repairs a marker the first call could not write; ``once`` never posts a second one.
+            return WorkerResult("finish", "already", fields={**base, "merge_owner": _merge_owner_of(
+                gateway, issue, st.attempt, result, head, settings=settings, env=env, dry_run=dry_run)})
         owns = False
     if not owns:
         return WorkerResult("finish", "not-owner", error="check owner: this run does not hold an open claim on the attempt",
@@ -1122,7 +1324,19 @@ def finish(
         lost = _still_owned(gateway, "finish", issue, attempt, run, env, clock(), config, base, end_marker=marker)
         if lost:
             return lost
-    return WorkerResult("finish", outcome.result, error=outcome.error, fields={**base, **outcome.fields})
+    owner = {"result": "skipped", "reason": "not-handed-off"}
+    if outcome.result in ("written", "already", "dry-run") and st.attempt is not None:
+        # A failed marker write never undoes the end: the result word stays, and the next claim's catch-up repairs it.
+        owner = _merge_owner_of(gateway, issue, st.attempt, result, head, settings=settings, env=env, dry_run=dry_run)
+    return WorkerResult("finish", outcome.result, error=outcome.error,
+                        fields={**base, **outcome.fields, "merge_owner": owner})
+
+
+def _merge_owner_of(gateway: Gateway, issue: int, attempt: Attempt, result: str, head: str | None, *,
+                    settings: Settings | None, env: Mapping[str, str], dry_run: bool) -> dict[str, Any]:  # fmt: skip
+    if result != "done":
+        return {"result": "skipped", "reason": "not-done"}
+    return _hand_off_merge_owner(gateway, issue, attempt, head, settings=settings, env=env, dry_run=dry_run)
 
 
 def status(
@@ -1137,7 +1351,8 @@ def status(
         login = resolve_logins(gateway, "dispatcher", env)
         items = [{**item, **derive_state(item["issue"], _own_marks(gateway, item["issue"], login), now=clock(),
                                          config=config or Config()).to_dict()}
-                 for item in read_queue(gateway, new_work or scheduler_new_work(gateway, repo, env), login)]  # fmt: skip
+                 for item in read_queue(gateway, new_work or scheduler_new_work(gateway, repo, env), login,
+                                        Settings.from_env(env).po_login, env)]  # fmt: skip
     except (GatewayError, Unreadable) as exc:
         return WorkerResult("status", "unreadable", error=str(exc), fields={"items": []})
     return WorkerResult("status", "read", fields={"items": items})

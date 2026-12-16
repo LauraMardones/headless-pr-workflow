@@ -29,6 +29,7 @@ COMMANDS: tuple[CommandSpec, ...] = (
     CommandSpec("blocking-comments", "Detect blocking review comments or labels.", "P1-high", "F-review", "hard-gate", "core"),
     CommandSpec("codex-review-bookkeeping", "Move the story and post the Session Summary after a Codex review, with no model.", "P1-high", "F-review", "action", "core", "implemented"),
     CommandSpec("review-rounds", "Report review requests, Codex reviews, P1 findings and fix rounds per merged PR.", "P2-medium", "F-review", "report", "core", "implemented"),
+    CommandSpec("post-mortem", "Print the fixed post-mortem facts of a merged story or of a Feature or Epic closure.", "P2-medium", "I-post-merge", "report", "core", "implemented"),
     CommandSpec("ci-summary", "Summarize CI/check state for the current head SHA.", "P1-high", "E-review-readiness", "report", "core", "implemented"),
     CommandSpec("target-branch-check", "Verify PR targets the expected base branch.", "P0-blocking", "H-merge", "hard-gate", "core", "implemented"),
     CommandSpec("merge-owner", "Determine whether this session may merge.", "P1-high", "H-merge", "hard-gate", "core", "implemented"),

@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from headless_pr_workflow.codex_review_bookkeeping import MAX_REQUESTS_ENV, RETRY_HOURS_ENV
+from headless_pr_workflow.codex_review_bookkeeping import MAX_REQUESTS_ENV, RETRY_HOURS_ENV, THREAD_RESOLVE_TOKEN_ENV
 from headless_pr_workflow.review_policy import CODEX_BOT_LOGIN, CODEX_REVIEW_TRIGGER_PHRASE
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -108,6 +108,35 @@ def test_webhook_secret_is_used_by_the_notify_step_alone():
     assert "pull_request" not in notify and "checkout" not in notify
 
 
+def test_the_thread_resolution_token_comes_from_the_app_in_a_step_before_bookkeeping():
+    code = _code()
+    create = _step("Create installation token")
+    bookkeeping = _step("Run Codex review bookkeeping")
+
+    assert "uses: actions/create-github-app-token@" in create
+    assert "id: app-token" in create
+    assert "client-id: ${{ secrets.APP_CLIENT_ID }}" in create
+    assert "private-key: ${{ secrets.APP_PRIVATE_KEY }}" in create
+    assert code.index("- name: Create installation token") < code.index("- name: Run Codex review bookkeeping")
+    assert f"{THREAD_RESOLVE_TOKEN_ENV}: ${{{{ steps.app-token.outputs.token }}}}" in bookkeeping
+    # Only the bookkeeping step sees the App's token; the job and the notify step keep theirs.
+    assert code.count("steps.app-token.outputs.token") == 1
+    assert THREAD_RESOLVE_TOKEN_ENV not in code.split("steps:")[0]
+    assert "steps.app-token" not in _step("Notify the PO of the failure")
+    assert "GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}" in code.split("steps:")[0]
+    assert "GH_TOKEN" not in bookkeeping
+
+
+def test_a_failed_token_creation_fails_the_run_and_the_po_is_notified():
+    create = _step("Create installation token")
+    notify = _step("Notify the PO of the failure")
+
+    assert "continue-on-error" not in create and "if:" not in create
+    assert "continue-on-error" not in _code()
+    # failure() is true when any earlier step failed, the token creation included.
+    assert "if: failure() && github.event_name != 'workflow_dispatch'" in notify
+
+
 def test_exit_code_3_is_a_warning_and_a_green_run():
     script = _step("Run Codex review bookkeeping")
 
@@ -130,7 +159,12 @@ def test_errors_file_is_passed_only_when_the_default_branch_hpw_has_it():
 def test_project_token_is_the_only_secret_and_no_model_is_referenced():
     text = _workflow()
 
-    assert set(re.findall(r"secrets\.(\w+)", text)) == {"PROJECT_TOKEN", "SLACK_WEBHOOK_URL"}
+    assert set(re.findall(r"secrets\.(\w+)", text)) == {
+        "PROJECT_TOKEN",
+        "SLACK_WEBHOOK_URL",
+        "APP_CLIENT_ID",
+        "APP_PRIVATE_KEY",
+    }
     assert "GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}" in text
     assert "secrets: inherit" not in text
     # Checked on the whole file, comments included.
@@ -196,3 +230,8 @@ def test_workflow_doc_and_known_limits_describe_the_same_rule():
     assert "`Type: external` blocker on the story naming each remaining thread" in loop
     assert "can move a story to `In merge` while Codex review threads" not in config
     assert "`resolveReviewThread`" in config
+
+
+def test_the_workflow_passes_the_run_url_to_the_bookkeeping_step():
+    step = _step("Run Codex review bookkeeping")
+    assert "RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" in step

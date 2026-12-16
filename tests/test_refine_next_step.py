@@ -124,8 +124,11 @@ def test_a_needs_po_decision_line_after_an_answer_is_not_a_next_step() -> None:
         parse("Next step: Needs PO decision")
 
 
-def test_dispatcher_facts_reads_no_next_action_value() -> None:
+def test_dispatcher_facts_reads_next_action_only_for_the_waited_for_spec() -> None:
+    # Issue #872 narrows #612 AC 4: the facts read `Next action:` only for the spec a failed summary waits for,
+    # never for a status (`refine_check` still comes from `Checks run:`).
     facts = (ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "facts.py").read_text(encoding="utf-8")
 
-    assert "Next action" not in facts
+    uses = [line for line in facts.splitlines() if "_NEXT_ACTION" in line and not line.lstrip().startswith("#")]
+    assert len(uses) == 2 and uses[0].startswith("_NEXT_ACTION = ") and "line = _NEXT_ACTION.search(body)" in uses[1]
     assert "_CHECK_RESULT" in facts

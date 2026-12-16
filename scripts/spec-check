@@ -14,7 +14,9 @@ The `## Pre-mortem` heading is required for every spec except the folders in
 PRE_MORTEM_EXEMPT, the specs merged before the section existed (#624). For those
 the `heading:Pre-mortem` check passes with `not required`; the match is on the
 folder name of the spec path, so it holds with or without --ref. All other
-checks run unchanged.
+checks run unchanged. The list is a ceiling: a listed spec may gain a `## Pre-mortem`
+without a code change (a /spec scope change adds it), the heading is then not required
+of it, and the list takes no new entries.
 
 --ref <commit> reads the spec and the template as they are at that commit
 (`git show <commit>:<path>`, paths relative to the repository root); without it
@@ -46,7 +48,8 @@ from pathlib import Path
 DEFAULT_TEMPLATE = "specs/_template/spec.md"
 OPEN_QUESTIONS = "Open Questions"
 PRE_MORTEM = "Pre-mortem"
-# Spec folders merged before the Pre-mortem section; the list is closed.
+# Spec folders merged before the Pre-mortem section; the list is closed to new entries.
+# It is a ceiling: a listed spec may carry the heading, and it is then not required of it.
 PRE_MORTEM_EXEMPT = frozenset({
     "160-autonomous-story-execution",
     "306-spec-merge-to-ready-stories",

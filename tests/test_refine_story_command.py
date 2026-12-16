@@ -102,7 +102,7 @@ def _command(name: str) -> str:
     return (Path(__file__).resolve().parents[1] / ".claude" / "commands" / name).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", ["refine-story.md", "refine-bug.md"])
+@pytest.mark.parametrize("name", ["refine-story.md", "refine-bug.md", "refine-task.md"])
 def test_refine_commands_carry_the_catch_all_sort_step(name: str) -> None:
     text = _command(name)
     assert "## Catch-all sort" in text
@@ -123,12 +123,10 @@ def test_refine_commands_carry_the_catch_all_sort_step(name: str) -> None:
     assert "Deciding spec: `specs/<number>-<slug>/spec.md` → Decisions \"<decision title>\"" in step
     assert "M8 or M11" in step and "`M8`, `M11`" in step and "the allowed seven" in step
     assert "Decision-document PR: PO merge (ADR-011 item 5)" in step
+    kind = "task" if name == "refine-task.md" else "story or bug"
+    assert f"Refinement continues as a {kind} of that Feature." in step
     before_body_write = text.index("## Catch-all sort") < text.index("## Core Instructions")
     assert before_body_write
-
-
-def test_refine_task_has_no_catch_all_sort_step() -> None:
-    assert "Catch-all sort" not in _command("refine-task.md")
 
 
 def test_pipeline_doc_names_the_catch_all_sort_and_check() -> None:
@@ -136,6 +134,9 @@ def test_pipeline_doc_names_the_catch_all_sort_and_check() -> None:
     sched = (Path(__file__).resolve().parents[1] / "docs" / "commands" / "dispatcher-scheduler.md").read_text(encoding="utf-8")
     assert "### Catch-all sort" in doc and "`catch_all_sort`" in doc
     assert "Catch-all issues" in sched and "catch_all_sort" in sched
+    assert "(not `/refine-task`)" not in doc
+    assert "`/refine-story`, `/refine-bug` and `/refine-task` sort" in doc.split("### Catch-all sort", 1)[1]
+    assert "`/refine-task`" in sched.split("Catch-all issues", 1)[1]
     for text in (doc.split("### Catch-all sort", 1)[1], sched):
         assert "Moved, Maintenance, PO one-off" in text or "Moved**" in text
     section = doc.split("### Catch-all sort", 1)[1]

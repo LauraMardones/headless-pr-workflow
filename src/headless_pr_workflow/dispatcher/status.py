@@ -180,7 +180,10 @@ def _epic_refined(entry: Mapping[str, Any]) -> bool:
 
 
 def _refinement_failed(entry: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
-    """The scheduler's ``last-refinement-failed`` gate, with the Epic's spec merged (the rule is the scheduler's)."""
+    """The scheduler's ``last-refinement-failed`` gate, with the Epic's spec merged (the rule is the scheduler's).
+
+    The gate also reads ``refinement.waits_for_spec``, so the merge of the spec a summary waits for lifts both (#872).
+    """
 
     return spec.get("state") == "merged" and _refine_gate(dict(entry), dict(spec)) == "last-refinement-failed"
 
@@ -221,6 +224,17 @@ def _read(gateway: Gateway, only_epic: int | None, env: Mapping[str, str]) -> Re
 
     gates: dict[tuple[int, str], bool] = {}
 
+    def log_gate_failure(number: int, head: str) -> None:
+        # The line of the read just made: no second read, which would spend the rate limit behind a wait.
+        line = gateway.merge_gate_line(number, head)
+        if not line:
+            return
+        unavailable = [f"{name}=warn(unavailable)" for name in ("checks", "threads") if f"{name}=warn(unavailable)" in line]
+        if unavailable:
+            log(f"[STATUS] merge gates of PR #{number} at {head} unreadable: {unavailable[0]}; {line}")
+        else:
+            log(f"[STATUS] merge gates of PR #{number} at {head} do not pass: {line}")
+
     def gates_pass(pr: Mapping[str, Any]) -> bool:
         head = str((pr.get("head") or {}).get("sha") or "")
         key = (int(pr["number"]), head)
@@ -228,8 +242,11 @@ def _read(gateway: Gateway, only_epic: int | None, env: Mapping[str, str]) -> Re
             try:
                 gates[key] = gateway.merge_gates_pass(key[0], head)
             except GatewayError as exc:
-                log(f"[STATUS] merge gates of PR #{key[0]} unreadable, counted as not passing: {exc.step}")
+                log(f"[STATUS] merge gates of PR #{key[0]} at {head} unreadable: {exc.step}: {exc.reason}")
                 gates[key] = False
+            else:
+                if not gates[key]:
+                    log_gate_failure(key[0], head)
         return gates[key]
 
     def linked(number: int) -> list[dict[str, Any]]:

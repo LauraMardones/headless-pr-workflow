@@ -295,7 +295,7 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
         "contract", "Resolved by #711: ADR-012: when the review capacity cannot be confirmed the worker waits; is_new_work fails closed "
                     "on its branch read. The in-flight rule does not read branches, so it has nothing to fail on."),
     ("codex_resume_branch", "own-pr-listed-before-foreign-pr"): (
-        "contract", "Resolved by #711: DISPATCHER-CONFIG.md (Codex worker, Recovery): no open PR from another branch may "
+        "contract", "Resolved by #711: DISPATCHER-CODEX-WORKER.md (Codex worker, Recovery): no open PR from another branch may "
                     "close the issue, so resolve_resume asks about every linked PR (codex_resume_branch); the in-flight "
                     "rule asks which PR is the story's linked PR, the first (linked_pr_lookup). Two questions, two rules."),
 }

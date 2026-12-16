@@ -78,6 +78,21 @@ def test_ac2_a_silent_stop_is_continued_with_no_po_action(d):
     assert f"[RESUME] #{STORY}: continue /implement on PR #{PR} (silent stop after 60 minutes)" in proc.stdout
 
 
+def test_798_a_paused_draft_with_a_red_check_is_continued_and_logs_the_pause(d):
+    """Issue #798 (AC 4): the paused row starts /implement on the existing PR and names the pause, not a failed session."""
+
+    d.set_pytest(HEAD, "failure")
+    d.add_comment(STORY, (f"## Paused at a provider usage limit\n\n- Step: `/implement {STORY}` for #{STORY}\n"
+                          f"- Branch: story-{STORY}\n- PR: #{PR}, head `{HEAD}`\n- Resets: 2026-10-13T09:00Z\n\n"
+                          f"Next: /implement starts again for #{STORY} on a later poll, once the usage limit and the "
+                          "allowance check allow it, and continues on the existing branch and PR.\n\nNo PO action is needed.\n"))
+    proc = d.resume()
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(d.sessions) == 1 and len(d.pull_requests) == 1
+    assert f"[RESUME] #{STORY}: continue /implement on PR #{PR} (paused at a provider usage limit)" in proc.stdout
+    assert "failed session after /unblock" not in proc.stdout
+
+
 @pytest.mark.parametrize("check", ["failure", "pending", "absent"])
 def test_ac2_a_draft_pr_without_a_green_check_is_not_continued(d, check):
     d.set_pytest(HEAD, check)
@@ -201,3 +216,24 @@ def test_813_a_turn_budget_handoff_waits_for_the_unblock_then_continues_on_the_s
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert len(d.sessions) == 1 and len(d.pull_requests) == 1
     assert f"continue /implement on PR #{PR}" in proc.stdout
+
+
+def test_880_the_unblock_blocker_on_a_failed_draft_is_lifted_by_the_po_unblock_and_continues_the_draft(d):
+    """Issue #880 AC 3: the draft-case blocker names /unblock and stays a dispatcher Type: external declaration,
+    so the PO's /unblock makes ``continue_reason`` answer ``failed`` and the same draft PR is continued."""
+
+    d.fail("implement")
+    assert d.resume().returncode == 1  # the silent-stop continuation fails and leaves PR #900 a draft
+    [blocker] = [c for c in d.posted(STORY) if c.startswith("## Blocked Declaration")]
+    assert "Type: external\nDeclared by: dispatcher" in blocker and "action=session-failed " in blocker
+    assert f"Next step: reply `/unblock` on #{STORY} on GitHub; then the dispatcher continues /implement {STORY} on draft PR #{PR}" in blocker
+    assert "`/implement" not in blocker
+    assert d.resume().returncode == 0 and len(d.sessions) == 1  # nothing starts before the PO's reply
+
+    d.fail("implement", failing=False)
+    d.add_comment(STORY, "/unblock", login=PO)
+    proc = d.resume()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"[RESUME] #{STORY}: continue /implement on PR #{PR} (failed session after /unblock)" in proc.stdout
+    assert len(d.sessions) == 2 and len(d.pull_requests) == 1

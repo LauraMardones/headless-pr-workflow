@@ -102,10 +102,28 @@ def _gh(args: list[str], *, call: str) -> str:
     return result.stdout or ""
 
 
+def _require_open_epic(repo: str, number: int) -> None:
+    """Read the `Found under:` target once and require it to be an open `type:epic` issue (never retried)."""
+
+    out = _gh(["issue", "view", str(number), "--repo", repo, "--json", "state,labels"], call="gh issue view")
+    try:
+        data = json.loads(out)
+        state, labels = data["state"], data["labels"] or []
+        if not isinstance(state, str) or not isinstance(labels, list):
+            raise TypeError
+    except (ValueError, KeyError, TypeError) as exc:
+        raise CatchAllIssueError(f"gh issue view returned unreadable data for #{number}", EXIT_GITHUB_FAILED) from exc
+    if state != "OPEN":
+        raise CatchAllIssueError(f"--found-under #{number} is not open", EXIT_CHECK_FAILED)
+    if not any(isinstance(label, dict) and label.get("name") == "type:epic" for label in labels):
+        raise CatchAllIssueError(f"--found-under #{number} is not a type:epic issue", EXIT_CHECK_FAILED)
+
+
 def create_catch_all_issue(*, repo: str, found_under: int, origin: str, title: str, reason: str, kind: str = "story") -> CatchAllIssueResult:
     """Make exactly one issue; a failure is never retried, so it cannot leave a second issue."""
 
     _validate_create_input(repo=repo, found_under=found_under, origin=origin, title=title, reason=reason, kind=kind)
+    _require_open_epic(repo, found_under)
     body = build_body(found_under=found_under, origin=origin, reason=reason)
     out = _gh(
         ["issue", "create", "--repo", repo, "--title", title.strip(), "--body", body, "--label", f"type:{kind}"],
@@ -160,6 +178,11 @@ def link_catch_all_issue(*, repo: str, issue: int) -> CatchAllIssueResult:
         if not _header_value(body, key):
             raise CatchAllIssueError(f"issue #{issue} has no `{key}:` line", EXIT_CHECK_FAILED)
         checks.append(f"{key}-present")
+    found_under = _line_number(_header_value(body, "Found under"))
+    if found_under is None:
+        raise CatchAllIssueError(f"issue #{issue} `Found under:` line has no #<n> issue number", EXIT_CHECK_FAILED)
+    _require_open_epic(repo, found_under)
+    checks.append("Found under-is-open-epic")
     labels = [label.get("name") for label in data.get("labels") or [] if isinstance(label, dict)]
     kind = next((kind for kind in ("bug", "task") if f"type:{kind}" in labels), "story")
     return CatchAllIssueResult("link", issue, url, kind, ["open", *checks])

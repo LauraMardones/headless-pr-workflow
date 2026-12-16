@@ -141,8 +141,10 @@ def _refine_gate(entry: dict[str, Any], spec: dict[str, Any]) -> str | None:
     unblocked_at = str(blocker.get("unblocked_at") or "") if blocker.get("state") == "unblocked" else ""
     if unblocked_at and summary_at <= unblocked_at:
         return "unblocked"
+    # The spec the summary waits for, whichever Epic owns it, lifts the gate once it merged after the summary (#872).
+    waited_merged_at = str((refinement.get("waits_for_spec") or {}).get("merged_at") or "")
     if (summary_at and refinement.get("refine_check") != "pass" and summary_at > str(spec.get("committed_at") or "")
-            and summary_at > unblocked_at):  # fmt: skip
+            and summary_at > unblocked_at and summary_at > waited_merged_at):  # fmt: skip
         return "last-refinement-failed"
     return None
 

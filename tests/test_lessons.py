@@ -171,6 +171,20 @@ def test_real_folder_checks_and_matches():
     assert run("match", "--tag", "refine").stdout.split() == ["docs/lessons/status-from-live-source.md"]
 
 
+def test_real_readme_states_the_lessons_folder_rules():
+    readme = (REPO / "docs/lessons/README.md").read_text(encoding="utf-8")
+    _, heading, remaining = readme.partition("\n## Rules\n")
+    assert heading, "The lessons README must have a Rules section"
+    rules, _, _ = remaining.partition("\n## ")
+    rules = " ".join(rules.split())
+
+    assert "The Tech Lead owns this folder" in rules
+    assert "The PO approves each lesson by merging its PR" in rules
+    assert "A workflow lesson may change `AGENTS.md` and command files in the same PR" in rules
+    assert "A lesson that recurs in a second Epic is promoted" in rules
+    assert "adds a test, a lens question or a rule that replaces it, deletes the lesson file" in rules
+
+
 def test_commands_carry_the_lessons_rule():
     refine = (REPO / ".claude/commands/refine.md").read_text(encoding="utf-8")
     impl = (REPO / ".claude/commands/implement.md").read_text(encoding="utf-8")

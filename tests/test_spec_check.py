@@ -313,7 +313,23 @@ def test_exemption_list_names_existing_folders(mod):
         assert (ROOT / "specs" / name).is_dir(), name
 
 
+def specs_without_pre_mortem(mod, specs_dir):
+    return {p.parent.name for p in specs_dir.glob("*/spec.md")
+            if "Pre-mortem" not in [h for h, _ in mod.level2_headings(p.read_text(encoding="utf-8"))]}
+
+
 def test_every_spec_without_pre_mortem_is_exempt(mod):
-    missing = {p.parent.name for p in MERGED_SPECS
-               if "Pre-mortem" not in [h for h, _ in mod.level2_headings(p.read_text(encoding="utf-8"))]}
-    assert missing == set(mod.PRE_MORTEM_EXEMPT)
+    assert specs_without_pre_mortem(mod, ROOT / "specs") - {"_template"} <= set(mod.PRE_MORTEM_EXEMPT)
+
+
+def test_exempt_spec_may_gain_pre_mortem_but_others_may_not_lack_it(mod, tmp_path):
+    exempt = sorted(mod.PRE_MORTEM_EXEMPT)[0]
+    for folder, headings in ((exempt, PM_HEADINGS), ("999-new", PM_HEADINGS)):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "spec.md").write_text(make_spec(headings), encoding="utf-8")
+    missing = specs_without_pre_mortem(mod, tmp_path)
+    assert missing <= set(mod.PRE_MORTEM_EXEMPT)
+    (tmp_path / "998-bare").mkdir()
+    (tmp_path / "998-bare" / "spec.md").write_text(make_spec(["Goal", "Open Questions"]), encoding="utf-8")
+    missing = specs_without_pre_mortem(mod, tmp_path)
+    assert not missing <= set(mod.PRE_MORTEM_EXEMPT)

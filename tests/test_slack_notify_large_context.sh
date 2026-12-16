@@ -72,6 +72,8 @@ next_step_survives() {
 }
 run_notify po_blocker "$TMP/big.json"
 check "po_blocker: the next step is not cut by the length caps" next_step_survives
+run_notify dispatch_trigger_stopped "$TMP/big.json"
+check "dispatch_trigger_stopped: the next step is not cut by the length caps" next_step_survives
 
 echo '{not json' > "$TMP/bad.json"
 rejects_invalid() {

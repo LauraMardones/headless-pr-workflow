@@ -13,298 +13,53 @@ from pathlib import Path
 from typing import Protocol, Sequence
 
 from headless_pr_workflow.catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
-
-
-SUPPORTED_TYPES = frozenset({"type:feature", "type:epic"})
-REQUIRED_CHECK_COMMANDS = frozenset(
-    {"python -m pytest tests/test_verify_closure_command.py"}
+from headless_pr_workflow.closure_model import (  # noqa: F401  re-exported
+    CATCH_ALL_CHOICE,
+    CATCH_ALL_EVIDENCE_PREFIX,
+    CATCH_ALL_HEADING,
+    CI_CHECK_NAME,
+    CatchAllCandidate,
+    CatchAllIssue,
+    CatchAllRead,
+    CheckResult,
+    CiRun,
+    ClosureDeclined,
+    ClosurePartialFailure,
+    ClosureResult,
+    Comment,
+    EvidenceRow,
+    GitHubClosure,
+    GitHubEvidence,
+    InventoryItem,
+    Issue,
+    LESSON_PROPOSALS_HEADING,
+    LessonProposal,
+    LocalEvidence,
+    NO_SPEC_LINE,
+    POST_MORTEM_HEADING,
+    PO_CHECK,
+    PullRequest,
+    REPOSITORY,
+    REQUIRED_CHECK_COMMANDS,
+    RETRO_DOC,
+    SUMMARY_HEADING,
+    SUPPORTED_TYPES,
+    Spec,
+    SpecCriterion,
+    TechnicalSummary,
+    VerificationBlocked,
+    VerificationResult,
+    _EPIC_CRITERION,
+    _FEATURE_GROUP,
+    _FOUND_UNDER,
+    _ORIGIN,
+    _SECTION_END,
+    _SUMMARY_MARKER,
+    _THE_PO,
+    _VERIFIED_BY,
+    post_mortem_check_command,
 )
-CI_CHECK_NAME = "pytest"
-REPOSITORY = "LauraMardones/headless-pr-workflow"
-PO_CHECK = "PO CHECK"
-NO_SPEC_LINE = "Spec: none found — criteria taken from the issue body"
-_EPIC_CRITERION = re.compile(r"^- \*\*(E\d+):\*\*[ \t]*(.*)$")
-_VERIFIED_BY = re.compile(r"^\s+- \*\*Verified by:\*\*[ \t]*(.*)$")
-_THE_PO = re.compile(r"\bthe po\b", re.IGNORECASE)
-CATCH_ALL_CHOICE = "new spec (/spec) or close the issue"
-CATCH_ALL_HEADING = "### Catch-all issues found under this Epic"
-CATCH_ALL_EVIDENCE_PREFIX = "- Catch-all issues listed:"
-_FOUND_UNDER = re.compile(r"^Found under: #(\d+)[ \t]*$", re.MULTILINE)
-_FEATURE_GROUP = re.compile(r"^Feature group: #(\d+)[ \t]*$", re.MULTILINE)
-_ORIGIN = re.compile(r"^Origin:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 
-
-class VerificationBlocked(ValueError):
-    """Raised when technical closure verification must fail closed."""
-
-    def __init__(self, *blockers: str) -> None:
-        self.blockers = blockers
-        super().__init__("; ".join(blockers))
-
-
-class ClosurePartialFailure(RuntimeError):
-    """Raised after close succeeds but its durable evidence cannot be posted."""
-
-
-class ClosureDeclined(ValueError):
-    """Raised when a fresh, scoped PO reply of exactly "no" declines closure."""
-
-    def __init__(self, confirmation: "Comment") -> None:
-        self.confirmation = confirmation
-        super().__init__(
-            f"closure declined by {confirmation.author} at {confirmation.created_at}"
-        )
-
-
-@dataclass(frozen=True)
-class Issue:
-    number: int
-    title: str
-    state: str
-    labels: frozenset[str]
-    parent_number: int | None = None
-    declared_criteria: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class CatchAllCandidate:
-    """One issue a catch-all search returned; the body lines are read by the filter."""
-
-    number: int
-    title: str
-    state: str
-    body: str
-
-
-@dataclass(frozen=True)
-class CatchAllRead:
-    """The search result and whether it is complete (not truncated or partial)."""
-
-    issues: tuple[CatchAllCandidate, ...]
-    complete: bool
-
-
-@dataclass(frozen=True)
-class CatchAllIssue:
-    number: int
-    title: str
-    origin: str
-
-
-@dataclass(frozen=True)
-class PullRequest:
-    number: int
-    merged: bool
-    merge_commit: str | None
-
-
-@dataclass(frozen=True)
-class EvidenceRow:
-    criterion: str
-    result: str
-    evidence: tuple[str, ...]
-    po_steps: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class SpecCriterion:
-    id: str
-    text: str
-    verified_by: str
-
-    @property
-    def label(self) -> str:
-        """The criterion as an evidence row names it: id and spec wording."""
-
-        return f"{self.id}: {self.text}"
-
-    @property
-    def po_may_check(self) -> bool:
-        return bool(_THE_PO.search(self.verified_by))
-
-
-@dataclass(frozen=True)
-class Spec:
-    path: str
-    goal: str
-    criteria: tuple[SpecCriterion, ...]
-
-    @property
-    def declared_criteria(self) -> tuple[str, ...]:
-        return tuple(criterion.label for criterion in self.criteria)
-
-
-@dataclass(frozen=True)
-class CheckResult:
-    command: str
-    outcome: str
-    detail: str = ""
-
-
-@dataclass(frozen=True)
-class CiRun:
-    """One attempt of the CI ``pytest`` check run for a commit."""
-
-    sha: str
-    status: str  # queued, in_progress or completed
-    conclusion: str | None
-    url: str
-    attempt: int = 1
-    run_id: int = 1  # workflow run id; grows with run creation, attempts count per run
-
-
-@dataclass(frozen=True)
-class Comment:
-    author: str
-    body: str
-    created_at: str
-    url: str
-    edited: bool = False
-
-
-@dataclass(frozen=True)
-class TechnicalSummary:
-    issue_number: int
-    target_type: str
-    main_sha: str
-    created_at: str
-    url: str
-    checks: tuple[str, ...] = ()
-    po_check_criteria: tuple[str, ...] = ()
-    catch_all_issues: tuple[int, ...] = ()
-
-
-@dataclass(frozen=True)
-class ClosureResult:
-    action: str
-    target: Issue
-    main_sha: str
-    summary_url: str
-    confirmation_url: str
-    evidence_url: str | None
-
-
-@dataclass(frozen=True)
-class InventoryItem:
-    issue: Issue
-    merged_prs: tuple[PullRequest, ...]
-
-
-@dataclass(frozen=True)
-class VerificationResult:
-    target: Issue
-    target_type: str
-    main_sha: str
-    inventory: tuple[InventoryItem, ...]
-    evidence: tuple[EvidenceRow, ...]
-    checks: tuple[CheckResult, ...]
-    existing_summary_url: str | None = None
-    spec: Spec | None = None
-    catch_all_issues: tuple[CatchAllIssue, ...] | None = None  # Epic targets only
-
-    @property
-    def catch_all_section(self) -> str | None:
-        """The summary section listing catch-all issues (Epic only)."""
-
-        if self.catch_all_issues is None:
-            return None
-        if not self.catch_all_issues:
-            return f"{CATCH_ALL_HEADING}\nnone"
-        rows = (
-            f"| #{issue.number} | {issue.title} | {issue.origin} | {CATCH_ALL_CHOICE} |"
-            for issue in self.catch_all_issues
-        )
-        return "\n".join(
-            (
-                CATCH_ALL_HEADING,
-                "| Issue | Title | Origin | PO choice |",
-                "|---|---|---|---|",
-                *rows,
-            )
-        )
-
-    @property
-    def should_post_summary(self) -> bool:
-        return self.existing_summary_url is None
-
-    @property
-    def spec_line(self) -> str | None:
-        """The summary header line naming the criteria source (Epics only)."""
-
-        if self.target_type != "type:epic":
-            return None
-        if self.spec is None:
-            return f"- {NO_SPEC_LINE}"
-        return f"- Spec: {self.spec.path} @ {self.main_sha}"
-
-    @property
-    def po_check_criteria(self) -> tuple[str, ...]:
-        return tuple(row.criterion for row in self.evidence if row.result == PO_CHECK)
-
-
-class GitHubEvidence(Protocol):
-    def repository_name(self) -> str: ...
-
-    def issue(self, number: int) -> Issue: ...
-
-    def native_children(self, number: int) -> Sequence[Issue]: ...
-
-    def metadata_children(self, number: int) -> Sequence[Issue]: ...
-
-    def linked_pull_requests(self, issue_number: int) -> Sequence[PullRequest]: ...
-
-    def main_sha(self) -> str: ...
-
-    def catch_all_issues(self, epic: int) -> CatchAllRead:
-        """Return the open issues that may be catch-all issues found under ``epic``.
-
-        Raise if the read fails; report ``complete=False`` for a partial search.
-        """
-        ...
-
-    def summary_urls(self, marker: str) -> Sequence[str]: ...
-
-    def ci_pytest_runs(self, sha: str) -> Sequence[CiRun]:
-        """Return every CI ``pytest`` run attempt for ``sha``; raise if unreadable."""
-        ...
-
-
-class LocalEvidence(Protocol):
-    def head_sha(self) -> str: ...
-
-    def epic_spec(self, number: int) -> Spec | None:
-        """Return the Epic's merged spec from the checkout, or ``None`` if absent.
-
-        Raise ``VerificationBlocked`` for several matches or an unusable spec;
-        ``read_epic_spec`` implements the rules.
-        """
-        ...
-
-    def evidence_rows(self, target: Issue) -> Sequence[EvidenceRow]: ...
-
-    def check_results(self) -> Sequence[CheckResult]: ...
-
-
-class GitHubClosure(Protocol):
-    """Fresh GitHub state and the two permitted continuation mutations."""
-
-    def repository_name(self) -> str: ...
-
-    def issue(self, number: int) -> Issue: ...
-
-    def main_sha(self) -> str: ...
-
-    def technical_summaries(self, number: int) -> Sequence[TechnicalSummary]: ...
-
-    def comments(self, number: int) -> Sequence[Comment]: ...
-
-    def child_features(self, number: int) -> Sequence[Issue]: ...
-
-    def closing_evidence_urls(self, marker: str) -> Sequence[str]: ...
-
-    def close_issue(self, number: int) -> None: ...
-
-    def post_closing_evidence(self, number: int, body: str) -> str: ...
 
 
 def parse_issue_number(argument_text: str) -> int:
@@ -414,6 +169,78 @@ def criteria_check_result(
 
     outcome = {0: "PASS", 1: "FAIL"}.get(exit_code, "BLOCKED")
     return CheckResult(criteria_check_command(number, sha), outcome, output.strip())
+
+
+
+
+def post_mortem_check_result(number: int, exit_code: int, output: str) -> CheckResult:
+    """A required check: exit 0 is PASS with its stdout as detail, any other exit BLOCKED."""
+
+    outcome = "PASS" if exit_code == 0 else "BLOCKED"
+    return CheckResult(post_mortem_check_command(number), outcome, output.strip())
+
+
+def lesson_proposals_section(proposals: Sequence[LessonProposal]) -> str:
+    """The summary section after the post-mortem facts; ``none`` without a proposal."""
+
+    if not proposals:
+        return f"{LESSON_PROPOSALS_HEADING}\nnone"
+    return "\n\n".join((LESSON_PROPOSALS_HEADING, *(p.block for p in proposals)))
+
+
+def summary_section(body: str, heading: str) -> str | None:
+    """The text under ``heading`` up to the next level 1-3 heading, or ``None``."""
+
+    lines = body.splitlines()
+    if heading not in lines:
+        return None
+    start = lines.index(heading) + 1
+    end = next(
+        (i for i in range(start, len(lines)) if _SECTION_END.match(lines[i])),
+        len(lines),
+    )
+    return "\n".join(lines[start:end]).strip()
+
+
+def parse_technical_summary(body: str, created_at: str, url: str) -> TechnicalSummary:
+    """Read the fields the continuation uses from a posted summary comment.
+
+    Each field is read only from its own section, so the post-mortem facts and
+    lesson proposals (which hold ``| #<n> |`` rows) change no field.
+    """
+
+    marker = _SUMMARY_MARKER.search(body)
+    target_type = re.search(r"^- Type: `(type:\w+)`", body, re.MULTILINE)
+    if SUMMARY_HEADING not in body.splitlines() or not marker or not target_type:
+        raise VerificationBlocked("technical summary marker, target or type is unreadable")
+    spec = re.search(r"^- Spec: (\S+) @ ", body, re.MULTILINE)
+    checks = summary_section(body, "### Checks") or ""
+    po_checks = summary_section(body, "### PO hands-on checks") or ""
+    catch_all = summary_section(body, CATCH_ALL_HEADING) or ""
+    return TechnicalSummary(
+        issue_number=int(marker.group(1)),
+        target_type=target_type.group(1),
+        main_sha=marker.group(2),
+        created_at=created_at,
+        url=url,
+        checks=tuple(
+            m.group(1).strip()
+            for m in re.finditer(r"^\| (.+?) \| (?:PASS|FAIL|BLOCKED) \|$", checks, re.MULTILINE)
+        ),
+        po_check_criteria=tuple(re.findall(r"^\d+\. `(E\d+)`", po_checks, re.MULTILINE)),
+        catch_all_issues=tuple(
+            int(n) for n in re.findall(r"^\| #(\d+) \|", catch_all, re.MULTILINE)
+        ),
+        spec_path=spec.group(1) if spec else None,
+    )
+
+
+def retro_path(number: int, spec_path: str | None) -> str:
+    """The Epic's ``retro.md`` next to its spec, or with a ``<slug>`` placeholder."""
+
+    if spec_path and spec_path.endswith("/spec.md"):
+        return spec_path[: -len("spec.md")] + "retro.md"
+    return f"specs/{number}-<slug>/retro.md"
 
 
 def _inventory(github: GitHubEvidence, target: Issue) -> tuple[InventoryItem, ...]:
@@ -624,7 +451,7 @@ def verify_closure(
         frozenset({criteria_check_command(number, main_sha)})
         if spec
         else frozenset()
-    )
+    ) | {post_mortem_check_command(number)}
     po_checkable = (
         frozenset(c.label for c in spec.criteria if c.po_may_check)
         if spec
@@ -709,6 +536,14 @@ def _closing_body(
         if target_type == "type:epic"
         else ()
     )
+    retro_line = (
+        (
+            f"- Retro: {retro_path(target.number, summary.spec_path)} through a later PR"
+            f" — hpw post-mortem retro --epic {target.number} ({RETRO_DOC})",
+        )
+        if target_type == "type:epic"
+        else ()
+    )
     return "\n".join(
         (
             "## Closure Evidence",
@@ -724,6 +559,7 @@ def _closing_body(
             f"- Checks: {checks}",
             *po_line,
             *catch_all_line,
+            *retro_line,
             "- Blockers: none",
             "- Close result: closed",
         )

@@ -15,6 +15,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -89,6 +90,10 @@ SESSION_SUMMARY_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "sess
 
 # The one place that lists the scopes of the token the job runs with.
 TOKEN_SCOPES_DOC = 'docs/DISPATCHER-CONFIG.md → "GitHub Token — `PROJECT_TOKEN`"'
+# The thread resolution runs with the GitHub App's installation token when this variable
+# is set (issue #893), so `resolvedBy` names the App; every other call keeps `GH_TOKEN`.
+THREAD_RESOLVE_TOKEN_ENV = "HPW_THREAD_RESOLVE_TOKEN"
+APP_PERMISSIONS_DOC = 'docs/DISPATCHER-CONFIG.md → "GitHub App"'
 # GitHub's wording for a token without a scope a query needs, one sentence per refused field.
 MISSING_SCOPE_SIGNAL = "has not been granted the required scopes"
 _REQUIRED_SCOPES = re.compile(r"requires one of the following scopes: \[([^\]]*)\]")
@@ -169,6 +174,16 @@ def _gh_failure(step: str, detail: str, fallback: str) -> "BookkeepingError":
     """The error for a failed `gh` call: a missing token scope is named, anything else keeps its text."""
 
     return BookkeepingError(step, missing_scope_message(detail) or fallback)
+
+
+def app_token_refused_message(detail: str) -> str:
+    """The error for a thread resolution that failed under the GitHub App's installation token."""
+
+    return (
+        f"the thread resolution under the GitHub App's installation token failed "
+        f"({THREAD_RESOLVE_TOKEN_ENV}): {detail}. The App needs `Pull requests: Read and write`, "
+        f"listed in {APP_PERMISSIONS_DOC}."
+    )
 
 
 @dataclass(frozen=True)
@@ -367,11 +382,17 @@ def action_marker(action: str, head_sha: str, *, source: str | None = None) -> s
     return f"{MARKER_PREFIX} action={action} head={head_sha}{suffix} -->"
 
 
-def review_request_body(head_sha: str, *, ordinal: int) -> str:
+def run_line(run_url: str | None) -> str:
+    """The `Run: <url>` line after a comment's marker (the closure reading in `docs/NORMAL-FLOW-TRIAL.md` uses it); empty without a run URL."""
+
+    return f"Run: {run_url}\n" if run_url else ""
+
+
+def review_request_body(head_sha: str, *, ordinal: int, run_url: str | None = None) -> str:
     """A review request posted by the job: the trigger phrase first, the marker on a later line."""
 
     marker = action_marker(ACTION_REQUEST_REVIEW, head_sha, source=f"request-{ordinal}")
-    return f"{CODEX_REVIEW_TRIGGER_PHRASE}\n\n{marker}\n"
+    return f"{CODEX_REVIEW_TRIGGER_PHRASE}\n\n{marker}\n{run_line(run_url)}"
 
 
 def linked_story_or_reason(context: PullRequestContext) -> tuple[LinkedIssue | None, str | None]:
@@ -618,6 +639,7 @@ def run_bookkeeping(
     now: datetime,
     config: BookkeepingConfig = BookkeepingConfig(),
     dry_run: bool = False,
+    run_url: str | None = None,
 ) -> Outcome:
     """Read one PR fresh, decide and apply the decision.
 
@@ -639,7 +661,7 @@ def run_bookkeeping(
                 f"({second.reason}); nothing was posted or moved",
             )
 
-    return _apply(first, confirm=confirm, github=github, dry_run=dry_run)
+    return _apply(first, confirm=confirm, github=github, dry_run=dry_run, run_url=run_url)
 
 
 def _read(pr: int, *, github: GitHubGateway, now: datetime, config: BookkeepingConfig) -> _Reading:
@@ -673,7 +695,9 @@ def _read(pr: int, *, github: GitHubGateway, now: datetime, config: BookkeepingC
     return _Reading(decision, context, story, story_comments)
 
 
-def _apply(reading: _Reading, *, confirm: Any, github: GitHubGateway, dry_run: bool) -> Outcome:
+def _apply(
+    reading: _Reading, *, confirm: Any, github: GitHubGateway, dry_run: bool, run_url: str | None = None
+) -> Outcome:
     """Apply a decision. `confirm` re-reads and re-decides; it is called right before the first mutation."""
 
     decision, context, story, story_comments = reading.decision, reading.context, reading.story, reading.story_comments
@@ -696,17 +720,23 @@ def _apply(reading: _Reading, *, confirm: Any, github: GitHubGateway, dry_run: b
         # status is written (issue #478); the board writer shows it from the same facts.
         for thread in decision.threads_resolved:
             github.resolve_review_thread(thread.id)
+            # After GitHub confirmed the resolution: the closure reading in `docs/NORMAL-FLOW-TRIAL.md` reads this line from the run log.
+            print(
+                f"[THREAD RESOLVED] thread={thread.id} pr={decision.pr} head={decision.head_sha} run={run_url or '-'}",
+                file=sys.stderr,
+                flush=True,
+            )
         urls: tuple[str, ...] = ()
         if not summary_present:
             summary = github.session_summary(_session_summary_arguments(decision))
-            urls = (github.post_comment(decision.pr, f"{summary}\n{decision.marker}\n"),)
+            urls = (github.post_comment(decision.pr, f"{summary}\n{decision.marker}\n{run_line(run_url)}"),)
         return Outcome(decision, APPLIED, urls)
 
     if decision.action == ACTION_REQUEST_REVIEW:
         if dry_run:
             return Outcome(decision, DRY_RUN)
         confirm()
-        body = review_request_body(decision.head_sha, ordinal=decision.requests_posted + 1)
+        body = review_request_body(decision.head_sha, ordinal=decision.requests_posted + 1, run_url=run_url)
         return Outcome(decision, APPLIED, (github.post_comment(decision.pr, body),))
 
     if any(decision.marker in body for body in story_comments):
@@ -714,10 +744,10 @@ def _apply(reading: _Reading, *, confirm: Any, github: GitHubGateway, dry_run: b
     if dry_run:
         return Outcome(decision, DRY_RUN)
     confirm()
-    return Outcome(decision, APPLIED, (github.post_comment(story.number, blocker_body(decision, story)),))
+    return Outcome(decision, APPLIED, (github.post_comment(story.number, blocker_body(decision, story, run_url=run_url)),))
 
 
-def blocker_body(decision: Decision, story: StoryBoard) -> str:
+def blocker_body(decision: Decision, story: StoryBoard, *, run_url: str | None = None) -> str:
     """A Blocked Declaration in the format of `docs/PROJECT-STATUS.md`, posted on the story."""
 
     blocker_type = "resource" if decision.action == ACTION_BLOCKER_RESOURCE else "external"
@@ -738,6 +768,7 @@ def blocker_body(decision: Decision, story: StoryBoard) -> str:
         f"the job acts on the next Codex result for the story. {decision.blocker_detail or decision.reason}\n"
         f"{next_step}\n"
         f"{decision.marker}\n"
+        f"{run_line(run_url)}"
     )
 
 
@@ -1064,10 +1095,17 @@ class GhCliGateway:
 
     def resolve_review_thread(self, thread_id: str) -> None:
         step = "resolve review thread"
+        # Unset or empty (a local or PO run): the caller's GH_TOKEN, as for every other call.
+        app_token = os.environ.get(THREAD_RESOLVE_TOKEN_ENV) or None
         payload = self._json(
             step,
             ["api", "graphql", "-f", f"query={RESOLVE_THREAD_MUTATION}", "-f", f"threadId={thread_id}"],
+            token=app_token,
         )
+        errors = payload.get("errors")
+        if app_token and errors:
+            first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+            raise BookkeepingError(step, app_token_refused_message(str(first.get("message") or "GraphQL error")))
         thread = ((payload.get("data") or {}).get("resolveReviewThread") or {}).get("thread") or {}
         if payload.get("errors") or thread.get("id") != thread_id or thread.get("isResolved") is not True:
             raise BookkeepingError(step, f"GitHub did not confirm that review thread {thread_id} is resolved")
@@ -1098,8 +1136,10 @@ class GhCliGateway:
         except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             raise BookkeepingError(step, "GitHub returned a pull request list that could not be parsed") from None
 
-    def _json(self, step: str, arguments: list[str], *, stdin: str | None = None) -> dict[str, Any]:
-        output = self._run(step, arguments, stdin=stdin)
+    def _json(
+        self, step: str, arguments: list[str], *, stdin: str | None = None, token: str | None = None
+    ) -> dict[str, Any]:
+        output = self._run(step, arguments, stdin=stdin, token=token)
         try:
             payload = json.loads(output)
         except json.JSONDecodeError:
@@ -1108,17 +1148,25 @@ class GhCliGateway:
             raise BookkeepingError(step, "GitHub returned a response that could not be parsed")
         return payload
 
-    def _run(self, step: str, arguments: list[str], *, stdin: str | None = None) -> str:
+    def _run(self, step: str, arguments: list[str], *, stdin: str | None = None, token: str | None = None) -> str:
+        """Run `gh`; `token` replaces `GH_TOKEN` for this call alone and names the App in a refusal."""
+
+        env = _gh_env()
+        if token:
+            env["GH_TOKEN"] = token
         try:
             result = subprocess.run(
-                ["gh", *arguments], input=stdin, capture_output=True, encoding="utf-8", check=False, env=_gh_env()
+                ["gh", *arguments], input=stdin, capture_output=True, encoding="utf-8", check=False, env=env
             )
         except FileNotFoundError:
             raise BookkeepingError(step, "GitHub CLI executable not found: gh") from None
         if result.returncode != 0:
             stderr = (result.stderr or "").strip()
             detail = stderr.splitlines()
-            raise _gh_failure(step, stderr, detail[-1] if detail else f"gh exited with code {result.returncode}")
+            last = detail[-1] if detail else f"gh exited with code {result.returncode}"
+            if token:
+                raise BookkeepingError(step, app_token_refused_message(last))
+            raise _gh_failure(step, stderr, last)
         return result.stdout or ""
 
 

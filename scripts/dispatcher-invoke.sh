@@ -17,7 +17,7 @@
 #     is reviewed by a resume entry: /review under claude-code-opus, then the
 #     script-only /merge and /cleanup when its PR passes the merge gates.
 # Every run resumes work in flight first, in the in-flight plan's order (#475, #774), then asks the scheduler for
-# new work. See docs/DISPATCHER-CONFIG.md → "Codex review loop hand-off and resume" and "Scheduler: new work".
+# new work. See docs/DISPATCHER-REVIEW-LOOP.md → "Codex review loop hand-off and resume" and docs/DISPATCHER-CONFIG.md → "Scheduler: new work".
 # Implements: issue #171 (pre-flight gate), issue #172 (execution loop, Feature #162),
 #             issue #179 (Slack notification wiring — decision_blocker, dispatcher_error,
 #                         feature_closure_confirmation, epic_closure_approval)
@@ -709,9 +709,9 @@ post_conflict_blocker() {
 
 # ─── Utility: post a mid-cycle blocker comment (optional marker, cause, condition, state, next-step parts; #293, #381, #502, #606) ──
 
-post_mid_cycle_blocker() {
+post_mid_cycle_blocker() {  # FAILED_SESSION_DRAFT_PR: set by post_failed_session_blocker (#880)
     post_blocker mid-cycle "$1" "$2" --step="$3" --marker="${4:-}" --reason="${5:-}" --unblocked-when="${6:-}" \
-        --state="${7:-}" --ns-command="${8:-}" --ns-number="${9:-}" --ns-where="${10:-}" --ns-then="${11:-}"
+        --state="${7:-}" --ns-command="${8:-}" --ns-number="${9:-}" --ns-where="${10:-}" --ns-then="${11:-}" --draft-pr="${FAILED_SESSION_DRAFT_PR:-}" --executor="${EXECUTOR_LABEL:-}"
 }
 
 # ─── Utility: the failure stop (issue #503, #770) ────────────────────────────
@@ -773,7 +773,8 @@ notify_failure_stop() {
 # post_failed_session_blocker <issue> <title> <step> [<marker> [<reason> [<unblocked-when>]]]
 # The failure blocker of post_mid_cycle_blocker with the failure-stop markers added.
 post_failed_session_blocker() {
-    local issue="$1" title="$2" step="$3" marker="${4:-}"
+    local issue="$1" title="$2" step="$3" marker="${4:-}" FAILED_SESSION_DRAFT_PR=""  # #880: the linked draft PR, read now
+    [[ "$step" != implement ]] || FAILED_SESSION_DRAFT_PR=$(find_linked_pr_json "$issue" 2>/dev/null | jq -r 'select(.draft == true) | .number' 2>/dev/null) || true
     record_failed_session "$issue" "$step"
     if [[ -n "$FAILED_SESSION_MARKER" && -n "$marker" ]]; then
         marker+=$'\n'"$FAILED_SESSION_MARKER"
@@ -1102,8 +1103,8 @@ retry_pending_cleanup_summaries() {
 # --max-turns AGENT_MAX_TURNS and a `timeout` of the wall-clock time left of
 # AGENT_MAX_WALLCLOCK_SECONDS since DISPATCH_JOB_START_TS.
 #
-# After the session ends, logs one "[session tool]" line per tool call and one
-# "[SESSION]" summary line (stderr). Returns 0 with the result text on stdout
+# While it runs, logs a "[turn <n>/<AGENT_MAX_TURNS>] <tool>: <input>" line per tool call (#717);
+# after it ends, one "[SESSION]" summary line (stderr). Returns 0 with the result text on stdout
 # only when the stream has a `result` with subtype "success" and is_error
 # false, and Claude Code exited 0. Every other outcome returns non-zero with a
 # "[SESSION ERROR]" line on stderr; a provider usage limit stop returns
@@ -1149,17 +1150,16 @@ _claude_code_session() {
     ( cd "$REPO_ROOT" && claude_scrubbed_exec "$token" \
           timeout "$remaining" "$CLAUDE_BIN" "${CLAUDE_SESSION_ARGS[@]}" \
           --model "$alias" --max-turns "$AGENT_MAX_TURNS" \
-          < "$work/prompt.md" > "$work/stream.jsonl" 2> "$work/stderr.txt" ) || session_rc=$?
-
+          < "$work/prompt.md" > "$work/stream.jsonl" 2> "$work/stderr.txt" ) &
+    local claude_pid=$!
+    # Follower (#717): live "[turn <n>/<limit>]" tool lines; tail ends with the session, so waiting drains it.
+    ( tail -n +1 -F --pid="$claude_pid" "$work/stream.jsonl" 2>/dev/null \
+        | jq -nrR --unbuffered --arg tok "$token" --arg max "$AGENT_MAX_TURNS" \
+            -f "$SCRIPT_DIR/lib/session-tool-lines.jq" >&2 2>/dev/null ) &
+    local follower_pid=$!
+    wait "$claude_pid" || session_rc=$?
+    wait "$follower_pid" 2>/dev/null || true
     jq -cR 'fromjson? // empty | select(type == "object")' "$work/stream.jsonl" > "$work/events.jsonl" 2>/dev/null || : > "$work/events.jsonl"
-
-    # One line per tool call, the input cut to 200 characters.
-    jq -r --arg tok "$token" '
-        select(.type == "assistant") | .message.content[]? | select(type == "object" and .type == "tool_use")
-        | (if (.input | type) == "object" and (.input.command | type) == "string"
-           then .input.command else (.input | tojson) end) as $in
-        | "[session tool] \(.name // "unknown"): \($in | split($tok) | join("[redacted]") | gsub("[\r\n]+"; " ") | .[0:200])"
-        ' "$work/events.jsonl" >&2 2>/dev/null || true
 
     local init result api_key_source
     init=$(jq -c 'select(.type == "system" and .subtype == "init")' "$work/events.jsonl" | tail -1)
@@ -1416,9 +1416,9 @@ pause_facts() {
         --argjson dirty "$PAUSE_DIRTY" --argjson conflict "$($CONFLICT_ROUND_SESSION && echo true || echo false)" \
         --argjson fix "$($FIX_ROUND_SESSION && echo true || echo false)" --arg start_head "${FIX_ROUND_START_HEAD:-}" \
         --arg push_text "$($SESSION_PUSH_RAN && echo "$SESSION_PUSH_TEXT")" --arg pushed "${SESSION_PUSH_PUSHED:-0}" \
-        --argjson handed_off "$PAUSE_HANDED_OFF" '{
+        --argjson handed_off "$PAUSE_HANDED_OFF" --argjson cont "${CONTINUE_PAUSE:-false}" '{
             step: $step, target: $target, issue: $issue, branch: $branch, reset_ts: $reset, unpushed: ($unpushed | tonumber? // 0),
-            dirty: $dirty, conflict_round: $conflict, fix_round: $fix, fix_round_start_head: $start_head,
+            dirty: $dirty, conflict_round: $conflict, fix_round: $fix, fix_round_start_head: $start_head, continue_session: $cont,
             pr_number: ($pr.number // ""), pr_head: ($pr.head.sha // ""), pr_draft: ($pr.draft // false),
             push_text: $push_text, push_pushed: ($pushed | tonumber? // 0), handed_off: $handed_off}'
 }
@@ -2036,8 +2036,8 @@ hand_off_to_codex_review_loop() {
             if $due; then no_push=$(no_push_round_facts "$blocker_before" "$pr_number"); fi
         fi
     fi
-    out=$(printf '{"issue":%s,"reviewer":%s,"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s,"push_state":%s,"check_runs":%s}' \
-            "$ISSUE_NUMBER" "$(jq -Rn --arg r "$reviewer" '$r')" "$pr_fact" "$(jq -Rn --arg h "$head_before" '$h')" \
+    out=$(printf '{"issue":%s,"reviewer":%s,"executor":%s,"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s,"push_state":%s,"check_runs":%s}' \
+            "$ISSUE_NUMBER" "$(jq -Rn --arg r "$reviewer" '$r')" "$(jq -Rn --arg e "${EXECUTOR_LABEL:-}" '$e')" "$pr_fact" "$(jq -Rn --arg h "$head_before" '$h')" \
             "$session" "$conflicts" "$due" "$no_push" "$(jq -Rn --arg p "$push_state" '$p')" "${check_runs:-null}" \
         | "$HPW_BIN" dispatcher session-blocker outcome 2>/dev/null) || true
     post=$(jq -cen 'inputs | select(.ok == true) | .post' <<< "$out" 2>/dev/null) \
@@ -2199,7 +2199,7 @@ resume_continue_draft() {
     # An executor with no provider row is never started here (executor:codex stays with its own worker).
     [[ -n "${EXECUTOR_PROVIDER[$EXECUTOR_LABEL]:-}" && -n "${EXECUTOR_MODEL[$EXECUTOR_LABEL]:-}" ]] || {
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: executor '$EXECUTOR_LABEL' has no provider entry"; return 0; }
-    [[ "$reason" != "silent" ]] || why="silent stop after ${minutes:-$CONTINUE_DRAFT_AFTER_MINUTES} minutes"
+    case "$reason" in silent) why="silent stop after ${minutes:-$CONTINUE_DRAFT_AFTER_MINUTES} minutes" ;; paused) why="paused at a provider usage limit" ;; esac
     resume_implement "$issue_num" "$pr_number" "$pr_head" "$(continue_attempt_marker "$pr_number" "$pr_head")" \
         continue "continue /implement on PR #$pr_number ($why)"
 }
@@ -2223,7 +2223,7 @@ resume_implement() {
     [[ $session_rc -eq 0 || "$what" != continue ]] || push_stopped_session_commits "$issue_num"
     if [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]]; then
         [[ "$what" != continue || "$SESSION_PUSH_PUSHED" -le 0 ]] || record_failed_session_owner "$issue_num" "$pr_head"
-        pause_at_usage_limit "implement" "$issue_num" "$issue_num"
+        [[ "$what" != continue ]] || CONTINUE_PAUSE=true; pause_at_usage_limit "implement" "$issue_num" "$issue_num"  # #798: continue_session fact
     fi
     if [[ $session_rc -ne 0 ]]; then
         notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
@@ -2383,7 +2383,7 @@ head_merge_owner_evidence() {
 # on the same head: only a new head, or the PO's merge takeover, changes what
 # the dispatcher can do.
 block_ownerless_head() {
-    local issue_num="$1" pr_number="$2" pr_head="$3" where="${4:-}" marker own unblocked_when state ns_command ns_then
+    local issue_num="$1" pr_number="$2" pr_head="$3" where="${4:-}" marker own unblocked_when state ns_command ns_then cause
     marker=$(merge_owner_missing_marker "$pr_number" "$pr_head")
     if ! own=$(bot_comments_json "$issue_num"); then
         echo "Warning: could not read the comments of #$issue_num; the missing merge owner on PR #$pr_number is checked again on the next run" >&2
@@ -2395,8 +2395,8 @@ block_ownerless_head() {
     fi
     unblocked_when="the PO follows docs/TAKEOVER-RULES.md → Merge Takeover for PR #$pr_number, or pushes a new head and posts /unblock"
     state="the merge owner is missing for head ${pr_head:0:7} on PR #$pr_number: a session stopped after its push, before the hand-off finished; the dispatcher starts no session for this head"
-    # docs/TAKEOVER-RULES.md → Merge Takeover (issue #606).
-    ns_command="hpw pr-takeover"; ns_then="the PO follows Merge Takeover for PR #$pr_number and the merge continues"
+    cause="head ${pr_head:0:7} on PR #$pr_number has no dispatcher merge owner, so the dispatcher does not merge it; a draft a dispatcher session left stopped is continued by the dispatcher after the PO's /unblock, but this head is not one, so the Merge Takeover applies"
+    ns_command="hpw pr-takeover"; ns_then="the PO follows Merge Takeover for PR #$pr_number and the merge continues"  # docs/TAKEOVER-RULES.md → Merge Takeover (#606, #724)
     if [[ "$where" == "in-merge" ]]; then
         ns_command="/merge"
         ns_then="the PO runs /cleanup $pr_number (Merge Takeover)"
@@ -2404,7 +2404,7 @@ block_ownerless_head() {
         state="the merge owner is missing for head ${pr_head:0:7} on PR #$pr_number: no dispatcher merge-owner record exists for this head (for example a manual fix round, or a failed record write the run could not report), so the dispatcher cannot show that its own session pushed it and does not merge it"
     fi
     if ! post_blocker once "$issue_num" "$TARGET_TITLE" --type=resource --marker="$marker" --unblocked-when="$unblocked_when" \
-            --state="$state" --ns-command="$ns_command" --ns-number="$pr_number" --ns-where="Claude Code or Codex" --ns-then="$ns_then"; then
+            --state="$state" --reason="$cause" --ns-command="$ns_command" --ns-number="$pr_number" --ns-where="Claude Code or Codex" --ns-then="$ns_then"; then
         echo "Warning: could not post the merge-owner blocker on #$issue_num; the next run tries again." >&2
         return 0
     fi
