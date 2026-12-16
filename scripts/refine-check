@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Check that a refined issue's labels, dependencies and body are complete.
+"""Check that a refined issue's labels, dependencies and body are complete."""
+
+from __future__ import annotations
+
+# The rest of the original module docstring, kept below the description.
+_DOC_REST = """
 
 Usage:
   scripts/refine-check --issue <n> [--repo <owner/repo>] [--json]
@@ -15,8 +20,6 @@ Exit codes:
      reason other than not found), the local shell-size inputs could not be read,
      or the arguments are invalid. Never a pass.
 """
-
-from __future__ import annotations
 
 import argparse
 import json
@@ -806,7 +809,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = _Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = _Parser(description=__doc__ + _DOC_REST, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--issue", required=True, type=positive_int, help="positive issue number")
     parser.add_argument("--repo", type=repository, help="owner/repo (default: $GITHUB_REPOSITORY)")
     parser.add_argument("--json", action="store_true", help="emit JSON")
