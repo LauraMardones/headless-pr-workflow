@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""The App installation token of the dispatch job, renewed before it expires (issue #666, ADR-016, ADR-017).
+"""The App installation token of the dispatch job, renewed before it expires (issue #666, ADR-016, ADR-017)."""
+
+from __future__ import annotations
+
+# The rest of the original module docstring, kept below the description.
+_DOC_REST = """
 
 An installation token lives 60 minutes; the dispatch job may run 3 hours. The
 broker holds the App's private key for the whole job and hands out a token
@@ -33,8 +38,6 @@ key on its stdin) instead of ``mint``, and ``HPW_APP_TOKEN_CLOCK_FILE`` holds
 the current Unix time instead of the system clock. Both are read once, when
 the broker starts; a running broker cannot be redirected.
 """
-
-from __future__ import annotations
 
 import argparse
 import base64
