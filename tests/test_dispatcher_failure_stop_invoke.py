@@ -1,13 +1,13 @@
 """The failure stop in the real ``scripts/dispatcher-invoke.sh`` (issue #503).
-
-The block itself is covered by ``tests/test_dispatcher_failure_stop.py``. Here the
-invoke script runs against the fakes of ``tests/dispatcher_fakes.py``: sessions
-fail, the stop is recorded in comments, and later runs start nothing until the
-PO posts ``/unblock``. The last test checks the ``failure_stop`` Slack payload.
-
-The fake GitHub stamps comments with a fixed October 2026 clock, so
-``FAILURE_STOP_NOW`` fixes the clock of the 24-hour window to match.
 """
+
+# The block itself is covered by ``tests/test_dispatcher_failure_stop.py``. Here the
+# invoke script runs against the fakes of ``tests/dispatcher_fakes.py``: sessions
+# fail, the stop is recorded in comments, and later runs start nothing until the
+# PO posts ``/unblock``. The last test checks the ``failure_stop`` Slack payload.
+#
+# The fake GitHub stamps comments with a fixed October 2026 clock, so
+# ``FAILURE_STOP_NOW`` fixes the clock of the 24-hour window to match.
 
 from __future__ import annotations
 

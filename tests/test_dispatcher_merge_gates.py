@@ -1,11 +1,11 @@
 """The one merge-gate rule: ``hpw dispatcher merge-gates decide|read`` (issue #629).
-
-``decide_merge_gates`` is tested over hand-built gate lines, and against the copies it replaces in #650:
-``GateResult`` of scripts/merge-gate-summary, ``GhGateway.merge_gates_pass`` and ``inflight_gates_pass`` of
-scripts/lib/in-flight.sh. Divergence (3) of #556 → Decisions (2026-11-16) is named in the tests that cover it:
-``merge_step`` follows the in-flight routing (mergeability left to the merge step), ``board_mergeable`` follows
-``GateResult`` (Mergeable only with ``mergeable=yes``).
 """
+
+# ``decide_merge_gates`` is tested over hand-built gate lines, and against the copies it replaces in #650:
+# ``GateResult`` of scripts/merge-gate-summary, ``GhGateway.merge_gates_pass`` and ``inflight_gates_pass`` of
+# scripts/lib/in-flight.sh. Divergence (3) of #556 → Decisions (2026-11-16) is named in the tests that cover it:
+# ``merge_step`` follows the in-flight routing (mergeability left to the merge step), ``board_mergeable`` follows
+# ``GateResult`` (Mergeable only with ``mergeable=yes``).
 
 from __future__ import annotations
 

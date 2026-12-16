@@ -1,13 +1,13 @@
 """The dispatcher merges main into its own conflicting PR: the conflict round.
-
-Issue #409 adds the round. Issue #449 replaces its resume logic with one rule:
-a stopped round is never resumed, and every run decides from GitHub facts only
-(``scripts/lib/conflict-round.sh``, used by the poll and the resume pass).
-
-Drives the real ``scripts/dispatcher-invoke.sh`` and ``scripts/dispatcher-poll.sh``
-with the fakes in ``tests/dispatcher_fakes.py`` (no network). A PR's
-mergeability is the fake PR's ``mergeable`` / ``mergeable_state``.
 """
+
+# Issue #409 adds the round. Issue #449 replaces its resume logic with one rule:
+# a stopped round is never resumed, and every run decides from GitHub facts only
+# (``scripts/lib/conflict-round.sh``, used by the poll and the resume pass).
+#
+# Drives the real ``scripts/dispatcher-invoke.sh`` and ``scripts/dispatcher-poll.sh``
+# with the fakes in ``tests/dispatcher_fakes.py`` (no network). A PR's
+# mergeability is the fake PR's ``mergeable`` / ``mergeable_state``.
 
 from __future__ import annotations
 

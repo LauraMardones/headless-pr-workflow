@@ -1,27 +1,27 @@
 """Parity baseline for the review-loop, fix-round and marker rules (issue #582, Epic #519, Feature #525).
-
-Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
-implementation. For every case below, one set of GitHub facts (the story's comments, the PR, its
-conversation comments, its ``pytest`` check runs, the executor labels) goes through each copy of
-the rule, as its entry point calls it, and the decision of each copy is recorded in ``CASES``.
-
-Shell copies run for real in bash (``scripts/lib/*.sh`` sourced, ``scripts/dispatcher-invoke.sh``
-functions extracted), and the marker shims run the real ``hpw dispatcher marker`` block, against a
-fake ``gh`` executable on ``PATH`` that serves the facts and fails a read the case names. Python
-copies get a fake gateway whose failing reads raise ``GatewayError``. The harness follows the
-conventions of ``tests/test_dispatcher_parity_in_flight.py`` (#571).
-
-``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class of
-the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose copies
-agree must not be in it, and a divergent case must be. Nothing here changes a decision.
-
-The entry-equivalence tests moved to ``tests/test_dispatcher_parity_review_loop_entries_fix_round.py`` (#652, #683)
-and ``tests/test_dispatcher_parity_review_loop_entries_hand_off_routing.py`` (#648, #709).
-
-No rule of this group reads the open-PR list: each takes the linked PR that ``linked_pr_lookup``
-found, whose paging (more than 100 open PRs) the #571 baseline records. Here the PR's own reads
-fail instead: its detail, its comments, its check runs.
 """
+
+# Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
+# implementation. For every case below, one set of GitHub facts (the story's comments, the PR, its
+# conversation comments, its ``pytest`` check runs, the executor labels) goes through each copy of
+# the rule, as its entry point calls it, and the decision of each copy is recorded in ``CASES``.
+#
+# Shell copies run for real in bash (``scripts/lib/*.sh`` sourced, ``scripts/dispatcher-invoke.sh``
+# functions extracted), and the marker shims run the real ``hpw dispatcher marker`` block, against a
+# fake ``gh`` executable on ``PATH`` that serves the facts and fails a read the case names. Python
+# copies get a fake gateway whose failing reads raise ``GatewayError``. The harness follows the
+# conventions of ``tests/test_dispatcher_parity_in_flight.py`` (#571).
+#
+# ``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class of
+# the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose copies
+# agree must not be in it, and a divergent case must be. Nothing here changes a decision.
+#
+# The entry-equivalence tests moved to ``tests/test_dispatcher_parity_review_loop_entries_fix_round.py`` (#652, #683)
+# and ``tests/test_dispatcher_parity_review_loop_entries_hand_off_routing.py`` (#648, #709).
+#
+# No rule of this group reads the open-PR list: each takes the linked PR that ``linked_pr_lookup``
+# found, whose paging (more than 100 open PRs) the #571 baseline records. Here the PR's own reads
+# fail instead: its detail, its comments, its check runs.
 
 from __future__ import annotations
 

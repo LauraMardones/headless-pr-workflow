@@ -1,10 +1,10 @@
 """The in-flight rule: ``hpw dispatcher in-flight plan`` (issue #475).
-
-``plan_in_flight`` decides each story's resume step and the two scheduler lists from the
-facts ``scripts/lib/in-flight.sh`` read. The rule is pure, so these tests give it rows
-directly; the scripts that read the facts are covered by the dispatcher tests. The tests that send the same facts through the poll and the
-resume pass are in ``tests/test_dispatcher_in_flight_resume.py``.
 """
+
+# ``plan_in_flight`` decides each story's resume step and the two scheduler lists from the
+# facts ``scripts/lib/in-flight.sh`` read. The rule is pure, so these tests give it rows
+# directly; the scripts that read the facts are covered by the dispatcher tests. The tests that send the same facts through the poll and the
+# resume pass are in ``tests/test_dispatcher_in_flight_resume.py``.
 
 from __future__ import annotations
 

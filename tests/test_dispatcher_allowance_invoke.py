@@ -1,16 +1,16 @@
 """Dispatcher call site of the subscription allowance check (issue #317).
-
-Drives the real ``scripts/dispatcher-invoke.sh`` end to end with the fakes in
-``tests/dispatcher_fakes.py``: a fake ``gh`` (board + REST), a fake ``curl``
-(executor API and Slack webhook) and a stub allowance script on
-``ALLOWANCE_SCRIPT`` whose exit codes follow a sequence, one per session start.
-
-A Claude-implemented story runs one session (/implement), then is handed to the
-Codex review loop (issue #293); tests/test_dispatcher_review_loop.py covers
-the allowance check at its resume entries. A Codex-implemented story "In review"
-runs one /review session in the resume pass (issue #315), then the script-only
-/merge and /cleanup (issue #264), which check no allowance.
 """
+
+# Drives the real ``scripts/dispatcher-invoke.sh`` end to end with the fakes in
+# ``tests/dispatcher_fakes.py``: a fake ``gh`` (board + REST), a fake ``curl``
+# (executor API and Slack webhook) and a stub allowance script on
+# ``ALLOWANCE_SCRIPT`` whose exit codes follow a sequence, one per session start.
+#
+# A Claude-implemented story runs one session (/implement), then is handed to the
+# Codex review loop (issue #293); tests/test_dispatcher_review_loop.py covers
+# the allowance check at its resume entries. A Codex-implemented story "In review"
+# runs one /review session in the resume pass (issue #315), then the script-only
+# /merge and /cleanup (issue #264), which check no allowance.
 
 from __future__ import annotations
 

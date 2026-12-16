@@ -1,31 +1,31 @@
 """Parity baseline for the Codex and usage rules (issue #583, Epic #519, Feature #525).
-
-Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory is recorded here: for every
-case, one set of facts goes through each copy of the rule, as its entry point calls it, and the decision
-of each copy is recorded in ``CASES``. Where an inventory row names one owner file but its **Suspected:**
-note compares it with another rule's copy, that copy runs on the same facts too, so the suspicion is
-proved (the case is in ``DIVERGENCES``) or disproved (the copies agree).
-
-- ``codex_eligibility_reserve``: ``is_new_work`` (through ``evaluate``, the codex-worker entry point) against
-  the in-flight rule (``plan_in_flight`` behind ``inflight_compute``), which counts a story as new work when no
-  open PR links it; and ``below_reserve`` called directly against ``evaluate``. Facts: the story's
-  ``codex/issue-<n>-*`` branches and the open PRs. The rule reads no comment marker and no mergeability.
-- ``codex_resume_branch``: the foreign-PR check of ``resolve_resume`` (``closes_issue``) against the PR that
-  ``inflight_linked`` links, with the same head-ref filter applied to it. Facts: the branches and the open PRs.
-  The worker's own marks are read by ``claim`` and passed in, so no marker read is the rule's; no mergeability.
-- ``claude_allowance_usage_gate``: the real ``scripts/dispatcher-invoke.sh`` through three entry points (invoke
-  ``/implement``, the resume pass's ``/review`` and its fix round), with the fakes of ``tests/dispatcher_fakes.py``.
-  Facts: ``USAGE_LIMIT_SESSIONS_PER_DAY``, the allowance script's answer and the session's stream-json. The rule
-  reads no PR list, no comment marker and no mergeability (``pause_at_usage_limit`` reads the linked PR for the
-  text of its comment only).
-- ``evidence_retry_max`` has one copy since #685 (``write.py``); its cases are in ``tests/test_dispatcher_write_block.py``
-  and ``tests/test_dispatcher_evidence_unwritable.py``.
-
-Shell copies run for real in bash; Python copies get a fake gateway whose failing reads raise ``GatewayError``.
-The harness follows ``tests/test_dispatcher_parity_in_flight.py`` (#571), whose fake ``gh`` serves the in-flight copy.
-``DIVERGENCES`` lists every case where the copies decide differently, with the #525 resolution class. Nothing
-here changes a decision.
 """
+
+# Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory is recorded here: for every
+# case, one set of facts goes through each copy of the rule, as its entry point calls it, and the decision
+# of each copy is recorded in ``CASES``. Where an inventory row names one owner file but its **Suspected:**
+# note compares it with another rule's copy, that copy runs on the same facts too, so the suspicion is
+# proved (the case is in ``DIVERGENCES``) or disproved (the copies agree).
+#
+# - ``codex_eligibility_reserve``: ``is_new_work`` (through ``evaluate``, the codex-worker entry point) against
+#   the in-flight rule (``plan_in_flight`` behind ``inflight_compute``), which counts a story as new work when no
+#   open PR links it; and ``below_reserve`` called directly against ``evaluate``. Facts: the story's
+#   ``codex/issue-<n>-*`` branches and the open PRs. The rule reads no comment marker and no mergeability.
+# - ``codex_resume_branch``: the foreign-PR check of ``resolve_resume`` (``closes_issue``) against the PR that
+#   ``inflight_linked`` links, with the same head-ref filter applied to it. Facts: the branches and the open PRs.
+#   The worker's own marks are read by ``claim`` and passed in, so no marker read is the rule's; no mergeability.
+# - ``claude_allowance_usage_gate``: the real ``scripts/dispatcher-invoke.sh`` through three entry points (invoke
+#   ``/implement``, the resume pass's ``/review`` and its fix round), with the fakes of ``tests/dispatcher_fakes.py``.
+#   Facts: ``USAGE_LIMIT_SESSIONS_PER_DAY``, the allowance script's answer and the session's stream-json. The rule
+#   reads no PR list, no comment marker and no mergeability (``pause_at_usage_limit`` reads the linked PR for the
+#   text of its comment only).
+# - ``evidence_retry_max`` has one copy since #685 (``write.py``); its cases are in ``tests/test_dispatcher_write_block.py``
+#   and ``tests/test_dispatcher_evidence_unwritable.py``.
+#
+# Shell copies run for real in bash; Python copies get a fake gateway whose failing reads raise ``GatewayError``.
+# The harness follows ``tests/test_dispatcher_parity_in_flight.py`` (#571), whose fake ``gh`` serves the in-flight copy.
+# ``DIVERGENCES`` lists every case where the copies decide differently, with the #525 resolution class. Nothing
+# here changes a decision.
 
 from __future__ import annotations
 

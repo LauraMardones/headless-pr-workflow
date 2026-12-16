@@ -1,11 +1,11 @@
 """The po_blocker actionable Slack event (issue #359).
-
-Registration is driven through the real ``scripts/dispatcher-invoke.sh`` with the
-fakes in ``tests/dispatcher_fakes.py``; retry and resolution through
-``scripts/dispatcher-notify-retry.sh`` with a fake ``gh`` and a fake
-``slack-notify.sh``; the payload through ``scripts/slack-notify.sh`` with a fake
-``curl``. Everything runs in the required ``pytest`` check.
 """
+
+# Registration is driven through the real ``scripts/dispatcher-invoke.sh`` with the
+# fakes in ``tests/dispatcher_fakes.py``; retry and resolution through
+# ``scripts/dispatcher-notify-retry.sh`` with a fake ``gh`` and a fake
+# ``slack-notify.sh``; the payload through ``scripts/slack-notify.sh`` with a fake
+# ``curl``. Everything runs in the required ``pytest`` check.
 
 from __future__ import annotations
 

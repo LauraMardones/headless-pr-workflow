@@ -1,10 +1,10 @@
 """The usage limit: sessions per UTC day (issue #320, F308.5 and F308.6).
-
-Three layers: the counter script on its own (a temporary state directory and a
-fixed date), the real ``scripts/dispatcher-invoke.sh`` driven with the fakes in
-``tests/dispatcher_fakes.py``, and the workflow file and Slack event as text and
-payload.
 """
+
+# Three layers: the counter script on its own (a temporary state directory and a
+# fixed date), the real ``scripts/dispatcher-invoke.sh`` driven with the fakes in
+# ``tests/dispatcher_fakes.py``, and the workflow file and Slack event as text and
+# payload.
 
 from __future__ import annotations
 
