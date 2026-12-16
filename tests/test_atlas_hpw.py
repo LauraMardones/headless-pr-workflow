@@ -108,7 +108,9 @@ def docs_map_problems(root, text):
     for name in sorted(top - {"ATLAS.md"}):
         if name not in targets and name.rstrip("/") not in targets:
             problems.append(f"no link to {name}")
-    tracked_set = set(tracked)
+    tracked_set = set(subprocess.run(
+        ["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.split())
     for target in sorted(targets):
         if target.startswith("http"):
             continue
