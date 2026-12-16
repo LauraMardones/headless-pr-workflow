@@ -1,13 +1,12 @@
-"""The start-of-run board check: ``hpw dispatcher board check`` (issue #779).
+"""The start-of-run board check: ``hpw dispatcher board check`` (issue #779)."""
 
-The dispatcher run stops before any session when the repository has no Projects
-(v2) board or the board cannot be read. The board is read through the gateway
-(``list_board_items``, every page); the run keeps no copy of it. A board with
-more pages than the gateway's cap is read as far as the cap and the check still
-passes with a warning, as the Bash reader did.
-
-Result words and exit codes: ``read`` (0), ``missing`` (1: no board), ``unreadable`` (3).
-"""
+# The dispatcher run stops before any session when the repository has no Projects
+# (v2) board or the board cannot be read. The board is read through the gateway
+# (``list_board_items``, every page); the run keeps no copy of it. A board with
+# more pages than the gateway's cap is read as far as the cap and the check still
+# passes with a warning, as the Bash reader did.
+#
+# Result words and exit codes: ``read`` (0), ``missing`` (1: no board), ``unreadable`` (3).
 
 from __future__ import annotations
 

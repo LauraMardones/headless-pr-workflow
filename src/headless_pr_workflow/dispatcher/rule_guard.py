@@ -1,17 +1,16 @@
-"""Guard against a second implementation of a registered dispatcher rule (issue #570).
+"""Guard against a second implementation of a registered dispatcher rule (issue #570)."""
 
-For each rule in ``rules.RULES`` the guard looks for a *definition* of one of the
-rule's markers (``def marker``, shell ``marker() {``, or an assignment
-``marker=`` / ``marker =``) in the code under ``scripts/`` and ``src/``. A
-definition in a file the registry does not list for that rule is a new copy. A
-registered location whose file no longer contains its marker is stale: the copy
-was removed, so the registry must drop it and the allowlist only shrinks.
-
-Limits (see docs/DISPATCHER-DECISIONS.md): the match is on names, so a renamed
-copy, an inline copy with no named definition and a call to a marker are not
-found; a marker that is a generic word can match an unrelated definition, so
-register distinctive markers only.
-"""
+# For each rule in ``rules.RULES`` the guard looks for a *definition* of one of the
+# rule's markers (``def marker``, shell ``marker() {``, or an assignment
+# ``marker=`` / ``marker =``) in the code under ``scripts/`` and ``src/``. A
+# definition in a file the registry does not list for that rule is a new copy. A
+# registered location whose file no longer contains its marker is stale: the copy
+# was removed, so the registry must drop it and the allowlist only shrinks.
+#
+# Limits (see docs/DISPATCHER-DECISIONS.md): the match is on names, so a renamed
+# copy, an inline copy with no named definition and a call to a marker are not
+# found; a marker that is a generic word can match an unrelated definition, so
+# register distinctive markers only.
 
 from __future__ import annotations
 

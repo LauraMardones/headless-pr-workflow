@@ -1,15 +1,14 @@
-"""Scheduler rule: ``hpw dispatcher scheduler next`` (issue #473, ADR-010, ADR-014).
+"""Scheduler rule: ``hpw dispatcher scheduler next`` (issue #473, ADR-010, ADR-014)."""
 
-Chooses the dispatcher's next new-work action from the facts of ``hpw dispatcher
-facts read``: which Epic, Feature or story to refine, or which ready story to
-start implementing (steps 2 to 6 of #460 → "Order of actions in a run"; step 1,
-work in flight, stays with the dispatcher). ``choose_next`` is pure: it gets no
-gateway and writes nothing. ``next_action`` reads the facts with ``read_facts``
-unless they are given.
-
-Result words and exit codes: ``refine`` and ``implement`` (0), ``idle`` (1:
-nothing to do), ``unreadable`` (3: the facts or the limits cannot be used).
-"""
+# Chooses the dispatcher's next new-work action from the facts of ``hpw dispatcher
+# facts read``: which Epic, Feature or story to refine, or which ready story to
+# start implementing (steps 2 to 6 of #460 → "Order of actions in a run"; step 1,
+# work in flight, stays with the dispatcher). ``choose_next`` is pure: it gets no
+# gateway and writes nothing. ``next_action`` reads the facts with ``read_facts``
+# unless they are given.
+#
+# Result words and exit codes: ``refine`` and ``implement`` (0), ``idle`` (1:
+# nothing to do), ``unreadable`` (3: the facts or the limits cannot be used).
 
 from __future__ import annotations
 

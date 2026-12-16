@@ -1,10 +1,9 @@
-"""Shared hard-gate policy for PR review and approval semantics.
+"""Shared hard-gate policy for PR review and approval semantics."""
 
-The approval gate passes when a reviewer independent of the implementer found
-no blockers on the exact current head SHA (ADR-007). Three kinds of evidence
-count, each failing closed: a formal GitHub approval, a clean Codex review,
-or a separate-session review.
-"""
+# The approval gate passes when a reviewer independent of the implementer found
+# no blockers on the exact current head SHA (ADR-007). Three kinds of evidence
+# count, each failing closed: a formal GitHub approval, a clean Codex review,
+# or a separate-session review.
 
 from __future__ import annotations
 

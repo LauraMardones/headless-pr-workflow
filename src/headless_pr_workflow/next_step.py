@@ -1,28 +1,27 @@
-"""The one source of the PO's next-step text (issue #605, Epic #566).
+"""The one source of the PO's next-step text (issue #605, Epic #566)."""
 
-A next step names three parts: the command with its issue or PR number,
-where to run it, and what happens afterwards. ``render`` builds the text
-from the parts and rejects an empty or invalid part; ``parse`` reads the
-parts back from a rendered line, so the producers' tests and the E4 check
-(``tests/test_next_step_kinds_check.py``) use one parser.
-
-Three line shapes, chosen by the place:
-
-- a session command: ``Next step: run `/spec 418` in Claude Code or Codex; then <outcome>.``
-- a reply on GitHub: ``Next step: reply `/unblock` on #605 on GitHub; then <outcome>.``
-- a terminal command for a notification that concerns no issue or PR (issue
-  #890): ``Next step: run `gh run list --limit 5` in a terminal; then <outcome>.``
-  It is the only line without a number, and the terminal is the only place
-  that has none; every other place requires the number.
-
-A reply is written on the issue or PR, so its command keeps the exact text
-the PO posts (``/unblock`` must be a line of its own, docs/PROJECT-STATUS.md
-→ Resolution) and the number names where to post it. A ``Type: decision``
-declaration carries one ``Next step <letter>:`` line per option.
-
-The text never contains the Codex review trigger phrase (AGENTS.md → Codex
-Review Requests): a next step names the command that posts it.
-"""
+# A next step names three parts: the command with its issue or PR number,
+# where to run it, and what happens afterwards. ``render`` builds the text
+# from the parts and rejects an empty or invalid part; ``parse`` reads the
+# parts back from a rendered line, so the producers' tests and the E4 check
+# (``tests/test_next_step_kinds_check.py``) use one parser.
+#
+# Three line shapes, chosen by the place:
+#
+# - a session command: ``Next step: run `/spec 418` in Claude Code or Codex; then <outcome>.``
+# - a reply on GitHub: ``Next step: reply `/unblock` on #605 on GitHub; then <outcome>.``
+# - a terminal command for a notification that concerns no issue or PR (issue
+#   #890): ``Next step: run `gh run list --limit 5` in a terminal; then <outcome>.``
+#   It is the only line without a number, and the terminal is the only place
+#   that has none; every other place requires the number.
+#
+# A reply is written on the issue or PR, so its command keeps the exact text
+# the PO posts (``/unblock`` must be a line of its own, docs/PROJECT-STATUS.md
+# → Resolution) and the number names where to post it. A ``Type: decision``
+# declaration carries one ``Next step <letter>:`` line per option.
+#
+# The text never contains the Codex review trigger phrase (AGENTS.md → Codex
+# Review Requests): a next step names the command that posts it.
 
 from __future__ import annotations
 

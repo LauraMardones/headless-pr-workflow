@@ -1,41 +1,40 @@
-"""Local Codex worker: ``hpw dispatcher codex-worker`` (#528, ADR-012 → Codex Plus and WSL 2 amendments, ADR-014).
+"""Local Codex worker: ``hpw dispatcher codex-worker`` (#528, ADR-012 → Codex Plus and WSL 2 amendments, ADR-014)."""
 
-The scheduled WSL 2 launcher ``scripts/codex-run.sh`` (#788) on the PO's computer runs
-``scripts/codex-worker.sh claim`` outside the Codex sandbox. The worker reads the ``executor:codex`` queue
-from the board, claims one item with a marker comment (Block 2, written through
-Block 1) and prints the invocation the launcher's ``codex exec`` session follows (#523). The
-session records its pushed branch and head with ``progress`` and ends its
-attempt with ``finish``. GitHub holds every fact; the worker keeps no local
-state, so any later run on any computer reads the same answer.
-
-Markers (own account only, ``<!-- hpw:dispatcher action=<action> ... -->``):
-
-- ``codex-claim issue= attempt= owner= run= command= pr= branch= head= [fix=]``: the claim; the claim with
-  the lowest comment id of an attempt owns it. ``fix`` names the reviewed head of a fix round (#536).
-- ``codex-progress issue= attempt= run= pr= branch= head=``: what the owning session pushed.
-- ``codex-renew issue= attempt= run=``: a replay renews the lease before its session starts; it carries no resume facts.
-- ``codex-end issue= attempt= run= result=done|wait reason= head= until= by=``: the attempt is over; ``by`` names
-  the run that recorded an interruption, which counts only when the lease had run out by GitHub's timestamps.
-- ``codex-wait issue= attempt= reason=``: the item waits before that attempt could be claimed.
-- ``fix-round-max pr=``: the ``Type: resource`` blocker posted once when a PR is above the fix-round maximum; the
-  dispatcher's Codex Cloud review loop posts the same marker.
-- ``merge-owner pr= head=`` (on the PR, #886): the merge-owner evidence ``decide_merge_owner`` reads, posted once for
-  exactly the head an ``implement`` attempt's ``codex-end result=done`` names: by ``finish`` at the hand-off, and by
-  the catch-up at the start of ``claim`` when the PR's current head is that head and has no evidence yet. A head
-  anyone else pushed names no ``done`` record and gets no marker.
-
-Fix rounds (#536): an ``implement`` claim whose PR's current head has a blocking review from someone other than
-Codex (``CHANGES_REQUESTED``, or a review Session Summary with blockers and ``Next: implementation``) is a fix
-round on that PR, branch and head. Rounds are counted per PR, one for each reviewed head with blockers; above
-``CODEX_FIX_ROUND_MAX`` (default ``3``) the worker starts nothing and posts the blocker. Codex Cloud findings
-markers are never counted here. The board keeps a reviewed, non-draft PR In review, so an In review card is work in
-flight when its PR's current head is this account's handed-off head with a blocking review, or when this account's
-latest attempt is a fix round that has not handed off (#894).
-
-Result words and exit codes: ``claimed``, ``continued``, ``written``, ``already``, ``read``,
-``dry-run`` (0); ``idle``, ``waiting``, ``lost``, ``ended``, ``refused``, ``not-owner``,
-``failed`` (1); ``unreadable`` (3).
-"""
+# The scheduled WSL 2 launcher ``scripts/codex-run.sh`` (#788) on the PO's computer runs
+# ``scripts/codex-worker.sh claim`` outside the Codex sandbox. The worker reads the ``executor:codex`` queue
+# from the board, claims one item with a marker comment (Block 2, written through
+# Block 1) and prints the invocation the launcher's ``codex exec`` session follows (#523). The
+# session records its pushed branch and head with ``progress`` and ends its
+# attempt with ``finish``. GitHub holds every fact; the worker keeps no local
+# state, so any later run on any computer reads the same answer.
+#
+# Markers (own account only, ``<!-- hpw:dispatcher action=<action> ... -->``):
+#
+# - ``codex-claim issue= attempt= owner= run= command= pr= branch= head= [fix=]``: the claim; the claim with
+#   the lowest comment id of an attempt owns it. ``fix`` names the reviewed head of a fix round (#536).
+# - ``codex-progress issue= attempt= run= pr= branch= head=``: what the owning session pushed.
+# - ``codex-renew issue= attempt= run=``: a replay renews the lease before its session starts; it carries no resume facts.
+# - ``codex-end issue= attempt= run= result=done|wait reason= head= until= by=``: the attempt is over; ``by`` names
+#   the run that recorded an interruption, which counts only when the lease had run out by GitHub's timestamps.
+# - ``codex-wait issue= attempt= reason=``: the item waits before that attempt could be claimed.
+# - ``fix-round-max pr=``: the ``Type: resource`` blocker posted once when a PR is above the fix-round maximum; the
+#   dispatcher's Codex Cloud review loop posts the same marker.
+# - ``merge-owner pr= head=`` (on the PR, #886): the merge-owner evidence ``decide_merge_owner`` reads, posted once for
+#   exactly the head an ``implement`` attempt's ``codex-end result=done`` names: by ``finish`` at the hand-off, and by
+#   the catch-up at the start of ``claim`` when the PR's current head is that head and has no evidence yet. A head
+#   anyone else pushed names no ``done`` record and gets no marker.
+#
+# Fix rounds (#536): an ``implement`` claim whose PR's current head has a blocking review from someone other than
+# Codex (``CHANGES_REQUESTED``, or a review Session Summary with blockers and ``Next: implementation``) is a fix
+# round on that PR, branch and head. Rounds are counted per PR, one for each reviewed head with blockers; above
+# ``CODEX_FIX_ROUND_MAX`` (default ``3``) the worker starts nothing and posts the blocker. Codex Cloud findings
+# markers are never counted here. The board keeps a reviewed, non-draft PR In review, so an In review card is work in
+# flight when its PR's current head is this account's handed-off head with a blocking review, or when this account's
+# latest attempt is a fix round that has not handed off (#894).
+#
+# Result words and exit codes: ``claimed``, ``continued``, ``written``, ``already``, ``read``,
+# ``dry-run`` (0); ``idle``, ``waiting``, ``lost``, ``ended``, ``refused``, ``not-owner``,
+# ``failed`` (1); ``unreadable`` (3).
 
 from __future__ import annotations
 

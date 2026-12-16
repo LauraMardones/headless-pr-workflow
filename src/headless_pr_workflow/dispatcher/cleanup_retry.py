@@ -1,18 +1,17 @@
-"""The cleanup outcome and the cleanup retry (issue #754, Epic #519, Feature #526).
+"""The cleanup outcome and the cleanup retry (issue #754, Epic #519, Feature #526)."""
 
-``scripts/dispatcher-invoke.sh`` runs ``scripts/dispatcher-cleanup.sh``, writes the ``evidence:pending`` label and the
-comments and keeps the exit codes (ADR-014 §2). What follows is decided here, through
-``hpw dispatcher cleanup-retry <operation>``:
-
-* ``outcome``: after a failed cleanup script, whether the closing summary is recorded on the story (``decide_cleanup``):
-  the summary is on it, or only its pending copy is and the label leads a later run back (the shim writes the label and
-  asks again with ``--label-rc``), or nothing is and the failure is counted (#348).
-* ``list``: which labelled stories' pending summaries are retried (``cleanup_retry_issues``).
-* ``retry``: after one story's retry, whether the label comes off (``decide_cleanup_retry``).
-
-Every decision is the one today's Bash made; a fact that cannot be read is decided as Bash decided it, never as a
-pass: nothing is retried this run, the failure is counted, the label stays.
-"""
+# ``scripts/dispatcher-invoke.sh`` runs ``scripts/dispatcher-cleanup.sh``, writes the ``evidence:pending`` label and the
+# comments and keeps the exit codes (ADR-014 §2). What follows is decided here, through
+# ``hpw dispatcher cleanup-retry <operation>``:
+#
+# * ``outcome``: after a failed cleanup script, whether the closing summary is recorded on the story (``decide_cleanup``):
+#   the summary is on it, or only its pending copy is and the label leads a later run back (the shim writes the label and
+#   asks again with ``--label-rc``), or nothing is and the failure is counted (#348).
+# * ``list``: which labelled stories' pending summaries are retried (``cleanup_retry_issues``).
+# * ``retry``: after one story's retry, whether the label comes off (``decide_cleanup_retry``).
+#
+# Every decision is the one today's Bash made; a fact that cannot be read is decided as Bash decided it, never as a
+# pass: nothing is retried this run, the failure is counted, the label stays.
 
 from __future__ import annotations
 

@@ -1,11 +1,10 @@
-"""``hpw dispatcher <block> <operation> ...`` (ADR-014 → Decision → 2).
+"""``hpw dispatcher <block> <operation> ...`` (ADR-014 → Decision → 2)."""
 
-Prints exactly one JSON object on one line to stdout, on success and on
-failure. Exit codes: ``0`` yes, ``1`` no, ``2`` invalid arguments, ``3``
-(``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``usage-gate``, ``conflict-round``, ``codex-worker``, ``failure-stop`` and ``notify``) unreadable, ``1`` for ``trial record`` a record that could not be written, ``4`` (``write retry-pending`` and ``record-failure`` only) retrying
-stopped until the PO's ``/unblock``. ``rate-limit report`` (issue #812) is the exception: it prints one
-``[RATE LIMIT]`` line (not JSON) and exits ``0`` for a GitHub-quota failure, else prints nothing and exits ``1``.
-"""
+# Prints exactly one JSON object on one line to stdout, on success and on
+# failure. Exit codes: ``0`` yes, ``1`` no, ``2`` invalid arguments, ``3``
+# (``marker``, ``state``, ``facts``, ``scheduler``, ``status``, ``in-flight``, ``session-blocker``, ``merge-gates``, ``merge-step``, ``cleanup-retry``, ``usage-gate``, ``conflict-round``, ``codex-worker``, ``failure-stop`` and ``notify``) unreadable, ``1`` for ``trial record`` a record that could not be written, ``4`` (``write retry-pending`` and ``record-failure`` only) retrying
+# stopped until the PO's ``/unblock``. ``rate-limit report`` (issue #812) is the exception: it prints one
+# ``[RATE LIMIT]`` line (not JSON) and exits ``0`` for a GitHub-quota failure, else prints nothing and exits ``1``.
 
 from __future__ import annotations
 

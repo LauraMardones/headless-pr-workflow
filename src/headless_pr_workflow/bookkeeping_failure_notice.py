@@ -1,10 +1,9 @@
-"""Tell the PO when a Codex review bookkeeping run fails (issue #330).
+"""Tell the PO when a Codex review bookkeeping run fails (issue #330)."""
 
-Run by the notify step of `.github/workflows/codex-review-bookkeeping.yml`
-after a failed run. One `dispatcher_error` Slack message per failure streak,
-then one reminder per UTC calendar day while the streak lasts. The rule reads
-only the workflow's own run history; nothing is stored.
-"""
+# Run by the notify step of `.github/workflows/codex-review-bookkeeping.yml`
+# after a failed run. One `dispatcher_error` Slack message per failure streak,
+# then one reminder per UTC calendar day while the streak lasts. The rule reads
+# only the workflow's own run history; nothing is stored.
 
 from __future__ import annotations
 

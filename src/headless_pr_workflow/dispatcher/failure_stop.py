@@ -1,29 +1,28 @@
-"""The failure stop (issue #503, Epic #160 spec → E8, Feature #560 → F1.4).
+"""The failure stop (issue #503, Epic #160 spec → E8, Feature #560 → F1.4)."""
 
-After ``FAILED_SESSIONS_STOP_THRESHOLD`` failed model sessions within
-``WINDOW_HOURS``, the dispatcher starts no new session until the PO posts a
-standalone ``/unblock`` line on the issue that carries the ``failure-stop``
-marker. Everything is read from GitHub comments of the dispatcher's own account
-(ADR-014 → Block 2), never from the runner cache, so a lost cache neither lifts
-the stop nor resets the count.
-
-- Each failed session leaves ``action=session-failed`` in the failure blocker
-  comment the dispatcher posts on the story.
-- The failure that brings the count to the threshold also leaves
-  ``action=failure-stop`` in that comment.
-- A stop holds while a ``failure-stop`` marker on an open issue has no later
-  standalone PO ``/unblock`` line on the same issue (the ``marker holds`` rule).
-- Failures recorded before the ``/unblock`` that lifted a stop do not count
-  toward the next stop.
-
-What the caller does with each result is decided here too (issue #770): ``check`` returns
-``action`` (``continue``, ``stop`` with exit 0, or ``fail`` with exit 1) and the log ``message``;
-``record`` returns the log ``message`` and, when this failure records the stop, the ``notice``
-and the Slack ``event`` context. The dispatcher script only prints and exits.
-
-Result words and exit codes: ``clear``, ``recorded``, ``dry-run`` (0), ``holds``
-(1), ``invalid`` (2), ``unreadable`` (3).
-"""
+# After ``FAILED_SESSIONS_STOP_THRESHOLD`` failed model sessions within
+# ``WINDOW_HOURS``, the dispatcher starts no new session until the PO posts a
+# standalone ``/unblock`` line on the issue that carries the ``failure-stop``
+# marker. Everything is read from GitHub comments of the dispatcher's own account
+# (ADR-014 → Block 2), never from the runner cache, so a lost cache neither lifts
+# the stop nor resets the count.
+#
+# - Each failed session leaves ``action=session-failed`` in the failure blocker
+#   comment the dispatcher posts on the story.
+# - The failure that brings the count to the threshold also leaves
+#   ``action=failure-stop`` in that comment.
+# - A stop holds while a ``failure-stop`` marker on an open issue has no later
+#   standalone PO ``/unblock`` line on the same issue (the ``marker holds`` rule).
+# - Failures recorded before the ``/unblock`` that lifted a stop do not count
+#   toward the next stop.
+#
+# What the caller does with each result is decided here too (issue #770): ``check`` returns
+# ``action`` (``continue``, ``stop`` with exit 0, or ``fail`` with exit 1) and the log ``message``;
+# ``record`` returns the log ``message`` and, when this failure records the stop, the ``notice``
+# and the Slack ``event`` context. The dispatcher script only prints and exits.
+#
+# Result words and exit codes: ``clear``, ``recorded``, ``dry-run`` (0), ``holds``
+# (1), ``invalid`` (2), ``unreadable`` (3).
 
 from __future__ import annotations
 
