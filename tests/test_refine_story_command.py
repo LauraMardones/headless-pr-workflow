@@ -41,6 +41,19 @@ def test_refine_story_requires_linked_follow_up_for_deferred_requirement() -> No
     assert "must be linked before the story moves to `Ready for implementation`" in command
 
 
+@pytest.mark.parametrize("name", ["implement", "review", "refine-story", "refine-task", "refine-bug"])
+def test_each_catch_all_creation_instruction_explains_the_kind_and_fallback(name: str) -> None:
+    text = read(f".claude/commands/{name}.md")
+    instructions = [line for line in text.splitlines() if "hpw catch-all-issue create" in line]
+    assert instructions
+    for instruction in instructions:
+        assert "`--kind bug` for a defect" in instruction
+        assert "`--kind task` for technical work that needs no user story" in instruction
+        assert "tests, documentation or dependency updates" in instruction
+        assert "the default story otherwise or when unclear" in instruction
+        assert "the same lines and the chosen `type:` label" in instruction
+
+
 def test_refine_story_requires_split_decision() -> None:
     command = read(".claude/commands/refine-story.md")
 
