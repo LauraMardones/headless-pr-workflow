@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""List and check the lesson files under docs/lessons/.
+"""List and check the lesson files under docs/lessons/."""
+
+from __future__ import annotations
+
+# The rest of the original module docstring, kept below the description.
+_DOC_REST = """
 
 Usage:
   scripts/lessons match --tag <t> [--tag <t> ...] [--kind workflow|product] [--root <dir>]
@@ -16,8 +21,6 @@ check exits 0 when every check passes, 1 naming each failing file and reason,
 The topic-tag vocabulary is the `Topic tags:` line of docs/lessons/README.md.
 Every *.md directly under docs/lessons/ except README.md is a lesson file.
 """
-
-from __future__ import annotations
 
 import argparse
 import re

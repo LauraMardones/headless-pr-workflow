@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Check the scriptable part of a spec's Definition of Ready.
+"""Check the scriptable part of a spec's Definition of Ready."""
+
+from __future__ import annotations
+
+# The rest of the original module docstring, kept below the description.
+_DOC_REST = """
 
 Usage:
   scripts/spec-check <spec-path> [--ref <commit>] [--template <path>] [--json]
@@ -33,8 +38,6 @@ Exit codes:
      path not in that commit), the template has no level-2 heading, or the
      arguments are invalid. Never a pass.
 """
-
-from __future__ import annotations
 
 import argparse
 import json
@@ -177,7 +180,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = _Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = _Parser(description=__doc__ + _DOC_REST, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("path", help="path of the spec file")
     parser.add_argument("--ref", help="read the spec and the template at this commit")
     parser.add_argument("--template", default=DEFAULT_TEMPLATE, help=f"template file (default: {DEFAULT_TEMPLATE})")
