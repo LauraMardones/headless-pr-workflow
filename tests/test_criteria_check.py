@@ -1,3 +1,5 @@
+"""Tests of scripts/criteria-check: an Epic's or Feature's criteria are covered by its children."""
+
 from __future__ import annotations
 
 import importlib.util

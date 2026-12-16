@@ -1,3 +1,5 @@
+"""Tests of the CI summary: required checks that are satisfied, missing, failing, pending or unknown."""
+
 from headless_pr_workflow.ci_summary import summarize_ci
 from headless_pr_workflow.github import RequiredStatusChecks
 

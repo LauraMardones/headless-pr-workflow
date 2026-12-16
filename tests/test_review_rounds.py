@@ -1,3 +1,5 @@
+"""Tests of the review rounds report: Codex findings and fix commits counted per PR."""
+
 import json
 import re
 from pathlib import Path

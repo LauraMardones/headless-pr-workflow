@@ -1,3 +1,5 @@
+"""Tests of the post-mortem report: which stories need one and the deviation lines it reads from comments and review findings."""
+
 import json
 from pathlib import Path
 

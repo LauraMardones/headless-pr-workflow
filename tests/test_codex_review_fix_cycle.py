@@ -1,14 +1,14 @@
-"""The Codex review and fix-round cycle, end to end with fakes (issue #575).
+"""The Codex review and fix-round cycle, end to end with fakes (issue #575)."""
 
-One story runs the whole cycle: the Codex worker (``codex_worker``, #536) hands off, the dispatcher
-(``scripts/dispatcher-invoke.sh``, #574) reviews the PR head with Claude, the review finds blockers, the worker
-claims a bounded fix round on the same PR and branch, the new head gets its own review, and a review without
-blockers leaves the story to merge. The worker side uses the fakes of ``tests/test_codex_worker.py``, the
-dispatcher side those of ``tests/dispatcher_fakes.py``; each side keeps its own board and PR facts, which the
-test sets to what GitHub would show between the two. The worker's board status at each step is the board rule's
-(``status.derive_status``) for that step's PR facts, never one a fake session sets (#894). No model session runs. The cycle is described in
-``docs/DISPATCHER-CONFIG.md`` and ``docs/HEADLESS-PR-WORKFLOW.md``; a production defect found here belongs to #536 or #574.
-"""
+# One story runs the whole cycle: the Codex worker (``codex_worker``, #536) hands off, the dispatcher
+# (``scripts/dispatcher-invoke.sh``, #574) reviews the PR head with Claude, the review finds blockers, the worker
+# claims a bounded fix round on the same PR and branch, the new head gets its own review, and a review without
+# blockers leaves the story to merge. The worker side uses the fakes of ``tests/test_codex_worker.py``, the
+# dispatcher side those of ``tests/dispatcher_fakes.py``; each side keeps its own board and PR facts, which the
+# test sets to what GitHub would show between the two. The worker's board status at each step is the board rule's
+# (``status.derive_status``) for that step's PR facts, never one a fake session sets (#894). No model session runs. The cycle is described in
+# ``docs/DISPATCHER-CONFIG.md`` and ``docs/HEADLESS-PR-WORKFLOW.md``; a production defect found here belongs to #536 or #574.
+#
 
 from __future__ import annotations
 

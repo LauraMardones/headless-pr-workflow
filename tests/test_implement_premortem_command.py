@@ -1,3 +1,5 @@
+"""Content assertions that .claude/commands/implement.md asks for the failure-path pre-mortem in its self-review step."""
+
 from pathlib import Path
 
 

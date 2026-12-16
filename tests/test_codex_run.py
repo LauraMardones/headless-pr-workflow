@@ -1,10 +1,10 @@
-"""Tests for scripts/codex-run.sh, the scheduled WSL 2 launcher of the local Codex worker (issue #788).
+"""Tests for scripts/codex-run.sh, the scheduled WSL 2 launcher of the local Codex worker (issue #788)."""
 
-The launcher runs from a copy of the script next to fake ``codex-worker.sh`` and ``codex-allowance.sh``
-scripts, with a fake ``codex`` first on ``PATH``: no network, no real ``codex``, ``gh`` or WSL. Each fake
-appends one line to a log naming the tokens it can see (never their values), so the order of the steps and
-the token boundary can be read back.
-"""
+# The launcher runs from a copy of the script next to fake ``codex-worker.sh`` and ``codex-allowance.sh``
+# scripts, with a fake ``codex`` first on ``PATH``: no network, no real ``codex``, ``gh`` or WSL. Each fake
+# appends one line to a log naming the tokens it can see (never their values), so the order of the steps and
+# the token boundary can be read back.
+#
 
 from __future__ import annotations
 
