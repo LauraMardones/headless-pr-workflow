@@ -5,6 +5,7 @@ Map of the documentation. System map: [ATLAS.md](../ATLAS.md).
 ## Files
 
 - [`ADAPTERS.md`](ADAPTERS.md) — how adapters extend the workflow without changing core policy.
+- [`ATLAS-READING.md`](ATLAS-READING.md) — how the reading before the first code edit is counted (E4), and the before group.
 - [`DELIVERY-BASELINE.md`](DELIVERY-BASELINE.md) — the delivery-baseline and materialization-record contracts.
 - [`DISPATCHER-CODEX-WORKER.md`](DISPATCHER-CODEX-WORKER.md) — the local Codex worker of the dispatcher.
 - [`DISPATCHER-CONFIG.md`](DISPATCHER-CONFIG.md) — dispatcher configuration variables and settings.
