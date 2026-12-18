@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import re
 import sys
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 import pytest
@@ -66,3 +69,49 @@ def test_the_numbers_are_literals_only_in_catch_all_py(number: int) -> None:
     pattern = re.compile(rf"(?<![0-9]){number}(?![0-9])")
     offenders = [str(p.relative_to(REPO_ROOT)) for p in _consumer_files() if pattern.search(p.read_text(encoding="utf-8"))]
     assert offenders == []
+
+
+def _criteria_check_module():
+    loader = SourceFileLoader("criteria_check_for_catch_all", str(REPO_ROOT / "scripts" / "criteria-check"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec and spec.loader
+    loaded = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = loaded
+    spec.loader.exec_module(loaded)
+    return loaded
+
+
+def unlisted_epic_criteria(spec_text: str) -> list[str]:
+    """The Epic criterion ids of a spec text that are not on ALLOWED_EPIC_CRITERIA."""
+    ids = _criteria_check_module().epic_criteria(spec_text)
+    return [i for i in ids if i not in catch_all.ALLOWED_EPIC_CRITERIA]
+
+
+def _catch_all_spec_text() -> str:
+    matches = sorted((REPO_ROOT / "specs").glob(f"{catch_all.CATCH_ALL_EPIC}-*/spec.md"))
+    assert len(matches) == 1, f"expected one specs/{catch_all.CATCH_ALL_EPIC}-*/spec.md, found {matches}"
+    return matches[0].read_text(encoding="utf-8")
+
+
+def test_allowed_epic_criteria_are_e1_to_e10_and_e12_to_e16() -> None:
+    ids = catch_all.ALLOWED_EPIC_CRITERIA
+    assert len(set(ids)) == len(ids)
+    assert all(re.fullmatch(r"E\d+", i) for i in ids)
+    assert set(ids) == {f"E{n}" for n in [*range(1, 11), *range(12, 17)]}
+
+
+def test_the_catch_all_spec_names_only_allowed_epic_criteria() -> None:
+    text = _catch_all_spec_text()
+    assert _criteria_check_module().epic_criteria(text), "no Epic criterion read from the spec"
+    assert unlisted_epic_criteria(text) == []
+
+
+def test_a_spec_copy_with_an_unlisted_criterion_is_reported() -> None:
+    text = _catch_all_spec_text()
+    assert unlisted_epic_criteria(text) == []
+    section = "## Acceptance Criteria\n"
+    assert section in text
+    extra = text.replace(section, section + "\n- **E17:** An extra criterion.\n", 1)
+    assert unlisted_epic_criteria(extra) == ["E17"]
+    readded = text.replace(section, section + "\n- **E11:** A re-added criterion.\n", 1)
+    assert unlisted_epic_criteria(readded) == ["E11"]

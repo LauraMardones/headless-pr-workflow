@@ -27,7 +27,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_branch_cleanup.py`](test_branch_cleanup.py) — Unit tests for branch_cleanup: merged-state verification and candidate classification. (784 lines)
 - [`test_branch_cleanup_cli.py`](test_branch_cleanup_cli.py) — CLI tests for hpw branch-cleanup command. (401 lines)
 - [`test_catalog.py`](test_catalog.py) — Tests of the command catalog: names are unique, the core commands are present and blocking gates are marked. (50 lines)
-- [`test_catch_all.py`](test_catch_all.py) — The standing catch-all Epic and Feature numbers (issue #550). (68 lines)
+- [`test_catch_all.py`](test_catch_all.py) — The standing catch-all Epic and Feature numbers (issue #550). (117 lines)
 - [`test_catch_all_issue.py`](test_catch_all_issue.py) — Tests for `hpw catch-all-issue` (issue #516), against a fake `gh` subprocess boundary. (471 lines)
 - [`test_catch_all_thread_resolve.py`](test_catch_all_thread_resolve.py) — Tests for `hpw resolve-catch-all-thread` (issue #517), against a fake `gh` subprocess boundary. (450 lines)
 - [`test_ci_summary.py`](test_ci_summary.py) — Tests of the CI summary: required checks that are satisfied, missing, failing, pending or unknown. (144 lines)
