@@ -39,6 +39,7 @@ MARKER = _PY + "marker.py"
 WRITE = _PY + "write.py"
 SESSION_BLOCKER = _PY + "session_blocker.py"
 CODEX_WORKER = _PY + "codex_worker.py"
+CODEX_WORKER_STATE = _PY + "codex_worker_state.py"
 CODEX_RESERVE = _PY + "codex_reserve.py"
 MERGE_STEP = _PY + "merge_step.py"
 CLEANUP_RETRY = _PY + "cleanup_retry.py"
@@ -309,9 +310,9 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_in_flight.py test_dispatcher_rule_guard.py test_dispatcher_codex_pr_review.py "
           "test_dispatcher_parity_in_flight.py test_dispatcher_orchestration_matrix.py"),
     _rule("codex_claim_lease", "Whether the Codex worker's claim on a story is held, expired or retried.",
-          CODEX_WORKER,
-          [(CODEX_WORKER, "derive_state"), (CODEX_WORKER, "DEFAULT_LEASE_MINUTES"),
-           (CODEX_WORKER, "DEFAULT_RETRY_MINUTES")],
+          CODEX_WORKER_STATE,
+          [(CODEX_WORKER_STATE, "derive_state"), (CODEX_WORKER_STATE, "DEFAULT_LEASE_MINUTES"),
+           (CODEX_WORKER_STATE, "DEFAULT_RETRY_MINUTES")],
           "codex-worker",
           "test_codex_worker.py"),
     _rule("codex_resume_branch", "Whether the Codex worker resumes an existing branch or PR for a story.",
