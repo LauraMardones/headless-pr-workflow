@@ -23,14 +23,14 @@ Run this sort only when the issue's `Feature group:` number equals `CATCH_ALL_FE
 
 **Decision options.** The Decision declaration keeps the format of `docs/PROJECT-STATUS.md` → Declaration format (2–4 options, one line each in `Options:`). Its options are, in this order:
 
-- a) an existing open Epic with a merged spec, never #530: an open `type:epic` issue other than #530 whose merged spec passes `scripts/spec-check`, with a proposed Feature title and 1–3 draft Feature criteria, each one testable sentence with no `F<k>.<m>` id;
+- a) an existing open Epic with a merged spec, never the catch-all Epic: an open `type:epic` issue other than the catch-all Epic (`CATCH_ALL_EPIC` in `src/headless_pr_workflow/catch_all.py`) whose merged spec passes `scripts/spec-check`, with a proposed Feature title and 1–3 draft Feature criteria, each one testable sentence with no `F<k>.<m>` id;
 - b) a new Epic: a working title and a goal paragraph of at most five sentences;
 - c) close the issue as not planned;
 - d) the PO one-off, listed only when a merged spec decides the content, naming that spec and its decision.
 
 So a blocker has 3 or 4 options. No option names spec #530 as a home. `Recommendation:` names exactly one letter.
 
-**How the proposed Epic is picked.** Option a) proposes the first open `type:epic` issue, other than #530, with a merged spec that passes `scripts/spec-check`, in this order: the Epic named in `Found under:` when the finding is in that spec's area (its Scope or Checked Against names the finding's file, command or doc); otherwise the open Epic whose spec's Scope or Checked Against names the most of the finding's files, commands or docs, lowest number on a tie. When none names any, option a) is still listed with the closest Epic, and b) is recommended.
+**How the proposed Epic is picked.** Option a) proposes the first open `type:epic` issue, other than the catch-all Epic, with a merged spec that passes `scripts/spec-check`, in this order: the Epic named in `Found under:` when the finding is in that spec's area (its Scope or Checked Against names the finding's file, command or doc); otherwise the open Epic whose spec's Scope or Checked Against names the most of the finding's files, commands or docs, lowest number on a tie. When none names any, option a) is still listed with the closest Epic, and b) is recommended.
 
 **How the recommendation is chosen.** d) when a merged spec decides the content. Otherwise a) when the picked Epic's spec names the finding's area. Otherwise b). c) when the finding no longer reproduces on `main` or another issue already covers it, with the evidence named.
 

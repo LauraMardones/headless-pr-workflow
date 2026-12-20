@@ -150,14 +150,14 @@ def _decision_outcome() -> str:
 def test_catch_all_sort_decision_offers_the_homes_in_order() -> None:
     text = _decision_outcome()
     options = [
-        "- a) an existing open Epic with a merged spec, never #530:",
+        "- a) an existing open Epic with a merged spec, never the catch-all Epic:",
         "- b) a new Epic: a working title and a goal paragraph of at most five sentences;",
         "- c) close the issue as not planned;",
         "- d) the PO one-off, listed only when a merged spec decides the content, naming that spec and its decision.",
     ]
     positions = [text.index(option) for option in options]
     assert positions == sorted(positions)
-    assert "an open `type:epic` issue other than #530 whose merged spec passes `scripts/spec-check`" in text
+    assert "an open `type:epic` issue other than the catch-all Epic (`CATCH_ALL_EPIC` in `src/headless_pr_workflow/catch_all.py`) whose merged spec passes `scripts/spec-check`" in text
     assert "a proposed Feature title and 1–3 draft Feature criteria, each one testable sentence with no `F<k>.<m>` id" in text
     assert "So a blocker has 3 or 4 options." in text
     assert "No option names spec #530 as a home." in text
