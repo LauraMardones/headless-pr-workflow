@@ -204,7 +204,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_slack_notify_evidence_unwritable.sh`](test_slack_notify_evidence_unwritable.sh) — tests/test_slack_notify_evidence_unwritable.sh (91 lines)
 - [`test_slack_notify_large_context.sh`](test_slack_notify_large_context.sh) — tests/test_slack_notify_large_context.sh (89 lines)
 - [`test_spec_check.py`](test_spec_check.py) — Tests of scripts/spec-check: the required spec headings and the Open Questions variants. (337 lines)
-- [`test_spec_command.py`](test_spec_command.py) — Content assertions on .claude/commands/spec.md: template, references, no closing keywords, no merge or board status. (130 lines)
+- [`test_spec_command.py`](test_spec_command.py) — Content assertions on .claude/commands/spec.md: template, references, no closing keywords, no merge or board status. (146 lines)
 - [`test_split_file_descriptions.py`](test_split_file_descriptions.py) — Check the top-of-file description of every file the #740 splits created. (179 lines)
 - [`test_story_too_large.py`](test_story_too_large.py) — The "story too large for one session" record of a planned handoff (issue #730, Epic #733 E7). (225 lines)
 - [`test_token_saving_command_docs.py`](test_token_saving_command_docs.py) — Content assertions that the implement, review and merge commands use the helpers and generated handoffs that save tokens. (241 lines)

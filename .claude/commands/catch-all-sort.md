@@ -39,7 +39,7 @@ So a blocker has 3 or 4 options. No option names spec #530 as a home. `Recommend
 **Next steps.** Every option's `Next step <letter>:` line is made by `hpw next-step render`, with the label `Next step:` changed to `Next step <letter>:` (`docs/PROJECT-STATUS.md` → Declaration format), never by hand:
 
 - a) `--command /spec --number <epic> --where "Claude Code or Codex"`, then the PO merges the spec PR and the next `/refine <n>` resumes;
-- b) `--command '/spec "<working title>"' --number <n> --where "Claude Code or Codex"`, then the PO replies `Home: #<epic>` with `/unblock` on #<n>;
+- b) `--command '/spec "<working title>"' --number <n> --where "Claude Code or Codex"` (`.claude/commands/spec.md` → Choose the mode accepts a quoted working title with its catch-all issue number), then the PO replies `Home: #<epic>` with `/unblock` on #<n>;
 - c) and d) `--command /unblock --number <n> --where "a reply on GitHub"`, the `/unblock` reply on the issue with the chosen `Decision <letter>`.
 
 `<n>` is the catch-all issue's number. No next step contains the Codex review trigger phrase.
