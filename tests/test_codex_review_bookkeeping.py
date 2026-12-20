@@ -59,6 +59,7 @@ from tests.github_scenarios import (
     CODEX_BOT,
     CODEX_RECEIPT_MARKER,
     CODEX_TASK_REPLY_BODY,
+    CODEX_USAGE_LIMIT_BODIES,
     CODEX_USAGE_LIMIT_BODY,
     HEAD_SHA,
     OLD_SHA,
@@ -100,8 +101,12 @@ def job_request(ordinal: int, created_at: str = SIX_HOURS_AGO, *, head: str = HE
     return request(created_at, body=review_request_body(head, ordinal=ordinal), url=f"https://x/request-{ordinal}")
 
 
-def usage_limit(created_at: str) -> TimelineEvent:
-    return replace(codex_comment(CODEX_USAGE_LIMIT_BODY, url="https://x/usage-limit"), created_at=created_at)
+def usage_limit(created_at: str, body: str = CODEX_USAGE_LIMIT_BODY) -> TimelineEvent:
+    return replace(codex_comment(body, url="https://x/usage-limit"), created_at=created_at)
+
+
+# Each known usage-limit reply: the 2026-09-27 one and the code-review one of 2026-12-15 (#1001).
+USAGE_LIMIT_BODIES = pytest.mark.parametrize("body", CODEX_USAGE_LIMIT_BODIES, ids=("usage-limits", "for-code-reviews"))
 
 
 def pr(*events: TimelineEvent, checks: str = "success", **overrides) -> PullRequestContext:
@@ -197,9 +202,10 @@ class FakeGitHub:
 
 
 
-def test_usage_limit_reply_waits_for_the_back_off_then_re_requests_once():
-    before = decision_for(pr(request(SIX_HOURS_AGO), usage_limit(TWO_HOURS_AGO)))
-    after = decision_for(pr(request(SIX_HOURS_AGO), usage_limit(SIX_HOURS_AGO)))
+@USAGE_LIMIT_BODIES
+def test_usage_limit_reply_waits_for_the_back_off_then_re_requests_once(body):
+    before = decision_for(pr(request(SIX_HOURS_AGO), usage_limit(TWO_HOURS_AGO, body)))
+    after = decision_for(pr(request(SIX_HOURS_AGO), usage_limit(SIX_HOURS_AGO, body)))
 
     assert (before.action, before.codex_result) == (ACTION_NONE, "usage-limit")
     assert before.codex_url == "https://x/usage-limit"
@@ -224,8 +230,9 @@ def test_back_off_is_measured_from_exactly_the_configured_hours():
     assert decision_for(pr(request(TWO_HOURS_AGO)), retry_hours=2).action == ACTION_REQUEST_REVIEW
 
 
-def test_new_request_after_a_usage_limit_reply_is_pending_again():
-    decision = decision_for(pr(request(SIX_HOURS_AGO), usage_limit(SIX_HOURS_AGO), job_request(1, TWO_HOURS_AGO)))
+@USAGE_LIMIT_BODIES
+def test_new_request_after_a_usage_limit_reply_is_pending_again(body):
+    decision = decision_for(pr(request(SIX_HOURS_AGO), usage_limit(SIX_HOURS_AGO, body), job_request(1, TWO_HOURS_AGO)))
 
     assert (decision.action, decision.codex_result) == (ACTION_NONE, "pending")
     assert decision.requests_posted == 1
@@ -261,10 +268,11 @@ def test_codex_result_naming_an_older_commit_posts_one_request_and_no_move():
 # --- AC9: request bound ---------------------------------------------------------
 
 
-def test_resource_blocker_once_the_job_posted_the_maximum_number_of_requests():
+@USAGE_LIMIT_BODIES
+def test_resource_blocker_once_the_job_posted_the_maximum_number_of_requests(body):
     posted = (request(SIX_HOURS_AGO), job_request(1), job_request(2), job_request(3))
     unanswered = decision_for(pr(*posted))
-    usage_limited = decision_for(pr(*posted, usage_limit(SIX_HOURS_AGO)))
+    usage_limited = decision_for(pr(*posted, usage_limit(SIX_HOURS_AGO, body)))
 
     for decision in (unanswered, usage_limited):
         assert decision.action == ACTION_BLOCKER_RESOURCE

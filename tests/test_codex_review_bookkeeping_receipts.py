@@ -8,7 +8,7 @@ from dataclasses import replace
 from headless_pr_workflow.codex_review_bookkeeping import ACTION_BLOCKER_EXTERNAL, ACTION_BLOCKER_RESOURCE, ACTION_MOVE_IN_IMPLEMENTATION, ACTION_MOVE_IN_MERGE, ACTION_NONE, ACTION_REQUEST_REVIEW, BookkeepingError, NOT_NEEDED, action_marker, decide, review_request_body, run_bookkeeping
 from headless_pr_workflow.github import TimelineEvent
 from headless_pr_workflow.review_policy import CODEX_REVIEW_TRIGGER_PHRASE, classify_codex_event, evaluate_codex_review, is_codex_review_request
-from tests.github_scenarios import CODEX_RECEIPT_MARKER, CODEX_TASK_REPLY_BODY, CODEX_USAGE_LIMIT_BODY, HEAD_SHA, codex_clean_body, codex_comment, codex_findings_review, codex_pr_287_clean_body, codex_pr_298_findings_review, codex_pr_378_clean_receipt_body, codex_pr_378_findings_receipt_body, codex_status_body, commit_event, conversation_comment
+from tests.github_scenarios import CODEX_CODE_REVIEW_USAGE_LIMIT_BODY, CODEX_RECEIPT_MARKER, CODEX_TASK_REPLY_BODY, CODEX_USAGE_LIMIT_BODY, HEAD_SHA, codex_clean_body, codex_comment, codex_findings_review, codex_pr_287_clean_body, codex_pr_298_findings_review, codex_pr_378_clean_receipt_body, codex_pr_378_findings_receipt_body, codex_status_body, commit_event, conversation_comment
 from tests.test_codex_review_bookkeeping import (
     CLEAN_URL,
     FakeGitHub,
@@ -35,6 +35,32 @@ def test_classifier_recognizes_the_real_codex_payloads():
     assert classify_codex_event(codex_comment(CODEX_USAGE_LIMIT_BODY)) == "usage-limit"
     assert classify_codex_event(codex_pr_298_findings_review()) == "findings"
     assert classify_codex_event(codex_comment(CODEX_TASK_REPLY_BODY)) == "unknown"
+
+
+def test_classifier_recognizes_the_codex_usage_limit_reply_for_code_reviews():
+    # The real reply of 2026-12-15 (PR #952), read as `unknown` before #1001.
+    assert classify_codex_event(codex_comment(CODEX_CODE_REVIEW_USAGE_LIMIT_BODY)) == "usage-limit"
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        pytest.param(
+            codex_comment(CODEX_CODE_REVIEW_USAGE_LIMIT_BODY.replace("for code reviews.", "for something else.", 1)),
+            id="other-continuation",
+        ),
+        pytest.param(
+            codex_comment(CODEX_CODE_REVIEW_USAGE_LIMIT_BODY.replace("for code reviews.", "for code reviews", 1)),
+            id="no-full-stop",
+        ),
+        pytest.param(codex_comment(f"{CODEX_RECEIPT_MARKER}\n\n{CODEX_CODE_REVIEW_USAGE_LIMIT_BODY}"), id="after-receipt-marker"),
+        pytest.param(
+            codex_comment(CODEX_CODE_REVIEW_USAGE_LIMIT_BODY, author="LauraMardones", author_type="User"), id="not-the-codex-bot"
+        ),
+    ],
+)
+def test_usage_limit_recognizer_fails_closed_for_other_text_or_accounts(event):
+    assert classify_codex_event(event) != "usage-limit"
 
 
 def test_classifier_recognizes_the_codex_progress_comment():
