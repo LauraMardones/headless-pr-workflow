@@ -280,8 +280,15 @@ RULES: tuple[Rule, ...] = (
           "poll invoke resume",
           "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_dispatcher_scheduler.py "
           "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py"),
+    _rule("refine_after_unblock", "A story in flight whose refinement is older than the PO's /unblock is refined "
+          "again, and no session but that refinement starts for it until one after the /unblock passes.", SCHEDULER,
+          [(SCHEDULER, "choose_next"), (SCHEDULER, "refine_after_unblock_gate")],
+          "poll invoke resume",
+          "test_dispatcher_scheduler_unblocked.py test_dispatcher_in_flight_resume.py "
+          "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py"),
     _rule("resume_gate", "Whether the resume pass may start a fix round, conflict round, /review or /merge for an "
-          "in-flight story: not an executable story, no known executor label, unreadable facts, a stale spec record.",
+          "in-flight story: not an executable story, no known executor label, unreadable facts, a stale spec record, "
+          "a refinement older than the PO's /unblock.",
           IN_FLIGHT,
           [(IN_FLIGHT, "resume_gate")],
           "resume",
