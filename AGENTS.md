@@ -43,6 +43,12 @@ other PR comment. In documentation and tests, refer to ADR-006 or to the shared
 constant in `src/headless_pr_workflow/review_policy.py` instead of repeating
 the phrase.
 
+## Code Atlas
+
+Start in the code atlas: read the system map ATLAS.md at the repository root first, then the ATLAS.md of each folder the change touches, and only then the code files it points to.
+
+A session that already knows the file it needs may open it directly after the folder map. The system map is [ATLAS.md](ATLAS.md).
+
 ## Stale Checkout Handling
 
 The sandbox workspace may be initialized from an older checkout and `git fetch` may be blocked. At the start of each session:

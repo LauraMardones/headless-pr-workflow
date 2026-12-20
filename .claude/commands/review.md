@@ -38,6 +38,7 @@ Required behavior:
 2. Record the current PR head SHA before review.
 3. Review only that current head SHA.
 4. Validate the PR using the relevant deterministic checks and documented repo checks.
+   - before reading the code around the diff: Start in the code atlas: read the system map ATLAS.md at the repository root first, then the ATLAS.md of each folder the change touches, and only then the code files it points to.
 5. Review for:
    - correctness
    - safety and failure modes

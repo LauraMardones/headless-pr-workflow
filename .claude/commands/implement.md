@@ -22,6 +22,7 @@ Workflow facts this command records (it writes no board status; the board shows 
 
 Required behavior:
 1. Read the GitHub issue, acceptance criteria, linked context, and any existing PR state first.
+   - code atlas: Start in the code atlas: read the system map ATLAS.md at the repository root first, then the ATLAS.md of each folder the change touches, and only then the code files it points to.
    - lessons: run `python3 scripts/lessons match --tag implement`, read each listed file and no other lesson file (`docs/lessons/README.md`); a failed run never blocks the session, it is recorded as `unreadable: <reason>`
 2. Run a pre-flight environment check before implementation begins:
    - confirm `git status` shows no unexpected staged or uncommitted changes

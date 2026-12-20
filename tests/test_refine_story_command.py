@@ -104,9 +104,9 @@ def _command(name: str) -> str:
     return (Path(__file__).resolve().parents[1] / ".claude" / "commands" / name).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", ["refine-story.md", "refine-bug.md", "refine-task.md"])
-def test_refine_commands_carry_the_catch_all_sort_step(name: str) -> None:
-    text = _command(name)
+def test_catch_all_sort_command_carries_the_sort_rules() -> None:
+    text = _command("catch-all-sort.md")
+    assert "#$ARGUMENTS" in text
     assert "## Catch-all sort" in text
     step = text.split("## Catch-all sort", 1)[1].split("\n## ", 1)[0]
     assert "CATCH_ALL_FEATURE" in step and "src/headless_pr_workflow/catch_all.py" in step
@@ -125,10 +125,33 @@ def test_refine_commands_carry_the_catch_all_sort_step(name: str) -> None:
     assert "Deciding spec: `specs/<number>-<slug>/spec.md` → Decisions \"<decision title>\"" in step
     assert "M8 or M11" in step and "`M8`, `M11`" in step and "the allowed seven" in step
     assert "Decision-document PR: PO merge (ADR-011 item 5)" in step
-    kind = "task" if name == "refine-task.md" else "story or bug"
-    assert f"Refinement continues as a {kind} of that Feature." in step
-    before_body_write = text.index("## Catch-all sort") < text.index("## Core Instructions")
-    assert before_body_write
+    assert "Refinement continues as a story, task or bug of that Feature" in step
+    assert "`type:story`, `type:task` or `type:bug`" in text
+    assert "writes nothing and stops" in text
+
+
+def test_catch_all_sort_command_writes_only_the_outcome() -> None:
+    text = _command("catch-all-sort.md")
+    writes = text.split("## Writes", 1)[1].split("\n## ", 1)[0]
+    assert "`### Catch-all sort — YYYY-MM-DD` entry under `## Decisions`" in writes
+    assert "`Parent epic:`, `Feature group:` and the spec record" in writes
+    assert "`Type: decision` Blocked Declaration" in writes and "`hpw next-step render`" in writes
+    assert "one Session Summary comment: `Command: catch-all-sort`" in writes
+    assert "`Issue / PR: #<n>`" in writes and "`Catch-all sort: …` line" in writes and "`Next action:`" in writes
+    assert "no other body section, no label and no `scripts/refine-check` gate, and refines nothing" in writes
+    assert "Command: catch-all-sort" in text.split("## Session Summary", 1)[1]
+
+
+@pytest.mark.parametrize("name", ["refine-story.md", "refine-bug.md", "refine-task.md"])
+def test_refine_commands_point_to_the_catch_all_sort_command(name: str) -> None:
+    text = _command(name)
+    step = text.split("## Catch-all sort", 1)[1].split("\n## ", 1)[0]
+    assert ".claude/commands/catch-all-sort.md" in step
+    assert "CATCH_ALL_FEATURE" in step and "src/headless_pr_workflow/catch_all.py" in step
+    assert "continue from the latest entry" in step and "do not sort again" in step
+    assert "When there is no entry" in step and "sort with the rules of `catch-all-sort.md`" in step
+    assert "**Moved:**" not in step and "Moved adds no criterion" not in step
+    assert text.index("## Catch-all sort") < text.index("## Core Instructions")
 
 
 def test_pipeline_doc_names_the_catch_all_sort_and_check() -> None:
@@ -137,7 +160,9 @@ def test_pipeline_doc_names_the_catch_all_sort_and_check() -> None:
     assert "### Catch-all sort" in doc and "`catch_all_sort`" in doc
     assert "Catch-all issues" in sched and "catch_all_sort" in sched
     assert "(not `/refine-task`)" not in doc
-    assert "`/refine-story`, `/refine-bug` and `/refine-task` sort" in doc.split("### Catch-all sort", 1)[1]
+    assert "`/catch-all-sort <n>`" in doc.split("### Catch-all sort", 1)[1]
+    assert "The scheduler needs no change" not in doc and "ordinary step-6 refinement candidate" not in doc
+    assert "docs/commands/dispatcher-scheduler.md" in doc.split("### Catch-all sort", 1)[1]
     assert "`/refine-task`" in sched.split("Catch-all issues", 1)[1]
     for text in (doc.split("### Catch-all sort", 1)[1], sched):
         assert "Moved, Maintenance, PO one-off" in text or "Moved**" in text
