@@ -1,18 +1,17 @@
-"""The rules that decide whether and how a story may start (issue #557, Epic #519, ADR-014).
+"""The rules that decide whether and how a story may start (issue #557, Epic #519, ADR-014)."""
 
-One implementation of each rule, called by the scheduler (``scheduler.choose_next``), the new-work pre-flight of
-``scripts/dispatcher-invoke.sh`` and the resume pass through ``hpw dispatcher admission``, and by the poll through
-``scripts/lib/in-flight.sh``. Pure functions: no GitHub call, no clock.
-
-* executable type: ``classify_executable_type`` (the ``type:`` label wins; the native issue type is the fallback)
-* executor routing: ``executor_labels`` (every ``executor:`` label, in order; the first one routes, a review-loop
-  story has exactly one)
-* WIP limit and file overlap: ``wip_reached`` and ``overlapping_paths``
-* limits loading: ``scheduler.load_limits`` (the rule lives in the scheduler; ``hpw dispatcher admission limits``
-  is its entry for Bash)
-* review routing: ``review_path`` over ``REVIEW_EXECUTOR_ROUTING`` and ``CODEX_REVIEW_LOOP_ROUTING`` (issue #709);
-  ``hpw dispatcher admission executor`` gives it to the poll, the new-work path and the resume pass
-"""
+# One implementation of each rule, called by the scheduler (``scheduler.choose_next``), the new-work pre-flight of
+# ``scripts/dispatcher-invoke.sh`` and the resume pass through ``hpw dispatcher admission``, and by the poll through
+# ``scripts/lib/in-flight.sh``. Pure functions: no GitHub call, no clock.
+#
+# * executable type: ``classify_executable_type`` (the ``type:`` label wins; the native issue type is the fallback)
+# * executor routing: ``executor_labels`` (every ``executor:`` label, in order; the first one routes, a review-loop
+#   story has exactly one)
+# * WIP limit and file overlap: ``wip_reached`` and ``overlapping_paths``
+# * limits loading: ``scheduler.load_limits`` (the rule lives in the scheduler; ``hpw dispatcher admission limits``
+#   is its entry for Bash)
+# * review routing: ``review_path`` over ``REVIEW_EXECUTOR_ROUTING`` and ``CODEX_REVIEW_LOOP_ROUTING`` (issue #709);
+#   ``hpw dispatcher admission executor`` gives it to the poll, the new-work path and the resume pass
 
 from __future__ import annotations
 

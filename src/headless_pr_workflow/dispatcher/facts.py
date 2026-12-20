@@ -1,15 +1,14 @@
-"""Facts reader: ``hpw dispatcher facts read`` (issue #283, ADR-010, ADR-014).
+"""Facts reader: ``hpw dispatcher facts read`` (issue #283, ADR-010, ADR-014)."""
 
-Reads, from GitHub alone, each open Epic's merged spec and each open Epic,
-Feature and story's spec record, refinement, decision blocker, hard
-dependencies and declared files (issue #473), and derives *refined*, *ready*
-and *stale* from them. It writes
-nothing: the gateway it is given is only asked to read.
-
-Result words and exit codes: ``read`` (0), ``unreadable`` (3: the open-issue
-list, the ``specs/`` folder or a spec file's history could not be read). A
-failure on one issue is reported on that issue and is not an exit code.
-"""
+# Reads, from GitHub alone, each open Epic's merged spec and each open Epic,
+# Feature and story's spec record, refinement, decision blocker, hard
+# dependencies and declared files (issue #473), and derives *refined*, *ready*
+# and *stale* from them. It writes
+# nothing: the gateway it is given is only asked to read.
+#
+# Result words and exit codes: ``read`` (0), ``unreadable`` (3: the open-issue
+# list, the ``specs/`` folder or a spec file's history could not be read). A
+# failure on one issue is reported on that issue and is not an exit code.
 
 from __future__ import annotations
 
@@ -37,6 +36,12 @@ _REFINE_COMMAND = re.compile(r"^[ \t]*Command:\s*refine(?:-[A-Za-z]+)?[ \t]*$", 
 _CHECK_RESULT = re.compile(
     r"^[ \t]*Checks run:[^\n]*?(?<![\w-])refine-check\s*[—–-]+\s*(pass|fail|unreadable)\b", re.I | re.M
 )
+# The spec a failed refinement waits for (issue #872): the PO's next step in the summary's `Next action:` line, as
+# `hpw next-step render` writes it (docs/NEXT-STEP-KINDS.md): run `/spec <epic>`, or reply `review and merge the
+# spec PR` on #<pr>.
+_NEXT_ACTION = re.compile(r"^[ \t]*Next action:([^\n]*)$", re.M)
+_WAITS_FOR_PR = re.compile(r"\breview and merge the spec PR\b[^#\n]*#(\d+)\b", re.I)
+_WAITS_FOR_EPIC = re.compile(r"(?<![\w/])/spec\s+#?(\d+)\b")
 
 # The linked-PR rule (issue #556, PO decision of 2026-11-16, option A): a PR is linked to issue <n> when its
 # body names it after one of GitHub's closing keywords, and of several open linked PRs the first in the list
@@ -299,10 +304,40 @@ class _Facts:
                 if latest is None or str(comment.get("created_at") or "") >= str(latest.get("created_at") or ""):
                     latest = comment
         if latest is None:
-            return {"created_at": None, "refine_check": "none", "url": None}
-        result = _CHECK_RESULT.search(str(latest.get("body") or ""))
-        return {"created_at": latest.get("created_at"), "refine_check": result.group(1).lower() if result else "unreadable",
-                "url": latest.get("html_url")}  # fmt: skip
+            return {"created_at": None, "refine_check": "none", "url": None, "waits_for_spec": None}
+        body = str(latest.get("body") or "")
+        result = _CHECK_RESULT.search(body)
+        check = result.group(1).lower() if result else "unreadable"
+        return {"created_at": latest.get("created_at"), "refine_check": check, "url": latest.get("html_url"),
+                "waits_for_spec": None if check == "pass" else self.waits_for_spec(body)}  # fmt: skip
+
+    def waits_for_spec(self, body: str) -> dict[str, Any] | None:
+        """The spec named in the summary's ``Next action:`` line and when it merged (issue #872), or ``None``.
+
+        ``state`` is ``merged`` (``merged_at`` set), ``not-merged`` or ``unreadable``; only ``merged_at`` lifts
+        the ``last-refinement-failed`` gate, so a read failure leaves the gate as it is.
+        """
+
+        line = _NEXT_ACTION.search(body)
+        text = line.group(1) if line else ""
+        pr, epic = _WAITS_FOR_PR.search(text), _WAITS_FOR_EPIC.search(text)
+        if pr is not None:
+            found: dict[str, Any] = {"epic": None, "pr": int(pr.group(1))}
+        elif epic is not None:
+            found = {"epic": int(epic.group(1)), "pr": None}
+        else:
+            return None
+        try:
+            if found["pr"] is not None:
+                merged_at = self.gw.pull_request(found["pr"]).get("merged_at")
+            else:
+                spec = self.spec(found["epic"])
+                merged_at = spec["committed_at"] if spec["state"] == "merged" else None
+        except GatewayError as exc:
+            log(f"[FACTS] waited-for spec unreadable: {exc}")
+            return {**found, "state": "unreadable", "merged_at": None}
+        merged_at = str(merged_at) if merged_at else None
+        return {**found, "state": "merged" if merged_at else "not-merged", "merged_at": merged_at}
 
     def decision_blocker(self, comments: list[dict[str, Any]]) -> dict[str, Any]:
         """The decision blocker; ``unblocked_at`` is the ``/unblock`` that answers it (#746).

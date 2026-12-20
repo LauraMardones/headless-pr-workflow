@@ -1,38 +1,38 @@
-"""Fakes for tests that drive the real ``scripts/dispatcher-invoke.sh`` end to end.
+"""Fakes for tests that drive the real ``scripts/dispatcher-invoke.sh`` end to end."""
 
-A fake ``gh`` (board, issues, pull requests, comments), a fake ``claude``
-on ``CLAUDE_BIN`` (Claude sessions, issue #314), a fake ``curl`` (the Slack
-webhook) and a stub allowance script on
-``ALLOWANCE_SCRIPT``. A fake ``hpw`` on ``HPW_BIN`` runs the real verified-write
-block (``hpw dispatcher write``, issue #432) with ``gh`` started as ``bash <fake gh>``
-(``tests/hpw_dispatcher_route.py``), so the block reads and writes the same fake
-state on Linux and Windows. All state lives in files under ``MOCK_DIR``, so a test
-can run the dispatcher several times against the same GitHub state. Issues and
-PRs carry a fixed old activity date, so a story "In implementation" is always
-past the stale threshold.
-
-The fake ``claude`` reads the command a session was started for from the task
-prompt (the first line of ``.claude/commands/<command>.md``) and logs it to
-``sessions.log`` with the provider (``claude-code``). A test can
-make a command fail (``fail``) or give it a side effect on the fake GitHub
-state (``on_session``), such as a new PR head. The fake ``claude`` also keeps
-the argv, stdin and environment of every call (``claude_calls``), and
-``claude_stream`` replaces its default stream-json output.
-
-The fake ``hpw`` answers ``hpw dispatcher scheduler next`` itself (issue #474): it
-logs each call's arguments to ``scheduler.log`` (``scheduler_calls``) and ``scheduler``
-to ``seq.log``, and prints the decisions a test set with ``schedule``, one per call,
-then ``idle``. A decision is printed with the scheduler's own ``[SCHEDULER] ...``
-stderr lines and exit code.
-
-An opt-in fake ``git`` (``fake_git``, issue #439) keeps the pause path off the real
-checkout: it logs every call (argv, one line each) to ``git.log`` (``git_calls``),
-answers only ``rev-parse --abbrev-ref HEAD``, ``rev-list --count`` and
-``status --porcelain`` with the configured unpushed count and dirty state, and fails
-any other subcommand. ``destructive_calls`` is the guard over ``git.log`` and
-``gh.log``: it lists every call that could delete, reset or move a story branch, or
-close or re-point its PR.
-"""
+# A fake ``gh`` (board, issues, pull requests, comments), a fake ``claude``
+# on ``CLAUDE_BIN`` (Claude sessions, issue #314), a fake ``curl`` (the Slack
+# webhook) and a stub allowance script on
+# ``ALLOWANCE_SCRIPT``. A fake ``hpw`` on ``HPW_BIN`` runs the real verified-write
+# block (``hpw dispatcher write``, issue #432) with ``gh`` started as ``bash <fake gh>``
+# (``tests/hpw_dispatcher_route.py``), so the block reads and writes the same fake
+# state on Linux and Windows. All state lives in files under ``MOCK_DIR``, so a test
+# can run the dispatcher several times against the same GitHub state. Issues and
+# PRs carry a fixed old activity date, so a story "In implementation" is always
+# past the stale threshold.
+#
+# The fake ``claude`` reads the command a session was started for from the task
+# prompt (the first line of ``.claude/commands/<command>.md``) and logs it to
+# ``sessions.log`` with the provider (``claude-code``). A test can
+# make a command fail (``fail``) or give it a side effect on the fake GitHub
+# state (``on_session``), such as a new PR head. The fake ``claude`` also keeps
+# the argv, stdin and environment of every call (``claude_calls``), and
+# ``claude_stream`` replaces its default stream-json output.
+#
+# The fake ``hpw`` answers ``hpw dispatcher scheduler next`` itself (issue #474): it
+# logs each call's arguments to ``scheduler.log`` (``scheduler_calls``) and ``scheduler``
+# to ``seq.log``, and prints the decisions a test set with ``schedule``, one per call,
+# then ``idle``. A decision is printed with the scheduler's own ``[SCHEDULER] ...``
+# stderr lines and exit code.
+#
+# An opt-in fake ``git`` (``fake_git``, issue #439) keeps the pause path off the real
+# checkout: it logs every call (argv, one line each) to ``git.log`` (``git_calls``),
+# answers only ``rev-parse --abbrev-ref HEAD``, ``rev-list --count`` and
+# ``status --porcelain`` with the configured unpushed count and dirty state, and fails
+# any other subcommand. ``destructive_calls`` is the guard over ``git.log`` and
+# ``gh.log``: it lists every call that could delete, reset or move a story branch, or
+# close or re-point its PR.
+#
 
 from __future__ import annotations
 

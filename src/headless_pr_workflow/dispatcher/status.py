@@ -1,18 +1,17 @@
-"""Status rule: ``hpw dispatcher status read`` (issue #258, ADR-010, ADR-014).
+"""Status rule: ``hpw dispatcher status read`` (issue #258, ADR-010, ADR-014)."""
 
-Derives exactly one board status for every open issue with a known ``type:``
-label, and counts each Feature's and Epic's closed and remaining implementation
-issues, from GitHub facts alone. ``derive_status`` and ``count_progress`` are
-pure: they get no gateway, use no model and write nothing. ``read_status``
-collects the facts with read calls only: the facts of ``read_facts`` (#283) plus
-linked PRs and their merge gates, spec PRs, other Blocked Declarations and
-closed issues.
-
-Result words and exit codes: ``read`` (0), ``unreadable`` (3: the open-issue
-list, the open-PR list or the facts could not be read). A fact that cannot be
-read for one item gives that item the status ``unknown`` with the reason; the
-rule never guesses one.
-"""
+# Derives exactly one board status for every open issue with a known ``type:``
+# label, and counts each Feature's and Epic's closed and remaining implementation
+# issues, from GitHub facts alone. ``derive_status`` and ``count_progress`` are
+# pure: they get no gateway, use no model and write nothing. ``read_status``
+# collects the facts with read calls only: the facts of ``read_facts`` (#283) plus
+# linked PRs and their merge gates, spec PRs, other Blocked Declarations and
+# closed issues.
+#
+# Result words and exit codes: ``read`` (0), ``unreadable`` (3: the open-issue
+# list, the open-PR list or the facts could not be read). A fact that cannot be
+# read for one item gives that item the status ``unknown`` with the reason; the
+# rule never guesses one.
 
 from __future__ import annotations
 
@@ -180,7 +179,10 @@ def _epic_refined(entry: Mapping[str, Any]) -> bool:
 
 
 def _refinement_failed(entry: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
-    """The scheduler's ``last-refinement-failed`` gate, with the Epic's spec merged (the rule is the scheduler's)."""
+    """The scheduler's ``last-refinement-failed`` gate, with the Epic's spec merged (the rule is the scheduler's).
+
+    The gate also reads ``refinement.waits_for_spec``, so the merge of the spec a summary waits for lifts both (#872).
+    """
 
     return spec.get("state") == "merged" and _refine_gate(dict(entry), dict(spec)) == "last-refinement-failed"
 

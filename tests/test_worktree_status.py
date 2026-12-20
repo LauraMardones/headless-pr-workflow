@@ -1,3 +1,5 @@
+"""Tests of the worktree status facts read from real temporary git repositories (staged, untracked, conflicts, upstream)."""
+
 import json
 import subprocess
 from pathlib import Path

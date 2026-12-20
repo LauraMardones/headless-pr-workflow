@@ -1,50 +1,50 @@
 """Scenario matrix of the dispatcher's orchestration today (issue #680 AC 1 and AC 2, Feature #526).
-
-Each row runs one entry point of the real dispatcher against the fakes of ``tests/dispatcher_fakes.py``:
-``scripts/dispatcher-invoke.sh`` (the resume pass ``--resume``, new work ``--issue N`` or the
-scheduler's pick, and ``--refine N``) or ``scripts/dispatcher-poll.sh``. The test records what the
-step does on main today, against literal values written here, never computed by the code under test:
-
-- ``next_step``: the sessions and script-only phases started, in order (``implement 500``,
-  ``merge 900``); for the poll, the non-empty routing keys and the scheduler's result. Empty is none.
-- ``blocker``: the ``Type:`` of every ``## Blocked Declaration`` the step posted, or None.
-- ``gate_line``: the ``Merge gate:`` lines the step read from the merge-gate script, or None.
-- ``writes``: the ``action=`` values of the ``hpw`` markers in the posted comments, the posted
-  comments by heading (``#<target> <heading>``), the labels added and the board writes.
-- ``exit_code``: the exit code of the run.
-
-A row only observes the run it names: a setup that needs an earlier run (cleanup retry) runs it
-first, and the observation starts after it. A row whose decision a parity fixture already records
-at the entry-point level points to that fixture (``covered_by``) instead of running it again.
-
-Rows, in order (``ROW_IDS``):
-
- 1. ``refinement_start``: invoke ``--refine 600``.
- 2. ``refinement_start_poll``: the poll, the scheduler picks a refinement.
- 3. ``implementation_start``: invoke, the scheduler picks ``/implement``; the session opens the PR.
- 4. ``review_loop_hand_off``: invoke ``--issue 500``; ``/implement`` pushes a head, Codex gets the PR.
- 5. ``review_step``: invoke ``--resume``, a Codex story's ready PR gets a ``/review``.
- 6. ``fix_round_due``: invoke ``--resume``, findings on the head start a fix round.
- 7. ``fix_round_due_poll``: the poll lists the fix round under ``in_implementation``.
- 8. ``conflict_round``: invoke ``--resume``, a conflicting PR in review gets a conflict round.
- 9. ``conflict_round_poll``: the poll lists it under ``conflict_due``.
-10. ``merge_gates_pass``: invoke ``--resume``, the gates pass: ``/merge`` then ``/cleanup``.
-11. ``merge_gates_pass_poll``: the poll lists it under ``in_merge``.
-12. ``merge_gates_fail``: invoke ``--resume``, a review-loop PR whose gates fail: nothing starts.
-13. ``merge_owner_missing``: invoke ``--resume``, a head without a merge owner gets a blocker.
-14. ``merge_owner_missing_poll``: the poll lists an ownerless head under ``owner_missing_due``.
-15. ``cleanup``: invoke ``--resume``, a merged PR gets ``/cleanup`` only.
-16. ``cleanup_retry``: invoke ``--resume`` after a run whose ``/cleanup`` failed: ``/cleanup`` again.
-17. ``allowance_below_reserve``: invoke ``--resume``, the allowance refuses the ``/review``.
-18. ``allowance_below_reserve_entries``: points to the parity fixture (three entry points).
-19. ``usage_limit_pause``: invoke ``--issue 500``, the session stops at a provider usage limit.
-20. ``usage_limit_pause_entries``: points to the parity fixture (three entry points).
-21. ``unreadable_facts``: invoke ``--resume``, ``hpw dispatcher facts read`` fails.
-22. ``unreadable_facts_poll``: the poll, the scheduler's facts cannot be read.
-23. ``failed_github_write``: invoke ``--issue 500``, ``/implement`` fails and its blocker cannot be posted.
-24. ``failed_session``: invoke ``--issue 500``, ``/implement`` fails.
-25. ``session_time_bound``: invoke ``--issue 500``, the session passes ``AGENT_MAX_WALLCLOCK_SECONDS``.
 """
+
+# Each row runs one entry point of the real dispatcher against the fakes of ``tests/dispatcher_fakes.py``:
+# ``scripts/dispatcher-invoke.sh`` (the resume pass ``--resume``, new work ``--issue N`` or the
+# scheduler's pick, and ``--refine N``) or ``scripts/dispatcher-poll.sh``. The test records what the
+# step does on main today, against literal values written here, never computed by the code under test:
+#
+# - ``next_step``: the sessions and script-only phases started, in order (``implement 500``,
+#   ``merge 900``); for the poll, the non-empty routing keys and the scheduler's result. Empty is none.
+# - ``blocker``: the ``Type:`` of every ``## Blocked Declaration`` the step posted, or None.
+# - ``gate_line``: the ``Merge gate:`` lines the step read from the merge-gate script, or None.
+# - ``writes``: the ``action=`` values of the ``hpw`` markers in the posted comments, the posted
+#   comments by heading (``#<target> <heading>``), the labels added and the board writes.
+# - ``exit_code``: the exit code of the run.
+#
+# A row only observes the run it names: a setup that needs an earlier run (cleanup retry) runs it
+# first, and the observation starts after it. A row whose decision a parity fixture already records
+# at the entry-point level points to that fixture (``covered_by``) instead of running it again.
+#
+# Rows, in order (``ROW_IDS``):
+#
+#  1. ``refinement_start``: invoke ``--refine 600``.
+#  2. ``refinement_start_poll``: the poll, the scheduler picks a refinement.
+#  3. ``implementation_start``: invoke, the scheduler picks ``/implement``; the session opens the PR.
+#  4. ``review_loop_hand_off``: invoke ``--issue 500``; ``/implement`` pushes a head, Codex gets the PR.
+#  5. ``review_step``: invoke ``--resume``, a Codex story's ready PR gets a ``/review``.
+#  6. ``fix_round_due``: invoke ``--resume``, findings on the head start a fix round.
+#  7. ``fix_round_due_poll``: the poll lists the fix round under ``in_implementation``.
+#  8. ``conflict_round``: invoke ``--resume``, a conflicting PR in review gets a conflict round.
+#  9. ``conflict_round_poll``: the poll lists it under ``conflict_due``.
+# 10. ``merge_gates_pass``: invoke ``--resume``, the gates pass: ``/merge`` then ``/cleanup``.
+# 11. ``merge_gates_pass_poll``: the poll lists it under ``in_merge``.
+# 12. ``merge_gates_fail``: invoke ``--resume``, a review-loop PR whose gates fail: nothing starts.
+# 13. ``merge_owner_missing``: invoke ``--resume``, a head without a merge owner gets a blocker.
+# 14. ``merge_owner_missing_poll``: the poll lists an ownerless head under ``owner_missing_due``.
+# 15. ``cleanup``: invoke ``--resume``, a merged PR gets ``/cleanup`` only.
+# 16. ``cleanup_retry``: invoke ``--resume`` after a run whose ``/cleanup`` failed: ``/cleanup`` again.
+# 17. ``allowance_below_reserve``: invoke ``--resume``, the allowance refuses the ``/review``.
+# 18. ``allowance_below_reserve_entries``: points to the parity fixture (three entry points).
+# 19. ``usage_limit_pause``: invoke ``--issue 500``, the session stops at a provider usage limit.
+# 20. ``usage_limit_pause_entries``: points to the parity fixture (three entry points).
+# 21. ``unreadable_facts``: invoke ``--resume``, ``hpw dispatcher facts read`` fails.
+# 22. ``unreadable_facts_poll``: the poll, the scheduler's facts cannot be read.
+# 23. ``failed_github_write``: invoke ``--issue 500``, ``/implement`` fails and its blocker cannot be posted.
+# 24. ``failed_session``: invoke ``--issue 500``, ``/implement`` fails.
+# 25. ``session_time_bound``: invoke ``--issue 500``, the session passes ``AGENT_MAX_WALLCLOCK_SECONDS``.
 
 from __future__ import annotations
 

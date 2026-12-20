@@ -1,13 +1,12 @@
-"""Board writer: ``hpw dispatcher status sync`` (issue #476, ADR-010, ADR-014).
+"""Board writer: ``hpw dispatcher status sync`` (issue #476, ADR-010, ADR-014)."""
 
-Writes the status that the rule of ``status.py`` derives to every board item whose Status differs, and keeps
-the progress section of each open Epic issue current. It is the only code that writes board status. Board
-writes go through ``write_board_status`` (write, read back, retry); the only other write is the Epic body edit,
-read back. No label, comment or other issue is written.
-
-Result words and exit codes: ``synced`` (0: every difference written and verified, or none), ``dry-run`` (0),
-``failed`` (1: at least one board or Epic-body write failed), ``unreadable`` (3: a read failed, nothing written).
-"""
+# Writes the status that the rule of ``status.py`` derives to every board item whose Status differs, and keeps
+# the progress section of each open Epic issue current. It is the only code that writes board status. Board
+# writes go through ``write_board_status`` (write, read back, retry); the only other write is the Epic body edit,
+# read back. No label, comment or other issue is written.
+#
+# Result words and exit codes: ``synced`` (0: every difference written and verified, or none), ``dry-run`` (0),
+# ``failed`` (1: at least one board or Epic-body write failed), ``unreadable`` (3: a read failed, nothing written).
 
 from __future__ import annotations
 

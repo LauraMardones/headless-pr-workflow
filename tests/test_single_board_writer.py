@@ -1,12 +1,12 @@
-"""The board has one Status writer (issue #478, F3.5).
+"""The board has one Status writer (issue #478, F3.5)."""
 
-``hpw dispatcher status sync`` (#476) writes the board's Status field through
-``src/headless_pr_workflow/dispatcher/gateway.py``. No other tracked file under
-``scripts/``, ``src/``, ``.github/`` or ``.claude/`` may hold a Status write;
-``docs/``, ``specs/``, ``tests/`` and ``AGENTS.md`` may name the writes as text.
-The dispatcher's scripts, workflow and Python code name no removed status, and
-the retired writers are gone.
-"""
+# ``hpw dispatcher status sync`` (#476) writes the board's Status field through
+# ``src/headless_pr_workflow/dispatcher/gateway.py``. No other tracked file under
+# ``scripts/``, ``src/``, ``.github/`` or ``.claude/`` may hold a Status write;
+# ``docs/``, ``specs/``, ``tests/`` and ``AGENTS.md`` may name the writes as text.
+# The dispatcher's scripts, workflow and Python code name no removed status, and
+# the retired writers are gone.
+#
 
 from __future__ import annotations
 

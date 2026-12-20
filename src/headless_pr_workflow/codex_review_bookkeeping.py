@@ -1,13 +1,12 @@
-"""Deterministic follow-up to a Codex review of a Claude-implemented PR (ADR-006).
+"""Deterministic follow-up to a Codex review of a Claude-implemented PR (ADR-006)."""
 
-The job reads the current state of one PR and decides what to do next: post the
-Session Summary that hands the story to merge or back to implementation, post a
-bounded review re-request, or post a blocker. It writes no board status (issue
-#478): the board writer (`hpw dispatcher status sync`) shows the story's status
-from the same facts. No model is involved. The decision is a pure
-function of GitHub facts and the current time; every mutation is idempotent
-through a hidden marker in the comment it posts, so all state lives on GitHub.
-"""
+# The job reads the current state of one PR and decides what to do next: post the
+# Session Summary that hands the story to merge or back to implementation, post a
+# bounded review re-request, or post a blocker. It writes no board status (issue
+# #478): the board writer (`hpw dispatcher status sync`) shows the story's status
+# from the same facts. No model is involved. The decision is a pure
+# function of GitHub facts and the current time; every mutation is idempotent
+# through a hidden marker in the comment it posts, so all state lives on GitHub.
 
 from __future__ import annotations
 
@@ -90,6 +89,10 @@ SESSION_SUMMARY_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "sess
 
 # The one place that lists the scopes of the token the job runs with.
 TOKEN_SCOPES_DOC = 'docs/DISPATCHER-CONFIG.md → "GitHub Token — `PROJECT_TOKEN`"'
+# The thread resolution runs with the GitHub App's installation token when this variable
+# is set (issue #893), so `resolvedBy` names the App; every other call keeps `GH_TOKEN`.
+THREAD_RESOLVE_TOKEN_ENV = "HPW_THREAD_RESOLVE_TOKEN"
+APP_PERMISSIONS_DOC = 'docs/DISPATCHER-CONFIG.md → "GitHub App"'
 # GitHub's wording for a token without a scope a query needs, one sentence per refused field.
 MISSING_SCOPE_SIGNAL = "has not been granted the required scopes"
 _REQUIRED_SCOPES = re.compile(r"requires one of the following scopes: \[([^\]]*)\]")
@@ -170,6 +173,16 @@ def _gh_failure(step: str, detail: str, fallback: str) -> "BookkeepingError":
     """The error for a failed `gh` call: a missing token scope is named, anything else keeps its text."""
 
     return BookkeepingError(step, missing_scope_message(detail) or fallback)
+
+
+def app_token_refused_message(detail: str) -> str:
+    """The error for a thread resolution that failed under the GitHub App's installation token."""
+
+    return (
+        f"the thread resolution under the GitHub App's installation token failed "
+        f"({THREAD_RESOLVE_TOKEN_ENV}): {detail}. The App needs `Pull requests: Read and write`, "
+        f"listed in {APP_PERMISSIONS_DOC}."
+    )
 
 
 @dataclass(frozen=True)
@@ -1081,10 +1094,17 @@ class GhCliGateway:
 
     def resolve_review_thread(self, thread_id: str) -> None:
         step = "resolve review thread"
+        # Unset or empty (a local or PO run): the caller's GH_TOKEN, as for every other call.
+        app_token = os.environ.get(THREAD_RESOLVE_TOKEN_ENV) or None
         payload = self._json(
             step,
             ["api", "graphql", "-f", f"query={RESOLVE_THREAD_MUTATION}", "-f", f"threadId={thread_id}"],
+            token=app_token,
         )
+        errors = payload.get("errors")
+        if app_token and errors:
+            first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+            raise BookkeepingError(step, app_token_refused_message(str(first.get("message") or "GraphQL error")))
         thread = ((payload.get("data") or {}).get("resolveReviewThread") or {}).get("thread") or {}
         if payload.get("errors") or thread.get("id") != thread_id or thread.get("isResolved") is not True:
             raise BookkeepingError(step, f"GitHub did not confirm that review thread {thread_id} is resolved")
@@ -1115,8 +1135,10 @@ class GhCliGateway:
         except (json.JSONDecodeError, KeyError, TypeError, ValueError):
             raise BookkeepingError(step, "GitHub returned a pull request list that could not be parsed") from None
 
-    def _json(self, step: str, arguments: list[str], *, stdin: str | None = None) -> dict[str, Any]:
-        output = self._run(step, arguments, stdin=stdin)
+    def _json(
+        self, step: str, arguments: list[str], *, stdin: str | None = None, token: str | None = None
+    ) -> dict[str, Any]:
+        output = self._run(step, arguments, stdin=stdin, token=token)
         try:
             payload = json.loads(output)
         except json.JSONDecodeError:
@@ -1125,17 +1147,25 @@ class GhCliGateway:
             raise BookkeepingError(step, "GitHub returned a response that could not be parsed")
         return payload
 
-    def _run(self, step: str, arguments: list[str], *, stdin: str | None = None) -> str:
+    def _run(self, step: str, arguments: list[str], *, stdin: str | None = None, token: str | None = None) -> str:
+        """Run `gh`; `token` replaces `GH_TOKEN` for this call alone and names the App in a refusal."""
+
+        env = _gh_env()
+        if token:
+            env["GH_TOKEN"] = token
         try:
             result = subprocess.run(
-                ["gh", *arguments], input=stdin, capture_output=True, encoding="utf-8", check=False, env=_gh_env()
+                ["gh", *arguments], input=stdin, capture_output=True, encoding="utf-8", check=False, env=env
             )
         except FileNotFoundError:
             raise BookkeepingError(step, "GitHub CLI executable not found: gh") from None
         if result.returncode != 0:
             stderr = (result.stderr or "").strip()
             detail = stderr.splitlines()
-            raise _gh_failure(step, stderr, detail[-1] if detail else f"gh exited with code {result.returncode}")
+            last = detail[-1] if detail else f"gh exited with code {result.returncode}"
+            if token:
+                raise BookkeepingError(step, app_token_refused_message(last))
+            raise _gh_failure(step, stderr, last)
         return result.stdout or ""
 
 

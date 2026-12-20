@@ -1,3 +1,5 @@
+"""Tests of the ``hpw`` command line: each subcommand's JSON output and exit code against faked PR facts."""
+
 import json
 
 import pytest

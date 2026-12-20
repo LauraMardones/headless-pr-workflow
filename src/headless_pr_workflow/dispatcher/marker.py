@@ -1,20 +1,19 @@
-"""Block 2: markers under the dispatcher's own account (ADR-014 → Decision → 3 → Block 2, issue #433).
+"""Block 2: markers under the dispatcher's own account (ADR-014 → Decision → 3 → Block 2, issue #433)."""
 
-A marker counts only on a comment whose ``user.login`` is the account that
-should have written it. For the dispatcher those are the logins of
-``write.trusted_logins`` (issue #666): its own, the App's and the
-``PROJECT_TOKEN`` account's. A login that cannot be resolved, or comments that cannot
-be read, give ``unreadable`` (exit 3) and never match any author.
-
-Result words and exit codes:
-
-- ``holds`` → ``holds`` (0), ``absent``, ``unblocked``, ``cancelled`` (1), ``unreadable`` (3)
-- ``decide`` → as ``holds``, over comments read from ``--input`` instead of GitHub (issue #628)
-- ``merge-owner`` → ``holds`` (0), ``absent`` (1), ``unreadable`` (3): merge-owner evidence for a head (issue #647)
-- ``merge-owner-decide`` → as ``merge-owner``, over comments read from ``--input`` instead of GitHub
-- ``list``, ``whoami`` → ``read`` (0) or ``unreadable`` (3)
-- ``write`` → Block 1's words (``written``, ``already``, ``dry-run``; ``failed`` is exit 1)
-"""
+# A marker counts only on a comment whose ``user.login`` is the account that
+# should have written it. For the dispatcher those are the logins of
+# ``write.trusted_logins`` (issue #666): its own, the App's and the
+# ``PROJECT_TOKEN`` account's. A login that cannot be resolved, or comments that cannot
+# be read, give ``unreadable`` (exit 3) and never match any author.
+#
+# Result words and exit codes:
+#
+# - ``holds`` → ``holds`` (0), ``absent``, ``unblocked``, ``cancelled`` (1), ``unreadable`` (3)
+# - ``decide`` → as ``holds``, over comments read from ``--input`` instead of GitHub (issue #628)
+# - ``merge-owner`` → ``holds`` (0), ``absent`` (1), ``unreadable`` (3): merge-owner evidence for a head (issue #647)
+# - ``merge-owner-decide`` → as ``merge-owner``, over comments read from ``--input`` instead of GitHub
+# - ``list``, ``whoami`` → ``read`` (0) or ``unreadable`` (3)
+# - ``write`` → Block 1's words (``written``, ``already``, ``dry-run``; ``failed`` is exit 1)
 
 from __future__ import annotations
 

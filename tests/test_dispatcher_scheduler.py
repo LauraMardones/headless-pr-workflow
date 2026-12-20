@@ -429,6 +429,59 @@ def test_failed_refinement_after_the_spec_commit_is_not_restarted(make):
     assert d.action is not None and d.action["kind"] == "refine"
 
 
+def waits_for(at=AFTER, *, epic=504, pr=None, state="merged", merged_at=LATER, check="fail"):
+    """A failed refine summary whose ``Next action:`` waits for another Epic's spec or a spec PR (issue #872)."""
+
+    waits = {"epic": None if pr else epic, "pr": pr, "state": state, "merged_at": merged_at if state == "merged" else None}
+    return {"created_at": at, "refine_check": check, "url": None, "waits_for_spec": waits}
+
+
+def catch_all_story(refinement):
+    """A catch-all story (parent Epic #530) whose own Epic spec does not change."""
+
+    return [epic(530, committed=BEFORE)], [feature(538, parent=530), issue(627, parent=530, feature=538, refined=False,
+                                                                               refinement=refinement)]  # fmt: skip
+
+
+def test_catch_all_story_is_refined_again_after_another_epics_spec_merges():
+    # Regression (#872): on main at 172dc5b the merge of Epic 504's spec did not lift the gate.
+    d = decide(*catch_all_story(waits_for(AFTER, epic=504, merged_at=LATER)), active=[1, 2])
+    assert chosen(d) == ("refine", 627, 6, "not-refined") and 627 not in skips(d)
+
+
+def test_merged_spec_pr_lifts_the_gate():
+    d = decide(*catch_all_story(waits_for(AFTER, pr=843, merged_at=LATER)), active=[1, 2])
+    assert chosen(d) == ("refine", 627, 6, "not-refined")
+
+
+@pytest.mark.parametrize("refinement", [
+    waits_for(AFTER, merged_at=BEFORE),  # the spec merged before the summary
+    waits_for(AFTER, pr=843, merged_at=BEFORE),
+    waits_for(AFTER, state="not-merged"),
+    waits_for(AFTER, pr=843, state="not-merged"),
+    waits_for(AFTER, state="unreadable"),
+    waits_for(AFTER, pr=843, state="unreadable"),
+    failed(AFTER),  # names no spec
+    {**failed(AFTER), "waits_for_spec": None},
+    waits_for("2026-11-04T00:00:00Z", merged_at=LATER),  # a second failed run after the merge holds again
+    waits_for("2026-11-04T00:00:00Z", pr=843, merged_at=LATER),
+])  # fmt: skip
+def test_the_gate_holds_until_the_waited_for_spec_merges_after_the_summary(refinement):
+    d = decide(*catch_all_story(refinement), active=[1, 2])
+    assert d.action is None and skips(d) == {627: "last-refinement-failed"}
+
+
+def test_a_lifted_story_counts_as_left_to_refine_and_a_held_one_does_not():
+    def run(refinement):
+        epics, items = catch_all_story(refinement)
+        items.append(feature(539, parent=530, refined=False))
+        return decide(epics, items)
+
+    lifted, held = run(waits_for(AFTER, merged_at=LATER)), run(waits_for("2026-11-04T00:00:00Z", merged_at=LATER))
+    assert chosen(lifted) == ("refine", 627, 6, "not-refined") and skips(lifted)[539] == "stories-left-to-refine #627"
+    assert chosen(held) == ("refine", 539, 4, "not-refined") and skips(held)[627] == "last-refinement-failed"
+
+
 # ── AC 11: implementation start ───────────────────────────────────────────────
 
 

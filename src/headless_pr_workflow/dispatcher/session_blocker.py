@@ -1,47 +1,46 @@
-"""Session-blocker rule: ``hpw dispatcher session-blocker read`` (issue #533, ADR-014).
+"""Session-blocker rule: ``hpw dispatcher session-blocker read`` (issue #533, ADR-014)."""
 
-Decides, for a story whose ``/implement`` session ended without a linked open PR,
-whether the story has an open Blocked Declaration that the dispatcher did not
-post. ``open_session_blocker`` is pure: it gets no gateway, uses no model and
-writes nothing. ``read_session_blocker`` reads the story's comments once.
-
-A declaration counts when its comment is trusted (``_Facts.trusted``), carries a
-``Type:`` line of a Blocked Status Protocol type and a ``Declared by:`` line that
-is not an automation value, and nothing lifts it: a PO ``/unblock`` line or a
-trusted ``Unblocked`` comment after it. The newest such declaration is reported.
-
-Issue #507: the rule also reports ``finding``: the newest trusted ``Command: implement`` Session Summary
-says ``Next: finding`` (a session that ended without a PR because its result is a finding) and no PO
-``/unblock`` line follows it. An open blocker wins over a finding. ``open_session_finding`` is that rule;
-``scripts/lib/in-flight.sh`` reaches it through ``plan_in_flight``.
-
-Result words and exit codes: ``read`` (0; ``outcome`` is ``open_blocker``, ``finding`` or
-``none``), ``unreadable`` (3: the comments could not be read; the caller keeps
-its own blocker, so the rule fails closed).
-
-``decide_open_blocker`` (issue #646) is the one rule "open blocker"; since
-#649 every caller reaches it: ``open_session_blocker`` here,
-``status.other_blocker_open``, ``facts._Facts.dependency_blocker``, and the
-shell through ``session-blocker decide`` (``conflict_round_rule`` in
-``scripts/lib/conflict-round.sh`` and ``latest_decision_blocker_json`` in
-``scripts/dispatcher-invoke.sh``). The declaration types, the declarers to leave out and the conflict
-round's head filter are caller inputs. ``hpw dispatcher session-blocker
-decide`` runs it over comments a caller already read (``--input``), ``open``
-over the story's comments read from GitHub. Both give ``read`` (0; ``outcome``
-``open`` or ``none``) or ``unreadable`` (3; ``outcome`` ``unreadable``: the
-input or the comments could not be read, so the caller fails closed).
-
-Issue #709: ``post_implement_outcome`` is the one rule for what the end of an ``/implement`` session of a story on
-the Codex review loop leads to (no PR, a draft PR, a round that pushed nothing, or a hand-off), and
-``no_push_round_expected`` the one rule for whether a fix round that pushed nothing is allowed; it recognizes a
-review request with ``review_policy.is_codex_review_request``. ``hpw dispatcher session-blocker outcome`` runs both
-over facts ``hand_off_to_codex_review_loop`` in ``scripts/dispatcher-invoke.sh`` read; that shim keeps the writes
-and the exit code.
-
-Issue #684: ``blocker_declaration`` is the one rule for the blocker the dispatcher posts after a failed step (a conflict
-with the WIP limit or file overlap, a failed or stopped session, a caller-named type). ``hpw dispatcher session-blocker
-declare`` gives its body and the facts a caller registers; ``post_blocker`` in ``scripts/dispatcher-invoke.sh`` posts it.
-"""
+# Decides, for a story whose ``/implement`` session ended without a linked open PR,
+# whether the story has an open Blocked Declaration that the dispatcher did not
+# post. ``open_session_blocker`` is pure: it gets no gateway, uses no model and
+# writes nothing. ``read_session_blocker`` reads the story's comments once.
+#
+# A declaration counts when its comment is trusted (``_Facts.trusted``), carries a
+# ``Type:`` line of a Blocked Status Protocol type and a ``Declared by:`` line that
+# is not an automation value, and nothing lifts it: a PO ``/unblock`` line or a
+# trusted ``Unblocked`` comment after it. The newest such declaration is reported.
+#
+# Issue #507: the rule also reports ``finding``: the newest trusted ``Command: implement`` Session Summary
+# says ``Next: finding`` (a session that ended without a PR because its result is a finding) and no PO
+# ``/unblock`` line follows it. An open blocker wins over a finding. ``open_session_finding`` is that rule;
+# ``scripts/lib/in-flight.sh`` reaches it through ``plan_in_flight``.
+#
+# Result words and exit codes: ``read`` (0; ``outcome`` is ``open_blocker``, ``finding`` or
+# ``none``), ``unreadable`` (3: the comments could not be read; the caller keeps
+# its own blocker, so the rule fails closed).
+#
+# ``decide_open_blocker`` (issue #646) is the one rule "open blocker"; since
+# #649 every caller reaches it: ``open_session_blocker`` here,
+# ``status.other_blocker_open``, ``facts._Facts.dependency_blocker``, and the
+# shell through ``session-blocker decide`` (``conflict_round_rule`` in
+# ``scripts/lib/conflict-round.sh`` and ``latest_decision_blocker_json`` in
+# ``scripts/dispatcher-invoke.sh``). The declaration types, the declarers to leave out and the conflict
+# round's head filter are caller inputs. ``hpw dispatcher session-blocker
+# decide`` runs it over comments a caller already read (``--input``), ``open``
+# over the story's comments read from GitHub. Both give ``read`` (0; ``outcome``
+# ``open`` or ``none``) or ``unreadable`` (3; ``outcome`` ``unreadable``: the
+# input or the comments could not be read, so the caller fails closed).
+#
+# Issue #709: ``post_implement_outcome`` is the one rule for what the end of an ``/implement`` session of a story on
+# the Codex review loop leads to (no PR, a draft PR, a round that pushed nothing, or a hand-off), and
+# ``no_push_round_expected`` the one rule for whether a fix round that pushed nothing is allowed; it recognizes a
+# review request with ``review_policy.is_codex_review_request``. ``hpw dispatcher session-blocker outcome`` runs both
+# over facts ``hand_off_to_codex_review_loop`` in ``scripts/dispatcher-invoke.sh`` read; that shim keeps the writes
+# and the exit code.
+#
+# Issue #684: ``blocker_declaration`` is the one rule for the blocker the dispatcher posts after a failed step (a conflict
+# with the WIP limit or file overlap, a failed or stopped session, a caller-named type). ``hpw dispatcher session-blocker
+# declare`` gives its body and the facts a caller registers; ``post_blocker`` in ``scripts/dispatcher-invoke.sh`` posts it.
 
 from __future__ import annotations
 
@@ -54,6 +53,7 @@ from ..next_step import NextStepError, render
 from ..review_policy import is_codex_review_request
 from .facts import _Facts
 from .gateway import Gateway, GatewayError
+from .story_too_large import build_record, record_marker, record_text, unreadable_record
 from .write import Result, _by, _po_unblocked_after, log
 
 BLOCK = "session-blocker"
@@ -137,18 +137,42 @@ def turn_budget_handoff(facts: _Facts, comments: list[dict[str, Any]]) -> dict[s
     return {"limit": int(budget.group(1)), "handoff": int(budget.group(2))}
 
 
+def _story_too_large(gateway: Gateway, facts: _Facts, story: int, pr: int, comments: list[dict[str, Any]],
+                     pr_comments: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """The planned-handoff record (issue #730): a fact that cannot be read is written ``unreadable``."""
+
+    def read(what: Any) -> Any:
+        try:
+            return what()
+        except GatewayError as exc:
+            log(f"[SESSION-BLOCKER] story-too-large fact unreadable: {exc}")
+            return None
+
+    return build_record(story, read(lambda: gateway.issue_body(story)), read(lambda: gateway.pr_files(pr)),
+                        None if pr_comments is None else [*comments, *pr_comments], facts.trusted)
+
+
 def read_session_blocker(gateway: Gateway, story: int, *, env: Mapping[str, str] | None = None,
                          pr: int | None = None) -> Result:
     env = os.environ if env is None else env
+    pr_error: GatewayError | None = None
     try:
         comments = gateway.list_comments(story)
-        pr_comments = gateway.list_comments(pr) if pr else []
     except GatewayError as exc:
         log(f"[SESSION-BLOCKER] unreadable: {exc}")
         return Result(OPERATION, "unreadable", error=str(exc), fields={"outcome": "none"}, block=BLOCK)
+    try:
+        pr_comments: list[dict[str, Any]] | None = gateway.list_comments(pr) if pr else []
+    except GatewayError as exc:
+        pr_error, pr_comments = exc, None
     facts = _Facts(gateway, env)
     if pr:
-        budget = turn_budget_handoff(facts, [*comments, *pr_comments])
+        budget = turn_budget_handoff(facts, [*comments, *(pr_comments or [])])
+        if budget is None and pr_error is not None:
+            log(f"[SESSION-BLOCKER] unreadable: {pr_error}")
+            return Result(OPERATION, "unreadable", error=str(pr_error), fields={"outcome": "none"}, block=BLOCK)
+        if budget:
+            budget["record"] = _story_too_large(gateway, facts, story, pr, comments, pr_comments)
         return Result(OPERATION, "read", fields={"outcome": "none", **({"turn_budget": budget} if budget else {})}, block=BLOCK)
     blocker = open_session_blocker(facts, list(comments))
     if blocker is not None:
@@ -386,9 +410,12 @@ def _post_for(outcome: str, facts: Mapping[str, Any], fields: Mapping[str, Any])
         post["error"] = f"Error: PR #{n} for #{issue} is still a draft after /implement."
         budget = session.get("turn_budget") if isinstance(session.get("turn_budget"), Mapping) else None
         if budget:
+            # Issue #730: a planned handoff carries the "story too large for one session" record and its marker.
+            record = budget.get("record") if isinstance(budget.get("record"), Mapping) else unreadable_record(int(issue) if str(issue).isdigit() else 0)
             post["blocker"] = _blocker_post(
                 reason=f"/implement stopped at its turn budget (turn limit {budget.get('limit')}, hand-off at {budget.get('handoff')}); "
-                       f"PR #{n} stays a draft with the session's pushed work",
+                       f"PR #{n} stays a draft with the session's pushed work; {record_text(record)}",
+                marker=record_marker(record),
                 unblocked_when=f"the PO replies /unblock on #{issue}; /implement then continues on the same branch and PR #{n}",
                 next_step=("/unblock", str(issue), "a reply on GitHub",
                            f"/implement {issue} continues on the same branch and PR #{n}"))

@@ -1,20 +1,17 @@
-"""File-size rule: a 500-line warning, a 1,000-line stop limit and a ratchet.
+"""File-size rule: a 500-line warning, a 1,000-line stop limit and a ratchet (issue #919).
 
-Stdlib-only and free of package imports, so a script can load it by path. A
-repository configures it with its own ``.hpw/file-size.json``::
-
-    {"include": ["*.py"], "exclude": ["tests/data/*"], "over_limit": {"big.py": 1200}}
-
-``over_limit`` records every counted file over ``STOP_LIMIT`` with its exact
-line count. The record must match the tree: a file may not grow past its
-record, and when it shrinks the same change lowers or removes its entry. The
-check compares the tree with the record only, not with the base commit, so a
-change that raises a record together with its file passes; review sees the
-raised record in the diff.
-
-Run ``python -m headless_pr_workflow.file_size check|report [--root DIR] [--config PATH]``;
-exit 0 passes, 1 is a violation, 2 is an unreadable config or file list.
+Stdlib-only, loadable by path. A repository configures it in ``.hpw/file-size.json``.
+Run ``python -m headless_pr_workflow.file_size check|report [--root DIR] [--config PATH]``.
 """
+
+# Config: {"include": ["*.py"], "exclude": ["tests/data/*"], "over_limit": {"big.py": 1200}}
+# ``over_limit`` records every counted file over STOP_LIMIT with its exact line count. The
+# record must match the tree: a file may not grow past its record, and when it shrinks the
+# same change lowers or removes its entry. The check compares the tree with the record only,
+# not with the base commit, so a change that raises a record together with its file passes;
+# review sees the raised record in the diff. Exit 0 passes, 1 is a violation, 2 is an
+# unreadable config or file list.
+
 
 from __future__ import annotations
 

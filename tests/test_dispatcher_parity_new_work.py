@@ -1,39 +1,42 @@
 """Parity baseline for the new-work admission rules (issue #583, Epic #519, Feature #525).
-
-Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
-implementation. For every case below, one set of GitHub facts (the open issues with their labels,
-bodies and native types, their comments, the open PRs, the board cards the Codex worker reads and
-the three limit variables) goes through each copy of the rule, as its entry point calls it, and the
-decision of each copy is recorded in ``CASES``.
-
-Shell copies run for real in bash: ``scripts/lib/*.sh`` is sourced, and the functions and pre-flight
-steps of ``scripts/dispatcher-invoke.sh`` (Step 1 to Step 6) are extracted as text, against a fake
-``gh`` that serves the facts from files and fails a read the case names (a list read without
-``--paginate`` returns only the first 100 items). ``hpw`` runs for real; it only reads the facts
-from a file the Python reader wrote from the same facts. Python copies get a fake gateway (the
-facts-reader fake of ``tests/test_dispatcher_facts_block.py``) whose failing reads raise
-``GatewayError``; the Codex worker runs its real ``claim`` under ``dry_run``. The harness follows the
-conventions of ``tests/test_dispatcher_parity_in_flight.py`` (#571).
-
-``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class of
-the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose copies
-agree must not be in it, and a divergent case must be. Nothing here changes a decision.
-
-Which read errors apply:
-
-- Unreadable facts (the open issues, one issue, a spec record, the open PRs) apply to every rule
-  but ``limits_valid``, which reads only three environment variables and no GitHub fact.
-- A failed comment (marker) read applies where a rule reads comments: ``wip_limit`` (a fix round
-  due is found from the bookkeeping marker on the PR), ``next_new_work_selection`` and
-  ``refine_executor_split`` (the refinement summary). ``file_overlap``, ``executable_issue_type``,
-  ``executor_label_routing`` and ``stale_spec_gate`` decide from bodies, labels and spec records;
-  a failed comment read on the running story is recorded once for ``file_overlap``.
-- More than 100 open PRs applies where a rule reads the open-PR list: ``wip_limit`` and
-  ``next_new_work_selection`` (through the in-flight lists). Every copy here reads it in full.
-- Unknown mergeability applies to no rule of this group: the in-implementation and in-flight
-  lists ignore mergeability (``inflight_gates_pass`` leaves it to the merge step), and no other
-  rule reads a PR's mergeability.
 """
+
+# Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
+# implementation. For every case below, one set of GitHub facts (the open issues with their labels,
+# bodies and native types, their comments, the open PRs, the board cards the Codex worker reads and
+# the three limit variables) goes through each copy of the rule, as its entry point calls it, and the
+# decision of each copy is recorded in ``CASES``.
+#
+# Shell copies run for real in bash: ``scripts/lib/*.sh`` is sourced, and the functions and pre-flight
+# steps of ``scripts/dispatcher-invoke.sh`` (Step 1 to Step 6) are extracted as text, against a fake
+# ``gh`` that serves the facts from files and fails a read the case names (a list read without
+# ``--paginate`` returns only the first 100 items). ``hpw`` runs for real; it only reads the facts
+# from a file the Python reader wrote from the same facts. Python copies get a fake gateway (the
+# facts-reader fake of ``tests/test_dispatcher_facts_block.py``) whose failing reads raise
+# ``GatewayError``; the Codex worker runs its real ``claim`` under ``dry_run``. The harness follows the
+# conventions of ``tests/test_dispatcher_parity_in_flight.py`` (#571).
+#
+# The entry-equivalence tests of issues #707 and #736 (the in-flight list, the new-work path, the Codex
+# worker's ``claim`` and ``choose_next`` deciding alike) are in ``tests/test_dispatcher_parity_new_work_entries.py``.
+#
+# ``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class of
+# the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose copies
+# agree must not be in it, and a divergent case must be. Nothing here changes a decision.
+#
+# Which read errors apply:
+#
+# - Unreadable facts (the open issues, one issue, a spec record, the open PRs) apply to every rule
+#   but ``limits_valid``, which reads only three environment variables and no GitHub fact.
+# - A failed comment (marker) read applies where a rule reads comments: ``wip_limit`` (a fix round
+#   due is found from the bookkeeping marker on the PR), ``next_new_work_selection`` and
+#   ``refine_executor_split`` (the refinement summary). ``file_overlap``, ``executable_issue_type``,
+#   ``executor_label_routing`` and ``stale_spec_gate`` decide from bodies, labels and spec records;
+#   a failed comment read on the running story is recorded once for ``file_overlap``.
+# - More than 100 open PRs applies where a rule reads the open-PR list: ``wip_limit`` and
+#   ``next_new_work_selection`` (through the in-flight lists). Every copy here reads it in full.
+# - Unknown mergeability applies to no rule of this group: the in-implementation and in-flight
+#   lists ignore mergeability (``inflight_gates_pass`` leaves it to the merge step), and no other
+#   rule reads a PR's mergeability.
 
 from __future__ import annotations
 
@@ -48,7 +51,6 @@ from typing import Any
 
 import pytest
 
-from headless_pr_workflow.dispatcher.admission import classify_executable_type, executor_labels
 from headless_pr_workflow.dispatcher import scheduler as scheduler_mod
 from headless_pr_workflow.dispatcher.codex_worker import claim, scheduler_new_work
 from headless_pr_workflow.dispatcher.facts import STORY_TYPES, read_facts
@@ -902,154 +904,3 @@ def test_712_each_divergence_row_it_names_starts_with_resolved_by_712_and_names_
 def test_ac4_a_resolved_case_is_recorded_with_agreeing_copies():
     for rule, case in RESOLVED:
         assert len(set(CASES[rule][case][1].values())) == 1, (rule, case)
-
-
-# ── Entry equivalence of the rules of issue #707 ─────────────────────────────
-
-_EQUIVALENCE_INPUTS = {
-    "type-story": typed("type:story"),
-    "type-epic": typed("type:epic"),
-    "two-type-labels": typed("type:feature", "type:story"),
-    "native-bug": typed(native="Bug"),
-    "other-label-native-story": typed("type:spike", native="Story"),
-    "claude-then-codex": routed(OPUS, CODEX),
-    "no-executor-label": routed(),
-}
-
-
-@pytest.mark.parametrize("name", list(_EQUIVALENCE_INPUTS))
-def test_707_in_flight_and_new_work_decide_the_executable_type_and_the_executor_alike(name, tmp_path):
-    f = _EQUIVALENCE_INPUTS[name]
-    issue = next(i for i in f["issues"] if i["number"] == STORY)
-    labels = [label["name"] for label in issue["labels"]]
-    native = (issue.get("type") or {}).get("name") or ""
-    executable, _ = classify_executable_type(labels, native)
-
-    rows = plan_rows(tmp_path / "in-flight", f)
-    assert rows is not None
-    assert (STORY in rows) == executable
-    if executable:
-        assert rows[STORY]["executors"] == executor_labels(labels)
-    _, step, _ = bash(tmp_path / "step", f, "\n".join([STEP1, STEP1B, "echo EXECUTABLE"]))
-    assert step.endswith("EXECUTABLE") == executable
-
-
-def test_707_the_in_flight_list_the_new_work_path_and_the_scheduler_start_the_same_issue(tmp_path, monkeypatch):
-    f = select(codex_story(STORY, "prio:P2"), codex_story(RUNNING, "prio:P1"))
-
-    decisions = next_new_work_selection_decisions(f, tmp_path, monkeypatch)
-
-    expected = f"implement #{RUNNING}"
-    assert decisions["scheduler.sh:scheduler_next (dispatcher-poll.sh; scheduler.py:choose_next)"] == expected
-    assert decisions["dispatcher-invoke.sh:next_new_work + ask_scheduler"] == expected
-    in_flight = plan_rows(tmp_path / "rows", f)
-    assert in_flight is not None and set(in_flight) == {STORY, RUNNING}
-
-
-def test_707_the_open_issues_stay_unreadable_through_the_in_flight_list(tmp_path):
-    assert plan_rows(tmp_path / "in-flight", routed(OPUS, fail=("issues",))) is None
-
-
-# ── Entry equivalence of the Codex worker's queue and the scheduler (issue #736) ──
-
-
-def scheduler_codex(f: dict[str, Any]) -> str:
-    """``choose_next(executor="codex")`` on the facts the reader reads from the fixture: ``implement #<n>``,
-    ``refine #<n>``, ``none`` or ``unreadable``."""
-
-    facts = facts_of(f)
-    if facts["result"] != "read":
-        return "unreadable"
-    action = choose_next(facts, in_implementation=[], limits=load_limits(f["limits"]), executor="codex").action
-    return f"{action['kind']} #{action['issue']}" if action else "none"
-
-
-def same_next(f: dict[str, Any], claimed=codex_claim, scheduled=scheduler_codex) -> str:
-    """The next action both entries agree on; an AssertionError when they differ."""
-
-    worker, scheduler = claimed(f), scheduled(f)
-    assert worker == scheduler, f"claim says {worker!r}, choose_next says {scheduler!r}"
-    return worker
-
-
-def split_of(answer: str) -> str:
-    return {f"refine #{STORY}": "codex", "unreadable": "unreadable"}.get(answer, "not codex")
-
-
-def executable_of(answer: str) -> str:
-    return "unreadable" if answer == "unreadable" else "executable" if answer == f"implement #{STORY}" else "not executable"
-
-
-NEXT_736 = {
-    "two-prio-stories": (select(codex_story(STORY, "prio:P2"), codex_story(RUNNING, "prio:P1")), f"implement #{RUNNING}"),
-    "two-prio-labels": (select(codex_story(STORY, "prio:P3", "prio:P0"), codex_story(RUNNING, "prio:P1")),
-                        f"implement #{RUNNING}"),
-    "epic-prio-first": (select(codex_story(STORY, "prio:P2", parent=OTHER_EPIC), codex_story(RUNNING, "prio:P1")),
-                        f"implement #{STORY}"),
-    "due-for-refinement": (unrefined("type:story", CODEX), f"refine #{STORY}"),
-    "no-due-work": (select(), "none"),
-}  # fmt: skip
-
-SPLIT_736 = {
-    "codex-only": (unrefined("type:story", CODEX), "codex"),
-    "codex-label-first-of-two": (unrefined("type:story", CODEX, OPUS), "not codex"),
-    "claude-label-first-of-two": (unrefined("type:story", OPUS, CODEX), "not codex"),
-    "claude-only": (unrefined("type:story", OPUS), "not codex"),
-}
-
-TYPE_736 = {
-    "type-story": (typed("type:story"), "executable"),
-    "type-task": (typed("type:task"), "executable"),
-    "type-bug": (typed("type:bug"), "executable"),
-    "type-epic": (typed("type:epic"), "not executable"),
-    "two-type-labels": (typed("type:feature", "type:story"), "not executable"),
-    "native-type-only": (typed(native="Bug"), "not executable"),
-    "other-label-native-story": (typed("type:spike", native="Story"), "not executable"),
-}
-
-
-@pytest.mark.parametrize("name", list(NEXT_736))
-def test_736_claim_and_choose_next_pick_the_same_next_action(name):
-    f, expected = NEXT_736[name]
-    assert same_next(f) == expected
-
-
-@pytest.mark.parametrize("name", list(SPLIT_736))
-def test_736_claim_and_choose_next_split_refinement_alike(name):
-    f, expected = SPLIT_736[name]
-    assert split_of(same_next(f)) == expected
-
-
-@pytest.mark.parametrize("name", list(TYPE_736))
-def test_736_claim_and_choose_next_decide_the_executable_type_alike(name):
-    f, expected = TYPE_736[name]
-    assert executable_of(same_next(f)) == expected
-
-
-def test_736_the_equivalence_check_fails_when_one_entry_picks_another_story():
-    f, _ = NEXT_736["two-prio-stories"]
-    with pytest.raises(AssertionError):
-        same_next(f, scheduled=lambda _f: f"implement #{STORY}")
-    with pytest.raises(AssertionError):
-        same_next(f, claimed=lambda _f: f"refine #{RUNNING}")
-
-
-def test_736_the_equivalence_check_fails_when_one_entry_decides_another_executable_type():
-    f, _ = TYPE_736["type-story"]
-    with pytest.raises(AssertionError):
-        same_next(f, scheduled=lambda _f: "none")
-    f, _ = TYPE_736["type-epic"]
-    with pytest.raises(AssertionError):
-        same_next(f, claimed=lambda _f: f"implement #{STORY}")
-
-
-def test_736_unreadable_open_issues_are_unreadable_for_both_entries_and_claim_writes_no_marker():
-    f = select(codex_story(STORY), fail=("issues",))
-    gateway, before = World(f), json.dumps(f["comments"], sort_keys=True)
-    env = {**f["limits"], "DECISION_BLOCKER_PO_LOGIN": PO, "CODEX_BOOKKEEPING_LOGIN": BK}
-    result = claim(gateway, REPO, owner="laptop", eligibility=lambda repo, number, command: (True, "eligible"),
-                   env=env, dry_run=True)  # fmt: skip
-    assert result.result == "unreadable"
-    assert scheduler_codex(f) == "unreadable"
-    assert same_next(f) == "unreadable"
-    assert json.dumps(gateway.comments, sort_keys=True) == before  # no marker comment written

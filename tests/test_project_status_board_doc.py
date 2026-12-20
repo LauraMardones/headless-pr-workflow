@@ -1,10 +1,10 @@
-"""``docs/PROJECT-STATUS.md`` and ``docs/ADAPTERS.md`` describe the board as a display of facts (issue #479).
+"""``docs/PROJECT-STATUS.md`` and ``docs/ADAPTERS.md`` describe the board as a display of facts (issue #479)."""
 
-The status names, their order and the precedence are copied from ``STATUSES`` in
-``src/headless_pr_workflow/dispatcher/status.py``; these tests keep the document in step with
-that tuple, and keep the removed statuses, the intent-signal table and the transition table out
-of the statuses and the executor routing text.
-"""
+# The status names, their order and the precedence are copied from ``STATUSES`` in
+# ``src/headless_pr_workflow/dispatcher/status.py``; these tests keep the document in step with
+# that tuple, and keep the removed statuses, the intent-signal table and the transition table out
+# of the statuses and the executor routing text.
+#
 
 from __future__ import annotations
 

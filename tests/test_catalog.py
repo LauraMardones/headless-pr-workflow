@@ -1,3 +1,5 @@
+"""Tests of the command catalog: names are unique, the core commands are present and blocking gates are marked."""
+
 from headless_pr_workflow.catalog import COMMANDS, command_names, find_command
 
 

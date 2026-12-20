@@ -1,3 +1,5 @@
+"""Tests of scripts/criteria-check: an Epic's or Feature's criteria are covered by its children."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -164,6 +166,7 @@ class Fakes:
         self.spec_error = over.get("spec_error")
         self.list_error = over.get("list_error")
         self.epic_error = over.get("epic_error")
+        self.spec = over.get("spec", SPEC)
         self.mod = mod
 
     def issue_reader(self, repo, number):
@@ -175,7 +178,7 @@ class Fakes:
         self.refs.append(ref)
         if self.spec_error:
             raise self.mod.ReadError(self.spec_error)
-        return SPEC_PATH, SPEC, ref or "main"
+        return SPEC_PATH, self.spec, ref or "main"
 
     def list_reader(self, repo, limit):
         if self.list_error:
@@ -207,8 +210,8 @@ def test_main_json_for_failing_epic(mod, capsys):
     assert (data["epic"], data["repo"], data["verdict"], data["exit_code"], data["error"]) == (EPIC, REPO, "fail", 1, None)
     assert data["spec"] == {"path": SPEC_PATH, "ref": "abc"}
     assert data["coverage"][0] == {"epic_criterion": "E1", "features": [{"criterion": "F1.1", "issue": 11}],
-                                   "table_trace": None}
-    assert data["coverage"][1] == {"epic_criterion": "E2", "features": [], "table_trace": None}
+                                   "table_trace": None, "po_check": False}
+    assert data["coverage"][1] == {"epic_criterion": "E2", "features": [], "table_trace": None, "po_check": False}
     assert {"id": "epic-criterion-uncovered", "issue": None, "criterion": "E2",
             "detail": "no Feature criterion serves it"} in data["findings"]
     assert data["skipped"] == []
@@ -477,8 +480,8 @@ def test_ac3_unreadable_creation_date_exits_two(mod, capsys, created_at, as_json
 
 
 def test_ac3_docstring_names_the_creation_date(mod):
-    assert "a closed child issue's creation date\n     cannot be read" in mod.__doc__
-    assert "closed date" not in mod.__doc__
+    assert "a closed child issue's creation date\n     cannot be read" in (mod.__doc__ + mod._DOC_REST)
+    assert "closed date" not in (mod.__doc__ + mod._DOC_REST)
 
 
 TABLE = """## Success Criteria
@@ -541,8 +544,9 @@ def test_ac4_json_table_trace(mod, capsys):
     assert run_main(mod, fakes, "--json") == 0
     data = json.loads(capsys.readouterr().out)
     assert data["coverage"] == [
-        {"epic_criterion": "E1", "features": [{"criterion": "F1.1", "issue": 11}], "table_trace": None},
-        {"epic_criterion": "E2", "features": [], "table_trace": [{"issue": 12, "state": "closed"}]},
+        {"epic_criterion": "E1", "features": [{"criterion": "F1.1", "issue": 11}], "table_trace": None, "po_check": False},
+        {"epic_criterion": "E2", "features": [], "table_trace": [{"issue": 12, "state": "closed"}],
+         "po_check": False},
     ]
     assert run_main(mod, fakes) == 0
     assert "E2: traced by the coverage table of #10: #12 (closed)" in capsys.readouterr().out.splitlines()
@@ -631,3 +635,67 @@ def test_ac5_working_rule_docs_describe_the_skip_rule_and_the_table_trace(mod):
             "Epic body's coverage table traces an Epic criterion that only those issues delivered (ADR-018).") in coverage
     assert mod.CREATED_CUTOFF.isoformat() == "2026-11-07T00:00:00+00:00"
     assert not hasattr(mod, "CUTOFF") and not hasattr(mod, "closed_time")
+
+
+# --- PO check (#954) -----------------------------------------------------------------
+
+PO_LINE = "E2: PO check - no Feature criterion serves it; the PO verifies it at closure"
+
+
+def po_spec(verified, third=False):
+    extra = "- **E3:** Third.\n  - **Verified by:** evidence.\n" if third else ""
+    return ("## Acceptance Criteria\n\n- **E1:** First.\n  - **Verified by:** evidence.\n"
+            f"- **E2:** Second.\n{verified}{extra}")
+
+
+def e1_only(mod):
+    return [feature(mod, criteria=["- **F1.1** (serves E1) — a"]), story(mod, ac=["- **AC 1** a"], mapping="AC 1 serves F1.1")]
+
+
+def test_po_verified_uncovered_criterion_is_a_po_check_not_a_finding(mod, capsys):
+    spec = po_spec("  - **Verified by:** the PO's own check.\n")
+    result = check(mod, *e1_only(mod), spec=spec)
+    assert result.findings == []
+    assert PO_LINE in mod.render_text(EPIC, result)
+    assert run_main(mod, Fakes(mod, items=e1_only(mod), spec=spec), "--json") == 0
+    data = json.loads(capsys.readouterr().out)
+    assert (data["verdict"], data["exit_code"], data["findings"]) == ("pass", 0, [])
+    assert [c["po_check"] for c in data["coverage"]] == [False, True]
+    assert run_main(mod, Fakes(mod, items=e1_only(mod), spec=spec)) == 0
+    assert PO_LINE in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize("verified", [
+    "  - **Verified by:** the Epic owner.\n",
+    "  - **Verified by:** the opposite.\n",
+    "  - **Verified by:** a test.\n",
+    "",
+])
+def test_uncovered_criterion_not_verified_by_the_po_still_fails(mod, verified):
+    result = check(mod, *e1_only(mod), spec=po_spec(verified))
+    assert ids(result) == [("epic-criterion-uncovered", None, "E2")]
+    assert "E2: not covered" in mod.render_text(EPIC, result)
+
+
+def test_po_check_mixed_with_another_uncovered_criterion_still_fails(mod):
+    spec = po_spec("  - **Verified by:** THE PO checks it.\n", third=True)
+    result = check(mod, *e1_only(mod), spec=spec)
+    assert ids(result) == [("epic-criterion-uncovered", None, "E3")]
+    assert PO_LINE in mod.render_text(EPIC, result)
+
+
+def test_covered_criterion_naming_the_po_is_reported_as_covered(mod):
+    spec = "## Acceptance Criteria\n\n- **E1:** First.\n  - **Verified by:** the PO.\n"
+    result = check(mod, *e1_only(mod), spec=spec)
+    assert result.findings == []
+    assert result.po_checks == set()
+    assert "E1: covered by F1.1 (#11)" in mod.render_text(EPIC, result)
+
+
+def test_traced_criterion_naming_the_po_is_reported_as_traced(mod):
+    spec = po_spec("  - **Verified by:** the PO.\n")
+    items = [feature(mod, criteria=["- **F1.1** (serves E1) — a"]), pre_adr009_feature(mod)]
+    result = mod.check_epic(EPIC, SPEC_PATH, "main", spec, items, TABLE.format(cell="#12"))
+    assert result.findings == []
+    assert result.po_checks == set()
+    assert "E2: traced by the coverage table of #10: #12 (closed)" in mod.render_text(EPIC, result)

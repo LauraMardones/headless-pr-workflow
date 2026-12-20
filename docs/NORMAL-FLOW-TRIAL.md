@@ -69,13 +69,13 @@ followed by a table with each check's id, result and evidence. The record is pos
 
 `/verify-closure 792` and `/verify-closure 160` read the timeline of each trial story by hand (issue #814). The timeline runs from the story's `Next action: Ready for implementation` comment to the deletion of its PR's head branch. The verifier classifies every action in it (comment, review, label, review-thread resolution, merge, branch deletion) as `automatic` or `PO action`. A story with a PO action in its timeline does not pass (Pass above).
 
-The account name is never the basis. The Codex review bookkeeping job writes through `PROJECT_TOKEN`, so the PO's account carries both PO actions and automatic ones (spec #160 → Normal-flow trial).
+The account name is never the basis. The Codex review bookkeeping job writes its comments through `PROJECT_TOKEN`, so the PO's account carries both PO actions and automatic ones (spec #160 → Normal-flow trial). Since issue #893 the job resolves review threads with the GitHub App's installation token, so a thread it resolved after that change shows a Bot as its resolver; a thread it resolved before that change shows the PO's account.
 
 An action is **automatic** when one of these holds:
 
-- **Bot actor.** The actor's account type is Bot, for example `hpw-automation[bot]`, `github-actions[bot]` or the Codex review bot.
+- **Bot actor.** The actor's account type is Bot, for example `hpw-automation[bot]`, `github-actions[bot]` or the Codex review bot. A review thread the bookkeeping job resolved after issue #893 merged has `hpw-automation[bot]` as its resolver (`resolvedBy`) and is automatic by this rule alone, with no log line.
 - **Bookkeeping comment.** A comment by a user account carries the `hpw:codex-review-bookkeeping` marker and, on the line directly after it, `Run: <url>`. The URL names a run of `.github/workflows/codex-review-bookkeeping.yml` in this repository, and that run was running when the comment was posted. `gh api repos/<owner>/<repo>/actions/runs/<run id>` gives the run's `path`, `run_started_at` and `updated_at`; for a re-run, `.../runs/<run id>/attempts/<n>` gives each attempt's times.
-- **Bookkeeping thread resolution.** A review thread resolved by a user account, whose thread id a bookkeeping run's log records on that PR: `[THREAD RESOLVED] thread=<id> pr=<n> head=<sha> run=<url>`. The job writes this line only after GitHub confirms the resolution. `gh run view <run id> --log --repo <owner/repo>` shows the log.
+- **Bookkeeping thread resolution.** For a thread resolved before issue #893 merged: a review thread resolved by a user account, whose thread id a bookkeeping run's log records on that PR: `[THREAD RESOLVED] thread=<id> pr=<n> head=<sha> run=<url>`. The job writes this line only after GitHub confirms the resolution. `gh run view <run id> --log --repo <owner/repo>` shows the log.
 
 Every other action is a **PO action** (fail closed). That includes a marker with no `Run:` line, a `Run:` line whose run is of another workflow or repository or was not running at the comment's time, a thread resolution that no readable log line records, and an actor that cannot be read.
 
@@ -83,4 +83,4 @@ Limits:
 
 - **Comments before the run line.** Bookkeeping comments posted before issue #814 merged have no `Run:` line. They read as PO actions, so a trial story with such a comment does not pass. The verifier names each such comment.
 - **Log retention.** GitHub keeps run logs for 90 days. A thread resolution whose log is gone reads as a PO action, so closure follows the trial closely.
-- **Thread resolutions through the PO's account.** GitHub records who resolved a thread, not when. A thread reopened and then resolved by hand can still read `automatic` from an earlier log line. Issue #893 moves the job's thread resolutions to the App identity; until then, closure may proceed with this limit named (Feature #792 → Decisions, 2026-12-12).
+- **Thread resolutions through the PO's account.** GitHub records who resolved a thread, not when. A thread the job resolved before issue #893 merged, reopened and then resolved by hand, can still read `automatic` from an earlier log line; closure may proceed with this limit named for those resolutions (Feature #792 → Decisions, 2026-12-12). Issue #893 moved the job's thread resolutions to the App identity: a thread the job resolved after it shows a Bot as its resolver, and a later manual resolution shows the PO's account, so this limit does not apply to them.

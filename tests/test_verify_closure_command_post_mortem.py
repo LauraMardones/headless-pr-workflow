@@ -1,0 +1,278 @@
+"""Tests for /verify-closure post-mortem facts, lesson proposals, retro line and template next steps."""
+
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from headless_pr_workflow.next_step import NextStep, parse_declaration
+from headless_pr_workflow.closure_verification import (
+    CATCH_ALL_CHOICE,
+    CATCH_ALL_HEADING,
+    CheckResult,
+    Issue,
+    TechnicalSummary,
+    VerificationBlocked,
+    continue_closure,
+    verify_closure,
+    LESSON_PROPOSALS_HEADING,
+    POST_MORTEM_HEADING,
+    LessonProposal,
+    lesson_proposals_section,
+    parse_technical_summary,
+    post_mortem_check_command,
+    post_mortem_check_result,
+    summary_section,
+)
+from tests.test_verify_closure_command import (  # noqa: F401
+    SHA,
+    FACTS,
+    SUMMARY_TIME,
+    github,
+    local,
+    closure_github,
+)
+
+
+
+SHA = "a" * 40
+RUN_URL = "https://example.test/actions/runs/1"
+SUMMARY_TIME = "2026-08-09T10:00:00Z"
+CONFIRMATION_TIME = "2026-08-09T10:01:00Z"
+
+
+# Issue #871: post-mortem facts, lesson proposals and the retro line.
+
+COMMAND_TEXT = (
+    Path(__file__).resolve().parent.parent / ".claude/commands/verify-closure.md"
+).read_text(encoding="utf-8")
+PROPOSAL = LessonProposal(
+    "Split a story before its third fix round",
+    ("workflow", "implement"),
+    617,
+    "Fix rounds row of #11",
+    "Split the story.",
+    "Rounds grew.",
+    "Check the fix rounds.",
+)
+
+
+def test_871_post_mortem_check_is_required_and_blocks_when_it_fails(
+    github: Mock, local: Mock
+) -> None:
+    assert post_mortem_check_command(10) == (
+        "hpw post-mortem closure --issue 10 --repo LauraMardones/headless-pr-workflow"
+    )
+    assert post_mortem_check_result(10, 0, "x\n").outcome == "PASS"
+    for code in (1, 2, 127):
+        assert post_mortem_check_result(10, code, "boom").outcome == "BLOCKED"
+
+    local.check_results.return_value = [
+        CheckResult("python -m pytest tests/test_verify_closure_command.py", "PASS"),
+        post_mortem_check_result(10, 2, "post-mortem: cannot read issues/11"),
+    ]
+    with pytest.raises(VerificationBlocked, match="check is BLOCKED: hpw post-mortem"):
+        verify_closure("10", github, local)
+
+    local.check_results.return_value = local.check_results.return_value[:1]
+    with pytest.raises(VerificationBlocked, match="required check is missing: hpw post-mortem"):
+        verify_closure("10", github, local)
+
+
+def test_871_command_runs_the_post_mortem_check_in_section_6() -> None:
+    section_6 = COMMAND_TEXT.split("## 6. Run and record checks")[1].split("## 7.")[0]
+    assert (
+        "`hpw post-mortem closure --issue $ARGUMENTS --repo LauraMardones/headless-pr-workflow`"
+        in section_6
+    )
+    assert "any other\n   exit is `BLOCKED`" in section_6
+    section_7 = COMMAND_TEXT.split("## 7.")[1].split("## 8.")[0]
+    assert "`hpw post-mortem closure`\n  check" in section_7
+
+
+def test_871_facts_section_holds_the_exact_stdout(github: Mock, local: Mock) -> None:
+    result = verify_closure("10", github, local)
+    assert result.post_mortem_section == f"{POST_MORTEM_HEADING}\n{FACTS}"
+    assert [row.result for row in result.evidence] == ["PASS"]
+
+
+def test_871_lesson_proposals_none_and_block_format() -> None:
+    assert lesson_proposals_section(()) == f"{LESSON_PROPOSALS_HEADING}\nnone"
+    lines = lesson_proposals_section((PROPOSAL,)).splitlines()
+    assert lines[0] == LESSON_PROPOSALS_HEADING
+    assert lines[2] == "#### Split a story before its third fix round"
+    assert lines[4:7] == [
+        "Tags: workflow, implement",
+        "Seen in: #617",
+        "Source: Fix rounds row of #11",
+    ]
+    headings = [line for line in lines if line.startswith("##### ")]
+    assert headings == ["##### Lesson", "##### Why", "##### How to apply"]
+
+
+def test_871_summary_template_orders_the_two_sections_after_checks() -> None:
+    template = COMMAND_TEXT.split("## 9. Post the single successful summary")[1]
+    order = [
+        template.index(heading)
+        for heading in (
+            "### Checks",
+            "### Post-mortem facts",
+            "### Lesson proposals",
+            "### PO hands-on checks",
+            "### Blockers",
+        )
+    ]
+    assert order == sorted(order)
+    assert "only from a fact in `### Post-mortem facts`" in template
+    assert "A proposal is not a lesson until a lessons PR merges." in template
+    assert "Phase 1 writes no file" in template
+
+
+def _summary_body(target_type: str = "type:epic") -> str:
+    return "\n".join(
+        (
+            "## Technical Closure Verification",
+            f"<!-- verify-closure:issue=10;main={SHA} -->",
+            "",
+            "- Repository: `LauraMardones/headless-pr-workflow`",
+            "- Target: #10 — Epic",
+            f"- Type: `{target_type}`",
+            f"- Verified `main`: `{SHA}`",
+            f"- Spec: specs/10-x/spec.md @ {SHA}",
+            "",
+            CATCH_ALL_HEADING,
+            "| Issue | Title | Origin | PO choice |",
+            "|---|---|---|---|",
+            f"| #40 | Gap | link | {CATCH_ALL_CHOICE} |",
+            "",
+            "### Checks",
+            "| Check | Result |",
+            "|---|---|",
+            "| `python -m pytest tests/test_verify_closure_command.py` | PASS |",
+            f"| `{post_mortem_check_command(10)}` | PASS |",
+            "",
+            POST_MORTEM_HEADING,
+            "| Child | Feature | Type |",
+            "|---|---|---|",
+            "| #11 | #12 | type:story |",
+            "Totals: 1 children",
+            "",
+            lesson_proposals_section((PROPOSAL,)),
+            "",
+            "### PO hands-on checks",
+            "1. `E2`",
+            "   1. Open it.",
+            "",
+            "### Blockers",
+            "none",
+        )
+    )
+
+
+def test_871_continuation_parses_a_summary_with_both_sections(
+    closure_github: Mock,
+) -> None:
+    summary = parse_technical_summary(_summary_body(), SUMMARY_TIME, "summary")
+    assert summary == TechnicalSummary(
+        10,
+        "type:epic",
+        SHA,
+        SUMMARY_TIME,
+        "summary",
+        (
+            "`python -m pytest tests/test_verify_closure_command.py`",
+            f"`{post_mortem_check_command(10)}`",
+        ),
+        ("E2",),
+        (40,),
+        "specs/10-x/spec.md",
+    )
+    assert summary_section(_summary_body(), POST_MORTEM_HEADING).endswith("Totals: 1 children")
+    assert "##### How to apply" in summary_section(_summary_body(), LESSON_PROPOSALS_HEADING)
+
+    closure_github.issue.return_value = Issue(10, "Epic", "OPEN", frozenset({"type:epic"}))
+    closure_github.technical_summaries.return_value = [summary]
+    assert continue_closure("10", closure_github).action == "CLOSED"
+
+
+def test_871_unreadable_summary_marker_is_rejected() -> None:
+    with pytest.raises(VerificationBlocked, match="unreadable"):
+        parse_technical_summary(_summary_body().replace("main=", "main=x"), SUMMARY_TIME, "s")
+
+
+def test_871_epic_closing_evidence_names_the_retro_and_a_feature_does_not(
+    closure_github: Mock,
+) -> None:
+    line = (
+        "- Retro: specs/10-x/retro.md through a later PR"
+        " — hpw post-mortem retro --epic 10 (docs/POST-MORTEM.md)"
+    )
+    continue_closure("10", closure_github)
+    assert "- Retro:" not in closure_github.post_closing_evidence.call_args.args[1]
+
+    closure_github.issue.return_value = Issue(10, "Epic", "OPEN", frozenset({"type:epic"}))
+    closure_github.technical_summaries.return_value = [
+        parse_technical_summary(_summary_body(), SUMMARY_TIME, "summary")
+    ]
+    continue_closure("10", closure_github)
+    body = closure_github.post_closing_evidence.call_args.args[1]
+    assert line in body.splitlines()
+    assert body.index("- Catch-all issues listed: #40") < body.index(line) < body.index("- Blockers: none")
+
+    closure_github.reset_mock()
+    closure_github.issue.return_value = Issue(10, "Epic", "CLOSED", frozenset({"type:epic"}))
+    assert continue_closure("10", closure_github).action == "REPAIRED"
+    closure_github.close_issue.assert_not_called()
+    assert line in closure_github.post_closing_evidence.call_args.args[1].splitlines()
+
+
+def test_871_epic_without_spec_names_a_slug_placeholder(closure_github: Mock) -> None:
+    closure_github.issue.return_value = Issue(10, "Epic", "OPEN", frozenset({"type:epic"}))
+    closure_github.technical_summaries.return_value = [
+        TechnicalSummary(10, "type:epic", SHA, SUMMARY_TIME, "summary")
+    ]
+    continue_closure("10", closure_github)
+    assert "- Retro: specs/10-<slug>/retro.md through a later PR" in (
+        closure_github.post_closing_evidence.call_args.args[1]
+    )
+
+
+def test_871_command_text_names_the_retro_line() -> None:
+    assert (
+        "- Retro: specs/<n>-<slug>/retro.md through a later PR — hpw post-mortem retro --epic <n> (docs/POST-MORTEM.md) (Epic only)"
+        in COMMAND_TEXT
+    )
+    assert "`parse_technical_summary`" in COMMAND_TEXT
+
+
+# Issue #891: the closure request names the PO's next step.
+
+
+def _template_next_steps(text: str) -> dict[str | None, NextStep]:
+    template = text.split("## 9. Post the single successful summary")[1]
+    block = template[template.index("### Next action") :].split("```")[0]
+    return parse_declaration(block.replace("<n>", "891"))
+
+
+def test_891_template_next_steps_parse_with_reply_number_place_and_outcome() -> None:
+    steps = _template_next_steps(COMMAND_TEXT)
+
+    assert set(steps) == {"a", "b"}
+    assert [(s.command, s.number, s.where) for s in steps.values()] == [
+        ("yes", 891, "a reply on GitHub"),
+        ("no", 891, "a reply on GitHub"),
+    ]
+    assert "/verify-closure 891" in steps["a"].then and "close" in steps["a"].then
+    assert steps["b"].then
+
+
+def test_891_po_check_variant_keeps_the_same_next_steps() -> None:
+    assert "The two `Next step` lines stay the same in both variants" in COMMAND_TEXT
+
+
+@pytest.mark.parametrize("missing", ["reply `yes` on #<n> on GitHub", "on GitHub; then run /verify-closure <n>", "#<n>"])
+def test_891_a_template_missing_a_part_fails_the_parse(missing: str) -> None:
+    broken = COMMAND_TEXT.replace(missing, "", 1) if missing != "#<n>" else COMMAND_TEXT.replace("reply `yes` on #<n>", "reply `yes`", 1)
+    with pytest.raises(Exception):
+        steps = _template_next_steps(broken)
+        assert set(steps) == {"a", "b"}

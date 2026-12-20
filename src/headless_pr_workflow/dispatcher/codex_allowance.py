@@ -1,10 +1,9 @@
-"""The Codex allowance reader and its hook (issue #639, Feature #697).
+"""The Codex allowance reader and its hook (issue #639, Feature #697)."""
 
-``read`` runs outside the Codex sandbox: it asks ``codex app-server`` for the rate limits and writes them to a file.
-``print`` is the ``CODEX_ALLOWANCE_COMMAND`` hook: it prints that file in the hook contract's JSON, or fails when the
-file is missing, malformed, too old or from the future, so the eligibility hook answers ``allowance-unreadable``
-(fail-closed, ADR-012). ``print`` only reads the file and starts no process.
-"""
+# ``read`` runs outside the Codex sandbox: it asks ``codex app-server`` for the rate limits and writes them to a file.
+# ``print`` is the ``CODEX_ALLOWANCE_COMMAND`` hook: it prints that file in the hook contract's JSON, or fails when the
+# file is missing, malformed, too old or from the future, so the eligibility hook answers ``allowance-unreadable``
+# (fail-closed, ADR-012). ``print`` only reads the file and starts no process.
 
 from __future__ import annotations
 

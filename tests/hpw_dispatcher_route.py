@@ -1,14 +1,14 @@
-"""Run the real ``hpw dispatcher`` block against a bash ``gh`` fake (issue #432).
+"""Run the real ``hpw dispatcher`` block against a bash ``gh`` fake (issue #432)."""
 
-Shell harnesses put a fake ``hpw`` on ``HPW_BIN`` that hands ``hpw dispatcher ...``
-to this script (``fake_hpw_route``). It runs the real block code with ``gh``
-started as ``bash <fake gh>``: on Windows Python cannot start a bash script
-directly (AGENTS.md → Running Tests), so the real ``scripts/hpw`` would not reach
-the fake there. Only the transport differs from production.
-
-Environment: ``HPW_FAKE_BASH`` (the bash to run the fake with) and
-``HPW_FAKE_GH`` (the fake ``gh`` script).
-"""
+# Shell harnesses put a fake ``hpw`` on ``HPW_BIN`` that hands ``hpw dispatcher ...``
+# to this script (``fake_hpw_route``). It runs the real block code with ``gh``
+# started as ``bash <fake gh>``: on Windows Python cannot start a bash script
+# directly (AGENTS.md → Running Tests), so the real ``scripts/hpw`` would not reach
+# the fake there. Only the transport differs from production.
+#
+# Environment: ``HPW_FAKE_BASH`` (the bash to run the fake with) and
+# ``HPW_FAKE_GH`` (the fake ``gh`` script).
+#
 
 from __future__ import annotations
 

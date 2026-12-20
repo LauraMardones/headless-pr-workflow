@@ -1,3 +1,5 @@
+"""Content assertions on .claude/commands/spec.md: template, references, no closing keywords, no merge or board status."""
+
 from pathlib import Path
 
 

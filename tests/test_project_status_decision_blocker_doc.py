@@ -1,17 +1,17 @@
 """Content assertions for the decision-blocker resume contract in
-``docs/PROJECT-STATUS.md`` (issue #262; the next-step field, issue #605).
+``docs/PROJECT-STATUS.md`` (issue #262; the next-step field, issue #605)."""
 
-These deterministic assertions anchor the load-bearing rules of the
-normative "## Blocked Declaration" template and the Resolution protocol so
-they cannot silently drift away from what
-``check_and_resolve_decision_blocker_comment()`` in
-``scripts/dispatcher-invoke.sh`` actually implements: the declaration
-template must itself carry the ``Next step`` field, one per option for a
-decision (an executor following the template "exactly" must not be able to
-omit it),
-and the Resolution section must describe the automated, standalone-line
-detection rule.
-"""
+# These deterministic assertions anchor the load-bearing rules of the
+# normative "## Blocked Declaration" template and the Resolution protocol so
+# they cannot silently drift away from what
+# ``check_and_resolve_decision_blocker_comment()`` in
+# ``scripts/dispatcher-invoke.sh`` actually implements: the declaration
+# template must itself carry the ``Next step`` field, one per option for a
+# decision (an executor following the template "exactly" must not be able to
+# omit it),
+# and the Resolution section must describe the automated, standalone-line
+# detection rule.
+#
 
 from pathlib import Path
 

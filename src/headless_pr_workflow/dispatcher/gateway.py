@@ -1,12 +1,11 @@
-"""The one gateway between the dispatcher building blocks and GitHub (ADR-014 → Decision → 2).
+"""The one gateway between the dispatcher building blocks and GitHub (ADR-014 → Decision → 2)."""
 
-Every call runs ``gh`` through ``subprocess`` with the token ``gh`` already uses
-(``GH_TOKEN``). No other HTTP client. A board read or write (``board_item``,
-``list_board_items``, ``set_board_status``) runs with ``PROJECT_TOKEN`` from
-``HPW_BOARD_TOKEN`` when it is set (issue #666, ADR-017): in the dispatch job
-``GH_TOKEN`` is the App's token, which cannot see the user-owned board. A failed call raises ``GatewayError`` with
-the step and ``gh``'s last stderr line; the token never appears in it.
-"""
+# Every call runs ``gh`` through ``subprocess`` with the token ``gh`` already uses
+# (``GH_TOKEN``). No other HTTP client. A board read or write (``board_item``,
+# ``list_board_items``, ``set_board_status``) runs with ``PROJECT_TOKEN`` from
+# ``HPW_BOARD_TOKEN`` when it is set (issue #666, ADR-017): in the dispatch job
+# ``GH_TOKEN`` is the App's token, which cannot see the user-owned board. A failed call raises ``GatewayError`` with
+# the step and ``gh``'s last stderr line; the token never appears in it.
 
 from __future__ import annotations
 

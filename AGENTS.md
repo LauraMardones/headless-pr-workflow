@@ -43,6 +43,12 @@ other PR comment. In documentation and tests, refer to ADR-006 or to the shared
 constant in `src/headless_pr_workflow/review_policy.py` instead of repeating
 the phrase.
 
+## Code Atlas
+
+Start in the code atlas: read the system map ATLAS.md at the repository root first, then the ATLAS.md of each folder the change touches, and only then the code files it points to.
+
+A session that already knows the file it needs may open it directly after the folder map. The system map is [ATLAS.md](ATLAS.md).
+
 ## Stale Checkout Handling
 
 The sandbox workspace may be initialized from an older checkout and `git fetch` may be blocked. At the start of each session:
@@ -133,6 +139,10 @@ Quick reference for constraints specific to the Codex Windows sandbox. Each entr
 | Default Python version lacks pytest | `python -m pytest` → `No module named pytest` | Use `py -3.12 -m pytest`. Run `py -0p` to list available Python versions. |
 | pytest temp root outside sandbox | Setup errors on first test run | `conftest.py` sets the temp root to `.pytest_sessions/` above the repo when `PYTEST_DEBUG_TEMPROOT` is unset (#135, #384). If errors persist, set `PYTEST_DEBUG_TEMPROOT=C:\tmp`. See [Running Tests](#running-tests). |
 | `gh` CLI blocked | `gh issue view` and similar commands are denied | Use `mcp__github__*` tools exclusively. `/merge` cannot run there because the merge gate needs GraphQL-capable `gh`. See [GitHub Operations](#github-operations). |
+
+## Catch-all Issues
+
+Follow-up work found outside `/implement` and `/review` is filed as a catch-all issue with `hpw catch-all-issue create --repo <owner/repo> --found-under <epic> --origin <link> --title <text> --reason <text>` (`--kind bug` for a defect). An existing issue is checked with `hpw catch-all-issue link <n> --repo <owner/repo>`. `--found-under` is an open `type:epic` issue, never a Story; the helper refuses any other number. Where `gh` is unavailable, the GitHub plugin creates the issue with the same lines.
 
 ## Branch Naming
 

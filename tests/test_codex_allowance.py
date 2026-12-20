@@ -368,7 +368,7 @@ def test_bad_arguments_exit_2_with_a_usage_line(capsys):
 
 
 def test_the_docs_name_the_hook_the_variables_and_the_launchers_read():
-    docs = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
+    docs = (REPO_ROOT / "docs" / "DISPATCHER-CODEX-WORKER.md").read_text(encoding="utf-8")
     assert 'CODEX_ALLOWANCE_COMMAND="bash /home/po/dev/headless-pr-workflow/scripts/codex-allowance.sh print"' in docs
     assert "`CODEX_ALLOWANCE_FILE`" in docs and "`~/.hpw/codex-allowance.json`" in docs
     assert "`CODEX_ALLOWANCE_MAX_AGE_SECONDS`" in docs and "| `900` |" in docs

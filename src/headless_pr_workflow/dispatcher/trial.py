@@ -1,16 +1,15 @@
-"""The normal-flow trial record (issue #811, spec #160 → Normal-flow trial, ``docs/NORMAL-FLOW-TRIAL.md``).
+"""The normal-flow trial record (issue #811, spec #160 → Normal-flow trial, ``docs/NORMAL-FLOW-TRIAL.md``)."""
 
-Before each dispatcher ``/implement`` start, ``record_start`` posts one record on
-the trial Epic (#160): the trial id, the sequence number, the story, its Epic, the
-round, ``eligible`` or ``excluded``, each check's result and evidence, the bounds in
-force and the run URL. The first record of a trial id is preceded by one rules
-record. The recorder only records the dispatcher's choice; it never changes which
-story starts. A record that cannot be written gives ``failed`` (exit 1), and the
-dispatcher starts no session.
-
-Result words: ``written`` (0), ``already`` (0, a replayed run found its own record),
-``dry-run`` (0), ``failed`` (1).
-"""
+# Before each dispatcher ``/implement`` start, ``record_start`` posts one record on
+# the trial Epic (#160): the trial id, the sequence number, the story, its Epic, the
+# round, ``eligible`` or ``excluded``, each check's result and evidence, the bounds in
+# force and the run URL. The first record of a trial id is preceded by one rules
+# record. The recorder only records the dispatcher's choice; it never changes which
+# story starts. A record that cannot be written gives ``failed`` (exit 1), and the
+# dispatcher starts no session.
+#
+# Result words: ``written`` (0), ``already`` (0, a replayed run found its own record),
+# ``dry-run`` (0), ``failed`` (1).
 
 from __future__ import annotations
 

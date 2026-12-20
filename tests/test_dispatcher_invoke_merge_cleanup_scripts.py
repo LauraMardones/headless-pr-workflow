@@ -1,12 +1,12 @@
 """/merge and /cleanup are script-only phases of the dispatcher (issue #264).
-
-Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in
-``tests/dispatcher_fakes.py``. The fake ``claude`` and the stub allowance
-script record every call; the merge and
-cleanup scripts are stubs that log to ``phases.log``. The scripts' own
-behavior is tested in test_dispatcher_merge_script.py and
-test_dispatcher_cleanup_script.py.
 """
+
+# Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in
+# ``tests/dispatcher_fakes.py``. The fake ``claude`` and the stub allowance
+# script record every call; the merge and
+# cleanup scripts are stubs that log to ``phases.log``. The scripts' own
+# behavior is tested in test_dispatcher_merge_script.py and
+# test_dispatcher_cleanup_script.py.
 
 from __future__ import annotations
 

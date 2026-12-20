@@ -1,32 +1,24 @@
 """Facts reader: ``hpw dispatcher facts read`` (issue #283, ADR-010, ADR-014).
-
-Every path runs against a Python fake gateway that records its calls: no network, no real
-``gh``, and the reader must never call a write. The gateway read operations are covered
-against a Python stand-in for ``gh`` at the end.
 """
+
+# Every path runs against a Python fake gateway that records its calls: no network, no real
+# ``gh``, and the reader must never call a write. The gateway read operations are covered
+# against a Python stand-in for ``gh`` in test_dispatcher_facts_block_real_gateway.py; the files-affected
+# parser, the Epic's own refinement and the parity with scripts/refine-check are in
+# test_dispatcher_facts_block_files_parity.py. This file holds the shared fake gateway and fixtures.
 
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
 import json
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from headless_pr_workflow.dispatcher import cli
 from headless_pr_workflow.dispatcher.facts import (
-    SPEC_LINE,
-    files_affected,
-    hard_dependencies,
-    parse_sections,
     read_facts,
-    unnumbered_dependencies,
 )
-from headless_pr_workflow.dispatcher.gateway import GatewayError, GhGateway
+from headless_pr_workflow.dispatcher.gateway import GatewayError
 
 from headless_pr_workflow.dispatcher.write import DEFAULT_PO_LOGIN  # noqa: E402
 
@@ -70,6 +62,7 @@ class FakeGateway:
         self.fail: set[str] = set()
         self.calls: list[str] = []
         self.clock = 0
+        self.spec_prs: dict[int, str | None] = {}  # PR number -> merged_at (#872)
 
     def add_issue(self, number, labels, body="", title=None, **extra):
         issue = {"number": number, "title": title or f"T{number}", "body": body,
@@ -118,6 +111,14 @@ class FakeGateway:
         if "history" in self.fail:
             raise GatewayError(f"read newest commit of {path}", "HTTP 500")
         return self.commits.get(path)
+
+    def pull_request(self, number):
+        self.calls.append(f"pr {number}")
+        if f"pr {number}" in self.fail:
+            raise GatewayError(f"read PR #{number}", "HTTP 500")
+        if number not in self.spec_prs:
+            raise GatewayError(f"read PR #{number}", "Not Found (HTTP 404)", not_found=True)
+        return {"number": number, "head": {"sha": "c" * 40}, "merged_at": self.spec_prs[number]}
 
     def compare_commits(self, base, head):
         self.calls.append(f"compare {base[:7]} {head}")
@@ -298,6 +299,51 @@ def test_refine_check_found_after_other_checks(gw, capsys, checks, expected):
     _, out, _ = run(capsys, gw)
     assert facts_of(out, 30)["refinement"]["refine_check"] == expected
     assert facts_of(out, 30)["refined"] is (expected == "pass")
+
+
+def waiting_summary(next_action, result="fail: spec_record"):
+    return f"{summary(result)}\nNext action: {next_action}"
+
+
+SPEC_STEP = "run `/spec 504` in Claude Code or Codex; then the PO merges the spec PR and the next `/refine 30` resumes."
+PR_STEP = "reply `review and merge the spec PR` on #640 on GitHub; then the next `/refine 30` resumes."
+
+
+@pytest.mark.parametrize("next_action, expected", [
+    (SPEC_STEP, {"epic": 504, "pr": None, "state": "merged", "merged_at": "2026-11-05T00:00:00Z"}),
+    (PR_STEP, {"epic": None, "pr": 640, "state": "merged", "merged_at": "2026-11-06T00:00:00Z"}),
+    ("Needs PO decision — reply `/unblock` on #30 on GitHub; then the dispatcher's next run starts `/refine 30`.", None),
+    ("Refine Feature #858, then rerun `/refine 30` against its written criteria.", None),
+])  # fmt: skip
+def test_waits_for_spec_is_read_from_the_next_action_line(gw, capsys, next_action, expected):
+    gw.dirs.append("504-other")
+    gw.commits["specs/504-other/spec.md"] = {"sha": "d" * 40, "date": "2026-11-05T00:00:00Z"}
+    gw.spec_prs[640] = "2026-11-06T00:00:00Z"
+    story(gw, summary_text=waiting_summary(next_action))
+    _, out, _ = run(capsys, gw)
+    assert facts_of(out, 30)["refinement"]["waits_for_spec"] == expected
+
+
+def test_waits_for_spec_ignores_next_step_lines_and_passing_summaries(gw, capsys):
+    story(gw, summary_text=f"{summary('fail: x')}\nNext step b: {SPEC_STEP}\nNext action: Needs PO decision")
+    story(gw, 31, summary_text=waiting_summary(SPEC_STEP, result="pass"))
+    _, out, _ = run(capsys, gw)
+    assert [facts_of(out, n)["refinement"]["waits_for_spec"] for n in (30, 31)] == [None, None]
+    assert not any(c.startswith(("pr ", "commit specs/504")) for c in gw.calls)
+
+
+def test_waits_for_spec_not_merged_and_unreadable_keep_the_issue_readable(gw, capsys):
+    gw.spec_prs[640] = None
+    gw.fail.add("pr 641")
+    story(gw, summary_text=waiting_summary(SPEC_STEP))  # no specs/504-*/spec.md on main
+    story(gw, 31, summary_text=waiting_summary(PR_STEP))
+    story(gw, 32, summary_text=waiting_summary(PR_STEP.replace("#640", "#641")))
+    rc, out, _ = run(capsys, gw)
+    assert rc == 0
+    got = {n: facts_of(out, n) for n in (30, 31, 32)}
+    assert [(g["refinement"]["waits_for_spec"]["state"], g["refinement"]["waits_for_spec"]["merged_at"]) for g in got.values()] == [
+        ("not-merged", None), ("not-merged", None), ("unreadable", None)]  # fmt: skip
+    assert not any(str(r).startswith("unreadable") for g in got.values() for r in g["reasons"])
 
 
 def test_latest_summary_counts(gw, capsys):
@@ -826,222 +872,3 @@ def test_no_token_in_stdout_or_stderr(gw, capsys, monkeypatch):
     gw.list_open_issues = original
     assert rc == 3 and TOKEN not in out + err
 
-
-# ── files affected and the Epic's own refinement (issue #473, AC 13) ─────────
-
-
-def test_files_affected_for_features_and_stories(gw, capsys):
-    body = story_body() + "\n## Files affected\n\n- `src/a.py`\n- tests/b.py (new)\n  - `docs/c.md` (update)\n\n## Notes\n- x\n"
-    story(gw, 30, body=body)
-    story(gw, 31)
-    gw.add_issue(20, ["type:feature"], story_body().replace("Feature group:", "X:") + "\n## Files affected\n\nnone\n")
-    _, out, _ = run(capsys, gw)
-    assert facts_of(out, 30)["files_affected"] == ["src/a.py", "tests/b.py", "docs/c.md"]
-    assert facts_of(out, 31)["files_affected"] is None  # no section
-    assert facts_of(out, 20)["files_affected"] == []  # a section with no items
-
-
-def test_epic_refinement_and_decision_blocker(gw, capsys):
-    gw.add_issue(11, ["type:epic"], "")
-    gw.add_issue(12, ["type:epic"], "")
-    gw.comment(10, summary("fail: spec_record", command="refine-epic"))
-    gw.comment(10, BLOCKER)
-    gw.comment(11, summary())
-    gw.comment(11, BLOCKER, login="stranger")
-    gw.comment(12, BLOCKER)
-    gw.comment(12, "/unblock")
-    _, out, _ = run(capsys, gw)
-    epics = {e["number"]: e for e in out["epics"]}
-    assert epics[10]["refinement"]["refine_check"] == "fail" and epics[10]["decision_blocker"]["state"] == "open"
-    assert epics[11]["refinement"]["refine_check"] == "pass" and epics[11]["decision_blocker"]["state"] == "none"
-    assert epics[12]["refinement"]["refine_check"] == "none" and epics[12]["decision_blocker"]["state"] == "unblocked"
-
-
-def test_epic_comments_unreadable(gw, capsys):
-    gw.fail.add("comments 10")
-    rc, out, err = run(capsys, gw)
-    epic = out["epics"][0]
-    assert rc == 0 and epic["refinement"] is None and epic["decision_blocker"] is None
-    assert epic["record"]["state"] == "current" and "[FACTS] epic #10 unreadable: read comments on #10" in err
-
-
-FILES_BODIES = [
-    "## Files affected\n\n- `a.py`\n- b.py (new, see #3)\n  - c/d.md\n* e.py\n-f.py\n- `g.py` (x) (y)\n- \n## Next\n- h.py\n",
-    "## Files affected (estimate)\n- a.py\n### Sub\n- b.py\n",
-    "## Goal\n- a.py\n",
-    "## Files affected\n",
-    "\r\n".join(["## Files affected", "", "- `a.py`  ", "- b.py\t(note)", "## End"]),
-    "```\n## Files affected\n- a.py\n```\n- b.py\n",
-]
-
-
-@pytest.mark.parametrize("body", FILES_BODIES)
-def test_files_affected_is_the_list_the_new_work_pre_flight_reads(body):
-    """The one parser (issue #557): ``hpw dispatcher admission start`` reports the facts' own list."""
-    from headless_pr_workflow.dispatcher.admission import check_start
-
-    assert check_start(body, [], 1)["target_files"] == files_affected(body)
-
-
-# ── parity with scripts/refine-check ──────────────────────────────────────────
-
-
-@pytest.fixture(scope="module")
-def refine_check():
-    path = ROOT / "scripts" / "refine-check"
-    loader = importlib.machinery.SourceFileLoader("refine_check_for_facts", str(path))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[loader.name] = module
-    loader.exec_module(module)
-    return module
-
-
-BODIES = [
-    story_body(),
-    story_body(hard="- #40\n- #41 (note)\n  - #42"),
-    story_body(hard="- #5\n- #30"),
-    story_body(dependencies=False),
-    story_body().replace("Hard depends on:", "**Hard depends on:**"),
-    "## Dependencies\n\nSoft depends on:\n\n- #1\n",
-    "## Dependencies\n\nHard depends on:\n- #7\nRevalidate after dependency closes: no\n- #8\n",
-    "```\n## Dependencies\nHard depends on:\n- #9\n```\n",
-    "Spec: [`specs/10-epic/spec.md`](https://x/y) at `abc1234` extra note\n",
-    "Spec: [`specs/10-epic/spec.md`](https://x/y) at `xyz`\n",
-    "Spec: specs/10-epic/spec.md\n",
-    "\r\n".join(story_body().split("\n")),
-    story_body(hard=UNNUMBERED),
-    story_body(hard="- #5\n" + UNNUMBERED),
-    story_body(hard="- none"),
-    story_body(hard="- None open. Done."),
-    story_body().replace("Hard depends on:\n\n- None.", "Hard depends on: the slask Epic"),
-    story_body().replace("Hard depends on:", "**Hard depends on:** nothing numbered"),
-    "## Dependencies\n\nHard depends on:\n- a thing\n  continued with #12\n- other\nSoft depends on:\n- x\n",
-    "## Dependencies\n\nHard depends on:\n\n- #648 (closed), the last story of the series; it belongs to Feature #525\n",
-    "## Dependencies\n\nHard depends on:\n- #10, #11\n- #12 and #13\n- Story #14 / #15\n- #16 (see #17)\n",
-    "## Dependencies\n\nHard depends on: #10 (context #12)\n",
-    "## Dependencies\n\nHard depends on:\n- a thing, continued with #12\n- none\n",
-    "## Dependencies\n\nHard depends on:\n- #40\n - #41\n   - #42\n",
-]
-
-
-@pytest.mark.parametrize(
-    ("deps", "expected"),
-    [
-        ("- #648 (closed), the last story of the series; it belongs to Feature #525", [648]),
-        ("- #10, #11", [10, 11]),
-        ("- #10 and #11", [10, 11]),
-        ("- Story #10 / #11", [10, 11]),
-        ("- #10 (see #12)", [10]),
-        ("Hard depends on: #10 (context #12)", [10]),
-    ],
-)
-def test_hard_dependencies_read_only_the_leading_run(deps, expected):
-    body = "## Dependencies\n\n" + (deps if deps.startswith("Hard") else "Hard depends on:\n\n" + deps) + "\n"
-    assert hard_dependencies(parse_sections(body), 1) == expected
-    assert unnumbered_dependencies(parse_sections(body)) == []
-
-
-def test_reference_only_after_prose_is_an_unnumbered_dependency():
-    body = "## Dependencies\n\nHard depends on:\n- a thing, continued with #12\n- none\n"
-    assert unnumbered_dependencies(parse_sections(body)) == ["a thing, continued with #12"]
-
-
-@pytest.mark.parametrize("body", BODIES)
-def test_parsers_agree_with_refine_check(refine_check, body):
-    sections = refine_check.parse_sections(body)
-    assert parse_sections(body) == sections
-    mine = hard_dependencies(parse_sections(body), 30)
-    expected = refine_check.hard_dependencies(sections, 30)
-    assert (mine or []) == expected
-    assert unnumbered_dependencies(parse_sections(body)) == refine_check.unnumbered_dependencies(sections)
-    found = SPEC_LINE.search(body.replace("\r\n", "\n"))
-    other = refine_check.SPEC_LINE.search(body.replace("\r\n", "\n"))
-    assert (found.groups() if found else None) == (other.groups() if other else None)
-
-
-# ── the real gateway against a stand-in gh ────────────────────────────────────
-
-FAKE_GH = r'''
-import json, os, sys
-args = sys.argv[1:]
-with open(os.environ["FAKE_GH_LOG"], "a") as log:
-    log.write(json.dumps(args) + "\n")
-url = next((a for a in args if a.startswith("repos/")), "")
-mode = os.environ.get("FAKE_GH_MODE", "ok")
-def fail(text):
-    print(text, file=sys.stderr)
-    sys.exit(1)
-if mode == "fail":
-    fail("gh: HTTP 500")
-if "/issues?state=open" in url:
-    print(json.dumps([{"number": 1}, {"number": 2, "pull_request": {}}]) + json.dumps([{"number": 3}]))
-elif url.endswith("/issues/5"):
-    print(json.dumps({"state": "closed"}))
-elif url.endswith("/issues/6"):
-    print(json.dumps({"state": "weird"}))
-elif "/contents/specs" in url:
-    print(json.dumps([{"name": "10-epic", "type": "dir"}]) if mode != "garbage" else "not json")
-elif "/contents/nothing" in url:
-    fail("gh: Not Found (HTTP 404)")
-elif "/commits?path=specs/10-epic/spec.md" in url:
-    print(json.dumps([{"sha": "abc", "commit": {"committer": {"date": "2026-11-01T00:00:00Z"}}}]))
-elif "/commits?path=specs/none" in url:
-    print("[]")
-elif "/compare/abc...def" in url:
-    print(json.dumps({"status": "ahead"}))
-elif "/compare/" in url:
-    fail("gh: Not Found (HTTP 404)")
-else:
-    fail("gh: Not Found (HTTP 404)")
-'''
-
-
-@pytest.fixture
-def real(tmp_path, monkeypatch):
-    script = tmp_path / "gh.py"
-    script.write_text(FAKE_GH, encoding="utf-8")
-    log = tmp_path / "log"
-    monkeypatch.setenv("FAKE_GH_LOG", str(log))
-    monkeypatch.delenv("FAKE_GH_MODE", raising=False)
-    gateway = GhGateway("o/r", gh_command=(sys.executable, str(script)))
-    return gateway, lambda: [json.loads(line) for line in log.read_text().splitlines()]
-
-
-def test_real_gateway_read_calls(real):
-    gateway, calls = real
-    assert [i["number"] for i in gateway.list_open_issues()] == [1, 3]  # the pull request is left out, both pages read
-    assert gateway.issue_state(5) == "closed"
-    assert gateway.list_dir("specs") == [{"name": "10-epic", "type": "dir"}]
-    assert gateway.newest_commit("specs/10-epic/spec.md") == {"sha": "abc", "date": "2026-11-01T00:00:00Z"}
-    assert gateway.newest_commit("specs/none/spec.md") is None
-    assert gateway.compare_commits("abc", "def") == "ahead"
-    assert calls() == [
-        ["api", "--paginate", "repos/o/r/issues?state=open&per_page=100"],
-        ["api", "repos/o/r/issues/5"],
-        ["api", "repos/o/r/contents/specs?ref=main"],
-        ["api", "repos/o/r/commits?path=specs/10-epic/spec.md&sha=main&per_page=1"],
-        ["api", "repos/o/r/commits?path=specs/none/spec.md&sha=main&per_page=1"],
-        ["api", "repos/o/r/compare/abc...def"],
-    ]
-    assert all("-X" not in c and "--input" not in c for c in calls())  # reads only
-
-
-def test_real_gateway_errors_name_the_step(real, monkeypatch):
-    gateway, _ = real
-    with pytest.raises(GatewayError) as error:
-        gateway.compare_commits("abc", "zzz")
-    assert error.value.step == "compare abc with zzz" and error.value.not_found
-    with pytest.raises(GatewayError) as error:
-        gateway.list_dir("nothing")
-    assert error.value.not_found
-    with pytest.raises(GatewayError, match="could not be parsed"):
-        gateway.issue_state(6)
-    monkeypatch.setenv("FAKE_GH_MODE", "garbage")
-    with pytest.raises(GatewayError, match="could not be parsed"):
-        gateway.list_dir("specs")
-    monkeypatch.setenv("FAKE_GH_MODE", "fail")
-    for call in (gateway.list_open_issues, lambda: gateway.issue_state(5), lambda: gateway.newest_commit("x"),
-                 lambda: gateway.compare_commits("a", "b")):  # fmt: skip
-        with pytest.raises(GatewayError, match="HTTP 500"):
-            call()

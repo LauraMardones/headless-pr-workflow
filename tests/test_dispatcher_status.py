@@ -722,6 +722,34 @@ def test_refinement_failed_holds_exactly_when_the_scheduler_gate_says_last_refin
     assert (got == "Refinement failed") is failed
 
 
+SPEC_504 = "run `/spec 504` in Claude Code or Codex; then the PO merges the spec PR and the next `/refine 30` resumes."
+PR_640 = "reply `review and merge the spec PR` on #640 on GitHub; then the next `/refine 30` resumes."
+
+
+@pytest.mark.parametrize("next_action, merged_at, failed", [
+    (SPEC_504, "2026-11-03T00:00:00Z", False),  # another Epic's spec merged after the summary: lifted (#872)
+    (SPEC_504, "2026-11-01T12:00:00Z", True),  # merged before the summary: held
+    (SPEC_504, None, True),  # no spec for Epic 504 on main
+    (PR_640, "2026-11-03T00:00:00Z", False),
+    (PR_640, "2026-11-01T12:00:00Z", True),
+    (PR_640, None, True),  # the spec PR has not merged
+    (PR_640, "unreadable", True),
+])  # fmt: skip
+def test_status_and_scheduler_agree_on_the_lift_by_the_waited_for_spec(gw, next_action, merged_at, failed):
+    gw.add_issue(30, ["type:story"], story_body())
+    gw.comment(30, f"{summary('fail: spec_record')}\nNext action: {next_action}")
+    if next_action == SPEC_504 and merged_at:
+        gw.dirs.append("504-other")
+        gw.commits["specs/504-other/spec.md"] = {"sha": "d" * 40, "date": merged_at}
+    elif merged_at == "unreadable":
+        gw.fail.add("pr 640")
+    elif next_action == PR_640:
+        gw.spec_prs[640] = merged_at
+    gate, got = _gate_and_status(gw, 30)
+    assert (gate == "last-refinement-failed") is failed
+    assert (got == "Refinement failed") is failed
+
+
 def test_a_summary_older_than_the_spec_commit_is_not_a_refinement_failure(gw):
     gw.add_issue(30, ["type:story"], story_body())
     gw.comment(30, summary("fail: x"))
