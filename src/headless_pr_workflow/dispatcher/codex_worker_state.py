@@ -1,6 +1,7 @@
-"""Claim state of the local Codex worker (#528): its constants, configuration and result types, the
-``codex-*`` marker records it parses, and ``derive_state``, which turns one issue's markers into its attempt and
-lease state. Imports no other ``codex_worker*`` module; ``codex_worker`` re-exports every name.
+"""Claim state of the local Codex worker (#528): constants, config, result types, markers and ``derive_state``.
+
+Parses the ``codex-*`` marker records and turns one issue's markers into its attempt and lease state.
+Imports no other ``codex_worker*`` module; ``codex_worker`` re-exports every name.
 """
 
 from __future__ import annotations

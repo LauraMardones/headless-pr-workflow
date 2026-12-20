@@ -1,3 +1,5 @@
+"""Content assertions that the dev extra, the pytest defaults and CI run the suite in parallel under the ``pytest`` check name."""
+
 import re
 from pathlib import Path
 

@@ -17,7 +17,7 @@
 #     is reviewed by a resume entry: /review under claude-code-opus, then the
 #     script-only /merge and /cleanup when its PR passes the merge gates.
 # Every run resumes work in flight first, in the in-flight plan's order (#475, #774), then asks the scheduler for
-# new work. See docs/DISPATCHER-CONFIG.md → "Codex review loop hand-off and resume" and "Scheduler: new work".
+# new work. See docs/DISPATCHER-REVIEW-LOOP.md → "Codex review loop hand-off and resume" and docs/DISPATCHER-CONFIG.md → "Scheduler: new work".
 # Implements: issue #171 (pre-flight gate), issue #172 (execution loop, Feature #162),
 #             issue #179 (Slack notification wiring — decision_blocker, dispatcher_error,
 #                         feature_closure_confirmation, epic_closure_approval)

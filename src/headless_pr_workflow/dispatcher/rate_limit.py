@@ -1,10 +1,9 @@
-"""The GitHub-quota stop line: ``hpw dispatcher rate-limit report`` (issue #812, spec #160 → E12).
+"""The GitHub-quota stop line: ``hpw dispatcher rate-limit report`` (issue #812, spec #160 → E12)."""
 
-One rule decides whether a failed GitHub call hit the API quota, and one function builds the ``[RATE LIMIT]``
-line, so the board sync and every shell call site print the same text. A failure is a quota failure when its
-error text names the rate limit (primary or secondary), or names HTTP 403 or 429 while ``GET /rate_limit``
-shows ``remaining`` 0. ``GET /rate_limit`` does not count against the quota. Nothing here retries or waits.
-"""
+# One rule decides whether a failed GitHub call hit the API quota, and one function builds the ``[RATE LIMIT]``
+# line, so the board sync and every shell call site print the same text. A failure is a quota failure when its
+# error text names the rate limit (primary or secondary), or names HTTP 403 or 429 while ``GET /rate_limit``
+# shows ``remaining`` 0. ``GET /rate_limit`` does not count against the quota. Nothing here retries or waits.
 
 from __future__ import annotations
 

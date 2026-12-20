@@ -1,17 +1,16 @@
-"""Registry of the dispatcher's next-step decision rules (issue #555, ADR-014 §7).
+"""Registry of the dispatcher's next-step decision rules (issue #555, ADR-014 §7)."""
 
-``docs/DISPATCHER-DECISIONS.md`` is the written inventory; this module records the
-same rules as data. For each rule it names the single owning file, a marker for
-each implementation (a function, variable or constant name that appears
-literally in that file) and the known duplicate locations: every implementation
-outside the owner. The duplicates are the allowlist that the duplicate-rule guard
-(#570) shrinks as the consolidation stories (#556, #557, Feature #526) remove
-copies.
-
-This module only records today's state. No dispatcher code imports it, so it
-changes no decision. ``tests/test_dispatcher_rules_registry.py`` keeps it and the
-inventory in step.
-"""
+# ``docs/DISPATCHER-DECISIONS.md`` is the written inventory; this module records the
+# same rules as data. For each rule it names the single owning file, a marker for
+# each implementation (a function, variable or constant name that appears
+# literally in that file) and the known duplicate locations: every implementation
+# outside the owner. The duplicates are the allowlist that the duplicate-rule guard
+# (#570) shrinks as the consolidation stories (#556, #557, Feature #526) remove
+# copies.
+#
+# This module only records today's state. No dispatcher code imports it, so it
+# changes no decision. ``tests/test_dispatcher_rules_registry.py`` keeps it and the
+# inventory in step.
 
 from __future__ import annotations
 

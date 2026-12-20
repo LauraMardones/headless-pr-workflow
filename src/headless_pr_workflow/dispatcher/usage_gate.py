@@ -1,25 +1,24 @@
-"""The usage-limit pause and the subscription allowance gate (issue #682, Epic #519, Feature #526).
+"""The usage-limit pause and the subscription allowance gate (issue #682, Epic #519, Feature #526)."""
 
-``scripts/dispatcher-invoke.sh`` reads the allowance and the usage limit through ``scripts/dispatcher-allowance.sh`` and
-``scripts/dispatcher-usage-limit.sh``, posts the comments, runs the hand-off and keeps the session start and the exit
-codes (ADR-014 §2). What follows is decided here, through ``hpw dispatcher usage-gate <operation>``:
-
-* ``allowance``: whether a session may start after the allowance script (``decide_allowance``), and the comment a
-  refusal leaves.
-* ``usage-limit``: whether a session may start after the usage-limit script (``decide_usage_limit``), and the comment a
-  refusal leaves.
-* ``limit-stop``: whether a finished session's stream shows a provider usage limit stop, and its reset time
-  (``limit_stop``); ``claude_limit_stop`` (``scripts/lib/claude-session.sh``) asks it.
-* ``pause``: what a session stopped at a provider usage limit leaves behind (``decide_pause``): whether a pushed fix-round
-  head is handed off first, and the one ``## Paused at a provider usage limit`` comment.
-
-Every decision is the one today's Bash made; a fact that cannot be read is decided as Bash decided it, never as a pass.
-The answer is one JSON object: ``action`` (``start`` or ``stop``), ``exit`` (the shell exit code of a stop), ``stdout``
-and ``stderr`` (the lines to print, in order), ``post`` and ``comment`` (the comment to post).
-
-``model_selection`` and ``session_bounds`` stay in ``scripts/dispatcher-invoke.sh``: they are values of the session start
-(``EXECUTOR_MODEL``, ``AGENT_MAX_TURNS``), and ADR-014 leaves the session start to Bash.
-"""
+# ``scripts/dispatcher-invoke.sh`` reads the allowance and the usage limit through ``scripts/dispatcher-allowance.sh`` and
+# ``scripts/dispatcher-usage-limit.sh``, posts the comments, runs the hand-off and keeps the session start and the exit
+# codes (ADR-014 §2). What follows is decided here, through ``hpw dispatcher usage-gate <operation>``:
+#
+# * ``allowance``: whether a session may start after the allowance script (``decide_allowance``), and the comment a
+#   refusal leaves.
+# * ``usage-limit``: whether a session may start after the usage-limit script (``decide_usage_limit``), and the comment a
+#   refusal leaves.
+# * ``limit-stop``: whether a finished session's stream shows a provider usage limit stop, and its reset time
+#   (``limit_stop``); ``claude_limit_stop`` (``scripts/lib/claude-session.sh``) asks it.
+# * ``pause``: what a session stopped at a provider usage limit leaves behind (``decide_pause``): whether a pushed fix-round
+#   head is handed off first, and the one ``## Paused at a provider usage limit`` comment.
+#
+# Every decision is the one today's Bash made; a fact that cannot be read is decided as Bash decided it, never as a pass.
+# The answer is one JSON object: ``action`` (``start`` or ``stop``), ``exit`` (the shell exit code of a stop), ``stdout``
+# and ``stderr`` (the lines to print, in order), ``post`` and ``comment`` (the comment to post).
+#
+# ``model_selection`` and ``session_bounds`` stay in ``scripts/dispatcher-invoke.sh``: they are values of the session start
+# (``EXECUTOR_MODEL``, ``AGENT_MAX_TURNS``), and ADR-014 leaves the session start to Bash.
 
 from __future__ import annotations
 

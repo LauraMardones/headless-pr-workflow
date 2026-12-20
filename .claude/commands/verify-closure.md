@@ -183,7 +183,9 @@ Then run only these local checks from the verified checkout:
 2. For an Epic with a merged spec, `scripts/criteria-check --epic $ARGUMENTS --repo LauraMardones/headless-pr-workflow --ref <FULL_MAIN_SHA>`
    as a required check. Exit `0` is `PASS`, exit `1` is `FAIL`, exit `2` is
    `BLOCKED` (`criteria_check_result` in the model). A missing run is a blocker.
-   Keep its text output for the `### Coverage check` section. A Feature, or an
+   Keep its text output for the `### Coverage check` section. An Epic criterion
+   that no Feature serves and whose **Verified by:** line names "the PO" is listed
+   as `E<n>: PO check - ...` and is no finding; give it a `PO CHECK` row. A Feature, or an
    Epic with no merged spec, does not run it.
    The check skips closed child issues created before 2026-11-07 that carry no
    criterion ids (ADR-019); its

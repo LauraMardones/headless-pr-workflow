@@ -1,6 +1,8 @@
-"""Queue and in-flight reading of the local Codex worker (#528): the ``executor:codex`` cards it may claim, the
-work it already has in flight, the blocking reviews that make a fix round (#536) and the scheduler's new work
-(#535). Imports only ``codex_worker_state``; ``codex_worker`` re-exports every name.
+"""Queue and in-flight reading of the local Codex worker (#528): what it may claim and what is in flight.
+
+Reads the ``executor:codex`` cards it may claim, the work it already has in flight, the blocking reviews that make
+a fix round (#536) and the scheduler's new work (#535). Imports only ``codex_worker_state``; ``codex_worker``
+re-exports every name.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from .admission import classify_executable_type, executable_stories, executor_la
 from .facts import linked_pr
 from .gateway import Gateway, GatewayError
 from .marker import Unreadable, resolve_login
-from .write import _by, log
+from .write import _by, log, logins_of, trusted_logins
 from .codex_worker_state import (COMMANDS, CONTINUE_STATUS, Mark, NewWork, parse_marks, REVIEW_STATUS,
                                  _SUMMARY_BLOCKERS, _SUMMARY_COMMAND, _SUMMARY_NEXT, TRUSTED_ASSOCIATIONS)
 
@@ -21,11 +23,12 @@ from .codex_worker_state import (COMMANDS, CONTINUE_STATUS, Mark, NewWork, parse
 # ── reads ─────────────────────────────────────────────────────────────────────
 
 
-def read_queue(gateway: Gateway, new_work: NewWork, login: str, po_login: str | None = None) -> list[dict[str, Any]]:
+def read_queue(gateway: Gateway, new_work: NewWork, login: str, po_login: str | None = None,
+               env: Mapping[str, str] | None = None) -> list[dict[str, Any]]:  # fmt: skip
     """The eligible ``executor:codex`` items, in claim order; raises ``GatewayError`` or ``Unreadable``."""
 
     cards = gateway.list_board_items().cards
-    return _queue(cards, new_work(), _in_flight_issues(gateway, cards, login, po_login))
+    return _queue(cards, new_work(), _in_flight_issues(gateway, cards, login, po_login, env))
 
 
 def _codex_issues(cards: list[Any]) -> list[int]:
@@ -58,7 +61,8 @@ def _new_work_card(card: Any, action: Mapping[str, Any]) -> bool:
             and (kind in STORY_TYPES if kind else classify_executable_type(card.labels)[0]))  # fmt: skip
 
 
-def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str, po_login: str | None = None) -> set[int]:
+def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str, po_login: str | None = None,
+                      env: Mapping[str, str] | None = None) -> set[int]:  # fmt: skip
     """The cards with work in flight on GitHub, by number.
 
     An In implementation card has work in flight with this account's claims or an open linked PR. An In review card
@@ -81,12 +85,13 @@ def _in_flight_issues(gateway: Gateway, cards: list[Any], login: str, po_login: 
         if status == CONTINUE_STATUS:
             if pr is not None or _own_marks(gateway, number, login):
                 found.add(number)
-        elif pr is not None and _review_fix_round(gateway, pr, _own_marks(gateway, number, login), po_login):
+        elif pr is not None and _review_fix_round(gateway, pr, _own_marks(gateway, number, login), po_login, env):
             found.add(number)
     return found
 
 
-def _review_fix_round(gateway: Gateway, pr: Mapping[str, Any], marks: list[Mark], po_login: str | None) -> bool:
+def _review_fix_round(gateway: Gateway, pr: Mapping[str, Any], marks: list[Mark], po_login: str | None,
+                      env: Mapping[str, str] | None = None) -> bool:  # fmt: skip
     """Whether an In review card with the open linked ``pr`` has a fix round for this account (#894).
 
     Either this account's latest attempt is a fix round that has not handed off (an interrupted or waiting round
@@ -110,7 +115,7 @@ def _review_fix_round(gateway: Gateway, pr: Mapping[str, Any], marks: list[Mark]
     head = str((pr.get("head") or {}).get("sha") or "").lower()
     if not (done and done[-1] and head and done[-1].lower() == head):
         return False
-    return head in blocking_heads(gateway, int(pr["number"]), po_login)
+    return head in blocking_heads(gateway, int(pr["number"]), po_login, env)
 
 
 def _queue(cards: list[Any], new_work: list[dict[str, Any]], in_flight: set[int]) -> list[dict[str, Any]]:
@@ -143,14 +148,19 @@ def _own_marks(gateway: Gateway, issue: int, login: str) -> list[Mark]:
     return parse_marks([c for c in gateway.list_comments(issue) if _by(c, login)])
 
 
-def blocking_review(review: Mapping[str, Any], po_login: str | None) -> bool:
-    """A formal review with blockers from a trusted reviewer other than Codex (Codex Cloud findings never count)."""
+def blocking_review(review: Mapping[str, Any], po_login: str | None, env: Mapping[str, str] | None = None) -> bool:
+    """A formal review with blockers from a trusted reviewer other than Codex (Codex Cloud findings never count).
+
+    Trusted are the PO, the ``TRUSTED_ASSOCIATIONS`` and the dispatcher's own review accounts (#955): the App and
+    the ``CODEX_BOOKKEEPING_LOGIN`` account of ``trusted_logins``, whose association is ``CONTRIBUTOR``.
+    """
 
     user = review.get("user") or {}
     login = str(user.get("login") or "")
     if not login or login == CODEX_BOT_LOGIN:
         return False
-    if not ((po_login and login == po_login) or str(review.get("author_association") or "") in TRUSTED_ASSOCIATIONS):
+    if not ((po_login and login == po_login) or login in logins_of(trusted_logins("", env))
+            or str(review.get("author_association") or "") in TRUSTED_ASSOCIATIONS):  # fmt: skip
         return False
     if review.get("state") == "CHANGES_REQUESTED":
         return True
@@ -160,13 +170,14 @@ def blocking_review(review: Mapping[str, Any], po_login: str | None) -> bool:
                 and found.group(1).lower() not in ("", "none"))  # fmt: skip
 
 
-def blocking_heads(gateway: Gateway, pr: int, po_login: str | None) -> list[str]:
+def blocking_heads(gateway: Gateway, pr: int, po_login: str | None,
+                   env: Mapping[str, str] | None = None) -> list[str]:  # fmt: skip
     """The reviewed heads of ``pr`` with a blocking review, oldest first, each once; raises ``GatewayError``."""
 
     heads: list[str] = []
     for review in gateway.pr_reviews(pr):
         head = str(review.get("commit_id") or "").lower()
-        if head and head not in heads and blocking_review(review, po_login):
+        if head and head not in heads and blocking_review(review, po_login, env):
             heads.append(head)
     return heads
 

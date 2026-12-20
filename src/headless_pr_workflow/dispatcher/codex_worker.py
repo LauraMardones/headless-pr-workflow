@@ -1,41 +1,40 @@
-"""Local Codex worker: ``hpw dispatcher codex-worker`` (#528, ADR-012 → Codex Plus and WSL 2 amendments, ADR-014).
+"""Local Codex worker: ``hpw dispatcher codex-worker`` (#528, ADR-012 → Codex Plus and WSL 2 amendments, ADR-014)."""
 
-The scheduled WSL 2 launcher ``scripts/codex-run.sh`` (#788) on the PO's computer runs
-``scripts/codex-worker.sh claim`` outside the Codex sandbox. The worker reads the ``executor:codex`` queue
-from the board, claims one item with a marker comment (Block 2, written through
-Block 1) and prints the invocation the launcher's ``codex exec`` session follows (#523). The
-session records its pushed branch and head with ``progress`` and ends its
-attempt with ``finish``. GitHub holds every fact; the worker keeps no local
-state, so any later run on any computer reads the same answer.
-
-Markers (own account only, ``<!-- hpw:dispatcher action=<action> ... -->``):
-
-- ``codex-claim issue= attempt= owner= run= command= pr= branch= head= [fix=]``: the claim; the claim with
-  the lowest comment id of an attempt owns it. ``fix`` names the reviewed head of a fix round (#536).
-- ``codex-progress issue= attempt= run= pr= branch= head=``: what the owning session pushed.
-- ``codex-renew issue= attempt= run=``: a replay renews the lease before its session starts; it carries no resume facts.
-- ``codex-end issue= attempt= run= result=done|wait reason= head= until= by=``: the attempt is over; ``by`` names
-  the run that recorded an interruption, which counts only when the lease had run out by GitHub's timestamps.
-- ``codex-wait issue= attempt= reason=``: the item waits before that attempt could be claimed.
-- ``fix-round-max pr=``: the ``Type: resource`` blocker posted once when a PR is above the fix-round maximum; the
-  dispatcher's Codex Cloud review loop posts the same marker.
-- ``merge-owner pr= head=`` (on the PR, #886): the merge-owner evidence ``decide_merge_owner`` reads, posted once for
-  exactly the head an ``implement`` attempt's ``codex-end result=done`` names: by ``finish`` at the hand-off, and by
-  the catch-up at the start of ``claim`` when the PR's current head is that head and has no evidence yet. A head
-  anyone else pushed names no ``done`` record and gets no marker.
-
-Fix rounds (#536): an ``implement`` claim whose PR's current head has a blocking review from someone other than
-Codex (``CHANGES_REQUESTED``, or a review Session Summary with blockers and ``Next: implementation``) is a fix
-round on that PR, branch and head. Rounds are counted per PR, one for each reviewed head with blockers; above
-``CODEX_FIX_ROUND_MAX`` (default ``3``) the worker starts nothing and posts the blocker. Codex Cloud findings
-markers are never counted here. The board keeps a reviewed, non-draft PR In review, so an In review card is work in
-flight when its PR's current head is this account's handed-off head with a blocking review, or when this account's
-latest attempt is a fix round that has not handed off (#894).
-
-Result words and exit codes: ``claimed``, ``continued``, ``written``, ``already``, ``read``,
-``dry-run`` (0); ``idle``, ``waiting``, ``lost``, ``ended``, ``refused``, ``not-owner``,
-``failed`` (1); ``unreadable`` (3).
-"""
+# The scheduled WSL 2 launcher ``scripts/codex-run.sh`` (#788) on the PO's computer runs
+# ``scripts/codex-worker.sh claim`` outside the Codex sandbox. The worker reads the ``executor:codex`` queue
+# from the board, claims one item with a marker comment (Block 2, written through
+# Block 1) and prints the invocation the launcher's ``codex exec`` session follows (#523). The
+# session records its pushed branch and head with ``progress`` and ends its
+# attempt with ``finish``. GitHub holds every fact; the worker keeps no local
+# state, so any later run on any computer reads the same answer.
+#
+# Markers (own account only, ``<!-- hpw:dispatcher action=<action> ... -->``):
+#
+# - ``codex-claim issue= attempt= owner= run= command= pr= branch= head= [fix=]``: the claim; the claim with
+#   the lowest comment id of an attempt owns it. ``fix`` names the reviewed head of a fix round (#536).
+# - ``codex-progress issue= attempt= run= pr= branch= head=``: what the owning session pushed.
+# - ``codex-renew issue= attempt= run=``: a replay renews the lease before its session starts; it carries no resume facts.
+# - ``codex-end issue= attempt= run= result=done|wait reason= head= until= by=``: the attempt is over; ``by`` names
+#   the run that recorded an interruption, which counts only when the lease had run out by GitHub's timestamps.
+# - ``codex-wait issue= attempt= reason=``: the item waits before that attempt could be claimed.
+# - ``fix-round-max pr=``: the ``Type: resource`` blocker posted once when a PR is above the fix-round maximum; the
+#   dispatcher's Codex Cloud review loop posts the same marker.
+# - ``merge-owner pr= head=`` (on the PR, #886): the merge-owner evidence ``decide_merge_owner`` reads, posted once for
+#   exactly the head an ``implement`` attempt's ``codex-end result=done`` names: by ``finish`` at the hand-off, and by
+#   the catch-up at the start of ``claim`` when the PR's current head is that head and has no evidence yet. A head
+#   anyone else pushed names no ``done`` record and gets no marker.
+#
+# Fix rounds (#536): an ``implement`` claim whose PR's current head has a blocking review from someone other than
+# Codex (``CHANGES_REQUESTED``, or a review Session Summary with blockers and ``Next: implementation``) is a fix
+# round on that PR, branch and head. Rounds are counted per PR, one for each reviewed head with blockers; above
+# ``CODEX_FIX_ROUND_MAX`` (default ``3``) the worker starts nothing and posts the blocker. Codex Cloud findings
+# markers are never counted here. The board keeps a reviewed, non-draft PR In review, so an In review card is work in
+# flight when its PR's current head is this account's handed-off head with a blocking review, or when this account's
+# latest attempt is a fix round that has not handed off (#894).
+#
+# Result words and exit codes: ``claimed``, ``continued``, ``written``, ``already``, ``read``,
+# ``dry-run`` (0); ``idle``, ``waiting``, ``lost``, ``ended``, ``refused``, ``not-owner``,
+# ``failed`` (1); ``unreadable`` (3).
 
 from __future__ import annotations
 
@@ -56,7 +55,8 @@ from .facts import closes_issue, linked_pr
 from .gateway import Gateway, GatewayError
 from .marker import (Unreadable, decide_merge_owner, dispatcher_marker, marker_text, resolve_login, resolve_logins,
                      write_marker)
-from .write import EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author, _by, log
+from .write import (EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author, _by, log, logins_of,  # noqa: F401
+                    trusted_logins)
 from .codex_worker_queue import (blocking_heads, blocking_review, _codex_card, _codex_issues, continue_after_minutes,
                                  _in_flight_issues, in_flight_lists, _new_work_card, _own_marks, _plan_pr, _queue,
                                  read_queue, _review_fix_round, scheduler_new_work, work_in_flight)  # noqa: F401
@@ -157,12 +157,12 @@ class FixRound:
 
 
 def fix_round_for(gateway: Gateway, pr: int | None, head: str | None, config: Config,
-                  settings: Settings) -> FixRound | None:  # fmt: skip
+                  settings: Settings, env: Mapping[str, str] | None = None) -> FixRound | None:  # fmt: skip
     """The fix round on ``head`` of ``pr``, or ``None`` when no blocking review names that head; raises ``GatewayError``."""
 
     if not (pr and head):
         return None
-    heads = blocking_heads(gateway, pr, settings.po_login)
+    heads = blocking_heads(gateway, pr, settings.po_login, env)
     if head.lower() not in heads:
         return None
     return FixRound(heads.index(head.lower()) + 1, config.fix_round_max, pr, head.lower())
@@ -438,7 +438,7 @@ def _claim(
         cards = gateway.list_board_items().cards
         caught.extend(merge_owner_catch_up(gateway, login, cards, settings=settings, env=env, dry_run=dry_run,
                                            now=clock(), config=config))  # fmt: skip
-        queue = _queue(cards, new_work(), _in_flight_issues(gateway, cards, login, settings.po_login))
+        queue = _queue(cards, new_work(), _in_flight_issues(gateway, cards, login, settings.po_login, env))
         # A named run also reads every other executor:codex issue: its claimed item may have left the queue (for
         # example to In review, or closed), and a replay must find that claim rather than claim a second item.
         numbers = _codex_issues(cards) if named else [item["issue"] for item in queue]
@@ -482,7 +482,7 @@ def _claim(
             try:
                 resume = resolve_resume(gateway, issue_no, st.recorded)
                 # A replayed fix round keeps the round its claim named, even after its session pushed a new head.
-                fix = fix_round_for(gateway, resume.pr, current.claim.get("fix"), config, settings)
+                fix = fix_round_for(gateway, resume.pr, current.claim.get("fix"), config, settings, env)
                 eligible, reason = True, ""
             except Waiting as exc:
                 eligible, reason = False, str(exc)
@@ -595,9 +595,9 @@ def _claim(
                    and (prior.end is None or prior.end.fields["result"] != "done") else None)  # fmt: skip
         if item["command"] == "implement":
             try:
-                fix = fix_round_for(gateway, resume.pr, resume.head, config, settings)
+                fix = fix_round_for(gateway, resume.pr, resume.head, config, settings, env)
                 if fix is None and carried:
-                    fix = fix_round_for(gateway, resume.pr, carried, config, settings)
+                    fix = fix_round_for(gateway, resume.pr, carried, config, settings, env)
             except GatewayError as exc:
                 return WorkerResult("claim", "unreadable", error=str(exc), fields={**base, "skipped": skipped})
         # Only an implementation handoff suppresses: a finished refinement neither blocks the first implementation
@@ -794,7 +794,7 @@ def status(
         items = [{**item, **derive_state(item["issue"], _own_marks(gateway, item["issue"], login), now=clock(),
                                          config=config or Config()).to_dict()}
                  for item in read_queue(gateway, new_work or scheduler_new_work(gateway, repo, env), login,
-                                        Settings.from_env(env).po_login)]  # fmt: skip
+                                        Settings.from_env(env).po_login, env)]  # fmt: skip
     except (GatewayError, Unreadable) as exc:
         return WorkerResult("status", "unreadable", error=str(exc), fields={"items": []})
     return WorkerResult("status", "read", fields={"items": items})

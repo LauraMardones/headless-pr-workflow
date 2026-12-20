@@ -12,7 +12,7 @@ from .catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from .github.pr_context import _gh_env
 
 GH_TIMEOUT_SECONDS = 60
-KINDS = ("story", "bug")
+KINDS = ("story", "bug", "task")
 
 EXIT_OK = 0
 EXIT_CHECK_FAILED = 1
@@ -183,5 +183,6 @@ def link_catch_all_issue(*, repo: str, issue: int) -> CatchAllIssueResult:
         raise CatchAllIssueError(f"issue #{issue} `Found under:` line has no #<n> issue number", EXIT_CHECK_FAILED)
     _require_open_epic(repo, found_under)
     checks.append("Found under-is-open-epic")
-    kind = "bug" if any(isinstance(l, dict) and l.get("name") == "type:bug" for l in data.get("labels") or []) else "story"
+    labels = [label.get("name") for label in data.get("labels") or [] if isinstance(label, dict)]
+    kind = next((kind for kind in ("bug", "task") if f"type:{kind}" in labels), "story")
     return CatchAllIssueResult("link", issue, url, kind, ["open", *checks])

@@ -1,3 +1,5 @@
+"""Tests of scripts/spec-check: the required spec headings and the Open Questions variants."""
+
 from __future__ import annotations
 
 import importlib.util

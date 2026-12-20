@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 
+from .catch_all_issue import KINDS
 from .catalog import COMMANDS, find_command
 from .review_rounds import FLOW_FILTER
 from .merge_pr import MERGE_METHODS
@@ -113,7 +114,12 @@ def build_parser() -> argparse.ArgumentParser:
             command_parser.add_argument("--origin", help="https link to the finding in this repository (create).")
             command_parser.add_argument("--title", help="Issue title (create).")
             command_parser.add_argument("--reason", help="Short reason text for the issue body (create).")
-            command_parser.add_argument("--kind", choices=("story", "bug"), default="story", help="`bug` for a defect (create).")
+            command_parser.add_argument(
+                "--kind",
+                choices=KINDS,
+                default="story",
+                help="Issue kind for create: bug for a defect, task for technical work that needs no user story, story by default.",
+            )
         if command.name == "resolve-catch-all-thread":
             command_parser.add_argument("--thread", help="Review thread node id.")
             command_parser.add_argument("--issue", type=int, help="Catch-all issue number named in the thread reply.")

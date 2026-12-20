@@ -1,3 +1,5 @@
+"""Tests that the review gate commands agree on the approval and override status for the same PR facts."""
+
 import pytest
 
 from headless_pr_workflow.github.pr_context import REVIEW_EVIDENCE_NOT_FETCHED, PullRequestContext

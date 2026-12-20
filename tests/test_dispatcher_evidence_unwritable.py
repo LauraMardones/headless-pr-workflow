@@ -1,10 +1,10 @@
 """The PO is alerted once when required evidence is missing and the story cannot be written (issue #372).
-
-Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in
-``tests/dispatcher_fakes.py``: comment writes on the story fail, reads work.
-The delivery and resolution of the queued event are tested in
-tests/test_dispatcher_notify_retry.sh.
 """
+
+# Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in
+# ``tests/dispatcher_fakes.py``: comment writes on the story fail, reads work.
+# The delivery and resolution of the queued event are tested in
+# tests/test_dispatcher_notify_retry.sh.
 
 from __future__ import annotations
 

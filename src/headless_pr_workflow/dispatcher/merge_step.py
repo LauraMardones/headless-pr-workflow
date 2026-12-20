@@ -1,24 +1,23 @@
-"""The merge-step outcome (issue #681, Epic #519, Feature #526).
+"""The merge-step outcome (issue #681, Epic #519, Feature #526)."""
 
-``scripts/dispatcher-invoke.sh`` runs ``scripts/dispatcher-merge.sh``, writes the comments and markers and keeps the
-exit codes (ADR-014 §2). What follows its result is decided here, through ``hpw dispatcher merge-step <operation>``:
-
-* ``merge``: what follows the merge script's exit code (``decide_merge``): the merge confirmation, a blocker, or the
-  retry of a confirmation the script left pending (#348; the decision-document blocker of #502).
-* ``confirmation``: whether a completed merge carries its confirmation, so cleanup may follow
-  (``decide_confirmation``): a pending copy retried (#348), the dispatcher's own ``Merge gate:`` line, a decision
-  document the PO merged by hand (#505, ``po_merged_decision``), a gap the PO waived with ``/unblock``, the
-  give-up blocker standing, or a missing confirmation that is counted.
-* ``owner``: what is posted when neither the merge-owner marker nor its pending copy could be written (#540).
-
-Each answer also carries ``post`` (#778): what the dispatcher posts and logs for the outcome (``merge_post``,
-``confirmation_post``, ``owner_unwritten_post``). The shims in ``scripts/dispatcher-invoke.sh`` print its lines, post
-its blocker through ``hpw dispatcher session-blocker declare`` (#684, which renders the next-step line), count its
-failure and return its ``rc``.
-
-Every decision is the one today's Bash made; a fact that cannot be read is decided as Bash decided it, never as a
-pass. The readers read lazily: a fact is read only when the decision needs it.
-"""
+# ``scripts/dispatcher-invoke.sh`` runs ``scripts/dispatcher-merge.sh``, writes the comments and markers and keeps the
+# exit codes (ADR-014 §2). What follows its result is decided here, through ``hpw dispatcher merge-step <operation>``:
+#
+# * ``merge``: what follows the merge script's exit code (``decide_merge``): the merge confirmation, a blocker, or the
+#   retry of a confirmation the script left pending (#348; the decision-document blocker of #502).
+# * ``confirmation``: whether a completed merge carries its confirmation, so cleanup may follow
+#   (``decide_confirmation``): a pending copy retried (#348), the dispatcher's own ``Merge gate:`` line, a decision
+#   document the PO merged by hand (#505, ``po_merged_decision``), a gap the PO waived with ``/unblock``, the
+#   give-up blocker standing, or a missing confirmation that is counted.
+# * ``owner``: what is posted when neither the merge-owner marker nor its pending copy could be written (#540).
+#
+# Each answer also carries ``post`` (#778): what the dispatcher posts and logs for the outcome (``merge_post``,
+# ``confirmation_post``, ``owner_unwritten_post``). The shims in ``scripts/dispatcher-invoke.sh`` print its lines, post
+# its blocker through ``hpw dispatcher session-blocker declare`` (#684, which renders the next-step line), count its
+# failure and return its ``rc``.
+#
+# Every decision is the one today's Bash made; a fact that cannot be read is decided as Bash decided it, never as a
+# pass. The readers read lazily: a fact is read only when the decision needs it.
 
 from __future__ import annotations
 

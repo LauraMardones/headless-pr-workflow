@@ -1,11 +1,11 @@
 """scripts/dispatcher-cleanup.sh: /cleanup without a model session (issue #264).
-
-The script orchestrates ``hpw post-merge-sync`` and ``hpw branch-cleanup``,
-which own the safety classification and are tested in test_post_merge_sync*.py
-and test_branch_cleanup*.py. These tests cover what the script itself decides:
-merged state first, what is reported, and what counts as a failure. See
-docs/DISPATCHER-MERGE-CLEANUP-MAP.md.
 """
+
+# The script orchestrates ``hpw post-merge-sync`` and ``hpw branch-cleanup``,
+# which own the safety classification and are tested in test_post_merge_sync*.py
+# and test_branch_cleanup*.py. These tests cover what the script itself decides:
+# merged state first, what is reported, and what counts as a failure. See
+# docs/DISPATCHER-MERGE-CLEANUP-MAP.md.
 
 from __future__ import annotations
 

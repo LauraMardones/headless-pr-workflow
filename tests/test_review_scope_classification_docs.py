@@ -1,3 +1,5 @@
+"""Content assertions that review.md and implement.md classify findings against the story scope before any fix."""
+
 from pathlib import Path
 
 

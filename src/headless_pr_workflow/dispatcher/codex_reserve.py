@@ -1,18 +1,17 @@
-"""The Codex worker's eligibility command (issue #542, ADR-012 → Codex Plus amendment).
+"""The Codex worker's eligibility command (issue #542, ADR-012 → Codex Plus amendment)."""
 
-``CODEX_WORKER_ELIGIBILITY_COMMAND`` runs ``scripts/codex-eligibility.sh --repo <r> --issue <n> --command <c>``.
-Exit ``0`` is eligible; exit ``1`` is not and prints ``{"reason": "<word>", "detail": "<text>"}``; any other
-result is unreadable to the worker (``eligibility-unreadable``). Nothing here starts a model session other than
-the Claude allowance probe, and nothing reads an OpenAI API key.
-
-Every session start needs the Codex Plus five-hour and weekly windows at or above the PO's reserve. Only new
-Codex work (a story with no ``codex/issue-<n>-*`` branch yet) also needs Claude review capacity: the Claude
-reserve and fewer open Codex PRs waiting for a Claude review than ``CODEX_REVIEW_QUEUE_MAX``. A resume or a fix
-round skips the Claude checks, because it shrinks the review queue.
-
-The decision is the pure ``decide``: readings in, verdict out. ``evaluate`` reads them, in the order of cost:
-Codex reading, review queue, Claude probe.
-"""
+# ``CODEX_WORKER_ELIGIBILITY_COMMAND`` runs ``scripts/codex-eligibility.sh --repo <r> --issue <n> --command <c>``.
+# Exit ``0`` is eligible; exit ``1`` is not and prints ``{"reason": "<word>", "detail": "<text>"}``; any other
+# result is unreadable to the worker (``eligibility-unreadable``). Nothing here starts a model session other than
+# the Claude allowance probe, and nothing reads an OpenAI API key.
+#
+# Every session start needs the Codex Plus five-hour and weekly windows at or above the PO's reserve. Only new
+# Codex work (a story with no ``codex/issue-<n>-*`` branch yet) also needs Claude review capacity: the Claude
+# reserve and fewer open Codex PRs waiting for a Claude review than ``CODEX_REVIEW_QUEUE_MAX``. A resume or a fix
+# round skips the Claude checks, because it shrinks the review queue.
+#
+# The decision is the pure ``decide``: readings in, verdict out. ``evaluate`` reads them, in the order of cost:
+# Codex reading, review queue, Claude probe.
 
 from __future__ import annotations
 

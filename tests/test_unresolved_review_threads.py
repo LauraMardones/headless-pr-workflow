@@ -1,3 +1,5 @@
+"""Tests of the unresolved review thread check: active, resolved and outdated threads and what blocks the head."""
+
 import json
 
 from headless_pr_workflow import cli

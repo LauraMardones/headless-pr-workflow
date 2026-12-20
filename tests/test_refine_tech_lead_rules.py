@@ -1,3 +1,5 @@
+"""Content assertions on the refine, refine-epic and refine-feature command files: spec check first, no question to the PO."""
+
 from pathlib import Path
 
 import pytest

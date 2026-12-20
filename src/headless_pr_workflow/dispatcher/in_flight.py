@@ -1,50 +1,49 @@
-"""In-flight rule: ``hpw dispatcher in-flight plan`` (issue #475, ADR-010, ADR-014).
+"""In-flight rule: ``hpw dispatcher in-flight plan`` (issue #475, ADR-010, ADR-014)."""
 
-Decides which resume step each open Story, Task or Bug is in, and the two lists
-for ``hpw dispatcher scheduler next``, from facts the caller has read: the
-linked PR, its merge gates, the comments of the story and the PR. No board
-status is read. ``plan_in_flight`` is pure: it gets no gateway, uses no model
-and writes nothing. ``scripts/lib/in-flight.sh`` reads the facts and calls it,
-for ``scripts/dispatcher-poll.sh`` and the resume pass of
-``scripts/dispatcher-invoke.sh``.
-
-Markers count only on comments of the given accounts, as in Block 2
-(``marker.py``): the dispatcher's own markers on the dispatcher's account, the
-findings marker on the bookkeeping job's account, ``/unblock`` on the PO's.
-
-``hpw dispatcher in-flight linked`` is the linked-PR rule (``facts.linked_pr``,
-issue #556) for the Bash callers: ``scripts/lib/in-flight.sh`` and the
-``find_linked_pr_json`` / ``find_merged_linked_pr`` shims of the invoke script.
-
-``hpw dispatcher in-flight fix-round`` is the one fix-round rule (``decide_fix_round``,
-issue #630): whether a fix round is due on the PR's current head, already
-attempted there, or the attempt superseded by later findings. ``plan_in_flight``
-calls it for ``fix_round``; the resume pass's fix round, its hand-off check and
-``conflict_round_rule`` (poll and resume) call the command (issue #652).
-
-``hpw dispatcher in-flight hand-off`` is the one pending hand-off rule (``hand_off_pending``,
-issue #648): whether an earlier run left a hand-off on the PR to finish, matched by PR, not by
-head. ``plan_in_flight`` calls it for ``hand_off``; the resume pass's ``complete_pending_hand_off``
-calls the command.
-
-``resume_rows`` is the resume pass's one list (issue #774): each in-flight row in today's order (merge,
-finish, fix round, continue draft, pending hand-off, review) with the resume step's command and the
-arguments it needs. ``scripts/dispatcher-invoke.sh`` ``run_resume_pass`` is one loop that runs them, and
-the poll reads the same plan, so the two entries cannot pick different steps for a row.
-
-``fix_round_branch`` and ``continue_branch`` choose what the fix-round and continue-draft steps run for their
-row (issue #775): the plan's ``fix_round`` and ``continue`` entries carry the ``branch`` and the step's ``args``
-(the branch first), so ``resume_fix_round`` and ``resume_continue_draft`` only run the chosen branch.
-``review_branch`` does the same for the review step (issue #776): ``resume_review_story`` runs the branch it chose.
-
-``hpw dispatcher in-flight gate`` is the resume gate (``resume_gate``, issue #773):
-whether the resume pass may start a fix round, conflict round, ``/review`` or
-``/merge`` for an in-flight story. The resume pass's ``load_story_context`` and
-``resume_session_allowed`` call it.
-
-Result words and exit codes: ``read`` (0), ``unreadable`` (3: the input file
-cannot be read or is not a list of rows).
-"""
+# Decides which resume step each open Story, Task or Bug is in, and the two lists
+# for ``hpw dispatcher scheduler next``, from facts the caller has read: the
+# linked PR, its merge gates, the comments of the story and the PR. No board
+# status is read. ``plan_in_flight`` is pure: it gets no gateway, uses no model
+# and writes nothing. ``scripts/lib/in-flight.sh`` reads the facts and calls it,
+# for ``scripts/dispatcher-poll.sh`` and the resume pass of
+# ``scripts/dispatcher-invoke.sh``.
+#
+# Markers count only on comments of the given accounts, as in Block 2
+# (``marker.py``): the dispatcher's own markers on the dispatcher's account, the
+# findings marker on the bookkeeping job's account, ``/unblock`` on the PO's.
+#
+# ``hpw dispatcher in-flight linked`` is the linked-PR rule (``facts.linked_pr``,
+# issue #556) for the Bash callers: ``scripts/lib/in-flight.sh`` and the
+# ``find_linked_pr_json`` / ``find_merged_linked_pr`` shims of the invoke script.
+#
+# ``hpw dispatcher in-flight fix-round`` is the one fix-round rule (``decide_fix_round``,
+# issue #630): whether a fix round is due on the PR's current head, already
+# attempted there, or the attempt superseded by later findings. ``plan_in_flight``
+# calls it for ``fix_round``; the resume pass's fix round, its hand-off check and
+# ``conflict_round_rule`` (poll and resume) call the command (issue #652).
+#
+# ``hpw dispatcher in-flight hand-off`` is the one pending hand-off rule (``hand_off_pending``,
+# issue #648): whether an earlier run left a hand-off on the PR to finish, matched by PR, not by
+# head. ``plan_in_flight`` calls it for ``hand_off``; the resume pass's ``complete_pending_hand_off``
+# calls the command.
+#
+# ``resume_rows`` is the resume pass's one list (issue #774): each in-flight row in today's order (merge,
+# finish, fix round, continue draft, pending hand-off, review) with the resume step's command and the
+# arguments it needs. ``scripts/dispatcher-invoke.sh`` ``run_resume_pass`` is one loop that runs them, and
+# the poll reads the same plan, so the two entries cannot pick different steps for a row.
+#
+# ``fix_round_branch`` and ``continue_branch`` choose what the fix-round and continue-draft steps run for their
+# row (issue #775): the plan's ``fix_round`` and ``continue`` entries carry the ``branch`` and the step's ``args``
+# (the branch first), so ``resume_fix_round`` and ``resume_continue_draft`` only run the chosen branch.
+# ``review_branch`` does the same for the review step (issue #776): ``resume_review_story`` runs the branch it chose.
+#
+# ``hpw dispatcher in-flight gate`` is the resume gate (``resume_gate``, issue #773):
+# whether the resume pass may start a fix round, conflict round, ``/review`` or
+# ``/merge`` for an in-flight story. The resume pass's ``load_story_context`` and
+# ``resume_session_allowed`` call it.
+#
+# Result words and exit codes: ``read`` (0), ``unreadable`` (3: the input file
+# cannot be read or is not a list of rows).
 
 from __future__ import annotations
 

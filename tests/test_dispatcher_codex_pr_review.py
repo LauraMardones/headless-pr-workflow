@@ -1,10 +1,10 @@
 """executor:codex is skipped at /implement; a Codex-implemented PR is reviewed on the subscription (issue #315).
-
-Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in
-``tests/dispatcher_fakes.py``. Poll and workflow cases are in
-``tests/test_dispatcher_review_loop.py``; the static F308.2 check is in
-``tests/test_dispatcher_metered_path_removed.py``.
 """
+
+# Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in
+# ``tests/dispatcher_fakes.py``. Poll and workflow cases are in
+# ``tests/test_dispatcher_review_loop.py``; the static F308.2 check is in
+# ``tests/test_dispatcher_metered_path_removed.py``.
 
 from __future__ import annotations
 

@@ -1,14 +1,14 @@
 """E4 check of Epic #566 (issue #605): every comment kind that asks the PO
-to act is registered in ``docs/NEXT-STEP-KINDS.md`` and names its next step.
+to act is registered in ``docs/NEXT-STEP-KINDS.md`` and names its next step."""
 
-The check scans ``scripts/``, ``src/`` and ``.claude/commands/`` for the
-producers named by the inventory's markers. It fails when a producer is not
-registered, when a ``converted`` kind's example lacks one of the three parts
-(read by the shared parser of ``headless_pr_workflow.next_step``), when a kind
-is not marked as concerning an issue or PR or when a kind marked so has a next
-step without a number (issue #890), and when the pending kinds below and the
-inventory's ``pending`` rows differ.
-"""
+# The check scans ``scripts/``, ``src/`` and ``.claude/commands/`` for the
+# producers named by the inventory's markers. It fails when a producer is not
+# registered, when a ``converted`` kind's example lacks one of the three parts
+# (read by the shared parser of ``headless_pr_workflow.next_step``), when a kind
+# is not marked as concerning an issue or PR or when a kind marked so has a next
+# step without a number (issue #890), and when the pending kinds below and the
+# inventory's ``pending`` rows differ.
+#
 
 from __future__ import annotations
 

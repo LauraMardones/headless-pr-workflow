@@ -1,11 +1,11 @@
 """The cleanup outcome and the cleanup retry in Python (issue #754, Epic #519, Feature #526).
-
-``cleanup_retry.decide_cleanup`` decides what follows a failed ``scripts/dispatcher-cleanup.sh``;
-``cleanup_retry_issues`` and ``decide_cleanup_retry`` which labelled stories' pending summaries are retried and when the
-label comes off. Each expected value is the decision of today's Bash (``cleanup_evidence_recorded`` and
-``retry_pending_cleanup_summaries`` before #754), written here as a literal. The shims are driven end to end in
-``tests/test_dispatcher_invoke_merge_cleanup_scripts.py``.
 """
+
+# ``cleanup_retry.decide_cleanup`` decides what follows a failed ``scripts/dispatcher-cleanup.sh``;
+# ``cleanup_retry_issues`` and ``decide_cleanup_retry`` which labelled stories' pending summaries are retried and when the
+# label comes off. Each expected value is the decision of today's Bash (``cleanup_evidence_recorded`` and
+# ``retry_pending_cleanup_summaries`` before #754), written here as a literal. The shims are driven end to end in
+# ``tests/test_dispatcher_invoke_merge_cleanup_scripts.py``.
 
 from __future__ import annotations
 
