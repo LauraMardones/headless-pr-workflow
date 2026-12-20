@@ -28,7 +28,7 @@ Detailed map of the PR automation: [PR automation map](../../docs/PR-AUTOMATION-
 - [`merge_owner.py`](merge_owner.py) — Merge ownership gate evaluation. (176 lines)
 - [`merge_pr.py`](merge_pr.py) — Merge planning and guarded execution built on canonical pre-merge readiness. (196 lines)
 - [`next_action.py`](next_action.py) — Next safe workflow action advisory command. (419 lines)
-- [`next_step.py`](next_step.py) — The one source of the PO's next-step text (issue #605, Epic #566). (173 lines)
+- [`next_step.py`](next_step.py) — The one source of the PO's next-step text (issue #605, Epic #566). (193 lines)
 - [`post_merge_sync.py`](post_merge_sync.py) — Post-merge local sync: verify GitHub merged state and safely fast-forward local base branch. (723 lines)
 - [`post_mortem.py`](post_mortem.py) — Print the fixed post-mortem facts of a merged Story, Task or Bug, and of a closure. (389 lines)
 - [`pr_takeover.py`](pr_takeover.py) — PR takeover context summary command. (243 lines)
