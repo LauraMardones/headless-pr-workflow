@@ -1,0 +1,9 @@
+{
+  "include": ["*"],
+  "exclude": ["tests/fixtures/*", "*.json", "LICENSE", ".gitignore", ".gitattributes", ".env.example"],
+  "over_limit": {
+    "scripts/dispatcher-invoke.sh": 2881,
+    "src/headless_pr_workflow/dispatcher/codex_worker.py": 1357,
+    "src/headless_pr_workflow/codex_review_bookkeeping.py": 1205
+  }
+}

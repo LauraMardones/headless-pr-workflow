@@ -34,6 +34,8 @@ A PR may be merged only when all conditions are true after a fresh GitHub refres
 
 ### Required-check gate
 
+The required `pytest` check includes the file-size ratchet configured in `.hpw/file-size.json` and run by `tests/test_file_size_ratchet.py`.
+
 For `main` in this repository, GitHub branch protection requires the `pytest` check, so the absent-by-policy bypass does not apply to `main`. The bypass applies only to a branch whose `docs/required-check-policy.json` entry declares `required_status_checks` as `absent`, and only while all of these are true:
 
 - GitHub does not report configured required status checks for `main`, or branch-protection required-check data is unavailable for this private repository.
