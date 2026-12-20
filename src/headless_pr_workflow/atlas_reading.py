@@ -30,8 +30,19 @@ _END_RE = re.compile(r"^\[SESSION(?: ERROR)?\] /implement #(\d+)\b")
 _TURN_RE = re.compile(r"^\[turn (\d+)/(\d+)\] (\w+): (.*)$")
 _FILE_PATH_RE = re.compile(r'"file_path"\s*:\s*"((?:[^"\\]|\\.)*)("?)')
 _BASH_READ_RE = re.compile(r"^\s*(?:cat|head|tail|sed|grep|rg|find|ls|git\s+grep|git\s+show)(?=\s|$)")
+_LEADING_CD_RE = re.compile(r"^\s*cd\s+\S+\s*(?:;|&&)\s*")
 _SED_RE = re.compile(r"^\s*sed(?=\s|$)")
 _SED_IN_PLACE_RE = re.compile(r"\s-[A-Za-z]*i|\s--in-place")
+_REDIRECT_RE = re.compile(r"(?<![0-9&<>])>>?\s*(?:\"([^\"]+)\"|'([^']+)'|([^\s;&|<>()]+))")
+_TEE_RE = re.compile(r"\btee\s+(?:-[a-zA-Z]+\s+)*(?:\"([^\"]+)\"|'([^']+)'|([^\s;&|<>()]+))")
+_OTHER_WRITE_RE = re.compile(
+    r"\bsed\b[^;&|]*\s(?:-[A-Za-z]*i|--in-place)"
+    r"|\bopen\([^)]*,\s*[\"'][wax]\+?b?[\"']"
+    r"|\.write_text\(|\.write_bytes\(|\bgit\s+apply\b|\bpatch\s+-"
+)
+_PYTHON_RE = re.compile(r"\bpython3?(?:\.\d+)?\s+(?:-\s|-c\b|<<)|\bpython3?\s+-\s*<<")
+_CUT_LENGTH = 190  # the dispatcher cuts a tool input at 200 characters; a line this long may be cut
+_PATH_TOKEN_RE = re.compile(r"[\w@%+=:,./\\-]+")
 _RUNNER_ROOT_RE = re.compile(r"^/.*?/work/([^/]+)/\1/")
 
 
@@ -46,7 +57,10 @@ class Session:
 def read_call(tool: str, text: str) -> bool:
     if tool in READ_TOOLS:
         return True
-    if tool != "Bash" or not _BASH_READ_RE.match(text):
+    if tool != "Bash":
+        return False
+    text = _LEADING_CD_RE.sub("", text)  # sessions often start a command with cd <repository root>;
+    if not _BASH_READ_RE.match(text):
         return False
     return not (_SED_RE.match(text) and _SED_IN_PLACE_RE.search(text))
 
@@ -87,6 +101,27 @@ def code_edit(tool: str, text: str, config, root_prefixes=()) -> bool:
     return _code_suffix_ok(posixpath.basename(path), cut)
 
 
+def _counted(path: str, config, root_prefixes) -> bool:
+    path = _relative(path.replace("\\\\", "/"), root_prefixes)
+    if not atlas._matches(path, config.include) or atlas._matches(path, config.exclude):
+        return False
+    return posixpath.splitext(posixpath.basename(path))[1] in _CODE_SUFFIXES
+
+
+def bash_code_edit(text: str, config, root_prefixes=()) -> bool:
+    """True when a Bash line writes a counted file: a redirect or tee to it, or sed -i, a Python
+    write, git apply or patch on a command that names it (Epic #735 E4, Decision B of #992)."""
+    for regex in (_REDIRECT_RE, _TEE_RE):
+        for match in regex.finditer(text):
+            if _counted(next(g for g in match.groups() if g), config, root_prefixes):
+                return True
+    # a Python script given on the command line whose input was cut before its write call
+    cut_python = len(text) >= _CUT_LENGTH and _PYTHON_RE.search(text)
+    if cut_python or _OTHER_WRITE_RE.search(text):
+        return any(_counted(t, config, root_prefixes) for t in _PATH_TOKEN_RE.findall(text))
+    return False
+
+
 def parse_log(text: str, run: str, config, root_prefixes=()) -> list:
     """The /implement sessions of one job log, in order."""
     sessions = []
@@ -119,7 +154,9 @@ def parse_log(text: str, run: str, config, root_prefixes=()) -> list:
         if not turn or state[2]:
             continue
         tool, body = turn.group(3), turn.group(4)
-        if code_edit(tool, body, config, root_prefixes):
+        if code_edit(tool, body, config, root_prefixes) or (
+            tool == "Bash" and bash_code_edit(body, config, root_prefixes)
+        ):
             state[2] = True
         elif read_call(tool, body):
             state[1] += 1

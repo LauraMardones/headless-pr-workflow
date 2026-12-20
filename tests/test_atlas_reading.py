@@ -78,6 +78,61 @@ def test_ac2_other_bash_lines_do_not_count(command):
     assert count_of(f"Bash: {command}", edit("src/headless_pr_workflow/x.py")).count == 0
 
 
+BASH_CODE_WRITES = [
+    "cat > src/headless_pr_workflow/x.py <<'E' print(1) E",
+    "cat >> tests/test_x.py <<'E' def test(): pass E",
+    "echo x | tee scripts/x.sh",
+    "sed -i s/a/b/ src/headless_pr_workflow/x.py",
+    "sed -n 1p f; sed -i 's/a/b/' scripts/x.sh",
+    "python3 - <<'E' p='src/a.py'; open(p,'w').write('x') E",
+    "python3 -c \"Path('tests/test_x.py').write_text('x')\"",
+    "git apply src/headless_pr_workflow/x.patch.py",
+    "cat > " + RUNNER_ROOT + "src/headless_pr_workflow/x.py <<'E' x E",
+]
+
+
+CUT_PYTHON = "python3 - <<'E' p='tests/test_x.py' s=open(p).read() " + "s=s.replace('a','b') " * 8
+
+
+def test_ac2_a_leading_cd_to_the_repository_root_does_not_hide_a_read():
+    assert count_of("Bash: cd /r; sed -n 1,5p f", "Bash: cd /r && grep x f", "Bash: cd /r; git status", edit("src/a.py")).count == 2
+
+
+def test_ac2_bash_python_script_cut_before_its_write_is_the_first_code_edit():
+    assert len(CUT_PYTHON) >= 190
+    assert count_of("Bash: cat f", f"Bash: {CUT_PYTHON}", "Bash: cat g").count == 1
+    short = "python3 - <<'E' p='tests/test_x.py' s=open(p).read() E"
+    assert count_of("Bash: cat f", f"Bash: {short}", "Bash: cat g").count is None
+
+
+@pytest.mark.parametrize("command", BASH_CODE_WRITES)
+def test_ac2_bash_write_to_a_counted_file_is_the_first_code_edit(command):
+    result = count_of("Bash: cat f", f"Bash: {command}", "Bash: cat g")
+    assert result.count == 1
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat > docs/X.md <<'E' x E",
+        "cat > /tmp/fix.py <<'E' x E",
+        "cat > tests/fixtures/atlas_reading/x.py <<'E' x E",
+        "cat src/headless_pr_workflow/x.py > /tmp/copy.txt",
+        "python3 x.py 2>&1 > /dev/null",
+        "sed -i s/a/b/ docs/X.md",
+        "python3 -c \"print(open('src/a.py').read())\"",
+    ],
+)
+def test_ac2_bash_write_elsewhere_is_not_a_code_edit(command):
+    result = count_of("Bash: cat f", f"Bash: {command}", "Bash: cat g")
+    assert result.count is None and result.reason == atlas_reading.NO_CODE_EDIT
+
+
+def test_ac2_edit_tool_line_is_still_a_code_edit_after_other_bash_lines():
+    result = count_of("Bash: git commit -qm x", "Bash: cat f", edit("src/headless_pr_workflow/x.py"))
+    assert result.count == 1
+
+
 def test_ac2_lines_after_the_first_code_edit_do_not_count():
     result = count_of(edit("tests/test_x.py"), 'Read: {"file_path":"a"}', "Bash: grep x f")
     assert result.count == 0
