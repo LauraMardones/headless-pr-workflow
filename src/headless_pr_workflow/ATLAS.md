@@ -36,7 +36,7 @@ Detailed map of the PR automation: [PR automation map](../../docs/PR-AUTOMATION-
 - [`re_review_needed.py`](re_review_needed.py) — Re-review gate built on shared PR review policy semantics. (52 lines)
 - [`required_check_policy.py`](required_check_policy.py) — Repository policy support for required status checks. (163 lines)
 - [`review_delta.py`](review_delta.py) — Post-review delta report built from GitHub review evidence and compare data. (372 lines)
-- [`review_policy.py`](review_policy.py) — Shared hard-gate policy for PR review and approval semantics. (607 lines)
+- [`review_policy.py`](review_policy.py) — Shared hard-gate policy for PR review and approval semantics. (609 lines)
 - [`review_rounds.py`](review_rounds.py) — Report review requests, Codex reviews, P1 findings and fix rounds per merged PR. (297 lines)
 - [`review_sha.py`](review_sha.py) — SHA relationship helpers for PR review state. (47 lines)
 - [`target_branch.py`](target_branch.py) — Target branch hard-gate evaluation. (69 lines)

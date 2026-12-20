@@ -9,7 +9,7 @@ from headless_pr_workflow.re_review_needed import summarize_re_review_needed
 from headless_pr_workflow.review_sha import summarize_review_sha
 
 from tests.github_scenarios import (
-    CODEX_USAGE_LIMIT_BODY,
+    CODEX_USAGE_LIMIT_BODIES,
     HEAD_SHA,
     OLD_SHA,
     build_pr_context,
@@ -222,9 +222,10 @@ def test_pr_298_real_timeline_passes_with_codex_review():
     assert approval.codex_review.reviewed_commit_prefix == "8e77192341"
 
 
-def test_usage_limit_reply_after_clean_review_does_not_supersede_it():
+@pytest.mark.parametrize("usage_limit_body", CODEX_USAGE_LIMIT_BODIES, ids=("usage-limits", "for-code-reviews"))
+def test_usage_limit_reply_after_clean_review_does_not_supersede_it(usage_limit_body):
     context = scenario_codex_review(
-        timeline=(commit_event(HEAD_SHA), codex_comment(), codex_comment(CODEX_USAGE_LIMIT_BODY)),
+        timeline=(commit_event(HEAD_SHA), codex_comment(), codex_comment(usage_limit_body)),
     )
 
     _assert_gate_passes_everywhere(context, approval_source="codex-review", satisfied_by="codex-review")
@@ -318,10 +319,16 @@ def test_usage_limit_reply_after_clean_review_does_not_supersede_it():
             id="g-user-account-with-the-bot-login",
         ),
         pytest.param(
-            scenario_codex_review(timeline=(commit_event(HEAD_SHA), codex_comment(CODEX_USAGE_LIMIT_BODY))),
+            scenario_codex_review(timeline=(commit_event(HEAD_SHA), codex_comment(CODEX_USAGE_LIMIT_BODIES[0]))),
             "invalid",
             "latest Codex comment is a usage-limit reply, not a clean review result",
             id="h-usage-limit-reply",
+        ),
+        pytest.param(
+            scenario_codex_review(timeline=(commit_event(HEAD_SHA), codex_comment(CODEX_USAGE_LIMIT_BODIES[1]))),
+            "invalid",
+            "latest Codex comment is a usage-limit reply, not a clean review result",
+            id="h-usage-limit-reply-for-code-reviews",
         ),
         pytest.param(
             scenario_codex_review(
