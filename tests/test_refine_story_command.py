@@ -142,6 +142,67 @@ def test_catch_all_sort_command_writes_only_the_outcome() -> None:
     assert "Command: catch-all-sort" in text.split("## Session Summary", 1)[1]
 
 
+def _decision_outcome() -> str:
+    step = _command("catch-all-sort.md").split("## Catch-all sort", 1)[1].split("\n## ", 1)[0]
+    return step.split("4. **Decision:**", 1)[1].split("Record the outcome where code can read it:", 1)[0]
+
+
+def test_catch_all_sort_decision_offers_the_homes_in_order() -> None:
+    text = _decision_outcome()
+    options = [
+        "- a) an existing open Epic with a merged spec, never the catch-all Epic:",
+        "- b) a new Epic: a working title and a goal paragraph of at most five sentences;",
+        "- c) close the issue as not planned;",
+        "- d) the PO one-off, listed only when a merged spec decides the content, naming that spec and its decision.",
+    ]
+    positions = [text.index(option) for option in options]
+    assert positions == sorted(positions)
+    assert "an open `type:epic` issue other than the catch-all Epic (`CATCH_ALL_EPIC` in `src/headless_pr_workflow/catch_all.py`) whose merged spec passes `scripts/spec-check`" in text
+    assert "a proposed Feature title and 1–3 draft Feature criteria, each one testable sentence with no `F<k>.<m>` id" in text
+    assert "So a blocker has 3 or 4 options." in text
+    assert "No option names spec #530 as a home." in text
+    assert "`Recommendation:` names exactly one letter." in text
+    assert "`docs/PROJECT-STATUS.md` → Declaration format (2–4 options, one line each in `Options:`)" in text
+    assert "The issue body and its criteria stay unchanged." in text
+
+
+def test_catch_all_sort_decision_renders_a_next_step_per_option() -> None:
+    text = _decision_outcome()
+    rule = "Every option's `Next step <letter>:` line is made by `hpw next-step render`"
+    assert rule in text and "never by hand" in text.split(rule, 1)[1].split("\n", 1)[0]
+    steps = text.split("**Next steps.**", 1)[1]
+    assert '- a) `--command /spec --number <epic> --where "Claude Code or Codex"`' in steps
+    assert "- b) `--command '/spec \"<working title>\"' --number <n> --where \"Claude Code or Codex\"`" in steps
+    assert "then the PO replies `Home: #<epic>` with `/unblock` on #<n>" in steps
+    assert '- c) and d) `--command /unblock --number <n> --where "a reply on GitHub"`' in steps
+    assert "`<n>` is the catch-all issue's number." in steps
+
+
+def test_catch_all_sort_decision_states_the_pick_and_recommendation_rules() -> None:
+    text = _decision_outcome()
+    pick = text.split("**How the proposed Epic is picked.**", 1)[1].split("\n\n", 1)[0]
+    assert "the Epic named in `Found under:` when the finding is in that spec's area" in pick
+    assert "names the most of the finding's files, commands or docs, lowest number on a tie" in pick
+    assert "option a) is still listed with the closest Epic, and b) is recommended" in pick
+    rec = text.split("**How the recommendation is chosen.**", 1)[1].split("\n\n", 1)[0]
+    assert rec.index("d) when a merged spec decides the content") < rec.index(
+        "Otherwise a) when the picked Epic's spec names the finding's area") < rec.index("Otherwise b).")
+    assert "c) when the finding no longer reproduces on `main` or another issue already covers it" in rec
+    drafts = text.split("**Draft criteria and goal paragraph.**", 1)[1].split("\n\n", 1)[0]
+    assert "only from the issue's `Reason`/Goal, its `Origin:` link and the picked spec's Goal" in drafts
+    assert "a block after the declaration's fields, headed `Proposals (not scope):`" in drafts
+    assert "only the PO's `/spec` session makes them scope" in drafts and "(ADR-009 item 4)" in drafts
+
+
+def test_pipeline_doc_describes_the_catch_all_decision_options() -> None:
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "REFINEMENT-PIPELINE.md").read_text(encoding="utf-8")
+    sort = doc.split("### Catch-all sort", 1)[1].split("\n### ", 1)[0]
+    assert "The Decision declaration offers homes for the finding, in this order: a) an existing open Epic" in sort
+    assert sort.index("b) a new Epic") < sort.index("c) closing the issue as not planned") < sort.index("d) the PO one-off")
+    assert "never #530" in sort and "`Recommendation:` names exactly one letter" in sort
+    assert '`/spec "<working title>" <n>` in `Claude Code or Codex`' in sort
+
+
 @pytest.mark.parametrize("name", ["refine-story.md", "refine-bug.md", "refine-task.md"])
 def test_refine_commands_point_to_the_catch_all_sort_command(name: str) -> None:
     text = _command(name)
