@@ -19,6 +19,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_approval_check.py`](test_approval_check.py) — Tests of the approval check: a current, stale, missing or change-requesting review decides the approval status. (324 lines)
 - [`test_atlas.py`](test_atlas.py) — Tests for the atlas module on temporary git repositories built in tmp_path. (254 lines)
 - [`test_atlas_hpw.py`](test_atlas_hpw.py) — HPW's switch-on of the atlas check (issue #977): the config, its limits and the policy sentence. (158 lines)
+- [`test_atlas_reading.py`](test_atlas_reading.py) — Tests of the E4 reading count over saved dispatcher job logs (#992, Epic #735). (257 lines)
 - [`test_atlas_session_instruction.py`](test_atlas_session_instruction.py) — The code atlas instruction in AGENTS.md, /implement, /refine and /review (issue #993). (38 lines)
 - [`test_board_status_debounce.py`](test_board_status_debounce.py) — The ``debounce`` step of ``scripts/dispatcher-workflow-step.sh`` (issue #653). (86 lines)
 - [`test_board_status_workflow.py`](test_board_status_workflow.py) — Event delivery and the shared board-writer job contract (#573). (282 lines)

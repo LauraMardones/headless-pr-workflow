@@ -6,6 +6,7 @@ Detailed map of the PR automation: [PR automation map](../../docs/PR-AUTOMATION-
 - [`__init__.py`](__init__.py) — Headless PR Workflow core package. (5 lines)
 - [`approval_check.py`](approval_check.py) — Approval evaluation helpers for PR review state. (19 lines)
 - [`atlas.py`](atlas.py) — Atlas check and map generator: file descriptions and folder maps (stdlib-only). (448 lines)
+- [`atlas_reading.py`](atlas_reading.py) — Counts the read calls before the first code edit of each /implement session (Epic #735 E4). (221 lines)
 - [`bookkeeping_failure_notice.py`](bookkeeping_failure_notice.py) — Tell the PO when a Codex review bookkeeping run fails (issue #330). (130 lines)
 - [`branch_cleanup.py`](branch_cleanup.py) — Conservative branch cleanup: identify and optionally delete stale merged branches. (564 lines)
 - [`catalog.py`](catalog.py) — Command catalog for the headless PR workflow CLI. (56 lines)
