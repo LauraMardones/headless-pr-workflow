@@ -284,7 +284,7 @@ def evaluate_codex_review(context: PullRequestContext) -> CodexReviewSummary:
                 prefix,
                 "a newer Codex review submission follows the clean Codex review comment",
             )
-        if event.kind == "comment" and classify_codex_event(event) not in {"clean", "usage-limit", "status"}:
+        if event.kind == "comment" and classify_codex_event(event) not in {"clean", "usage-limit", "status", "not-served"}:
             return CodexReviewSummary(
                 "superseded",
                 comment_url,

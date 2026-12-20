@@ -16,6 +16,7 @@ from tests.github_scenarios import (
     build_review,
     codex_clean_body,
     codex_comment,
+    codex_findings_body,
     codex_findings_review,
     codex_pr_378_clean_receipt_body,
     commit_event,
@@ -231,6 +232,25 @@ def test_usage_limit_reply_after_clean_review_does_not_supersede_it(usage_limit_
     _assert_gate_passes_everywhere(context, approval_source="codex-review", satisfied_by="codex-review")
 
 
+# The connector's reply to a review request from an account Codex does not serve (#715, #1003).
+CODEX_NOT_SERVED_LINK = (
+    "To use Codex here, [create a Codex account and connect to github]"
+    "(https://chatgpt.com/codex/cloud/settings/connectors)."
+)
+CODEX_NOT_SERVED_PLAIN = "To use Codex here, create a Codex account and connect to github."
+
+
+@pytest.mark.parametrize("not_served", [CODEX_NOT_SERVED_LINK, CODEX_NOT_SERVED_PLAIN], ids=["link", "plain"])
+def test_not_served_reply_after_clean_review_does_not_supersede_it(not_served):
+    context = scenario_codex_review(
+        timeline=(commit_event(HEAD_SHA), codex_comment(), codex_comment(not_served)),
+    )
+
+    approval = _assert_gate_passes_everywhere(context, approval_source="codex-review", satisfied_by="codex-review")
+
+    assert approval.codex_review.status == "accepted"
+
+
 # AC2 (a)-(k): each case fails path 1 and, with no other evidence, the gate.
 
 
@@ -268,6 +288,59 @@ def test_usage_limit_reply_after_clean_review_does_not_supersede_it(usage_limit_
             "superseded",
             "a newer Codex comment that is not a clean result follows the clean Codex review comment",
             id="c-newer-comment-with-findings",
+        ),
+        pytest.param(
+            scenario_codex_review(
+                timeline=(
+                    commit_event(HEAD_SHA),
+                    codex_comment(),
+                    codex_comment(CODEX_NOT_SERVED_PLAIN),
+                    codex_findings_review(HEAD_SHA),
+                ),
+            ),
+            "superseded",
+            "a newer Codex review submission follows the clean Codex review comment",
+            id="c-not-served-reply-then-findings-review",
+        ),
+        pytest.param(
+            scenario_codex_review(
+                timeline=(
+                    commit_event(HEAD_SHA),
+                    codex_comment(),
+                    codex_comment(CODEX_NOT_SERVED_LINK),
+                    codex_comment(codex_findings_body(HEAD_SHA[:10])),
+                ),
+            ),
+            "superseded",
+            "a newer Codex comment that is not a clean result follows the clean Codex review comment",
+            id="c-not-served-reply-then-findings-comment",
+        ),
+        pytest.param(
+            scenario_codex_review(
+                timeline=(
+                    commit_event(HEAD_SHA),
+                    codex_comment(),
+                    codex_comment(CODEX_NOT_SERVED_PLAIN),
+                    codex_comment("Codex found two problems in this change."),
+                ),
+            ),
+            "superseded",
+            "a newer Codex comment that is not a clean result follows the clean Codex review comment",
+            id="c-not-served-reply-then-unknown-comment",
+        ),
+        pytest.param(
+            scenario_codex_review(
+                timeline=(
+                    commit_event(HEAD_SHA),
+                    codex_comment(),
+                    codex_comment(CODEX_NOT_SERVED_PLAIN),
+                    commit_event(OLD_SHA),
+                    commit_event(HEAD_SHA),
+                ),
+            ),
+            "stale",
+            "a commit or force-push was added to the PR after the clean Codex review comment",
+            id="f-not-served-reply-then-commit",
         ),
         pytest.param(
             scenario_codex_review(linked_issues=(linked_story("executor:codex"),)),
