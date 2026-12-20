@@ -21,6 +21,7 @@ Detailed map of the PR automation: [PR automation map](../../docs/PR-AUTOMATION-
 - [`closure_model.py`](closure_model.py) — Data types, constants and evidence protocols of the verify-closure decision model. (359 lines)
 - [`closure_verification.py`](closure_verification.py) — Deterministic decision model for the verify-closure workflow command. (717 lines)
 - [`codex_review_bookkeeping.py`](codex_review_bookkeeping.py) — Deterministic follow-up to a Codex review of a Claude-implemented PR (ADR-006). (1205 lines)
+- [`file_size.py`](file_size.py) — File-size rule: a 500-line warning, a 1,000-line stop limit and a ratchet (issue #919). (208 lines)
 - [`merge_owner.py`](merge_owner.py) — Merge ownership gate evaluation. (176 lines)
 - [`merge_pr.py`](merge_pr.py) — Merge planning and guarded execution built on canonical pre-merge readiness. (196 lines)
 - [`next_action.py`](next_action.py) — Next safe workflow action advisory command. (419 lines)
