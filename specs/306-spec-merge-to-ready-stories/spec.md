@@ -22,6 +22,7 @@ In:
 - Just-in-time Feature breakdown: the Tech Lead breaks the next Feature into stories only when the ready buffer needs refilling and no story from an earlier breakdown is left to refine. A story that cannot be refined now, because it waits for the PO's answer to a decision blocker or its last refinement failed, does not hold back the next breakdown. The Epic-to-Feature breakdown still happens at once after a spec merge.
 - Order between Epics: the PO sets a priority label on an Epic and the scheduler follows it. Equal priority falls back to the earlier spec merge.
 - Re-refinement after a scope change: affected Features and stories are re-refined before any of them is implemented further.
+- Re-refinement after `/unblock` for a story in flight: a Story, Task or Bug with an open linked PR, whose latest refinement is older than the PO's `/unblock` on its decision blocker, is refined again by the scheduler, as a story with a stale spec record is. No fix round, conflict round, `/review` or `/merge` starts for it before that. This also holds when the PO's answer waives a review finding. One exception: an answer that `/implement` records itself under spec #519 (E5) needs no refinement. `docs/commands/dispatcher-scheduler.md` states the rule (#824, Feature #876; taken over from spec #530).
 - The scheduler: a script, with no model, chooses the next action from hard dependencies, priority, queue limits, the WIP limit of two and file overlap. It replaces the board trigger in the dispatcher, including for starting implementation.
 - The board shows facts: only the scheduler writes status, it overwrites manual moves, and the intent statuses are removed or renamed. `/implement`, `/review`, `/merge` and `/cleanup` stop moving cards.
 - The board follows events: the scheduler's writer runs on every dispatcher run and also on PR and issue events, such as a PR opened, marked ready for review or merged, or an issue closed. The board then shows a session's result within two minutes, while the session still runs. The writer stays the only writer, two writes never leave an older status on an item, and it writes nothing while `DISPATCHER_ENABLED` is not `true`.
@@ -49,6 +50,8 @@ Out:
 - Pre-delivery intake (#236).
 - Adding a missing `Parent epic:` or `Feature group:` line automatically, or moving such an issue to the catch-all. The comment only reports.
 - A hook that stops a plain `gh issue create` in an assistant session (#699 → Out of scope).
+- Letting the review loop or the board handle a story whose refinement is older than the PO's `/unblock` (#824 option b). The board shows such a story as Not refined until it is re-refined.
+- How `/implement` continues after the PO answers its own decision blocker. Spec #519 (E5, Feature #878) owns it.
 
 ## Acceptance Criteria
 
@@ -58,8 +61,8 @@ The proof Epic is the first Epic whose spec merges after this Epic's work is in 
   - **Verified by:** closure evidence showing that the proof Epic's issue timelines contain no PO comment or command between the spec merge and the stories being ready, and that an Epic without a merged spec had no refinement activity in the same period, with the scheduler naming the missing spec as the reason.
 - **E2:** Every Feature criterion and every story criterion names the parent criterion it serves, and every Epic criterion is covered. A Story, Task or Bug opened without a `Parent epic:` or a `Feature group:` line gets a comment within two minutes that names the missing line and how to fix it.
   - **Verified by:** closure evidence with the coverage check's output for the proof Epic, showing no uncovered Epic criterion and no criterion without a parent. The PO follows one chain from a story criterion up to an Epic criterion. The evidence also shows one real issue opened without one of those lines, with the time it was opened and the time of the comment, within two minutes; when no such issue was opened, the tests for the comment are the evidence.
-- **E3:** Refinement makes no product decision. What the spec does not settle, including a merged spec that fails the Definition of Ready, reaches the PO as a decision blocker, and refinement resumes after the PO's answer.
-  - **Verified by:** the PO posts a usage finding that contradicts a criterion of a story not yet refined. The next refinement raises a decision blocker and leaves the criterion unchanged, and it continues after the PO's `/unblock` comment. Closure evidence also shows the spec check's tests for a spec that fails the Definition of Ready.
+- **E3:** Refinement makes no product decision. What the spec does not settle, including a merged spec that fails the Definition of Ready, reaches the PO as a decision blocker, and refinement resumes after the PO's answer. This also holds for a story with an open PR: the scheduler refines it again after the PO's `/unblock`, and no fix round, conflict round, review or merge starts for it before that. The one exception is an answer that `/implement` records itself under spec #519 (E5).
+  - **Verified by:** the PO posts a usage finding that contradicts a criterion of a story not yet refined. The next refinement raises a decision blocker and leaves the criterion unchanged, and it continues after the PO's `/unblock` comment. Closure evidence also shows the spec check's tests for a spec that fails the Definition of Ready. For a story with an open PR, it shows passing tests in which such a story is chosen for refinement with the reason `unblocked` and no fix round, conflict round, review or merge starts for it before that, and `docs/commands/dispatcher-scheduler.md` on `main` stating the rule.
 - **E4:** A story becomes ready to implement only when it is refined and every hard dependency is closed. The ready buffer holds 3–5 stories while unrefined work remains. A refined story that waits for a hard dependency counts toward the buffer, and an unrefined hard dependency of such a story is refined even when the buffer is full; only those dependencies take the buffer above five. A Feature is broken into stories only when the buffer needs refilling and no story from an earlier breakdown is left to refine.
   - **Verified by:** closure evidence from the proof Epic showing a refined story becoming ready on the next scheduler run after its last hard dependency closed, and a buffer that was refilled when it dropped below three and exceeded five only through hard dependencies of waiting stories. The evidence also shows a scheduler run that skipped an unrefined Feature while a story from an earlier breakdown was left to refine, and the run that broke that Feature down once none was left. It also shows a scheduler run that refined an unrefined hard dependency of a waiting story while the buffer was full; when the proof Epic has no such case, the scheduler's tests for it are the evidence.
 - **E5:** Moving a board card starts no work, and the board is corrected. The pause switch stops new refinement.
@@ -237,6 +240,26 @@ The proof Epic is the first Epic whose spec merges after this Epic's work is in 
 
 **Chosen:** A hook that stops a plain `gh issue create` in an assistant session is not part of this Epic, as #699 states. The PO may ask for it later.
 **Rejected:** Take it into this Epic — #699 left it out, and the comment covers every way an issue is opened, including the GitHub web form.
+
+### A story with an open PR is re-refined after `/unblock` — 2026-12-08
+
+**Chosen:** A Story, Task or Bug with an open linked PR, whose latest refinement is older than the PO's `/unblock` on its decision blocker, is refined again by the scheduler, as a story with a stale spec record is. No fix round, conflict round, `/review` or `/merge` starts for it before that. The PO chose this on #824 (option a, [reply](https://github.com/LauraMardones/headless-pr-workflow/issues/824#issuecomment-7529359115), 2026-12-08). Spec #530 first held the rule as its E11 and moved it to this Epic on 2026-12-13, with Feature #876 and bug #824. Reconfirmed by the PO on 2026-12-20, as the whole of this scope change. Evidence on #824: on 2026-12-07 the PO answered the decision blocker on #775 while PR #820 was open. The scheduler chose no refinement and no review was requested, so the story waited with no blocker until a manual `/refine 775`.
+**Rejected:** The review loop keeps handling the story (#824 option b) — review and merge would go on before the PO's answer is refined. Neither (#824 option c) — a story in this state can still wait with no blocker.
+
+### An answer that `/implement` records itself needs no refinement — 2026-12-20
+
+**Chosen:** The rule does not apply to an answer that `/implement` records itself under spec #519 (E5): there, work continues on the same PR with no `/refine` session. Every other answer on a story with an open PR is refined first, including an answer that changes scope. This narrows the decision of 2026-12-08, which was written the day before spec #519 gained E5.
+**Rejected:** Refine first after every answer — one rule, but one extra session for each answer to an `/implement` blocker, and it would reverse the PO's decision in spec #519.
+
+### A waiver of a review finding is refined like any other answer — 2026-12-20
+
+**Chosen:** When the PO waives a review finding and replies `/unblock` on a story with an open PR, the story is refined again before work continues. One rule covers both answers the PO can give: waive the finding, or fix it in the story, which changes the story's criteria.
+**Rejected:** Skip refinement after a waiver — it saves one short session per waiver, but needs one more rule that recognises a waiver and counts the story as refined.
+
+### The re-refinement after `/unblock` is part of E3 — 2026-12-20
+
+**Chosen:** E3 is amended, because it already says that refinement resumes after the PO's answer. The evidence is passing tests and the scheduler document, as the PO chose in spec #530 on 2026-12-09.
+**Rejected:** A new criterion E9 — one more closure check for the same outcome, refinement that resumes after the PO's answer.
 
 ## Checked Against
 
