@@ -289,7 +289,10 @@ def test_dry_run_runs_no_script(tmp_path):
 
 def test_only_implement_and_review_go_through_invoke_executor_command():
     calls = re.findall(r'invoke_executor_command "(\w+)"', INVOKE)
-    assert sorted(set(calls)) == ["implement", "refine", "review"]  # refine: issue #319
+    # refine (issue #319) and catch-all-sort (issue #999) go through run_session_then_end, the one "$command" call
+    calls += re.findall(r'run_session_then_end ([\w-]+) ', INVOKE)
+    assert sorted(set(calls)) == ["catch-all-sort", "implement", "refine", "review"]
+    assert len(re.findall(r'invoke_executor_command "\$command"', INVOKE)) == 1
 
 
 def test_merge_and_cleanup_path_does_not_use_sessions_allowance_or_budget():

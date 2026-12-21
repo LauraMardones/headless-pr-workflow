@@ -131,7 +131,7 @@ scripts/hpw dispatcher scheduler next --repo <owner/repo> --in-implementation <n
 **Order of actions in a run** (#460 → Decisions "Order of actions in a run"). One model session at a time:
 
 1. work in flight, found from pull request facts (the resume pass: the merge step, fix rounds, pending hand-offs, the review step, conflict rounds; see [Work in flight from PR facts](DISPATCHER-REVIEW-LOOP.md#work-in-flight-from-pr-facts));
-2. then one scheduler decision for new work. The scheduler orders the rest: re-refinement of stale issues (Epic first), Epic refinement after a new spec merge, Feature refinement, the start of a ready story's implementation, and story refinement for the ready buffer.
+2. then one scheduler decision for new work. The scheduler orders the rest: first the sort of an unsorted catch-all issue (issue #999), then re-refinement of stale issues (Epic first), Epic refinement after a new spec merge, Feature refinement, the start of a ready story's implementation, and story refinement for the ready buffer.
 
 **When it is asked.** The poll asks to decide whether the invoke step runs. The invoke step (`dispatcher-invoke.sh --repo <owner/repo>`, no `--issue`) asks again right before it starts new work, after the work in flight, so the decision uses fresh facts. After a finished `/implement` cycle (the hand-off to the Codex review loop), and after a story the run skips as non-executable, the next story also comes from a new scheduler call, not from the board.
 
@@ -139,6 +139,7 @@ scripts/hpw dispatcher scheduler next --repo <owner/repo> --in-implementation <n
 
 | Result | What the dispatcher does |
 |---|---|
+| `sort #N` | One `/catch-all-sort #N` session ([Catch-all sort sessions](#catch-all-sort-sessions)); the run ends after it, with no chained session. |
 | `refine #N` | One refinement session for `#N` through the `--refine` path ([Refinement sessions](#refinement-sessions)); the run ends after it, with no chained session. |
 | `implement #N` | `/implement #N` with the usual cycle; the dispatcher writes no board status ([Board status](#board-status--the-only-writer)). A story this run already started or skipped is not started again: the run exits `0`. |
 | `idle` | No new-work session. The run log has `[SCHEDULER] idle`. Exit code unchanged. |
@@ -160,7 +161,7 @@ scripts/hpw dispatcher scheduler next --repo <owner/repo> --in-implementation <n
 
 **Gates, unchanged for both kinds.** The pause switch (`DISPATCHER_ENABLED` not `true`: the workflow guard skips the poll and the invoke step, so the scheduler is not called and no session starts), the [usage limit](#usage-limit), the [allowance reserve](#subscription-allowance-and-reserve) and one session at a time (the workflow's `concurrency` group).
 
-**Poll output.** The poll's JSON has `next_issue` (the issue of a `refine` or `implement` action, or `null`), `next_action` (the scheduler's `action` object: `kind`, `issue`, `type`, `epic`, `step`, `reason`; or `null`) and `scheduler_result` (`refine`, `implement`, `idle` or `unreadable`). It no longer has `ready_for_implementation` or `ready_for_refinement`. When the work-in-flight read of the open pull requests or open issues fails because the GitHub rate limit is used up, the poll prints one `[RATE LIMIT] <step>: GitHub API rate limit used up; resets <UTC time | unknown>; next: <what happens next>` line (built by `hpw dispatcher rate-limit report` from the failed read's error text, see [GitHub quota stop](#github-quota-stop); the reset comes from `GET /rate_limit`, which does not count against the limit; `unknown` when that read fails too) before `Error: could not read the work in flight.`, and exits `1` as before; a failed read that is not a rate limit prints no such line (issue #660). The workflow's invoke-step condition is unchanged in meaning: the step runs when `next_issue` is set or `resumable` is true.
+**Poll output.** The poll's JSON has `next_issue` (the issue of a `sort`, `refine` or `implement` action, or `null`), `next_action` (the scheduler's `action` object: `kind`, `issue`, `type`, `epic`, `step`, `reason`; or `null`) and `scheduler_result` (`sort`, `refine`, `implement`, `idle` or `unreadable`). It no longer has `ready_for_implementation` or `ready_for_refinement`. When the work-in-flight read of the open pull requests or open issues fails because the GitHub rate limit is used up, the poll prints one `[RATE LIMIT] <step>: GitHub API rate limit used up; resets <UTC time | unknown>; next: <what happens next>` line (built by `hpw dispatcher rate-limit report` from the failed read's error text, see [GitHub quota stop](#github-quota-stop); the reset comes from `GET /rate_limit`, which does not count against the limit; `unknown` when that read fails too) before `Error: could not read the work in flight.`, and exits `1` as before; a failed read that is not a rate limit prints no such line (issue #660). The workflow's invoke-step condition is unchanged in meaning: the step runs when `next_issue` is set or `resumable` is true.
 
 **The `no-feature` note (issue #616, F2.11).** A story the scheduler skips with `no-feature` (no `Feature group:` line) is shown to the Tech Lead on the issue, not only in the `[SCHEDULER] skip` run-log line. The poll hands the scheduler's output to `hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]`, which posts one comment on each such issue through the verified comment write (Block 1). The comment has the heading `## Not scheduled: no Feature group`, names the reason and the fix (add `Feature group: #<n>` naming a Feature of the story's Epic), and ends with the marker `<!-- hpw:dispatcher action=no-feature-note -->`.
 
@@ -765,6 +766,12 @@ An `[ALLOWANCE ERROR]` on every poll with work most likely means the undocumente
 `[REFINE] #<n>: starting /refine on <model>` is logged before the gates run. `--dry-run` prints `[DRY RUN] Would start Claude Code (<model>) on the subscription for /refine <n>` and starts nothing.
 
 **After `/unblock`.** A refinement decision blocker answered with a standalone `/unblock` line is resumed by a fresh `--refine <n>` session that reads the answer (`refine.md` → Tech Lead rules → Resume after `/unblock`). The mode posts no CLAIM or CONFIRM marker and moves nothing. Deciding when that session is due is #473.
+
+## Catch-all sort sessions
+
+A `sort #N` decision of the [scheduler](#scheduler-new-work-from-github-facts) (issue #999, Feature #909 → F13.3) starts one sort-only session: `.claude/commands/catch-all-sort.md` with `$ARGUMENTS` set to `<n>`, through `invoke_executor_command()` on `claude-code-sonnet`, whatever the issue's `executor:` label. It shares `run_session_then_end()` with the refinement session, so the failure stop, the usage limit, the allowance reserve, the session count, the pause at a provider usage limit and the failed-session blocker are the same as for [Refinement sessions](#refinement-sessions). The run ends after the session, with no chained session. There is no manual input for it.
+
+The run log has `Scheduler: sort #<n>; one catch-all sort session, then the run ends.`, then `[SORT] #<n>: starting /catch-all-sort on <model>` and, after a successful session, `[SORT] #<n>: /catch-all-sort finished`. A failed session posts the failure blocker of a failed `/refine` with step `/catch-all-sort` and exits `1`. `--dry-run` prints `[DRY RUN] Would start Claude Code (sonnet) on the subscription for /catch-all-sort <n>` and starts nothing. The session writes the sort entry or a decision blocker; until it does, the next run chooses the same issue again.
 
 ## Pause at a provider usage limit
 

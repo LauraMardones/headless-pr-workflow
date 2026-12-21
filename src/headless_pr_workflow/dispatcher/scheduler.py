@@ -3,11 +3,12 @@
 # Chooses the dispatcher's next new-work action from the facts of ``hpw dispatcher
 # facts read``: which Epic, Feature or story to refine, or which ready story to
 # start implementing (steps 2 to 6 of #460 → "Order of actions in a run"; step 1,
-# work in flight, stays with the dispatcher). ``choose_next`` is pure: it gets no
+# work in flight, stays with the dispatcher), and ahead of them which unsorted
+# catch-all issue to sort (issue #999). ``choose_next`` is pure: it gets no
 # gateway and writes nothing. ``next_action`` reads the facts with ``read_facts``
 # unless they are given.
 #
-# Result words and exit codes: ``refine`` and ``implement`` (0), ``idle`` (1:
+# Result words and exit codes: ``sort``, ``refine`` and ``implement`` (0), ``idle`` (1:
 # nothing to do), ``unreadable`` (3: the facts or the limits cannot be used).
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ OPERATION = "next"
 
 LIMIT_NAMES = ("WIP_LIMIT_IMPLEMENTATION", "READY_BUFFER_MIN", "READY_BUFFER_MAX")
 
-_EXIT_BY_RESULT = {"refine": EXIT_OK, "implement": EXIT_OK, "idle": EXIT_NO, "unreadable": EXIT_UNREADABLE}
+_EXIT_BY_RESULT = {"sort": EXIT_OK, "refine": EXIT_OK, "implement": EXIT_OK, "idle": EXIT_NO, "unreadable": EXIT_UNREADABLE}
 _PRIO = re.compile(r"^prio:P(\d+)$")
 _PREFIX = re.compile(r"^F(\d+)$")
 _NO_RANK = 1_000_000
@@ -232,6 +233,20 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
     def add(entry: dict[str, Any], kind: str, epic: int, step: int, group: int, reason: str, sort_key: tuple) -> None:
         candidates.append(_Candidate(entry, kind, epic, step, group, reason, sort_key))
 
+    # ── Catch-all sort: after step 1, before step 2 (issue #999) ─────────────
+    # Held only by unreadable facts, --exclude (below) and an open Blocked Declaration of another type; not by the
+    # ready buffer, the WIP limit, the Epic or Feature order or the executor: label. Never a step-6 candidate.
+    unsorted = {n for n, i in issues.items() if i.get("type") in STORY_TYPES and i.get("unsorted") is True}
+    for number in sorted(unsorted):
+        entry = issues[number]
+        held = spec_record_gate(entry)
+        if held and held.startswith("unreadable:"):
+            skip(number, held)
+        elif any((entry.get(name) or {}).get("state") == "open" for name in ("dependency_blocker", "other_blocker")):
+            skip(number, "sort-held: open blocker")
+        else:
+            add(entry, "sort", entry.get("epic"), 1, 0, "unsorted", (number,))
+
     # ── Epics: steps 2 and 3 ─────────────────────────────────────────────────
     ready_epics: set[int] = set()  # Epics whose Features and stories may be refined
     for number, epic in sorted(epics.items()):
@@ -286,6 +301,8 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
             feature_dependency_of[holder] = min(feature_dependency_of.get(holder, waiting_number), waiting_number)
 
     for number, entry in sorted(issues.items()):
+        if number in unsorted:
+            continue  # the sort step's
         kind = entry.get("type")
         held = spec_record_gate(entry)
         if held and held.startswith("unreadable:"):
@@ -386,8 +403,8 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
         return c.entry.get("type") in STORY_TYPES and c.entry.get("executor") == CODEX_EXECUTOR_LABEL
 
     # A story with more than one executor: label is picked by neither runner; the skip reason reports it (#712).
-    conflicting = {c.entry["number"]: c.entry["executor"] for c in candidates
-                   if c.entry.get("type") in STORY_TYPES and " " in str(c.entry.get("executor") or "")}  # fmt: skip
+    conflicting = {c.entry["number"]: c.entry["executor"] for c in candidates if c.kind != "sort"
+                   and c.entry.get("type") in STORY_TYPES and " " in str(c.entry.get("executor") or "")}  # fmt: skip
     for number, labels in conflicting.items():
         skip(number, f"conflicting-executor-labels {labels}")
     candidates = [c for c in candidates if c.entry["number"] not in conflicting]

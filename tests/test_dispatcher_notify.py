@@ -165,7 +165,8 @@ def test_a_bash_copy_of_the_rule_fails_the_guard(tmp_path):
 
 NEW_WORK = "<new work>"
 # resume_implement is the /implement of the fix-round and continue-draft steps (#775).
-PATHS = {NEW_WORK: "new work", "run_refine": "--refine", "resume_implement": "resume pass",
+# run_session_then_end is the session of --refine and of the catch-all sort (#999).
+PATHS = {NEW_WORK: "new work", "run_session_then_end": "--refine and sort", "resume_implement": "resume pass",
          "run_conflict_round": "resume pass",
          "resume_review_story": "resume pass"}
 CALL = re.compile(r"^\s*(notify_decision_blocker (scan|open) .*)$")
@@ -203,7 +204,7 @@ def test_a_path_changed_to_another_mode_is_detected():
     text = INVOKE.read_text(encoding="utf-8")
     changed = text.replace('    notify_decision_blocker open "$n" "$title"', '    notify_decision_blocker scan "$n" "$title"')
     assert changed != text
-    modes = [CALL.match(line).group(2) for line in notify_calls(changed)["run_refine"]]  # type: ignore[union-attr]
+    modes = [CALL.match(line).group(2) for line in notify_calls(changed)["run_session_then_end"]]  # type: ignore[union-attr]
     assert modes == ["scan", "scan"]
 
 

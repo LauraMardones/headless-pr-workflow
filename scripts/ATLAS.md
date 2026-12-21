@@ -13,7 +13,7 @@ Detailed maps: [PR automation map](../docs/PR-AUTOMATION-MAP.md) and [dispatcher
 - [`dispatcher-allowance.sh`](dispatcher-allowance.sh) — scripts/dispatcher-allowance.sh (294 lines)
 - [`dispatcher-change-check.sh`](dispatcher-change-check.sh) — Deterministic, read-only checks for dispatcher and Slack shell changes. (461 lines)
 - [`dispatcher-cleanup.sh`](dispatcher-cleanup.sh) — scripts/dispatcher-cleanup.sh — /cleanup as a deterministic script (issue #264). (146 lines)
-- [`dispatcher-invoke.sh`](dispatcher-invoke.sh) — scripts/dispatcher-invoke.sh (2881 lines)
+- [`dispatcher-invoke.sh`](dispatcher-invoke.sh) — scripts/dispatcher-invoke.sh (2880 lines)
 - [`dispatcher-merge.sh`](dispatcher-merge.sh) — scripts/dispatcher-merge.sh — /merge as a deterministic script (issue #264). (218 lines)
 - [`dispatcher-notify-retry.sh`](dispatcher-notify-retry.sh) — scripts/dispatcher-notify-retry.sh (444 lines)
 - [`dispatcher-poll.sh`](dispatcher-poll.sh) — scripts/dispatcher-poll.sh (443 lines)

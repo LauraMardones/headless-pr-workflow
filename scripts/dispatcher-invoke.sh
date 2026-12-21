@@ -1601,9 +1601,8 @@ fix_round_facts() {
 # invoke_executor_command(), so the usage limit, the allowance check, the token
 # cleaning and the session count are the implementation session's. It runs no
 # resume pass, no /implement, no branch, no push, no PR and no board write: the
-# /refine command writes the board status itself. A refinement decision blocker
-# answered with /unblock needs nothing here: a fresh session reads the answer.
-# The tier comes from the issue's type, not from its executor: label.
+# /refine command writes the board status itself. A decision blocker answered with /unblock needs
+# nothing here: a fresh session reads the answer. The tier comes from the issue's type, not its executor: label.
 
 # Executor tier of a refinement session by issue type (data, not logic): Epic and
 # Feature refinement slice scope and write criteria, the rest fills a known format.
@@ -1622,38 +1621,33 @@ refine_executor_label() {
     echo "${REFINE_TIER_BY_TYPE[$t]:-${REFINE_TIER_BY_TYPE[default]}}"
 }
 
-run_refine() {
-    local n="$REFINE_ISSUE" issue title labels native label rc=0
-    LAST_ACTION="refinement of #$n"
-    issue=$(gh api "repos/$REPO/issues/$n") || {
-        echo "Error: Could not fetch issue #$n from $REPO." >&2; exit 1; }
+# run_session_then_end <command> <n> <tag> [<label>] — one /<command> session for #n, then the run ends: the
+# refinement and the catch-all sort (issue #999) share it. No label: the refinement tier of the issue's type.
+run_session_then_end() {
+    local command="$1" n="$2" tag="$3" label="${4:-}" issue title rc=0
+    issue=$(gh api "repos/$REPO/issues/$n") || { echo "Error: Could not fetch issue #$n from $REPO." >&2; exit 1; }
     title=$(jq -r '.title // ""' <<< "$issue")
-    labels=$(jq -r '[.labels[].name] | join(" ")' <<< "$issue")
-    native=$(jq -r '.type.name? // ""' <<< "$issue")
-    label=$(refine_executor_label "$labels" "$native")
-    $DRY_RUN || echo "[REFINE] #$n: starting /refine on ${EXECUTOR_MODEL[$label]}"
-    invoke_executor_command "refine" "$n" "$label" || rc=$?
-    [[ $rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "refine" "$n" "$n"
+    [[ -n "$label" ]] || label=$(refine_executor_label "$(jq -r '[.labels[].name] | join(" ")' <<< "$issue")" \
+        "$(jq -r '.type.name? // ""' <<< "$issue")")
+    $DRY_RUN || echo "[$tag] #$n: starting /$command on ${EXECUTOR_MODEL[$label]}"
+    invoke_executor_command "$command" "$n" "$label" || rc=$?
+    [[ $rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "$command" "$n" "$n"
     if [[ $rc -ne 0 ]]; then
         notify_decision_blocker scan "$n" "$title"
-        post_failed_session_blocker "$n" "$title" "refine"
-        DISPATCH_HANDLED=true
-        exit 1
+        post_failed_session_blocker "$n" "$title" "$command"; DISPATCH_HANDLED=true; exit 1
     fi
-    $DRY_RUN || echo "[REFINE] #$n: /refine finished"
+    $DRY_RUN || echo "[$tag] #$n: /$command finished"
     notify_decision_blocker open "$n" "$title"
-    drain_actionable_events
-    DISPATCH_HANDLED=true
-    exit 0
+    drain_actionable_events; DISPATCH_HANDLED=true; exit 0
 }
+
+run_refine() { LAST_ACTION="refinement of #$REFINE_ISSUE"; run_session_then_end refine "$REFINE_ISSUE" REFINE; }
 
 # Before the refinement, the resume pass and the scheduler (issue #503): a
 # recorded failure stop ends the run here.
 check_failure_stop ""
 
-if [[ -n "$REFINE_ISSUE" ]]; then
-    run_refine
-fi
+[[ -z "$REFINE_ISSUE" ]] || run_refine
 
 # ─── Start check: the board exists and can be read (issue #779) ───────────────
 LAST_ACTION="checking project board"
@@ -1786,6 +1780,7 @@ ask_scheduler() {
 
 # next_new_work — ask the scheduler and act on its result. It returns only for
 # `implement #N`, with NEXT_ISSUE=N; the caller runs /implement #N.
+#   sort #N      → one /catch-all-sort session on claude-code-sonnet (issue #999), which ends the run
 #   refine #N    → one /refine session through run_refine(), which ends the run
 #   idle         → no new work, exit 0 (the run log has `[SCHEDULER] idle`)
 #   unreadable   → no new work, exit 0 (the run log has `[SCHEDULER] unreadable: ...`)
@@ -1795,10 +1790,14 @@ next_new_work() {
     echo "Asking the scheduler for new work..."
     ask_scheduler
     case "$SCHEDULER_RESULT" in
+        sort)
+            echo "Scheduler: sort #$SCHEDULER_ISSUE; one catch-all sort session, then the run ends."
+            ISSUE_NUMBER="$SCHEDULER_ISSUE" LAST_ACTION="catch-all sort of #$SCHEDULER_ISSUE"
+            run_session_then_end catch-all-sort "$SCHEDULER_ISSUE" SORT claude-code-sonnet
+            ;;
         refine)
             echo "Scheduler: refine #$SCHEDULER_ISSUE; one refinement session, then the run ends."
-            REFINE_ISSUE="$SCHEDULER_ISSUE"
-            ISSUE_NUMBER="$SCHEDULER_ISSUE"
+            REFINE_ISSUE="$SCHEDULER_ISSUE" ISSUE_NUMBER="$SCHEDULER_ISSUE"
             run_refine
             ;;
         implement)

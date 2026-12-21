@@ -30,7 +30,7 @@ Each Epic: `number`, `title`, `prio`, `spec`, `record`, `stale`, `refinement`, `
 
 - `spec.state`: `merged` (with `path`, the newest `commit` on `main` that changed it and its `committed_at`), `missing` (no `specs/<epic>-*/spec.md` on `main`) or `ambiguous` (more than one). The last two carry a `reason` naming `specs/<epic>-*/spec.md`.
 
-Each Feature or story (Story, Task, Bug): `number`, `title`, `type`, `prio`, `epic`, `feature` (the `Feature group:` of a story), `criterion_prefix` (Feature only), `record`, `refinement`, `decision_blocker`, `dependency_blocker` (stories), `other_blocker` (stories), `dependencies` (stories), `files_affected`, `refined`, `ready`, `stale`, `reasons`. `prio` is the `prio:` label.
+Each Feature or story (Story, Task, Bug): `number`, `title`, `type`, `prio`, `epic`, `feature` (the `Feature group:` of a story), `criterion_prefix` (Feature only), `record`, `refinement`, `decision_blocker`, `dependency_blocker` (stories), `other_blocker` (stories), `dependencies` (stories), `files_affected`, `refined`, `ready`, `stale`, `unsorted`, `reasons`. `prio` is the `prio:` label.
 
 ## Facts
 
@@ -55,6 +55,8 @@ Each Feature or story (Story, Task, Bug): `number`, `title`, `type`, `prio`, `ep
 **Trusted authors.** `refinement`, `decision_blocker`, `dependency_blocker` and `other_blocker` count only comments by `DECISION_BLOCKER_PO_LOGIN`, an `OWNER`, `MEMBER` or `COLLABORATOR`, or a Bot (the rule of `latest_decision_blocker_json`). Any other author is ignored.
 
 **`dependencies`** lists each issue in the leading run of an entry under `Hard depends on:` (the text on the label line, or one list item with its continuation lines) as `closed`, `open` or `unresolvable` (not found, or its read failed); `None.` means none. The leading run is `#<n>` references at the start of the entry, optionally after one kind word (`Issue`, `Story`, `Task`, `Bug`, `Feature`, `Epic`, `PR`), joined by `,`, `/`, `&`, `+` or `and`; every `#<n>` after the run is context and no dependency, and an entry with no leading reference counts as an entry without an issue number. `dependencies.state` is `unreadable` when the `## Dependencies` section or the line is missing. A close reason is not used: closed is closed.
+
+**`unsorted`** (issue #999) is set for each open Story, Task or Bug whose `Feature group:` is the catch-all Feature (`CATCH_ALL_FEATURE` in `src/headless_pr_workflow/catch_all.py`), and `null` for every other issue and for an issue whose facts could not be read. It is `true` when the body's `## Decisions` section has no `### Catch-all sort` entry (the same heading test as "no sort entry" of `catch_all_sort` in `scripts/refine-check`, `has_sort_entry` in `facts.py`) and `decision_blocker.state` is `none`; `false` when there is a sort entry, or a `Type: decision` Blocked Declaration, open or answered. [`hpw dispatcher scheduler next`](dispatcher-scheduler.md) gives each unsorted issue the sort step.
 
 **`files_affected`** (Feature or story) lists the paths under `## Files affected`, parsed by the one parser the new-work pre-flight of `scripts/dispatcher-invoke.sh` also uses (`hpw dispatcher admission start`): the section runs from the first line starting with `## Files affected` to the next line starting with `##`, each `- ` item loses its backticks and a `(note)`. It is `null` when the section is missing and `[]` when it has no items. `hpw dispatcher scheduler next` uses it for the file-overlap check ([dispatcher-scheduler.md](dispatcher-scheduler.md)).
 

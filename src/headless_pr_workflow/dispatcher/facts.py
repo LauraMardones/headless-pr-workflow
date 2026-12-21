@@ -16,6 +16,7 @@ import os
 import re
 from typing import Any, Mapping
 
+from ..catch_all import CATCH_ALL_FEATURE
 from .gateway import Gateway, GatewayError
 from .write import _UNBLOCK_LINE, DEFAULT_PO_LOGIN, Result, log
 
@@ -30,6 +31,8 @@ KNOWN_TYPES = ("epic", "feature", *STORY_TYPES)
 SPEC_LINE = re.compile(r"^[ \t]*Spec:\s*\[`([^`]+)`\]\((\S+)\)\s+at\s+`([0-9a-fA-F]{7,40})`(?:\s.*)?$", re.M)
 _PARENT_EPIC = re.compile(r"^[ \t]*Parent epic:\s*#(\d+)\b", re.I | re.M)
 _FEATURE_GROUP = re.compile(r"^[ \t]*Feature group:\s*#(\d+)\b", re.I | re.M)
+# The sort entry heading of `catch_all_sort` in scripts/refine-check (SORT_HEADING), for the `unsorted` fact (#999).
+_SORT_HEADING = re.compile(r"^###\s+Catch-all sort\b.*$", re.M)
 _CRITERION_PREFIX = re.compile(r"^[ \t]*Criterion prefix:\s*(F\d+)\b", re.I | re.M)
 _REFINE_COMMAND = re.compile(r"^[ \t]*Command:\s*refine(?:-[A-Za-z]+)?[ \t]*$", re.M)
 # The refine-check item may follow other checks on the line, e.g. "spec-check — pass; refine-check — pass" (#492).
@@ -84,6 +87,12 @@ def parse_sections(body: str) -> dict[str, str]:
         elif current is not None:
             sections[current].append(line)
     return {name: "\n".join(lines).strip() for name, lines in sections.items()}
+
+
+def has_sort_entry(body: str) -> bool:
+    """Whether ``## Decisions`` has a ``### Catch-all sort`` entry: the opposite of refine-check's "no sort entry"."""
+
+    return bool(_SORT_HEADING.search(parse_sections(body).get("Decisions", "")))
 
 
 def files_affected(body: str) -> list[str] | None:
@@ -488,7 +497,7 @@ def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, 
         "number": number, "title": issue.get("title"), "type": kind, "prio": _label(_labels(issue), "prio:"),
         "executor": _executor(_labels(issue)), "epic": parent, "feature": None, "criterion_prefix": None, "record": None, "refinement": None,
         "decision_blocker": None, "dependency_blocker": None, "other_blocker": None, "dependencies": None, "files_affected": None, "refined": False, "ready": False,
-        "stale": False, "reasons": [],
+        "stale": False, "unsorted": None, "reasons": [],
     }  # fmt: skip
     if "body" not in issue:
         entry["reasons"] = ["unreadable: body"]
@@ -517,6 +526,8 @@ def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, 
         return entry
     entry["refinement"] = facts.refinement(comments)
     entry["decision_blocker"] = facts.decision_blocker(comments)
+    if kind in STORY_TYPES and entry["feature"] == CATCH_ALL_FEATURE:  # the scheduler's sort step (#999)
+        entry["unsorted"] = not has_sort_entry(body) and entry["decision_blocker"]["state"] == "none"
     reasons: list[str] = []
     merged = spec["state"] == "merged"
     record = entry["record"]
