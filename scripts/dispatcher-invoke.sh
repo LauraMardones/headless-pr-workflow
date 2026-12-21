@@ -1633,8 +1633,8 @@ run_session_then_end() {
     invoke_executor_command "$command" "$n" "$label" || rc=$?
     [[ $rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "$command" "$n" "$n"
     if [[ $rc -ne 0 ]]; then
-        notify_decision_blocker scan "$n" "$title"; post_failed_session_blocker "$n" "$title" "$command"
-        DISPATCH_HANDLED=true; exit 1
+        notify_decision_blocker scan "$n" "$title"
+        post_failed_session_blocker "$n" "$title" "$command"; DISPATCH_HANDLED=true; exit 1
     fi
     $DRY_RUN || echo "[$tag] #$n: /$command finished"
     notify_decision_blocker open "$n" "$title"
