@@ -295,7 +295,7 @@ def test_main_exit_1_json(mod, monkeypatch, capsys):
         "type_label", "executor_label", "orchestration_executor", "workflow_classification", "prio_label",
         "hard_dependencies", "required_sections", "open_questions", "parent_refs",
         "spec_record", "feature_criteria", "epic_children_have_feature", "catch_all_sort",
-        "files_affected", "shell_size_gate", "size_split", "haiku_limit", "decision_document_pr"]
+        "files_affected", "shell_size_gate", "size_split", "file_size_plan", "haiku_limit", "decision_document_pr"]
     assert {c["id"]: c["status"] for c in data["checks"]}["executor_label"] == "fail"
 
 
