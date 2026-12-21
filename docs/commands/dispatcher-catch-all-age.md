@@ -25,7 +25,7 @@ Elapsed time is compared with the threshold (more than 48 hours, more than 120 h
 | `unanswered` | 5 days | the decision blocker comment's `created_at` | the latest decision blocker is `open` |
 | `waits-for-spec` | 5 days | the PO's `/unblock` (`unblocked_at`) | the latest decision blocker is answered, the latest refine Session Summary after `unblocked_at` does not pass, and its `refinement.waits_for_spec` is `not-merged` (a `/spec <n>`, `/spec "<working title>"` or `review and merge the spec PR` step in `Next action:`) |
 
-A wait ends when the spec merges, a later refinement passes, the issue closes or it leaves the catch-all Feature. An item whose `waits_for_spec` is `unreadable`, or whose comments cannot be read, is not listed.
+A wait ends when the spec merges, a later refinement passes, the issue closes or it leaves the catch-all Feature. An item whose `waits_for_spec` is `unreadable`, or whose comments cannot be read, is not listed; with `--json` its number is in `unreadable`, so the retry script keeps a queued `catch_all_wait` event for it instead of resolving it.
 
 ## Output
 

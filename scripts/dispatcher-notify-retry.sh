@@ -341,7 +341,7 @@ resolved() {
     if [[ "$event" == catch_all_wait ]]; then
         [[ -n "${AGE+x}" ]] || AGE=$("$HPW_BIN" dispatcher catch-all-age --repo "$REPO" --json 2>/dev/null) || AGE=""
         jq -e --argjson i "$issue" --arg s "$since" '(.result == "listed" or .result == "none")
-            and ([.items[] | select(.issue == $i and .since == $s)] | length == 0)' <<< "$AGE" >/dev/null 2>&1
+            and ([.items[] | select(.issue == $i and .since == $s)] | length == 0) and ((.unreadable // []) | index($i) | not)' <<< "$AGE" >/dev/null 2>&1
         return
     fi
     [[ "$event" == decision_blocker || "$event" == po_blocker || "$event" == failure_stop ]] || return 1

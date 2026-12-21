@@ -72,8 +72,28 @@ def refinement_spec(entry: dict[str, Any]) -> dict[str, Any]:
     return waits if isinstance(waits, dict) else {}
 
 
+def _unreadable(entry: dict[str, Any]) -> bool:
+    """Whether a read failure hides the wait of this issue: its facts, or the spec its refinement waits for, are unreadable."""
+
+    if str(next(iter(entry.get("reasons") or []), "")).startswith("unreadable"):
+        return True
+    if entry.get("feature") != CATCH_ALL_FEATURE:
+        return False
+    blocker, refinement = entry.get("decision_blocker"), entry.get("refinement")
+    if not isinstance(blocker, dict) or not isinstance(refinement, dict):
+        return True
+    waits = refinement.get("waits_for_spec")
+    return blocker.get("state") == "unblocked" and isinstance(waits, dict) and waits.get("state") == "unreadable"
+
+
 def read_items(gateway: Gateway, repo: str, *, now: datetime | None = None) -> list[dict[str, Any]]:
     """The items that wait too long, oldest ``since`` first, ties by issue number; raises ``GatewayError`` on a read failure."""
+
+    return read_outcome(gateway, repo, now=now)[0]
+
+
+def read_outcome(gateway: Gateway, repo: str, *, now: datetime | None = None) -> tuple[list[dict[str, Any]], list[int]]:
+    """``read_items`` plus the numbers of the open issues whose wait could not be read (absent from the list, not resolved)."""
 
     now = now or datetime.now(timezone.utc)
     result = read_facts(gateway, repo, epic=CATCH_ALL_EPIC)
@@ -81,8 +101,11 @@ def read_items(gateway: Gateway, repo: str, *, now: datetime | None = None) -> l
         raise GatewayError("read catch-all facts", result.error or "facts unreadable")
     open_issues = {i["number"]: i for i in gateway.list_open_issues() if isinstance(i.get("number"), int)}
     items: list[dict[str, Any]] = []
+    unreadable: list[int] = []
     for entry in result.fields["issues"]:
         issue = open_issues.get(entry.get("number"))
+        if issue is not None and _unreadable(entry):
+            unreadable.append(entry["number"])
         if issue is None or entry.get("feature") != CATCH_ALL_FEATURE:
             continue
         wait = _wait(entry, issue)
@@ -95,17 +118,17 @@ def read_items(gateway: Gateway, repo: str, *, now: datetime | None = None) -> l
         items.append({"issue": entry["number"], "kind": wait[0], "since": wait[1], "days": elapsed.days, "detail": wait[2],
                       "url": issue.get("html_url"), "title": str(entry.get("title") or ""),
                       "spec": refinement_spec(entry)})  # fmt: skip
-    return sorted(items, key=lambda i: (_parse(i["since"]), i["issue"]))
+    return sorted(items, key=lambda i: (_parse(i["since"]), i["issue"])), sorted(unreadable)
 
 
 def run(gateway: Gateway, repo: str, *, now: datetime | None = None) -> dict[str, Any]:
-    """``{"result": "listed" | "none" | "unreadable", "items": [...], "error"?}``."""
+    """``{"result": "listed" | "none" | "unreadable", "items": [...], "unreadable": [issue numbers], "error"?}``."""
 
     try:
-        items = read_items(gateway, repo, now=now)
+        items, unreadable = read_outcome(gateway, repo, now=now)
     except GatewayError as exc:
-        return {"result": "unreadable", "items": [], "error": str(exc)}
-    return {"result": "listed" if items else "none", "items": items}
+        return {"result": "unreadable", "items": [], "unreadable": [], "error": str(exc)}
+    return {"result": "listed" if items else "none", "items": items, "unreadable": unreadable}
 
 
 def next_step(item: dict[str, Any]) -> str:
@@ -162,7 +185,8 @@ def human_lines(outcome: dict[str, Any]) -> list[str]:
 
 def json_line(outcome: dict[str, Any]) -> dict[str, Any]:
     items = [{k: i[k] for k in ("issue", "kind", "since", "days", "url", "title")} for i in outcome["items"]]
-    data: dict[str, Any] = {"operation": BLOCK, "result": outcome["result"], "items": items}
+    data: dict[str, Any] = {"operation": BLOCK, "result": outcome["result"], "items": items,
+                            "unreadable": outcome.get("unreadable") or []}
     if outcome.get("error"):
         data["error"] = outcome["error"]
     return data

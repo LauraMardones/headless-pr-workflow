@@ -520,6 +520,17 @@ test_catch_all_wait_stays_unresolved_on_an_unreadable_answer() {
     done
 }
 
+test_catch_all_wait_stays_unresolved_while_the_issue_is_unreadable() {
+    setup
+    reg_wait 7 2026-12-01T00:00:00Z
+    echo '{"operation":"catch-all-age","result":"none","items":[],"unreadable":[7]}' > "$T/age.json"
+    retry run --repo o/r
+    check "catch_all_wait: unreadable issue stays queued" $(( $(wc -l < "$(STATE)") == 1 ? 0 : 1 ))
+    echo '{"operation":"catch-all-age","result":"none","items":[],"unreadable":[8]}' > "$T/age.json"
+    retry run --repo o/r
+    check "catch_all_wait: another unreadable issue does not hold it" $(( $(wc -l < "$(STATE)") == 0 ? 0 : 1 ))
+}
+
 test_no_age_read_without_a_catch_all_wait_event() {
     setup
     reg_decision 7 2026-10-14T10:00:00Z
@@ -556,6 +567,7 @@ test_catch_all_wait_is_resolved_when_the_item_leaves_the_list
 test_catch_all_wait_with_a_new_since_is_not_resolved_by_the_old_listing
 test_catch_all_wait_is_resolved_when_the_issue_closes_without_a_read
 test_catch_all_wait_stays_unresolved_on_an_unreadable_answer
+test_catch_all_wait_stays_unresolved_while_the_issue_is_unreadable
 test_no_age_read_without_a_catch_all_wait_event
 
 echo ""
