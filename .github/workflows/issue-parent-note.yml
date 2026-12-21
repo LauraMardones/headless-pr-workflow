@@ -1,0 +1,61 @@
+# Issue parent note — a comment on a story, task or bug with no Parent epic or Feature group line
+#
+# Issue #699 (Feature #856, Epic #306): when an issue is opened, or gets a type:story, type:task
+# or type:bug label, `hpw dispatcher missing-parent-note` reads the issue's current state, labels
+# and body from GitHub (never the event payload) and, when a `Parent epic:` or `Feature group:`
+# line is missing, posts one comment that names the line and the fix. It edits no body, label or
+# board status, sends no Slack message and starts no session.
+#
+# No schedule wait and no debounce: every event runs, so the comment comes within two minutes.
+# One run per issue at a time, never cancelled: the `opened` and `labeled` events of one
+# `gh issue create` run one after the other, and the second finds the first's marker.
+# DISPATCHER_ENABLED must be `true` (the pause switch, the same guard as dispatcher.yml).
+# It writes with the hpw-automation App's installation token, never PROJECT_TOKEN.
+
+name: Issue parent note
+
+on:
+  issues:
+    types: [opened, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue-parent-note-${{ github.repository }}-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  note:
+    if: ${{ github.event.action == 'opened' || contains(fromJSON('["type:story", "type:task", "type:bug"]'), github.event.label.name) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DISPATCHER_LOGIN: hpw-automation[bot]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Guard — check DISPATCHER_ENABLED
+        id: guard
+        env:
+          DISPATCHER_ENABLED: ${{ vars.DISPATCHER_ENABLED }}
+        run: bash scripts/dispatcher-workflow-step.sh guard
+
+      - name: Create the App installation token
+        if: steps.guard.outputs.enabled == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Comment on the missing placement line
+        if: steps.guard.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: scripts/hpw dispatcher missing-parent-note --repo "$REPO" --issue "$ISSUE_NUMBER"

@@ -19,6 +19,8 @@ BLOCK = "no-feature-note"
 ACTION = "no-feature-note"
 REASON = "no-feature"
 MARKER = dispatcher_marker(marker_text(ACTION, []))
+PARENT_NOTE_ACTION = "missing-parent-note"  # the other note of the pair (issue #699); ``missing_parent_note`` writes it
+PARENT_MARKER = dispatcher_marker(marker_text(PARENT_NOTE_ACTION, []))
 
 NOTE_BODY = """## Not scheduled: no Feature group
 
@@ -55,10 +57,12 @@ def no_feature_issues(skipped: Any) -> list[int] | None:
 def note_one(gateway: Gateway, number: int, *, dry_run: bool, settings: Settings) -> dict[str, Any]:
     """``{"issue", "result"[, "error"]}`` for one story; ``result`` is written, already, dry-run, failed or unreadable."""
 
-    held = list_markers(gateway, number, marker=MARKER, author=DEFAULT_AUTHOR)
-    if held.result != "read":
-        return {"issue": number, "result": "unreadable", "error": held.error or "comments unreadable"}
-    if held.fields.get("comments"):
+    # The two notes count as one per issue (issue #699): the placement comment's marker also stops this note.
+    reads = [list_markers(gateway, number, marker=m, author=DEFAULT_AUTHOR) for m in (MARKER, PARENT_MARKER)]
+    unreadable = next((r for r in reads if r.result != "read"), None)
+    if unreadable is not None:
+        return {"issue": number, "result": "unreadable", "error": unreadable.error or "comments unreadable"}
+    if any(r.fields.get("comments") for r in reads):
         return {"issue": number, "result": "already"}
     outcome = write_comment(gateway, number, note_text(), dry_run=dry_run, settings=settings)
     if outcome.result in ("written", "already"):

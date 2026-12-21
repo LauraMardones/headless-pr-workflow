@@ -362,6 +362,12 @@ def build_parser() -> argparse.ArgumentParser:
     note.add_argument("--scheduler-file", default="-")  # the scheduler's JSON; "-" is stdin
     note.add_argument("--dry-run", action="store_true")
     note.add_argument("--json", action="store_true")
+    parent_note = blocks.add_parser("missing-parent-note", add_help=False)  # the missing-placement comment (#699)
+    parent_note.set_defaults(operation="note")
+    parent_note.add_argument("--repo", required=True)
+    parent_note.add_argument("--issue", type=_positive, required=True)
+    parent_note.add_argument("--dry-run", action="store_true")
+    parent_note.add_argument("--json", action="store_true")
     # The decision-blocker and PO-blocker notifications (#771): which event is due, from comments the caller read.
     notify_block = blocks.add_parser("notify", add_help=False)
     notify_ops = notify_block.add_subparsers(dest="operation", parser_class=_Parser)

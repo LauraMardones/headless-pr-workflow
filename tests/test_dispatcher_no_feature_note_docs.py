@@ -1,4 +1,4 @@
-"""The no-feature note (issue #616, AC 7) and the catch-all sort step (issue #999, AC 5) are described in the docs."""
+"""The no-feature note (issue #616, AC 7), the missing-placement comment (issue #699, AC 6) and the catch-all sort step (issue #999, AC 5) are described in the docs."""
 
 from __future__ import annotations
 
@@ -37,3 +37,15 @@ def test_scheduler_doc_lists_the_sort_step_before_step_2_and_rewrites_the_catch_
     config = (DOCS / "DISPATCHER-CONFIG.md").read_text()
     assert "`sort #N`" in config and "[SORT] #<n>: starting /catch-all-sort on <model>" in config
     assert "[SORT] #<n>: /catch-all-sort finished" in config
+
+
+def test_config_doc_describes_the_missing_parent_comment():
+    """Issue #699, AC 6: the comment is described next to the `no-feature` note."""
+
+    text = (DOCS / "DISPATCHER-CONFIG.md").read_text()
+    assert text.index("**The `no-feature` note") < text.index("**The missing-placement comment")
+    section = text[text.index("**The missing-placement comment"):]
+    section = section[:section.index("**Retired.**")]
+    for needle in ("action=missing-parent-note", "`opened` and `labeled`", "no debounce", "Once per issue",
+                   "action=no-feature-note", "DISPATCHER_ENABLED", "PROJECT_TOKEN", "missing_placement_lines"):
+        assert needle in section, needle

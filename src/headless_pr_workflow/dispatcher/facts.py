@@ -471,6 +471,25 @@ def _match(pattern: re.Pattern[str], body: str) -> str | None:
     return found.group(1) if found else None
 
 
+def missing_placement_lines(body: str) -> list[str]:
+    """The placement lines the scheduler needs and the body lacks, ``Parent epic:`` first (issue #699)."""
+
+    missing = []
+    if _match(_PARENT_EPIC, body) is None:
+        missing.append("Parent epic:")
+    if _match(_FEATURE_GROUP, body) is None:
+        missing.append("Feature group:")
+    return missing
+
+
+def story_type_label(labels: list[str]) -> str | None:
+    """The Story, Task or Bug type of a label list, as the scheduler reads it; ``None`` for anything else."""
+
+    kinds = [label.split(":", 1)[1] for label in labels if label.startswith("type:")]
+    kind = next((k for k in kinds if k in KNOWN_TYPES), None)
+    return kind if kind in STORY_TYPES else None
+
+
 def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, dict[str, Any]],
               parent: int | None) -> dict[str, Any]:  # fmt: skip
     number = int(issue["number"])
