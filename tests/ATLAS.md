@@ -59,6 +59,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_board_fail_closed.py`](test_dispatcher_board_fail_closed.py) — The steps that wrote a board status reach their end state without one (issue #478, AC 3). (112 lines)
 - [`test_dispatcher_board_read.py`](test_dispatcher_board_read.py) — The gateway's board read and the start-of-run board check (issue #779). (107 lines)
 - [`test_dispatcher_board_sync.py`](test_dispatcher_board_sync.py) — Board writer: ``hpw dispatcher status sync`` (issue #476). (635 lines)
+- [`test_dispatcher_catch_all_age.py`](test_dispatcher_catch_all_age.py) — The catch-all age block: ``hpw dispatcher catch-all-age`` (issue #1013, Feature #912, F16.1 and F16.2). (182 lines)
 - [`test_dispatcher_catch_all_sort.py`](test_dispatcher_catch_all_sort.py) — The catch-all sort step (issue #999, Feature #909 → F13.1–F13.3). (264 lines)
 - [`test_dispatcher_change_check.sh`](test_dispatcher_change_check.sh) — Fixture tests for scripts/dispatcher-change-check.sh (issue #212). (458 lines)
 - [`test_dispatcher_claude_session.py`](test_dispatcher_claude_session.py) — Claude sessions run Claude Code on the subscription token (issue #314, ADR-012). (521 lines)

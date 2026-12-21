@@ -14,6 +14,7 @@ Detailed maps of the dispatcher:
 - [`admission.py`](admission.py) — The rules that decide whether and how a story may start (issue #557, Epic #519, ADR-014). (150 lines)
 - [`board.py`](board.py) — The start-of-run board check: ``hpw dispatcher board check`` (issue #779). (33 lines)
 - [`board_sync.py`](board_sync.py) — Board writer: ``hpw dispatcher status sync`` (issue #476, ADR-010, ADR-014). (239 lines)
+- [`catch_all_age.py`](catch_all_age.py) — The catch-all issues that wait too long: ``hpw dispatcher catch-all-age`` (issue #1013, Feature #912, F16.1 and F16.2). (112 lines)
 - [`cleanup_retry.py`](cleanup_retry.py) — The cleanup outcome and the cleanup retry (issue #754, Epic #519, Feature #526). (129 lines)
 - [`cli.py`](cli.py) — ``hpw dispatcher <block> <operation> ...`` (ADR-014 → Decision → 2). (234 lines)
 - [`cli_common.py`](cli_common.py) — Names the ``hpw dispatcher`` CLI files share: the argument patterns, the block list, (58 lines)
