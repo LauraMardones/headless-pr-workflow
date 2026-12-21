@@ -21,7 +21,7 @@ _SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 # The worker compares heads with GitHub's own: only a full SHA is accepted, and it is kept in lower case (#528).
 _FULL_SHA = re.compile(r"^[0-9a-fA-F]{40}$")
 _BRANCH = re.compile(r"^[A-Za-z0-9_./-]+$")
-_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "conflict-round", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note", "notify", "trial", "board", "rate-limit")
+_BLOCKS = ("write", "marker", "state", "facts", "scheduler", "status", "in-flight", "session-blocker", "merge-gates", "merge-step", "cleanup-retry", "usage-gate", "conflict-round", "codex-worker", "catch-all", "admission", "failure-stop", "no-feature-note", "missing-parent-note", "notify", "trial", "board", "rate-limit")
 
 
 class InvalidArguments(Exception):

@@ -21,7 +21,7 @@ from .in_flight import gate as decide_resume_gate
 from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
-from . import no_feature_note, notify
+from . import missing_parent_note, no_feature_note, notify
 from . import conflict_round, usage_gate
 from .marker import decide_marker, decide_merge_owner_result, list_markers, marker_holds, merge_owner_evidence, whoami, write_marker
 from .rate_limit import report as report_rate_limit
@@ -272,6 +272,20 @@ def _run_no_feature_note(args: argparse.Namespace, gateway: Gateway, settings: S
     else:
         for line in no_feature_note.human_lines(stories):
             print(mask_tokens(line))
+    return result.exit_code
+
+
+def _run_missing_parent_note(args: argparse.Namespace, gateway: Gateway, settings: Settings) -> int:
+    """Comment on one issue that lacks a placement line (#699); exit 0, 1 the write failed, 3 unreadable."""
+
+    result = missing_parent_note.run(gateway, args.issue, dry_run=args.dry_run, settings=settings)
+    story = result.fields["story"]
+    if args.json:
+        print(json.dumps({k: v for k, v in story.items() if k != "error"}))
+        if story.get("error"):
+            print(mask_tokens(missing_parent_note.human_line(story)), file=sys.stderr)
+    else:
+        print(mask_tokens(missing_parent_note.human_line(story)))
     return result.exit_code
 
 

@@ -59,7 +59,8 @@ from .cli_common import (_block_of, _BLOCKS, _BRANCH, _emit, _FULL_SHA, GatewayF
 from .cli_parser import build_parser
 from .cli_run import (_merge_gates_result, _open_blocker_env, _open_blocker_inputs, _run_admission, _run_catch_all_numbers, _run_conflict_round,
                       _run_in_flight, _run_limit_stop, _run_marker, _run_marker_decide, _run_merge_gates, _run_merge_owner_decide,
-                      _run_no_feature_note, _run_notify, _run_notify_closure, _run_open_blocker_decide, _run_rate_limit, _run_scheduler, _run_state,
+                      _run_missing_parent_note, _run_no_feature_note,
+                      _run_notify, _run_notify_closure, _run_open_blocker_decide, _run_rate_limit, _run_scheduler, _run_state,
                       _run_usage_gate, _run_worker)
 from .cli_validate import _fields, _validate, _validate_worker
 
@@ -165,6 +166,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
                                         dry_run=args.dry_run, attempts=args.attempts, settings=settings))  # fmt: skip
     if args.block == "no-feature-note":
         return _run_no_feature_note(args, gateway, settings)
+    if args.block == "missing-parent-note":
+        return _run_missing_parent_note(args, gateway, settings)
     if args.block == "notify":
         return _run_notify_closure(args, gateway)
     if args.block == "state":

@@ -47,7 +47,8 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher rate-limit report --step <step> [--detail <text>] "
             "| hpw dispatcher admission limits|type|executor|stories|start ... "
             "| hpw dispatcher trial record ... "
-            "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json]")
+            "| hpw dispatcher no-feature-note --repo <owner/repo> [--scheduler-file <file>|-] [--dry-run] [--json] "
+            "| hpw dispatcher missing-parent-note --repo <owner/repo> --issue <n> [--dry-run] [--json]")
     if args.block == "rate-limit":
         if not args.step.strip():
             raise InvalidArguments("--step must not be empty")
