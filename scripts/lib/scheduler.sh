@@ -19,7 +19,7 @@
 # no-merged-spec) go to stderr unchanged, so they reach the run log.
 #
 # It sets:
-#   SCHEDULER_RESULT  refine | implement | idle | unreadable
+#   SCHEDULER_RESULT  sort | refine | implement | idle | unreadable
 #   SCHEDULER_ISSUE   the action's issue number, or "" for idle and unreadable
 #   SCHEDULER_ACTION  the action object as compact JSON, or "null"
 #   SCHEDULER_OUTPUT  the scheduler's whole JSON line (its `skipped` list too), or ""
@@ -43,7 +43,7 @@ scheduler_next() {
     SCHEDULER_ISSUE=$(jq -r 'if type == "object" and .issue != null then .issue | tostring else "" end' \
         <<< "$SCHEDULER_ACTION" 2>/dev/null) || SCHEDULER_ISSUE=""
     case "$SCHEDULER_RESULT" in
-        refine|implement)
+        sort|refine|implement)
             if [[ ! "$SCHEDULER_ISSUE" =~ ^[1-9][0-9]*$ ]] \
                     || [[ "$(jq -r '.kind // ""' <<< "$SCHEDULER_ACTION")" != "$SCHEDULER_RESULT" ]]; then
                 echo "[SCHEDULER] unreadable: the $SCHEDULER_RESULT result has no usable action" >&2
@@ -57,7 +57,7 @@ scheduler_next() {
             SCHEDULER_RESULT="unreadable"
             ;;
     esac
-    if [[ "$SCHEDULER_RESULT" != "refine" && "$SCHEDULER_RESULT" != "implement" ]]; then
+    if [[ ! "$SCHEDULER_RESULT" =~ ^(sort|refine|implement)$ ]]; then
         SCHEDULER_ISSUE=""
         SCHEDULER_ACTION="null"
     fi
