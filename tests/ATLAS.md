@@ -147,6 +147,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_workflow_step.py`](test_dispatcher_workflow_step.py) — The decisions moved out of ``.github/workflows/dispatcher.yml`` (issue #434, #368 → F6, ADR-014 → Block 3). (427 lines)
 - [`test_dispatcher_write_block.py`](test_dispatcher_write_block.py) — Block 1, the verified GitHub write: ``hpw dispatcher write`` (issue #432, ADR-014). (754 lines)
 - [`test_file_size.py`](test_file_size.py) — File-size module (issue #919, Feature #739): ratchet, warning, report, adapter doc. (207 lines)
+- [`test_file_size_ratchet.py`](test_file_size_ratchet.py) — Enforce HPW's file-size limits in the required pytest check. (79 lines)
 - [`test_github_operation_guidance.py`](test_github_operation_guidance.py) — Regression tests for assistant-side GitHub operation policy. (301 lines)
 - [`test_human_attention_invariant_doc.py`](test_human_attention_invariant_doc.py) — Content assertions for the pull-based human attention rule (issue #294). (84 lines)
 - [`test_implement_checkpoint_command.py`](test_implement_checkpoint_command.py) — implement.md keeps the checkpoint, turn-budget and slice-read rules of issue #490. (91 lines)
