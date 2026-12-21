@@ -393,3 +393,87 @@ def test_cli_numbered_output_is_unchanged(capsys: pytest.CaptureFixture[str]) ->
 def test_cli_check_reads_the_number_less_line(capsys: pytest.CaptureFixture[str]) -> None:
     assert hpw_main(["next-step", "check", "--line", TERMINAL_LINE, "--json"]) == 0
     assert "number" not in json.loads(capsys.readouterr().out)
+
+
+# --- the quoted working title of the catch-all sort's new-Epic option (#1009) ---
+
+_TITLE_COMMAND = '/spec "Standing review of flaky tests"'
+_TITLE_THEN = "the PO replies Home: #<epic> with /unblock on #1012"
+
+
+def test_a_quoted_working_title_with_spaces_round_trips() -> None:
+    step = build(_TITLE_COMMAND, 1012, "Claude Code or Codex", _TITLE_THEN, option="b")
+
+    assert step.text == (
+        'Next step b: run `/spec "Standing review of flaky tests" 1012` in Claude Code or Codex; '
+        "then the PO replies Home: #<epic> with /unblock on #1012."
+    )
+    assert parse(step.text) == NextStep(_TITLE_COMMAND, 1012, "Claude Code or Codex", _TITLE_THEN, "b")
+
+
+def test_a_quoted_working_title_ending_in_a_number_keeps_the_issue_number_apart() -> None:
+    step = parse(render('/spec "Phase 2"', 1012, "Claude Code or Codex", "the spec PR opens", option="b"))
+
+    assert (step.command, step.number) == ('/spec "Phase 2"', 1012)
+
+
+def test_a_quoted_working_title_without_the_issue_number_is_rejected() -> None:
+    with pytest.raises(NextStepError, match="the issue or PR number is missing"):
+        render(_TITLE_COMMAND, None, "Claude Code or Codex", _TITLE_THEN)
+    with pytest.raises(NextStepError, match="lacks a part"):
+        parse(f"Next step b: run `{_TITLE_COMMAND}` in Claude Code or Codex; then {_TITLE_THEN}.")
+
+
+@pytest.mark.parametrize(
+    ("command", "message"),
+    [
+        ('/spec "Flaky `pytest` runs"', "the working title must not contain a backtick"),
+        ('/spec ""', "the working title is missing"),
+        ('/spec "Flaky tests', "the working title must be one quoted text"),
+        ('/spec "Flaky" "tests"', "the working title must be one quoted text"),
+    ],
+    ids=["backtick", "empty", "unbalanced", "two-titles"],
+)
+def test_an_invalid_working_title_is_rejected_naming_the_title(command: str, message: str) -> None:
+    with pytest.raises(NextStepError, match=message):
+        render(command, 1012, "Claude Code or Codex", _TITLE_THEN)
+
+
+def test_cli_renders_the_quoted_working_title(capsys: pytest.CaptureFixture[str]) -> None:
+    args = _render_args(**{"--command": _TITLE_COMMAND, "--number": "1012", "--then": _TITLE_THEN})
+    assert hpw_main(args + ["--json"]) == 0
+
+    data = json.loads(capsys.readouterr().out)
+    assert data["command"] == _TITLE_COMMAND and data["number"] == 1012
+    assert parse(data["text"]) == NextStep(_TITLE_COMMAND, 1012, "Claude Code or Codex", _TITLE_THEN)
+    lettered = data["text"].replace("Next step:", "Next step b:", 1)
+    assert parse(lettered) == NextStep(_TITLE_COMMAND, 1012, "Claude Code or Codex", _TITLE_THEN, "b")
+
+
+def test_parse_declaration_reads_a_four_option_catch_all_blocker() -> None:
+    steps = [
+        build("/spec", 566, "Claude Code or Codex",
+              "the PO merges the spec PR and the next `/refine 1012` resumes", option="a"),
+        build(_TITLE_COMMAND, 1012, "Claude Code or Codex", _TITLE_THEN, option="b"),
+        build("/unblock", 1012, "a reply on GitHub", "the issue is closed as not planned with Decision c", option="c"),
+        build("/unblock", 1012, "a reply on GitHub", "the issue is refined as a PO one-off with Decision d", option="d"),
+    ]
+    body = "\n".join([
+        "## Blocked Declaration",
+        "Type: decision",
+        "Checked: specs/530-standing-slask-epic/spec.md → Decisions; no existing decision found",
+        "Question: Which home does the finding of #1012 get?",
+        "Options: a) Epic #566 — a Feature with the draft criteria below",
+        "b) a new Epic — the PO writes its spec",
+        "c) close as not planned — the finding is dropped",
+        "d) PO one-off — spec #566 → Decisions decides the content",
+        "Recommendation: d — a merged spec decides the content.",
+        *(step.text for step in steps),
+        "Proposals (not scope): only the PO's /spec session makes them scope (ADR-009 item 4).",
+    ])
+
+    read = parse_declaration(body)
+
+    assert list(read) == ["a", "b", "c", "d"]
+    assert list(read.values()) == steps
+

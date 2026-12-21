@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# The command-line entry point (POSIX shell): puts src/ on PYTHONPATH and runs the
+# hpw CLI, with a shortcut for the dispatcher building blocks.
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)

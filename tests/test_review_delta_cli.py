@@ -1,3 +1,5 @@
+"""Tests of the ``hpw review-delta`` subcommand: its catalog entry, JSON output and exit code."""
+
 import json
 
 from headless_pr_workflow import cli

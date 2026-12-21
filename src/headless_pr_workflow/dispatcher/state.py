@@ -1,20 +1,19 @@
-"""Block 3: saved state (ADR-014 → Decision → 3 → Block 3, issue #434).
+"""Block 3: saved state (ADR-014 → Decision → 3 → Block 3, issue #434)."""
 
-``read`` checks a registered state file against its current format and never
-changes it. ``write`` checks the data, writes a temporary file, renames it into
-place and reads it back; an existing path that is not a regular file, or a
-regular file that cannot be read, is moved aside to ``<file>.unreadable`` and
-never overwritten. ``read-pending`` decodes the payload of the dispatcher's own
-evidence-pending comment, found through Block 2.
-
-Result words and exit codes:
-
-- ``read`` → ``ok``, ``missing`` (the name's empty value) (0); ``malformed``,
-  ``stale`` (another day) (1); ``unreadable`` (3)
-- ``write`` → ``written``, ``dry-run`` (0); ``failed`` (1)
-- ``read-pending`` → ``none``, ``ok`` (0); ``malformed``, ``stale-head`` (1);
-  ``unreadable`` (3)
-"""
+# ``read`` checks a registered state file against its current format and never
+# changes it. ``write`` checks the data, writes a temporary file, renames it into
+# place and reads it back; an existing path that is not a regular file, or a
+# regular file that cannot be read, is moved aside to ``<file>.unreadable`` and
+# never overwritten. ``read-pending`` decodes the payload of the dispatcher's own
+# evidence-pending comment, found through Block 2.
+#
+# Result words and exit codes:
+#
+# - ``read`` → ``ok``, ``missing`` (the name's empty value) (0); ``malformed``,
+#   ``stale`` (another day) (1); ``unreadable`` (3)
+# - ``write`` → ``written``, ``dry-run`` (0); ``failed`` (1)
+# - ``read-pending`` → ``none``, ``ok`` (0); ``malformed``, ``stale-head`` (1);
+#   ``unreadable`` (3)
 
 from __future__ import annotations
 

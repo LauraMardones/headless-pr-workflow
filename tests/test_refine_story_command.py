@@ -1,3 +1,5 @@
+"""Content assertions on .claude/commands/refine-story.md: mapping, follow-ups and catch-all issue rules."""
+
 from pathlib import Path
 import pytest
 
@@ -102,9 +104,9 @@ def _command(name: str) -> str:
     return (Path(__file__).resolve().parents[1] / ".claude" / "commands" / name).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", ["refine-story.md", "refine-bug.md", "refine-task.md"])
-def test_refine_commands_carry_the_catch_all_sort_step(name: str) -> None:
-    text = _command(name)
+def test_catch_all_sort_command_carries_the_sort_rules() -> None:
+    text = _command("catch-all-sort.md")
+    assert "#$ARGUMENTS" in text
     assert "## Catch-all sort" in text
     step = text.split("## Catch-all sort", 1)[1].split("\n## ", 1)[0]
     assert "CATCH_ALL_FEATURE" in step and "src/headless_pr_workflow/catch_all.py" in step
@@ -123,10 +125,94 @@ def test_refine_commands_carry_the_catch_all_sort_step(name: str) -> None:
     assert "Deciding spec: `specs/<number>-<slug>/spec.md` → Decisions \"<decision title>\"" in step
     assert "M8 or M11" in step and "`M8`, `M11`" in step and "the allowed seven" in step
     assert "Decision-document PR: PO merge (ADR-011 item 5)" in step
-    kind = "task" if name == "refine-task.md" else "story or bug"
-    assert f"Refinement continues as a {kind} of that Feature." in step
-    before_body_write = text.index("## Catch-all sort") < text.index("## Core Instructions")
-    assert before_body_write
+    assert "Refinement continues as a story, task or bug of that Feature" in step
+    assert "`type:story`, `type:task` or `type:bug`" in text
+    assert "writes nothing and stops" in text
+
+
+def test_catch_all_sort_command_writes_only_the_outcome() -> None:
+    text = _command("catch-all-sort.md")
+    writes = text.split("## Writes", 1)[1].split("\n## ", 1)[0]
+    assert "`### Catch-all sort — YYYY-MM-DD` entry under `## Decisions`" in writes
+    assert "`Parent epic:`, `Feature group:` and the spec record" in writes
+    assert "`Type: decision` Blocked Declaration" in writes and "`hpw next-step render`" in writes
+    assert "one Session Summary comment: `Command: catch-all-sort`" in writes
+    assert "`Issue / PR: #<n>`" in writes and "`Catch-all sort: …` line" in writes and "`Next action:`" in writes
+    assert "no other body section, no label and no `scripts/refine-check` gate, and refines nothing" in writes
+    assert "Command: catch-all-sort" in text.split("## Session Summary", 1)[1]
+
+
+def _decision_outcome() -> str:
+    step = _command("catch-all-sort.md").split("## Catch-all sort", 1)[1].split("\n## ", 1)[0]
+    return step.split("4. **Decision:**", 1)[1].split("Record the outcome where code can read it:", 1)[0]
+
+
+def test_catch_all_sort_decision_offers_the_homes_in_order() -> None:
+    text = _decision_outcome()
+    options = [
+        "- a) an existing open Epic with a merged spec, never the catch-all Epic:",
+        "- b) a new Epic: a working title and a goal paragraph of at most five sentences;",
+        "- c) close the issue as not planned;",
+        "- d) the PO one-off, listed only when a merged spec decides the content, naming that spec and its decision.",
+    ]
+    positions = [text.index(option) for option in options]
+    assert positions == sorted(positions)
+    assert "an open `type:epic` issue other than the catch-all Epic (`CATCH_ALL_EPIC` in `src/headless_pr_workflow/catch_all.py`) whose merged spec passes `scripts/spec-check`" in text
+    assert "a proposed Feature title and 1–3 draft Feature criteria, each one testable sentence with no `F<k>.<m>` id" in text
+    assert "So a blocker has 3 or 4 options." in text
+    assert "No option names spec #530 as a home." in text
+    assert "`Recommendation:` names exactly one letter." in text
+    assert "`docs/PROJECT-STATUS.md` → Declaration format (2–4 options, one line each in `Options:`)" in text
+    assert "The issue body and its criteria stay unchanged." in text
+
+
+def test_catch_all_sort_decision_renders_a_next_step_per_option() -> None:
+    text = _decision_outcome()
+    rule = "Every option's `Next step <letter>:` line is made by `hpw next-step render`"
+    assert rule in text and "never by hand" in text.split(rule, 1)[1].split("\n", 1)[0]
+    steps = text.split("**Next steps.**", 1)[1]
+    assert '- a) `--command /spec --number <epic> --where "Claude Code or Codex"`' in steps
+    assert "- b) `--command '/spec \"<working title>\"' --number <n> --where \"Claude Code or Codex\"`" in steps
+    assert "then the PO replies `Home: #<epic>` with `/unblock` on #<n>" in steps
+    assert '- c) and d) `--command /unblock --number <n> --where "a reply on GitHub"`' in steps
+    assert "`<n>` is the catch-all issue's number." in steps
+
+
+def test_catch_all_sort_decision_states_the_pick_and_recommendation_rules() -> None:
+    text = _decision_outcome()
+    pick = text.split("**How the proposed Epic is picked.**", 1)[1].split("\n\n", 1)[0]
+    assert "the Epic named in `Found under:` when the finding is in that spec's area" in pick
+    assert "names the most of the finding's files, commands or docs, lowest number on a tie" in pick
+    assert "option a) is still listed with the closest Epic, and b) is recommended" in pick
+    rec = text.split("**How the recommendation is chosen.**", 1)[1].split("\n\n", 1)[0]
+    assert rec.index("d) when a merged spec decides the content") < rec.index(
+        "Otherwise a) when the picked Epic's spec names the finding's area") < rec.index("Otherwise b).")
+    assert "c) when the finding no longer reproduces on `main` or another issue already covers it" in rec
+    drafts = text.split("**Draft criteria and goal paragraph.**", 1)[1].split("\n\n", 1)[0]
+    assert "only from the issue's `Reason`/Goal, its `Origin:` link and the picked spec's Goal" in drafts
+    assert "a block after the declaration's fields, headed `Proposals (not scope):`" in drafts
+    assert "only the PO's `/spec` session makes them scope" in drafts and "(ADR-009 item 4)" in drafts
+
+
+def test_pipeline_doc_describes_the_catch_all_decision_options() -> None:
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "REFINEMENT-PIPELINE.md").read_text(encoding="utf-8")
+    sort = doc.split("### Catch-all sort", 1)[1].split("\n### ", 1)[0]
+    assert "The Decision declaration offers homes for the finding, in this order: a) an existing open Epic" in sort
+    assert sort.index("b) a new Epic") < sort.index("c) closing the issue as not planned") < sort.index("d) the PO one-off")
+    assert "never #530" in sort and "`Recommendation:` names exactly one letter" in sort
+    assert '`/spec "<working title>" <n>` in `Claude Code or Codex`' in sort
+
+
+@pytest.mark.parametrize("name", ["refine-story.md", "refine-bug.md", "refine-task.md"])
+def test_refine_commands_point_to_the_catch_all_sort_command(name: str) -> None:
+    text = _command(name)
+    step = text.split("## Catch-all sort", 1)[1].split("\n## ", 1)[0]
+    assert ".claude/commands/catch-all-sort.md" in step
+    assert "CATCH_ALL_FEATURE" in step and "src/headless_pr_workflow/catch_all.py" in step
+    assert "continue from the latest entry" in step and "do not sort again" in step
+    assert "When there is no entry" in step and "sort with the rules of `catch-all-sort.md`" in step
+    assert "**Moved:**" not in step and "Moved adds no criterion" not in step
+    assert text.index("## Catch-all sort") < text.index("## Core Instructions")
 
 
 def test_pipeline_doc_names_the_catch_all_sort_and_check() -> None:
@@ -135,7 +221,9 @@ def test_pipeline_doc_names_the_catch_all_sort_and_check() -> None:
     assert "### Catch-all sort" in doc and "`catch_all_sort`" in doc
     assert "Catch-all issues" in sched and "catch_all_sort" in sched
     assert "(not `/refine-task`)" not in doc
-    assert "`/refine-story`, `/refine-bug` and `/refine-task` sort" in doc.split("### Catch-all sort", 1)[1]
+    assert "`/catch-all-sort <n>`" in doc.split("### Catch-all sort", 1)[1]
+    assert "The scheduler needs no change" not in doc and "ordinary step-6 refinement candidate" not in doc
+    assert "docs/commands/dispatcher-scheduler.md" in doc.split("### Catch-all sort", 1)[1]
     assert "`/refine-task`" in sched.split("Catch-all issues", 1)[1]
     for text in (doc.split("### Catch-all sort", 1)[1], sched):
         assert "Moved, Maintenance, PO one-off" in text or "Moved**" in text

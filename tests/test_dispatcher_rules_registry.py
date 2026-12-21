@@ -1,11 +1,11 @@
 """The dispatcher decision inventory and the rule registry name the same rules (issue #555, AC 1, AC 2).
-
-``docs/DISPATCHER-DECISIONS.md`` is the written inventory and
-``headless_pr_workflow.dispatcher.rules`` the machine-readable registry. The
-tests fail when a rule is in one and not in the other, when a registered
-implementation marker is no longer found in its file, or when a duplicate is
-not one of the rule's implementations outside its owning module.
 """
+
+# ``docs/DISPATCHER-DECISIONS.md`` is the written inventory and
+# ``headless_pr_workflow.dispatcher.rules`` the machine-readable registry. The
+# tests fail when a rule is in one and not in the other, when a registered
+# implementation marker is no longer found in its file, or when a duplicate is
+# not one of the rule's implementations outside its owning module.
 
 from __future__ import annotations
 

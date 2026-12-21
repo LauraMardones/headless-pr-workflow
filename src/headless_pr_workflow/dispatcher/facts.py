@@ -1,15 +1,14 @@
-"""Facts reader: ``hpw dispatcher facts read`` (issue #283, ADR-010, ADR-014).
+"""Facts reader: ``hpw dispatcher facts read`` (issue #283, ADR-010, ADR-014)."""
 
-Reads, from GitHub alone, each open Epic's merged spec and each open Epic,
-Feature and story's spec record, refinement, decision blocker, hard
-dependencies and declared files (issue #473), and derives *refined*, *ready*
-and *stale* from them. It writes
-nothing: the gateway it is given is only asked to read.
-
-Result words and exit codes: ``read`` (0), ``unreadable`` (3: the open-issue
-list, the ``specs/`` folder or a spec file's history could not be read). A
-failure on one issue is reported on that issue and is not an exit code.
-"""
+# Reads, from GitHub alone, each open Epic's merged spec and each open Epic,
+# Feature and story's spec record, refinement, decision blocker, hard
+# dependencies and declared files (issue #473), and derives *refined*, *ready*
+# and *stale* from them. It writes
+# nothing: the gateway it is given is only asked to read.
+#
+# Result words and exit codes: ``read`` (0), ``unreadable`` (3: the open-issue
+# list, the ``specs/`` folder or a spec file's history could not be read). A
+# failure on one issue is reported on that issue and is not an exit code.
 
 from __future__ import annotations
 

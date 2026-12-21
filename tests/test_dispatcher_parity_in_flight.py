@@ -1,24 +1,24 @@
 """Parity baseline for the in-flight PR-fact rules (issue #571, Epic #519, Feature #525).
-
-Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
-implementation. For every case below, one set of GitHub facts (open and closed PRs, the story,
-its comments, the merge-gate line) goes through each copy of the rule, as its entry point calls
-it, and the decision of each copy is recorded in ``BASELINE``. Shell copies run for real in bash
-(``scripts/lib/*.sh`` sourced, ``scripts/dispatcher-invoke.sh`` functions extracted) against a
-fake ``gh`` that, like the GitHub REST API, returns only the first 100 items of a list read
-without ``--paginate``. Python copies get a fake gateway that raises ``GatewayError`` for a read
-that fails.
-
-``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class
-of the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose
-copies agree must not be in it, and a divergent case must be. Nothing here changes a decision:
-the tests only record today's behaviour, so #556 and #557 can show that consolidation keeps it.
-
-Decisions are normalised per rule, as named in each rule's ``*_decisions`` function.
-
-The entry-equivalence tests (#649, #650, #773 and #708, #711, #745, #798) live in
-``test_dispatcher_parity_in_flight_entries_blocker_gate.py`` and ``..._entries_plan.py``.
 """
+
+# Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
+# implementation. For every case below, one set of GitHub facts (open and closed PRs, the story,
+# its comments, the merge-gate line) goes through each copy of the rule, as its entry point calls
+# it, and the decision of each copy is recorded in ``BASELINE``. Shell copies run for real in bash
+# (``scripts/lib/*.sh`` sourced, ``scripts/dispatcher-invoke.sh`` functions extracted) against a
+# fake ``gh`` that, like the GitHub REST API, returns only the first 100 items of a list read
+# without ``--paginate``. Python copies get a fake gateway that raises ``GatewayError`` for a read
+# that fails.
+#
+# ``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class
+# of the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose
+# copies agree must not be in it, and a divergent case must be. Nothing here changes a decision:
+# the tests only record today's behaviour, so #556 and #557 can show that consolidation keeps it.
+#
+# Decisions are normalised per rule, as named in each rule's ``*_decisions`` function.
+#
+# The entry-equivalence tests (#649, #650, #773 and #708, #711, #745, #798) live in
+# ``test_dispatcher_parity_in_flight_entries_blocker_gate.py`` and ``..._entries_plan.py``.
 
 from __future__ import annotations
 
@@ -738,3 +738,71 @@ def test_doc_links_each_rule_to_its_fixtures_and_lists_each_divergence():
         assert f"`{rule}`" in section and "tests/test_dispatcher_parity_in_flight.py" in section, rule
     for (rule, case), (kind, _) in DIVERGENCES.items():
         assert re.search(rf"`{rule}`[^\n]*`{case}`[^\n]*{kind}", section), (rule, case)
+
+
+# ── Issue #824: the scheduler and the resume pass read one rule for a refinement after /unblock ──
+
+
+def _resume_pass(tmp: Path, facts_json: dict[str, Any], number: int) -> tuple[str, str]:
+    """The resume pass's ``resume_session_allowed`` on the given facts: ``(allow|skip, its log line)``."""
+
+    tmp.mkdir(parents=True, exist_ok=True)
+    (tmp / "facts.json").write_text(json.dumps(facts_json), encoding="utf-8")
+    hpw = tmp / "hpw"
+    hpw.write_text("#!/usr/bin/env bash\n"
+                   f'if [[ "$1 $2 $3" == "dispatcher facts read" ]]; then cat "{(tmp / "facts.json").as_posix()}"; '
+                   "exit 0; fi\n"
+                   f'PYTHONPATH="{(REPO_ROOT / "src").as_posix()}" exec "{Path(sys.executable).as_posix()}" '
+                   "-c 'import sys; from headless_pr_workflow.cli import main; sys.exit(main())' \"$@\"\n",
+                   encoding="utf-8", newline="\n")  # fmt: skip
+    hpw.chmod(0o755)
+    script = "\n".join(["set -uo pipefail", f'HPW_BIN="{hpw.as_posix()}"', f'REPO="{REPO}"', 'LOG_PREFIX=""',
+                        'STORY_SKIP_REASON=""', "declare -A EXECUTOR_ROUTING=([claude-code-opus]=x)",
+                        'RESUME_FACTS_JSON="" RESUME_FACTS_LOGGED=""', f'source "{(LIB / "in-flight.sh").as_posix()}"',
+                        _function("ask_resume_gate"), _function("resume_session_allowed"),
+                        f"resume_session_allowed {number} && echo allow || echo skip"])  # fmt: skip
+    proc = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=windows_env(), timeout=120,
+                          check=False)  # fmt: skip
+    lines = proc.stdout.strip().splitlines()
+    assert lines, proc.stderr
+    return lines[-1], "\n".join(lines[:-1] + proc.stderr.strip().splitlines())
+
+
+def _unblock_cases() -> list[tuple[str, dict[str, Any], tuple[str, str] | None, str]]:
+    from tests.test_dispatcher_scheduler import AFTER, NO_BLOCKER, UNBLOCKED, failed, passed, waits_for
+    from tests.test_dispatcher_scheduler_unblocked import MERGED, REFINED_AGAIN, answered
+
+    no_answer = answered(blocker=NO_BLOCKER, reasons=["no-passing-summary"], refinement=failed(AFTER))
+    exempt = {**answered(), "refined": True, "ready": True, "reasons": []}
+    passed_after = {**answered(refinement=passed(REFINED_AGAIN)), "refined": True, "ready": True, "reasons": []}
+    waiting = answered(reasons=["no-passing-summary"], refinement=waits_for(REFINED_AGAIN, epic=504, state="not-merged"))
+    merged = answered(reasons=["no-passing-summary"], refinement=waits_for(REFINED_AGAIN, epic=504, merged_at=MERGED))
+    return [  # name, entry, scheduler's (action reason | skip reason), resume pass
+        ("summary-before-unblock", answered(), ("refine", "unblocked"), "skip"),
+        ("waiver-blocker", answered(blocker={**UNBLOCKED, "url": "x"}), ("refine", "unblocked"), "skip"),
+        ("waits-for-spec", waiting, ("skip", "last-refinement-failed"), "skip"),
+        ("spec-merged", merged, ("refine", "spec-merged"), "skip"),
+        ("stale-and-answered", answered(stale=True), ("refine", "stale-record"), "skip"),
+        ("no-answer", no_answer, None, "allow"),
+        ("exemption", exempt, None, "allow"),
+        ("refined-after-unblock", passed_after, None, "allow"),
+    ]
+
+
+@pytest.mark.parametrize("name, entry, scheduler, resume", _unblock_cases(), ids=[c[0] for c in _unblock_cases()])
+def test_824_choose_next_and_the_resume_pass_give_the_same_answer(name, entry, scheduler, resume, tmp_path):
+    from headless_pr_workflow.dispatcher.scheduler import refine_after_unblock_gate
+    from tests.test_dispatcher_scheduler import LIMITS, decide, epic, facts as scheduler_facts, feature, skips
+
+    d = decide([epic()], [feature(), entry], flight=[entry["number"]], limits=LIMITS)
+    got = (("refine", d.action["reason"]) if d.action and d.action["issue"] == entry["number"]
+           else ("skip", skips(d)[entry["number"]]) if entry["number"] in skips(d) else None)  # fmt: skip
+    assert got == scheduler, name
+    answer, log = _resume_pass(tmp_path, scheduler_facts([epic()], [feature(), entry]), entry["number"])
+    assert answer == resume, (name, log)
+    # One rule: the resume pass stops exactly the stories the scheduler holds for re-refinement.
+    assert (answer == "skip") == (scheduler is not None), name
+    if answer == "skip" and not entry.get("stale"):
+        assert refine_after_unblock_gate(entry) is not None
+        assert (f"[RESUME SKIP] #{entry['number']}: refinement older than the PO's /unblock; no fix round, conflict "
+                "round, /review or /merge until it is re-refined") in log, log  # fmt: skip

@@ -1,10 +1,10 @@
 """Content assertions for the normative delivery-baseline contract (#240).
-
-The document in ``docs/DELIVERY-BASELINE.md`` is the frozen contract that
-Story #241 (validation) and Story #242 (materialization) implement against.
-These deterministic assertions anchor its load-bearing rules so the schema
-cannot drift silently away from the implementations that read it.
 """
+
+# The document in ``docs/DELIVERY-BASELINE.md`` is the frozen contract that
+# Story #241 (validation) and Story #242 (materialization) implement against.
+# These deterministic assertions anchor its load-bearing rules so the schema
+# cannot drift silently away from the implementations that read it.
 
 from pathlib import Path
 

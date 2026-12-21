@@ -1,3 +1,5 @@
+"""Content assertions on .claude/commands/spec.md: template, references, no closing keywords, no merge or board status."""
+
 from pathlib import Path
 
 
@@ -126,3 +128,19 @@ def test_spec_command_checks_the_pre_mortem_item() -> None:
     command = spec_command()
 
     assert "`## Pre-mortem` names at least one risk with its mitigation or acceptance reason, and has the `Lessons read:` line." in command
+
+
+def test_spec_command_accepts_the_catch_all_new_epic_next_step() -> None:
+    """The catch-all sort's option b renders `/spec "<working title>" <n>`; /spec must accept that form (#1009)."""
+    command = spec_command()
+
+    assert (
+        "A quoted working title followed by one positive integer → **new Epic for a catch-all finding** (section 2)."
+        in command
+    )
+    assert "The number is the catch-all issue whose Decision blocker proposed the title" in command
+    assert "the number is not the Epic's number, and the session writes nothing on that issue" in command
+    assert (
+        "`/spec` takes nothing, a quoted working title, a quoted working title with its catch-all issue number, "
+        "or one Epic issue number." in command
+    )

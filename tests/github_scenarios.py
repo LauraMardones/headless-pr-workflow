@@ -1,3 +1,5 @@
+"""Builders and named scenarios of pull request facts (reviews, checks, threads, timelines) shared by the gate tests."""
+
 from __future__ import annotations
 
 from dataclasses import replace
@@ -31,6 +33,14 @@ CODEX_USAGE_LIMIT_BODY = (
     "You have reached your Codex usage limits. You can see your limits in the "
     "[Codex usage dashboard](https://chatgpt.com/codex/settings/usage)."
 )
+# Real Codex usage-limit reply for code reviews (PR #952 comment 7726045304), recorded 2026-12-15.
+CODEX_CODE_REVIEW_USAGE_LIMIT_BODY = (
+    "You have reached your Codex usage limits for code reviews. You can see your limits in the "
+    "[Codex usage dashboard](https://chatgpt.com/codex/cloud/settings/usage).\n"
+    "To continue using code reviews, you can upgrade your account or add credits to your account "
+    "and enable them for code reviews in your [settings](https://chatgpt.com/settings/code-review)."
+)
+CODEX_USAGE_LIMIT_BODIES = (CODEX_USAGE_LIMIT_BODY, CODEX_CODE_REVIEW_USAGE_LIMIT_BODY)
 
 
 def build_review(

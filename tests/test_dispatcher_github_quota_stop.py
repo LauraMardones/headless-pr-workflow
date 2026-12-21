@@ -1,11 +1,11 @@
 """A used-up GitHub quota stops the invoke script's reads with a named cause (issue #838, spec #160 → E12).
-
-Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in ``tests/dispatcher_fakes.py``. A wrapper
-around the fake ``gh`` fails one read the way ``gh`` does when the quota is used up (HTTP 403, "API rate limit
-exceeded") or with a ``502``. The line itself is built by ``hpw dispatcher rate-limit report`` (issue #812, see
-``tests/test_dispatcher_rate_limit.py``); this file tests the call sites: one line per failed read on a quota
-error, none on another error, no session and no GitHub write afterwards.
 """
+
+# Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in ``tests/dispatcher_fakes.py``. A wrapper
+# around the fake ``gh`` fails one read the way ``gh`` does when the quota is used up (HTTP 403, "API rate limit
+# exceeded") or with a ``502``. The line itself is built by ``hpw dispatcher rate-limit report`` (issue #812, see
+# ``tests/test_dispatcher_rate_limit.py``); this file tests the call sites: one line per failed read on a quota
+# error, none on another error, no session and no GitHub write afterwards.
 
 from __future__ import annotations
 

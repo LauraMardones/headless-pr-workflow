@@ -1,10 +1,10 @@
 """Claude sessions run Claude Code on the subscription token (issue #314, ADR-012).
-
-Drives the real ``scripts/dispatcher-invoke.sh`` end to end with the fakes in
-``tests/dispatcher_fakes.py``: the fake ``claude`` on ``CLAUDE_BIN`` keeps the
-argv, stdin and environment of every call, and its stream-json output can be
-replaced per test. The allowance script is stubbed to ``start``.
 """
+
+# Drives the real ``scripts/dispatcher-invoke.sh`` end to end with the fakes in
+# ``tests/dispatcher_fakes.py``: the fake ``claude`` on ``CLAUDE_BIN`` keeps the
+# argv, stdin and environment of every call, and its stream-json output can be
+# replaced per test. The allowance script is stubbed to ``start``.
 
 from __future__ import annotations
 

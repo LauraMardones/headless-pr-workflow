@@ -1,3 +1,5 @@
+"""Tests of the pytest sharding in conftest.py (parts are disjoint and cover everything) and of the CI workflow that runs the parts."""
+
 from __future__ import annotations
 
 import re

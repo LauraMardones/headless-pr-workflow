@@ -1,3 +1,5 @@
+"""Tests of scripts/pr-context: the bounded rendering of the PR payload, its link, summary and file count."""
+
 from __future__ import annotations
 
 import importlib.machinery

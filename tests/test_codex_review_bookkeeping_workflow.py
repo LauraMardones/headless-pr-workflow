@@ -1,10 +1,10 @@
-"""Workflow contract for the Codex review bookkeeping job (issue #292).
+"""Workflow contract for the Codex review bookkeeping job (issue #292)."""
 
-The job does deterministic bookkeeping with the PO's project token. It must
-never run a model, never run PR code, and never let two runs act together.
-
-The workflow is parsed textually (PyYAML is not a project dependency).
-"""
+# The job does deterministic bookkeeping with the PO's project token. It must
+# never run a model, never run PR code, and never let two runs act together.
+#
+# The workflow is parsed textually (PyYAML is not a project dependency).
+#
 
 from __future__ import annotations
 

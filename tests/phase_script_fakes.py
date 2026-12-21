@@ -1,14 +1,14 @@
-"""Fakes for tests of scripts/dispatcher-merge.sh and scripts/dispatcher-cleanup.sh (issue #264).
+"""Fakes for tests of scripts/dispatcher-merge.sh and scripts/dispatcher-cleanup.sh (issue #264)."""
 
-A fake ``gh`` serves JSON files from a mock directory (the file name is the
-endpoint without its query, ``/`` as ``_``) and applies ``--jq`` with the real
-``jq``; POSTs are logged, and a posted comment is added to the comments file so
-it can be read back (a missing comments file reads as no comments unless
-``comments_unreadable`` exists). A fake ``hpw`` and a fake merge gate print
-canned output and log their arguments; ``hpw dispatcher ...`` instead runs the
-real verified-write block (issue #432) on the fake ``gh``
-(``tests/hpw_dispatcher_route.py``). ``session-summary.sh`` is the real one.
-"""
+# A fake ``gh`` serves JSON files from a mock directory (the file name is the
+# endpoint without its query, ``/`` as ``_``) and applies ``--jq`` with the real
+# ``jq``; POSTs are logged, and a posted comment is added to the comments file so
+# it can be read back (a missing comments file reads as no comments unless
+# ``comments_unreadable`` exists). A fake ``hpw`` and a fake merge gate print
+# canned output and log their arguments; ``hpw dispatcher ...`` instead runs the
+# real verified-write block (issue #432) on the fake ``gh``
+# (``tests/hpw_dispatcher_route.py``). ``session-summary.sh`` is the real one.
+#
 
 from __future__ import annotations
 

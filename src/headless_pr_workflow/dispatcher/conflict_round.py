@@ -1,23 +1,22 @@
-"""Conflict-round rule: ``hpw dispatcher conflict-round`` (issue #683, ADR-014).
+"""Conflict-round rule: ``hpw dispatcher conflict-round`` (issue #683, ADR-014)."""
 
-The one owner of three decisions that ``scripts/lib/conflict-round.sh`` and
-``scripts/dispatcher-invoke.sh`` made in Bash until #683:
-
-- ``decide_conflict_round``: what a review-loop story's linked PR needs (issue #449):
-  ``not-open``, ``fix-round-due``, ``unknown``, ``clean``, ``ownerless``,
-  ``ownerless-reported``, ``tried``, ``blocked`` or ``owed``. The poll and the resume pass
-  both call it through ``conflict_round_rule`` (``scripts/lib/conflict-round.sh``), so they
-  cannot disagree; ``decide_outcome`` is how a conflict round that ran ends.
-- ``decide_fix_round_limit``: whether a due fix round is above ``CODEX_FIX_ROUND_MAX``
-  (``fix_round_max`` reads the variable). The resume pass's fix round and ``plan_in_flight``
-  (the poll and the resume pass) both apply it.
-- ``pytest_green``: whether the newest ``pytest`` run on a head succeeded, decided by
-  ``checks_value``, the checks evaluation ``scripts/merge-gate-summary`` uses for its gate.
-
-Every function is pure: no gateway, no model, no write. A caller reads the facts and
-passes them in. Result words and exit codes follow ADR-014 → Decision → 2: ``read`` (0),
-``unreadable`` (3: the facts cannot be read; the caller decides nothing this run).
-"""
+# The one owner of three decisions that ``scripts/lib/conflict-round.sh`` and
+# ``scripts/dispatcher-invoke.sh`` made in Bash until #683:
+#
+# - ``decide_conflict_round``: what a review-loop story's linked PR needs (issue #449):
+#   ``not-open``, ``fix-round-due``, ``unknown``, ``clean``, ``ownerless``,
+#   ``ownerless-reported``, ``tried``, ``blocked`` or ``owed``. The poll and the resume pass
+#   both call it through ``conflict_round_rule`` (``scripts/lib/conflict-round.sh``), so they
+#   cannot disagree; ``decide_outcome`` is how a conflict round that ran ends.
+# - ``decide_fix_round_limit``: whether a due fix round is above ``CODEX_FIX_ROUND_MAX``
+#   (``fix_round_max`` reads the variable). The resume pass's fix round and ``plan_in_flight``
+#   (the poll and the resume pass) both apply it.
+# - ``pytest_green``: whether the newest ``pytest`` run on a head succeeded, decided by
+#   ``checks_value``, the checks evaluation ``scripts/merge-gate-summary`` uses for its gate.
+#
+# Every function is pure: no gateway, no model, no write. A caller reads the facts and
+# passes them in. Result words and exit codes follow ADR-014 → Decision → 2: ``read`` (0),
+# ``unreadable`` (3: the facts cannot be read; the caller decides nothing this run).
 
 from __future__ import annotations
 

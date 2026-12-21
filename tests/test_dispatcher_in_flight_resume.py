@@ -440,3 +440,52 @@ def test_776_a_review_pr_that_changed_since_the_plan_starts_nothing(fresh, branc
     out = _review_shim(f"resume_review_story 42 {branch} 142 {HEAD} claude-code-opus", fresh)
     assert out == [f"[RESUME SKIP] #42: PR #142 is no longer its open PR at head {HEAD[:7]}; the next run decides again",
                    "rc=0"]
+
+
+# ── Issue #824: no fix round, conflict round, /review or /merge before the refinement after /unblock ──
+
+UNBLOCKED_AT = "2026-11-03T00:00:00Z"
+STOP_824 = ("[RESUME SKIP] #30: refinement older than the PO's /unblock; no fix round, conflict round, /review or "
+            "/merge until it is re-refined")  # fmt: skip
+
+
+def _answered(reasons, *, refined=False, state="unblocked", stale=False):
+    entry = {"number": 30, "type": "bug", "epic": 10, "refined": refined, "stale": stale, "reasons": list(reasons),
+             "record": {"state": "stale" if stale else "current", "commit": "b" * 40},
+             "decision_blocker": {"state": state, "unblocked_at": UNBLOCKED_AT if state == "unblocked" else None}}
+    return {"result": "read", "epics": [{"number": 10, "spec": {"commit": "a" * 40}}], "issues": [entry]}  # fmt: skip
+
+
+@pytest.mark.parametrize("reasons", [
+    ["summary-before-unblock"],  # the latest refinement is older than the /unblock
+    ["no-passing-summary"],  # the refinement after it failed, or waits for a spec merge
+    ["no-passing-summary", "summary-before-unblock"],
+], ids=["before-unblock", "waits-for-spec", "both"])  # fmt: skip
+def test_824_the_gate_command_stops_a_story_whose_refinement_after_unblock_has_not_passed(reasons, capsys, monkeypatch):
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps({"facts": _answered(reasons)}).encode())))
+    rc = cli.main(["in-flight", "gate", "--issue", "30"])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0 and (out["block"], out["operation"], out["result"]) == ("in-flight", "gate", "read")
+    assert (out["allowed"], out["reason"], out["detail"], out["log"], out["stderr"]) == (
+        False, "refine-after-unblock", "refinement older than the PO's /unblock", STOP_824, False)  # fmt: skip
+
+
+@pytest.mark.parametrize("facts", [
+    _answered([]),  # a refinement after the /unblock passed
+    _answered(["summary-before-unblock"], refined=True),  # spec #519's exemption
+    _answered(["no-passing-summary"], state="none"),  # no answered decision blocker
+    _answered(["open-decision-blocker"], state="open"),
+], ids=["refined-after", "exemption", "no-answer", "open-blocker"])  # fmt: skip
+def test_824_the_gate_allows_a_story_with_no_refinement_due_after_unblock(facts):
+    from headless_pr_workflow.dispatcher.in_flight import resume_gate
+
+    assert resume_gate(30, facts=facts, read_facts=True)["allowed"] is True
+
+
+def test_824_a_stale_record_is_reported_before_the_refinement_after_unblock():
+    from headless_pr_workflow.dispatcher.in_flight import resume_gate
+
+    assert resume_gate(30, facts=_answered(["summary-before-unblock"], stale=True), read_facts=True)["reason"] == \
+        "stale-record"

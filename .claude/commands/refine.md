@@ -55,6 +55,7 @@ These rules apply to every refinement. `refine-epic.md` and `refine-feature.md` 
   - the same with the spec PR open (read it from GitHub), rendered with `--command "review and merge the spec PR" --number <pr> --where "a reply on GitHub"`: the PO's review and merge of spec PR #<pr> on GitHub, then the next `/refine <n>` resumes.
 
   After an answer, `Next action:` never reads "Needs PO decision". `Next action: Ready for implementation` and `Next action: Refined; blocked by #X` stay as they are: the next step is the flow's. The dispatcher reads `Checks run:` and the `/unblock` line, never the `Next action:` value.
+- **Code atlas:** Start in the code atlas: read the system map ATLAS.md at the repository root first, then the ATLAS.md of each folder the change touches, and only then the code files it points to. This applies to the sub-prompts this file sends the session to.
 - **Lessons:** after the spec check and before the lens questions, run `python3 scripts/lessons match --tag refine`, read each listed file and no other lesson file (`docs/lessons/README.md`), and name them in the Session Summary as `lessons — <comma-separated paths | none matched | unreadable: <reason>>`. A failed run never blocks the session: record it as `unreadable: <reason>`.
 - **Lens questions:** the Tech Lead answers each active lens's `## Lens Questions` in the session and records the answers under `## Decisions`. A lens question that needs a product choice becomes a decision blocker.
 - **Usage findings:** classified in Step 0.

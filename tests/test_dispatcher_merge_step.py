@@ -1,10 +1,10 @@
 """The merge-step outcome in Python (issue #681, Epic #519, Feature #526).
-
-``merge_step.decide_merge`` decides what follows ``scripts/dispatcher-merge.sh``; ``decide_confirmation`` whether a
-completed merge carries its confirmation, so cleanup may follow. Each expected value is the decision of today's Bash
-(``run_merge_or_block`` and ``settle_merge_confirmation`` before #681), written here as a literal. The shims are
-driven end to end in ``tests/test_dispatcher_invoke_merge_cleanup_scripts.py``.
 """
+
+# ``merge_step.decide_merge`` decides what follows ``scripts/dispatcher-merge.sh``; ``decide_confirmation`` whether a
+# completed merge carries its confirmation, so cleanup may follow. Each expected value is the decision of today's Bash
+# (``run_merge_or_block`` and ``settle_merge_confirmation`` before #681), written here as a literal. The shims are
+# driven end to end in ``tests/test_dispatcher_invoke_merge_cleanup_scripts.py``.
 
 from __future__ import annotations
 

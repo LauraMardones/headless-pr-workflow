@@ -1,42 +1,42 @@
 """Parity baseline for the new-work admission rules (issue #583, Epic #519, Feature #525).
-
-Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
-implementation. For every case below, one set of GitHub facts (the open issues with their labels,
-bodies and native types, their comments, the open PRs, the board cards the Codex worker reads and
-the three limit variables) goes through each copy of the rule, as its entry point calls it, and the
-decision of each copy is recorded in ``CASES``.
-
-Shell copies run for real in bash: ``scripts/lib/*.sh`` is sourced, and the functions and pre-flight
-steps of ``scripts/dispatcher-invoke.sh`` (Step 1 to Step 6) are extracted as text, against a fake
-``gh`` that serves the facts from files and fails a read the case names (a list read without
-``--paginate`` returns only the first 100 items). ``hpw`` runs for real; it only reads the facts
-from a file the Python reader wrote from the same facts. Python copies get a fake gateway (the
-facts-reader fake of ``tests/test_dispatcher_facts_block.py``) whose failing reads raise
-``GatewayError``; the Codex worker runs its real ``claim`` under ``dry_run``. The harness follows the
-conventions of ``tests/test_dispatcher_parity_in_flight.py`` (#571).
-
-The entry-equivalence tests of issues #707 and #736 (the in-flight list, the new-work path, the Codex
-worker's ``claim`` and ``choose_next`` deciding alike) are in ``tests/test_dispatcher_parity_new_work_entries.py``.
-
-``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class of
-the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose copies
-agree must not be in it, and a divergent case must be. Nothing here changes a decision.
-
-Which read errors apply:
-
-- Unreadable facts (the open issues, one issue, a spec record, the open PRs) apply to every rule
-  but ``limits_valid``, which reads only three environment variables and no GitHub fact.
-- A failed comment (marker) read applies where a rule reads comments: ``wip_limit`` (a fix round
-  due is found from the bookkeeping marker on the PR), ``next_new_work_selection`` and
-  ``refine_executor_split`` (the refinement summary). ``file_overlap``, ``executable_issue_type``,
-  ``executor_label_routing`` and ``stale_spec_gate`` decide from bodies, labels and spec records;
-  a failed comment read on the running story is recorded once for ``file_overlap``.
-- More than 100 open PRs applies where a rule reads the open-PR list: ``wip_limit`` and
-  ``next_new_work_selection`` (through the in-flight lists). Every copy here reads it in full.
-- Unknown mergeability applies to no rule of this group: the in-implementation and in-flight
-  lists ignore mergeability (``inflight_gates_pass`` leaves it to the merge step), and no other
-  rule reads a PR's mergeability.
 """
+
+# Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
+# implementation. For every case below, one set of GitHub facts (the open issues with their labels,
+# bodies and native types, their comments, the open PRs, the board cards the Codex worker reads and
+# the three limit variables) goes through each copy of the rule, as its entry point calls it, and the
+# decision of each copy is recorded in ``CASES``.
+#
+# Shell copies run for real in bash: ``scripts/lib/*.sh`` is sourced, and the functions and pre-flight
+# steps of ``scripts/dispatcher-invoke.sh`` (Step 1 to Step 6) are extracted as text, against a fake
+# ``gh`` that serves the facts from files and fails a read the case names (a list read without
+# ``--paginate`` returns only the first 100 items). ``hpw`` runs for real; it only reads the facts
+# from a file the Python reader wrote from the same facts. Python copies get a fake gateway (the
+# facts-reader fake of ``tests/test_dispatcher_facts_block.py``) whose failing reads raise
+# ``GatewayError``; the Codex worker runs its real ``claim`` under ``dry_run``. The harness follows the
+# conventions of ``tests/test_dispatcher_parity_in_flight.py`` (#571).
+#
+# The entry-equivalence tests of issues #707 and #736 (the in-flight list, the new-work path, the Codex
+# worker's ``claim`` and ``choose_next`` deciding alike) are in ``tests/test_dispatcher_parity_new_work_entries.py``.
+#
+# ``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class of
+# the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose copies
+# agree must not be in it, and a divergent case must be. Nothing here changes a decision.
+#
+# Which read errors apply:
+#
+# - Unreadable facts (the open issues, one issue, a spec record, the open PRs) apply to every rule
+#   but ``limits_valid``, which reads only three environment variables and no GitHub fact.
+# - A failed comment (marker) read applies where a rule reads comments: ``wip_limit`` (a fix round
+#   due is found from the bookkeeping marker on the PR), ``next_new_work_selection`` and
+#   ``refine_executor_split`` (the refinement summary). ``file_overlap``, ``executable_issue_type``,
+#   ``executor_label_routing`` and ``stale_spec_gate`` decide from bodies, labels and spec records;
+#   a failed comment read on the running story is recorded once for ``file_overlap``.
+# - More than 100 open PRs applies where a rule reads the open-PR list: ``wip_limit`` and
+#   ``next_new_work_selection`` (through the in-flight lists). Every copy here reads it in full.
+# - Unknown mergeability applies to no rule of this group: the in-implementation and in-flight
+#   lists ignore mergeability (``inflight_gates_pass`` leaves it to the merge step), and no other
+#   rule reads a PR's mergeability.
 
 from __future__ import annotations
 

@@ -1,3 +1,5 @@
+"""Tests of the ``hpw re-review-needed`` subcommand: its catalog entry, JSON output and exit code."""
+
 import json
 
 from headless_pr_workflow import cli
