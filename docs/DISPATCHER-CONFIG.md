@@ -278,6 +278,10 @@ A 304 answer of the conditional-read store (see Saved state → Conditional-read
 
 What the line does not count: the `curl` reads of `scripts/dispatcher-poll.sh` and the calls a Claude or Codex session makes with its own tools. It counts the gateway's calls (facts, scheduler and board writer). `remaining` is a reading at the end of the job of a limit shared by all runs, not a per-run delta, so the gap between `calls` and the drop of `remaining` shows the uncounted calls. No exit code, flag or JSON field changes.
 
+## Catch-all age block — `[CATCH-ALL AGE]` (issue #1013)
+
+The retry step of `dispatcher.yml` (`scripts/dispatcher-workflow-step.sh retry`) runs `hpw dispatcher catch-all-age --repo <owner/repo>` once per enabled cycle, before the notification retry, and prints one block to the run log: each open catch-all issue (`Feature group:` is `CATCH_ALL_FEATURE`) that waits too long, oldest first. It reads GitHub facts only and writes nothing; its exit never fails the step. Command, kinds and thresholds: [docs/commands/dispatcher-catch-all-age.md](commands/dispatcher-catch-all-age.md).
+
 ## Executor Secrets — `CLAUDE_CODE_OAUTH_TOKEN`
 
 The dispatcher needs credentials to start the sessions of the story cycle. There is exactly **one** required secret, not one per `executor:` tier:

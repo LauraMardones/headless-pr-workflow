@@ -45,6 +45,7 @@ _CHECK_RESULT = re.compile(
 _NEXT_ACTION = re.compile(r"^[ \t]*Next action:([^\n]*)$", re.M)
 _WAITS_FOR_PR = re.compile(r"\breview and merge the spec PR\b[^#\n]*#(\d+)\b", re.I)
 _WAITS_FOR_EPIC = re.compile(r"(?<![\w/])/spec\s+#?(\d+)\b")
+_WAITS_FOR_TITLE = re.compile(r'(?<![\w/])/spec\s+"[^"\n]+"')  # a spec with no Epic number yet (#1013)
 
 # The linked-PR rule (issue #556, PO decision of 2026-11-16, option A): a PR is linked to issue <n> when its
 # body names it after one of GitHub's closing keywords, and of several open linked PRs the first in the list
@@ -334,6 +335,8 @@ class _Facts:
             found: dict[str, Any] = {"epic": None, "pr": int(pr.group(1))}
         elif epic is not None:
             found = {"epic": int(epic.group(1)), "pr": None}
+        elif _WAITS_FOR_TITLE.search(text):
+            return {"epic": None, "pr": None, "state": "not-merged", "merged_at": None}
         else:
             return None
         try:

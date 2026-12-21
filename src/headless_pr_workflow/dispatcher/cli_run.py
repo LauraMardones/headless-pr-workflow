@@ -21,7 +21,7 @@ from .in_flight import gate as decide_resume_gate
 from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
-from . import missing_parent_note, no_feature_note, notify
+from . import catch_all_age, missing_parent_note, no_feature_note, notify
 from . import conflict_round, usage_gate
 from .marker import decide_marker, decide_merge_owner_result, list_markers, marker_holds, merge_owner_evidence, whoami, write_marker
 from .rate_limit import report as report_rate_limit
@@ -273,6 +273,18 @@ def _run_no_feature_note(args: argparse.Namespace, gateway: Gateway, settings: S
         for line in no_feature_note.human_lines(stories):
             print(mask_tokens(line))
     return result.exit_code
+
+
+def _run_catch_all_age(args: argparse.Namespace, gateway: Gateway) -> int:
+    """Print the catch-all age block (#1013); exit 0 also when the facts cannot be read."""
+
+    outcome = catch_all_age.run(gateway, args.repo)
+    if args.json:
+        print(mask_tokens(json.dumps(catch_all_age.json_line(outcome))))
+    else:
+        for line in catch_all_age.human_lines(outcome):
+            print(mask_tokens(line))
+    return 0
 
 
 def _run_missing_parent_note(args: argparse.Namespace, gateway: Gateway, settings: Settings) -> int:

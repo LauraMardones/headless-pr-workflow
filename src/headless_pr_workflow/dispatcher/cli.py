@@ -57,7 +57,7 @@ from .write import (
 from .cli_common import (_block_of, _BLOCKS, _BRANCH, _emit, _FULL_SHA, GatewayFactory, InvalidArguments, _issue_list, _ITEM, _operation_of, _Parser,
                          _positive, _REPO, _SHA, _SHA_OR_DASH)
 from .cli_parser import build_parser
-from .cli_run import (_merge_gates_result, _open_blocker_env, _open_blocker_inputs, _run_admission, _run_catch_all_numbers, _run_conflict_round,
+from .cli_run import (_merge_gates_result, _open_blocker_env, _open_blocker_inputs, _run_admission, _run_catch_all_age, _run_catch_all_numbers, _run_conflict_round,
                       _run_in_flight, _run_limit_stop, _run_marker, _run_marker_decide, _run_merge_gates, _run_merge_owner_decide,
                       _run_missing_parent_note, _run_no_feature_note,
                       _run_notify, _run_notify_closure, _run_open_blocker_decide, _run_rate_limit, _run_scheduler, _run_state,
@@ -137,7 +137,7 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
     factory = gateway_factory or (lambda repo: GhGateway(repo))
     gateway = factory(args.repo or "")
     settings = settings or Settings.from_env()
-    if args.block in ("facts", "scheduler", "status", "failure-stop"):
+    if args.block in ("facts", "scheduler", "status", "failure-stop", "catch-all-age"):
         enable = getattr(gateway, "enable_read_cache", None)  # only GhGateway; fakes read from memory
         if enable is not None:
             enable()
@@ -166,6 +166,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
                                         dry_run=args.dry_run, attempts=args.attempts, settings=settings))  # fmt: skip
     if args.block == "no-feature-note":
         return _run_no_feature_note(args, gateway, settings)
+    if args.block == "catch-all-age":
+        return _run_catch_all_age(args, gateway)
     if args.block == "missing-parent-note":
         return _run_missing_parent_note(args, gateway, settings)
     if args.block == "notify":
