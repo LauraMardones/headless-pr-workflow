@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-ENTRY_POINTS = ("poll", "invoke", "resume", "codex-worker")
+ENTRY_POINTS = ("poll", "invoke", "resume", "codex-worker", "issue-event")
 
 _PY = "src/headless_pr_workflow/dispatcher/"
 INVOKE = "scripts/dispatcher-invoke.sh"
@@ -47,6 +47,7 @@ USAGE_GATE = _PY + "usage_gate.py"
 CONFLICT_ROUND = _PY + "conflict_round.py"
 FAILURE_STOP = _PY + "failure_stop.py"
 NOTIFY = _PY + "notify.py"
+MISSING_PARENT_NOTE = _PY + "missing_parent_note.py"
 
 
 @dataclass(frozen=True)
@@ -357,4 +358,11 @@ RULES: tuple[Rule, ...] = (
           "resume",
           "test_dispatcher_evidence_unwritable.py test_dispatcher_write_block.py "
           "test_dispatcher_orchestration_matrix.py test_dispatcher_rule_guard.py test_dispatcher_parity_codex.py"),
+    _rule("missing_parent_note", "Whether an open story, task or bug with no `Parent epic:` or `Feature group:` line "
+          "gets the placement comment, and that the comment and the `no-feature` note are written once per issue together.",
+          MISSING_PARENT_NOTE,
+          [(MISSING_PARENT_NOTE, "HELD_MARKERS")],
+          "issue-event",
+          "test_dispatcher_missing_parent_note.py test_dispatcher_no_feature_note.py "
+          "test_issue_parent_note_workflow.py test_dispatcher_rule_guard.py"),
 )

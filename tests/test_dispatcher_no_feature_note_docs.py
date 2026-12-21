@@ -20,3 +20,15 @@ def test_config_doc_describes_the_note():
     for needle in ("action=no-feature-note", "Once per issue", "DISPATCHER_ENABLED", "No Slack event",
                    "Feature group: #<n>", "later run tries again"):
         assert needle in section, needle
+
+
+def test_config_doc_describes_the_missing_parent_comment():
+    """Issue #699, AC 6: the comment is described next to the `no-feature` note."""
+
+    text = (DOCS / "DISPATCHER-CONFIG.md").read_text()
+    assert text.index("**The `no-feature` note") < text.index("**The missing-placement comment")
+    section = text[text.index("**The missing-placement comment"):]
+    section = section[:section.index("**Retired.**")]
+    for needle in ("action=missing-parent-note", "`opened` and `labeled`", "no debounce", "Once per issue",
+                   "action=no-feature-note", "DISPATCHER_ENABLED", "PROJECT_TOKEN", "missing_placement_lines"):
+        assert needle in section, needle
