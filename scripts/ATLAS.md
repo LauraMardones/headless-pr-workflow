@@ -19,7 +19,7 @@ Detailed maps: [PR automation map](../docs/PR-AUTOMATION-MAP.md) and [dispatcher
 - [`dispatcher-poll.sh`](dispatcher-poll.sh) — scripts/dispatcher-poll.sh (443 lines)
 - [`dispatcher-trigger-check.sh`](dispatcher-trigger-check.sh) — scripts/dispatcher-trigger-check.sh (105 lines)
 - [`dispatcher-usage-limit.sh`](dispatcher-usage-limit.sh) — scripts/dispatcher-usage-limit.sh (125 lines)
-- [`dispatcher-workflow-step.sh`](dispatcher-workflow-step.sh) — scripts/dispatcher-workflow-step.sh (308 lines)
+- [`dispatcher-workflow-step.sh`](dispatcher-workflow-step.sh) — scripts/dispatcher-workflow-step.sh (307 lines)
 - [`flow-review.sh`](flow-review.sh) — scripts/flow-review.sh (482 lines)
 - [`hpw`](hpw) — The command-line entry point (POSIX shell): puts src/ on PYTHONPATH and runs the (18 lines)
 - [`hpw.ps1`](hpw.ps1) — The command-line entry point for Windows PowerShell: puts src\ on PYTHONPATH and (17 lines)

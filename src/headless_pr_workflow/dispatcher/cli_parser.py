@@ -362,6 +362,11 @@ def build_parser() -> argparse.ArgumentParser:
     note.add_argument("--scheduler-file", default="-")  # the scheduler's JSON; "-" is stdin
     note.add_argument("--dry-run", action="store_true")
     note.add_argument("--json", action="store_true")
+    age = blocks.add_parser("catch-all-age", add_help=False)  # the catch-all age block (#1013)
+    age.set_defaults(operation="list")
+    age.add_argument("--repo", required=True)
+    age.add_argument("--dry-run", action="store_true")  # accepted: the rule never writes
+    age.add_argument("--json", action="store_true")
     parent_note = blocks.add_parser("missing-parent-note", add_help=False)  # the missing-placement comment (#699)
     parent_note.set_defaults(operation="note")
     parent_note.add_argument("--repo", required=True)

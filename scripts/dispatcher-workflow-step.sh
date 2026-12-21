@@ -239,14 +239,13 @@ step_retry() {
     require_repo
     app_token_env retry || return 1
     local args=(--repo "$REPO") flag scan_rc=0 run_rc=0
-    flag=$(dry_run_unless_writer)
-    [[ -z "$flag" ]] || args+=("$flag")
-    # Issue #393: the bookkeeping job's blockers become events first, so the
-    # run below delivers them in the same cycle. A failed scan never skips run.
+    flag=$(dry_run_unless_writer); [[ -z "$flag" ]] || args+=("$flag")
+    # Issue #1013: the [CATCH-ALL AGE] block, every cycle; it exits 0 on a read failure and never fails the step.
+    "${HPW_BIN:-$SCRIPT_DIR/hpw}" dispatcher catch-all-age "${args[@]}" || true
+    # Issue #393: the bookkeeping job's blockers become events first, so the run below delivers them in the same cycle.
     bash "$SCRIPT_DIR/dispatcher-notify-retry.sh" scan-job-blockers "${args[@]}" || scan_rc=$?
     bash "$SCRIPT_DIR/dispatcher-notify-retry.sh" run "${args[@]}" || run_rc=$?
-    [[ "$run_rc" -eq 0 ]] || return "$run_rc"
-    return "$scan_rc"
+    return $((run_rc ? run_rc : scan_rc))
 }
 
 # Issue #320: sent in the run in which the limit stopped a session. The marker

@@ -1,0 +1,112 @@
+"""The catch-all issues that wait too long: ``hpw dispatcher catch-all-age`` (issue #1013, Feature #912, F16.1 and F16.2)."""
+
+# It reads the open issues under ``CATCH_ALL_FEATURE`` with ``read_facts`` and prints one ``[CATCH-ALL AGE]`` block,
+# oldest first. A wait is read from facts alone; the rule has no write, no board read and queues nothing:
+#   unsorted        more than 2 days since the issue's creation (the ``unsorted`` fact of #999);
+#   unanswered      more than 5 days since the open decision blocker's comment;
+#   waits-for-spec  more than 5 days since the PO's ``/unblock``, when the refinement after it does not pass and the
+#                   spec it waits for is ``not-merged``. A spec that is ``unreadable`` is not listed as waiting.
+# The ends of a wait (the spec merges, a refinement passes, the issue closes or leaves the Feature) are not tests of
+# their own: the issue's facts stop showing the wait. A read failure prints ``unreadable: <reason>`` and exits 0.
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
+from .facts import read_facts
+from .gateway import Gateway, GatewayError
+
+BLOCK = "catch-all-age"
+HEADER = "[CATCH-ALL AGE]"
+UNSORTED_AFTER = timedelta(hours=48)
+BLOCKER_AFTER = timedelta(hours=120)
+
+
+def _parse(text: Any) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _wait(entry: dict[str, Any], issue: dict[str, Any]) -> tuple[str, str, str, str] | None:
+    """``(kind, since, detail, threshold)`` of the wait of one issue, or ``None``; an issue is at most one kind."""
+
+    blocker, refinement = entry.get("decision_blocker"), entry.get("refinement")
+    if not isinstance(blocker, dict) or not isinstance(refinement, dict):
+        return None  # unreadable facts: not listed as waiting
+    if entry.get("unsorted") is True:
+        return "unsorted", str(issue.get("created_at") or ""), "no sort entry", "unsorted"
+    if blocker.get("state") == "open":
+        return "unanswered", str(blocker.get("created_at") or ""), str(blocker.get("url") or "no comment URL"), "blocker"
+    unblocked_at, waits = blocker.get("unblocked_at"), refinement.get("waits_for_spec")
+    if blocker.get("state") != "unblocked" or not isinstance(waits, dict) or waits.get("state") != "not-merged":
+        return None
+    after, since = _parse(refinement.get("created_at")), _parse(unblocked_at)
+    if refinement.get("refine_check") == "pass" or after is None or since is None or after <= since:
+        return None
+    if waits.get("epic") is not None:
+        spec = f"/spec {waits['epic']}"
+    elif waits.get("pr") is not None:
+        spec = f"spec PR #{waits['pr']}"
+    else:
+        spec = "/spec"
+    return "waits-for-spec", str(unblocked_at), f"{spec} not merged", "blocker"
+
+
+def read_items(gateway: Gateway, repo: str, *, now: datetime | None = None) -> list[dict[str, Any]]:
+    """The items that wait too long, oldest ``since`` first, ties by issue number; raises ``GatewayError`` on a read failure."""
+
+    now = now or datetime.now(timezone.utc)
+    result = read_facts(gateway, repo, epic=CATCH_ALL_EPIC)
+    if result.result != "read":
+        raise GatewayError("read catch-all facts", result.error or "facts unreadable")
+    open_issues = {i["number"]: i for i in gateway.list_open_issues() if isinstance(i.get("number"), int)}
+    items: list[dict[str, Any]] = []
+    for entry in result.fields["issues"]:
+        issue = open_issues.get(entry.get("number"))
+        if issue is None or entry.get("feature") != CATCH_ALL_FEATURE:
+            continue
+        wait = _wait(entry, issue)
+        since = _parse(wait[1]) if wait else None
+        if wait is None or since is None:
+            continue
+        elapsed = now - since
+        if elapsed <= (UNSORTED_AFTER if wait[3] == "unsorted" else BLOCKER_AFTER):
+            continue
+        items.append({"issue": entry["number"], "kind": wait[0], "since": wait[1], "days": elapsed.days, "detail": wait[2],
+                      "url": issue.get("html_url"), "title": str(entry.get("title") or "")})  # fmt: skip
+    return sorted(items, key=lambda i: (_parse(i["since"]), i["issue"]))
+
+
+def run(gateway: Gateway, repo: str, *, now: datetime | None = None) -> dict[str, Any]:
+    """``{"result": "listed" | "none" | "unreadable", "items": [...], "error"?}``."""
+
+    try:
+        items = read_items(gateway, repo, now=now)
+    except GatewayError as exc:
+        return {"result": "unreadable", "items": [], "error": str(exc)}
+    return {"result": "listed" if items else "none", "items": items}
+
+
+def human_lines(outcome: dict[str, Any]) -> list[str]:
+    if outcome["result"] == "unreadable":
+        return [f"{HEADER} unreadable: {outcome.get('error') or 'unknown'}"]
+    items = outcome["items"]
+    if not items:
+        return [f"{HEADER} none"]
+    count = len(items)
+    lines = [f"{HEADER} {count} catch-all {'issue waits' if count == 1 else 'issues wait'} too long, oldest first:"]
+    lines += [f"{HEADER} #{i['issue']} {i['kind']} {i['days']}d since {i['since']}: {i['detail']} — {i['title']}" for i in items]
+    return lines
+
+
+def json_line(outcome: dict[str, Any]) -> dict[str, Any]:
+    items = [{k: i[k] for k in ("issue", "kind", "since", "days", "url", "title")} for i in outcome["items"]]
+    data: dict[str, Any] = {"operation": BLOCK, "result": outcome["result"], "items": items}
+    if outcome.get("error"):
+        data["error"] = outcome["error"]
+    return data
