@@ -99,6 +99,14 @@ if [[ "$1 $2 $3" == "dispatcher marker list" ]]; then
                        | {id: (.id // 0), created_at: (.created_at // ""), body: (.body // "")}]}' <<< "$comments"
     exit 0
 fi
+if [[ "$1 $2" == "dispatcher catch-all-age" ]]; then
+    # Issue #1014: the resolution read; $T/age.json is its answer, $T/age-fail makes the command fail, age.calls counts reads.
+    here="$(cd "$(dirname "$0")/.." && pwd)"
+    echo "$*" >> "$here/age.calls"
+    [[ -e "$here/age-fail" ]] && exit 3
+    cat "$here/age.json"
+    exit 0
+fi
 [[ "$1 $2 $3" == "dispatcher write comment" ]] || { echo "fake hpw: unsupported: $*" >&2; exit 2; }
 shift 3
 repo="" number="" file=""
@@ -121,6 +129,7 @@ FAKE
     export PATH="$T/bin:$PATH" DISPATCHER_STATE_DIR="$T/state"
     export HPW_TEST_REPO_ROOT="$REPO_ROOT" HPW_TEST_PYTHON="${HPW_TEST_PYTHON:-$(command -v python3 || command -v python)}"
     export SLACK_WEBHOOK_URL=x
+    unset HPW_BIN  # the script then uses the fake hpw next to it, whatever the caller exported
 }
 
 retry() { bash "$T/scripts/dispatcher-notify-retry.sh" "$@" 2>"$T/stderr"; }
@@ -462,6 +471,62 @@ test_evidence_unwritable_dry_run_registers_nothing() {
     check "evidence_unwritable dry-run: no state" $([[ ! -e "$(STATE)" ]]; echo $?)
 }
 
+# catch_all_wait (issue #1014): resolved when the issue is closed or one read of the age list per run lists no item
+# with that issue and <since>; an unreadable answer, garbage or a failed command leaves it unresolved.
+reg_wait() {  # reg_wait <issue> <since>
+    retry register --repo o/r --event catch_all_wait --issue "$1" --since "$2" --context '{"issue":'"$1"',"kind":"unsorted"}'
+}
+age_calls() { [[ -e "$T/age.calls" ]] && wc -l < "$T/age.calls" || echo 0; }
+LISTED='{"operation":"catch-all-age","result":"listed","items":[{"issue":7,"kind":"unsorted","since":"2026-12-01T00:00:00Z"}]}'
+
+test_catch_all_wait_is_resolved_when_the_item_leaves_the_list() {
+    setup
+    reg_wait 7 2026-12-01T00:00:00Z; reg_wait 8 2026-12-02T00:00:00Z
+    echo "$LISTED" > "$T/age.json"
+    retry run --repo o/r
+    check "catch_all_wait: listed item stays, unlisted one is dropped" $(( $(wc -l < "$(STATE)") == 1 && $(grep -c '"issue":7' "$(STATE)") == 1 ? 0 : 1 ))
+    check "catch_all_wait: delivered once" $(( $(slack_count) == 1 ? 0 : 1 ))
+    check "catch_all_wait: one read for two records, without --queue" $(( $(age_calls) == 1 && $(grep -c -- --queue "$T/age.calls") == 0 ? 0 : 1 ))
+    echo '{"operation":"catch-all-age","result":"none","items":[]}' > "$T/age.json"
+    retry run --repo o/r
+    check "catch_all_wait: result none resolves it" $(( $(wc -l < "$(STATE)") == 0 ? 0 : 1 ))
+}
+
+test_catch_all_wait_with_a_new_since_is_not_resolved_by_the_old_listing() {
+    setup
+    reg_wait 7 2026-12-09T00:00:00Z
+    echo "$LISTED" > "$T/age.json"
+    retry run --repo o/r
+    check "catch_all_wait: same issue, other since: dropped" $(( $(wc -l < "$(STATE)") == 0 ? 0 : 1 ))
+}
+
+test_catch_all_wait_is_resolved_when_the_issue_closes_without_a_read() {
+    setup
+    reg_wait 7 2026-12-01T00:00:00Z
+    echo "$LISTED" > "$T/age.json"; echo closed > "$T/gh/state_7"
+    retry run --repo o/r
+    check "catch_all_wait: closed issue dropped" $(( $(wc -l < "$(STATE)") == 0 ? 0 : 1 ))
+    check "catch_all_wait: closed issue needs no read" $(( $(age_calls) == 0 ? 0 : 1 ))
+}
+
+test_catch_all_wait_stays_unresolved_on_an_unreadable_answer() {
+    local answer
+    for answer in '{"operation":"catch-all-age","result":"unreadable","items":[],"error":"x"}' 'not json' fail; do
+        setup
+        reg_wait 7 2026-12-01T00:00:00Z
+        if [[ "$answer" == fail ]]; then touch "$T/age-fail"; else echo "$answer" > "$T/age.json"; fi
+        retry run --repo o/r
+        check "catch_all_wait: '$answer' leaves it unresolved" $(( $(wc -l < "$(STATE)") == 1 ? 0 : 1 ))
+    done
+}
+
+test_no_age_read_without_a_catch_all_wait_event() {
+    setup
+    reg_decision 7 2026-10-14T10:00:00Z
+    retry run --repo o/r
+    check "no catch_all_wait record: no age read" $(( $(age_calls) == 0 ? 0 : 1 ))
+}
+
 test_fail_then_succeed_delivers_once
 test_delivered_event_not_resent_when_registered_again
 test_closure_events_retried
@@ -487,6 +552,11 @@ test_evidence_unwritable_two_items_on_one_story_are_two_events
 test_evidence_unwritable_failed_delivery_is_retried_and_red_after_three_cycles
 test_evidence_unwritable_unreadable_facts_count_as_unresolved
 test_evidence_unwritable_dry_run_registers_nothing
+test_catch_all_wait_is_resolved_when_the_item_leaves_the_list
+test_catch_all_wait_with_a_new_since_is_not_resolved_by_the_old_listing
+test_catch_all_wait_is_resolved_when_the_issue_closes_without_a_read
+test_catch_all_wait_stays_unresolved_on_an_unreadable_answer
+test_no_age_read_without_a_catch_all_wait_event
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

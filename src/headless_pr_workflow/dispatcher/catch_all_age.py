@@ -8,20 +8,30 @@
 #                   spec it waits for is ``not-merged``. A spec that is ``unreadable`` is not listed as waiting.
 # The ends of a wait (the spec merges, a refinement passes, the issue closes or leaves the Feature) are not tests of
 # their own: the issue's facts stop showing the wait. A read failure prints ``unreadable: <reason>`` and exits 0.
+# ``--queue`` (issue #1014, F16.3) also registers one ``catch_all_wait`` event for each item more than 120 hours old,
+# through ``scripts/dispatcher-notify-retry.sh register`` (key ``catch_all_wait:<issue>:<since>``, so a later run adds none).
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
+from ..next_step import CLAUDE_CODE, CODEX, GITHUB_REPLY, LABEL, render as render_next_step
 from .facts import read_facts
 from .gateway import Gateway, GatewayError
+from .notify import catch_all_wait_event
 
 BLOCK = "catch-all-age"
 HEADER = "[CATCH-ALL AGE]"
 UNSORTED_AFTER = timedelta(hours=48)
 BLOCKER_AFTER = timedelta(hours=120)
+EVENT = "catch_all_wait"
+RETRY_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "dispatcher-notify-retry.sh"
 
 
 def _parse(text: Any) -> datetime | None:
@@ -57,6 +67,11 @@ def _wait(entry: dict[str, Any], issue: dict[str, Any]) -> tuple[str, str, str, 
     return "waits-for-spec", str(unblocked_at), f"{spec} not merged", "blocker"
 
 
+def refinement_spec(entry: dict[str, Any]) -> dict[str, Any]:
+    waits = (entry.get("refinement") or {}).get("waits_for_spec")
+    return waits if isinstance(waits, dict) else {}
+
+
 def read_items(gateway: Gateway, repo: str, *, now: datetime | None = None) -> list[dict[str, Any]]:
     """The items that wait too long, oldest ``since`` first, ties by issue number; raises ``GatewayError`` on a read failure."""
 
@@ -78,7 +93,8 @@ def read_items(gateway: Gateway, repo: str, *, now: datetime | None = None) -> l
         if elapsed <= (UNSORTED_AFTER if wait[3] == "unsorted" else BLOCKER_AFTER):
             continue
         items.append({"issue": entry["number"], "kind": wait[0], "since": wait[1], "days": elapsed.days, "detail": wait[2],
-                      "url": issue.get("html_url"), "title": str(entry.get("title") or "")})  # fmt: skip
+                      "url": issue.get("html_url"), "title": str(entry.get("title") or ""),
+                      "spec": refinement_spec(entry)})  # fmt: skip
     return sorted(items, key=lambda i: (_parse(i["since"]), i["issue"]))
 
 
@@ -90,6 +106,46 @@ def run(gateway: Gateway, repo: str, *, now: datetime | None = None) -> dict[str
     except GatewayError as exc:
         return {"result": "unreadable", "items": [], "error": str(exc)}
     return {"result": "listed" if items else "none", "items": items}
+
+
+def next_step(item: dict[str, Any]) -> str:
+    """The item's next step, rendered by ``hpw next-step``'s renderer (the one source), without its label."""
+
+    number, kind, spec = item["issue"], item["kind"], item.get("spec") or {}
+    if kind == "unanswered":
+        step = render_next_step("/unblock", number, GITHUB_REPLY, "the dispatcher's next run starts /refine " + str(number))
+    elif kind == "unsorted":
+        step = render_next_step("/catch-all-sort", number, CLAUDE_CODE, "the sort entry or a decision blocker ends the wait")
+    elif spec.get("pr") is not None:
+        step = render_next_step("review and merge the spec PR", spec["pr"], GITHUB_REPLY, "the next `/refine <n>` resumes")
+    elif spec.get("epic") is not None:
+        step = render_next_step("/spec", spec["epic"], f"{CLAUDE_CODE} or {CODEX}",
+                                "the PO merges the spec PR and the next `/refine <n>` resumes")  # fmt: skip
+    else:
+        step = render_next_step('/spec "<working title>"', number, f"{CLAUDE_CODE} or {CODEX}",
+                                "the PO merges the spec PR and the next `/refine <n>` resumes")  # fmt: skip
+    return step.removeprefix(f"{LABEL}: ")
+
+
+def queue(outcome: dict[str, Any], repo: str, *, dry_run: bool = False, now: datetime | None = None) -> None:
+    """Register one ``catch_all_wait`` event for each item more than 120 hours old; a failure only warns (the next cycle retries)."""
+
+    now = now or datetime.now(timezone.utc)
+    for item in outcome["items"] if outcome["result"] == "listed" else []:
+        since = _parse(item["since"])
+        if since is None or now - since <= BLOCKER_AFTER:
+            continue
+        context = catch_all_wait_event(repo, item, next_step(item)).fields["context"]
+        argv = ["bash", str(RETRY_SCRIPT), "register", "--repo", repo, "--event", EVENT, "--issue", str(item["issue"]),
+                "--since", item["since"], "--context", json.dumps(context)]  # fmt: skip
+        if dry_run:
+            argv.append("--dry-run")
+        try:
+            ok = subprocess.run(argv, stdout=subprocess.DEVNULL, check=False).returncode == 0
+        except OSError:
+            ok = False
+        if not ok:
+            print(f"{HEADER} Warning: could not register {EVENT}:{item['issue']}:{item['since']}", file=sys.stderr)
 
 
 def human_lines(outcome: dict[str, Any]) -> list[str]:

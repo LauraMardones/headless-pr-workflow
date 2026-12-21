@@ -24,7 +24,8 @@ from headless_pr_workflow.next_step import NextStepError, parse_declaration, ren
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = "docs/NEXT-STEP-KINDS.md"
 # #560 owns slack-failure-stop (issue #503): a Slack message that waits for the PO, outside Epic #566.
-FEATURES = {"#560", "#589", "#590", "#591"}
+# #912 owns slack-catch-all-wait (issue #1014): a Slack message that waits for the PO, outside Epic #566.
+FEATURES = {"#560", "#589", "#590", "#591", "#912"}
 STATUSES = {"converted", "pending"}
 CONCERNS = {"yes", "no"}
 

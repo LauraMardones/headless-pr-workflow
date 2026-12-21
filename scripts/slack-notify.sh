@@ -27,6 +27,8 @@
 #   feature_closure_confirmation  fields: feature_title, summary_url, next_step (issue #891;
 #                                     "(unknown)" is shown when next_step is absent, e.g. a queued event)
 #   epic_closure_approval     fields: epic_title, summary_url, next_step (as above)
+#   catch_all_wait            fields: issue, issue_title, issue_url, kind, since, days, next_step (issue #1014:
+#                                     a catch-all issue waited more than 5 days; "(unknown)" when next_step is absent)
 #   red_flow_health           fields: signal, wip_count, blocked_count, board_url
 #   dispatcher_error          fields: error_description, last_action
 #   usage_limit_reached       fields: sessions_today, limit, settings_url
@@ -259,6 +261,40 @@ build_payload() {
                 }'
             ;;
 
+        catch_all_wait)
+            local issue_title issue_url issue_no kind since days next_step
+            issue_no=$(echo "$ctx" | jq -r '.issue // "?"')
+            issue_title=$(echo "$ctx" | jq -r '.issue_title // "(unknown)"')
+            issue_url=$(echo "$ctx" | jq -r '.issue_url // ""')
+            kind=$(echo "$ctx" | jq -r '.kind // "(unknown)"')
+            since=$(echo "$ctx" | jq -r '.since // "(unknown)"')
+            days=$(echo "$ctx" | jq -r '.days // "?"')
+            next_step=$(echo "$ctx" | jq -r '(.next_step // "") | if type == "string" then . else "" end | gsub("^\\s+|\\s+$"; "")')
+            jq -n \
+                --arg issue "$issue_no" --arg title "$issue_title" --arg url "$issue_url" --arg kind "$kind" \
+                --arg since "$since" --arg days "$days" --arg next_step "$next_step" \
+                '{
+                    blocks: [
+                        {
+                            type: "section",
+                            text: { type: "mrkdwn", text: ":hourglass_flowing_sand: *Catch-all issue waits too long*" }
+                        },
+                        {
+                            type: "section",
+                            text: { type: "mrkdwn", text: ("*Issue:* " + (if $url != "" then "<" + $url + "|#" + $issue + " " + $title + ">" else "#" + $issue + " " + $title end)) }
+                        },
+                        {
+                            type: "section",
+                            text: { type: "mrkdwn", text: ("*Waiting:* " + $kind + ", " + $days + " days since " + $since) }
+                        },
+                        {
+                            type: "section",
+                            text: { type: "mrkdwn", text: ("*Next step:* " + (if $next_step == "" then "(unknown)" else $next_step end)) }
+                        }
+                    ]
+                }'
+            ;;
+
         red_flow_health)
             local signal wip_count blocked_count board_url
             signal=$(echo "$ctx" | jq -r '.signal // "(unknown)"')
@@ -374,7 +410,7 @@ build_payload() {
 
 # ─── Validate event type before building payload ──────────────────────────────
 
-KNOWN_EVENTS="decision_blocker po_blocker evidence_unwritable feature_closure_confirmation epic_closure_approval red_flow_health dispatcher_error usage_limit_reached failure_stop dispatch_trigger_stopped"
+KNOWN_EVENTS="decision_blocker po_blocker evidence_unwritable feature_closure_confirmation epic_closure_approval catch_all_wait red_flow_health dispatcher_error usage_limit_reached failure_stop dispatch_trigger_stopped"
 if ! echo "$KNOWN_EVENTS" | grep -qw "$EVENT_TYPE"; then
     echo "Warning: Unrecognised event type '${EVENT_TYPE}'. No message sent." >&2
     exit 0

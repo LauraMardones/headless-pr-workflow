@@ -1,12 +1,12 @@
 # Command: `hpw dispatcher catch-all-age`
 
-Prints the catch-all issues that wait too long, oldest first, so a blocker left unanswered for days is visible in the run log. It reads GitHub facts alone (`read_facts` for the standing catch-all Epic, filtered to `CATCH_ALL_FEATURE`, and the open-issue list for `created_at`); it never writes, reads no board and queues nothing. The retry step of `dispatcher.yml` runs it on every enabled cycle. Code: `src/headless_pr_workflow/dispatcher/catch_all_age.py`.
+Prints the catch-all issues that wait too long, oldest first, so a blocker left unanswered for days is visible in the run log. It reads GitHub facts alone (`read_facts` for the standing catch-all Epic, filtered to `CATCH_ALL_FEATURE`, and the open-issue list for `created_at`); it never writes and reads no board; only with `--queue` does it queue `catch_all_wait` events (below). The retry step of `dispatcher.yml` runs it on every enabled cycle. Code: `src/headless_pr_workflow/dispatcher/catch_all_age.py`.
 
 ```
-hpw dispatcher catch-all-age --repo <owner/repo> [--dry-run] [--json]
+hpw dispatcher catch-all-age --repo <owner/repo> [--queue] [--dry-run] [--json]
 ```
 
-`--dry-run` is accepted and changes nothing: the rule has no write.
+`--queue` (issue #1014): after printing its block, register one `catch_all_wait` Slack event for each listed item more than 120 hours (not 5 whole days) past its `since`, with `scripts/dispatcher-notify-retry.sh register --event catch_all_wait --issue <n> --since <since> --context <json>`; the key `catch_all_wait:<issue>:<since>` de-duplicates a later run, and a new wait on the issue has a new `since`. The context holds `issue`, `issue_title`, `issue_url`, `kind`, `since`, `days` and `next_step` (rendered by the `hpw next-step` renderer: `/unblock` for `unanswered`, `/catch-all-sort` for `unsorted`, the spec step for `waits-for-spec`). A failed `register` logs `[CATCH-ALL AGE] Warning: could not register <key>` on stderr and the next cycle tries again; an `unreadable` read queues nothing. The retry step passes `--queue`; the retry script's resolution read does not, so it never queues. With `--dry-run`, `register` only logs `[DRY RUN] Would register actionable event`. Without `--queue` the rule has no write; `--dry-run` alone changes nothing.
 
 ## Exit codes
 

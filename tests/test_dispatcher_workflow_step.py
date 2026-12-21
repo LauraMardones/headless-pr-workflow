@@ -201,7 +201,7 @@ def test_invoke_passes_the_exit_code_through(sb):
 def test_trigger_check_and_retry_run_dry_unless_the_state_writer(sb, writer, flag):
     assert sb.run("trigger-check", STATE_WRITER=writer).returncode == 0
     assert sb.run("retry", STATE_WRITER=writer).returncode == 0
-    assert sb.calls() == [f"trigger-check --repo o/r{flag}", f"hpw dispatcher catch-all-age --repo o/r{flag}",
+    assert sb.calls() == [f"trigger-check --repo o/r{flag}", f"hpw dispatcher catch-all-age --queue --repo o/r{flag}",
                           f"retry scan-job-blockers --repo o/r{flag}", f"retry run --repo o/r{flag}"]
 
 
@@ -218,7 +218,7 @@ def test_retry_step_runs_the_catch_all_age_block_first_and_does_not_fail_on_its_
     """Issue #1013: once per cycle, before the notification retry, and a failing rule never fails the step."""
     proc = sb.run("retry", STATE_WRITER="true", HPW_EXIT="4")
     assert proc.returncode == 0
-    assert sb.calls() == ["hpw dispatcher catch-all-age --repo o/r", "retry scan-job-blockers --repo o/r", "retry run --repo o/r"]
+    assert sb.calls() == ["hpw dispatcher catch-all-age --queue --repo o/r", "retry scan-job-blockers --repo o/r", "retry run --repo o/r"]
 
 
 # ── status sync (issue #478) ─────────────────────────────────────────────────
