@@ -116,6 +116,21 @@ def test_json_shape_follows_the_block_order(gw, capsys):
     assert set(data["items"][0]) == {"issue", "kind", "since", "days", "url", "title"} and "error" not in data
 
 
+def test_an_issue_whose_facts_are_unreadable_is_named_in_json_not_taken_for_resolved(gw, capsys):
+    three_kinds(gw)
+    gw.fail.add("comments 823")
+    rc, lines = block(gw, capsys, "--json")
+    data = json.loads(lines[0])
+    assert rc == 0 and data["result"] == "listed" and data["unreadable"] == [823]
+    assert [i["issue"] for i in data["items"]] == [738, 950]
+
+
+def test_json_names_no_unreadable_issue_when_every_read_works(gw, capsys):
+    three_kinds(gw)
+    _, lines = block(gw, capsys, "--json")
+    assert json.loads(lines[0])["unreadable"] == []
+
+
 def test_each_issue_is_at_most_one_kind(gw, capsys):
     unanswered(gw, 823, "2026-12-14T10:00:00Z")
     waiting(gw, 738, "2026-12-04T00:00:00Z", "2026-12-05T09:12:00Z", "2026-12-05T10:00:00Z")

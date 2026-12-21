@@ -28,6 +28,6 @@ Detailed maps: [PR automation map](../docs/PR-AUTOMATION-MAP.md) and [dispatcher
 - [`pr-context`](pr-context) — Print a compact, read-only pull-request context summary. (253 lines)
 - [`refine-check`](refine-check) — Check that a refined issue's labels, dependencies and body are complete. (874 lines)
 - [`session-summary.sh`](session-summary.sh) — Generates the Session Summary block a workflow command posts as its handoff (157 lines)
-- [`slack-notify.sh`](slack-notify.sh) — scripts/slack-notify.sh (391 lines)
+- [`slack-notify.sh`](slack-notify.sh) — scripts/slack-notify.sh (427 lines)
 - [`spec-check`](spec-check) — Check the scriptable part of a spec's Definition of Ready. (213 lines)
 <!-- atlas:generated:end -->

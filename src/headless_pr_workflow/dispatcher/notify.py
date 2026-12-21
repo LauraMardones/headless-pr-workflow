@@ -127,6 +127,15 @@ def po_blocker_event(repo: str, issue: int, title: str, blocker_type: str, unblo
     return Result("po-blocker", "read", fields={"event": PO_EVENT, "context": context}, block=BLOCK)
 
 
+def catch_all_wait_event(repo: str, item: dict[str, Any], next_step: str) -> Result:
+    """The ``catch_all_wait`` event context of one item of the catch-all age list (#1014); ``next_step`` loses its label."""
+
+    context = {"issue": item["issue"], "issue_title": item["title"], "issue_url": f"https://github.com/{repo}/issues/{item['issue']}",
+               "kind": item["kind"], "since": item["since"], "days": item["days"],
+               "next_step": next_step.removeprefix(f"{NEXT_STEP_LABEL}: ")}  # fmt: skip
+    return Result("catch-all-wait", "read", fields={"event": "catch_all_wait", "context": context}, block=BLOCK)
+
+
 def drain_due(dry_run: bool) -> Result:
     """``notify drain-due``: queued events are delivered before the next story's run, never under ``--dry-run``."""
 

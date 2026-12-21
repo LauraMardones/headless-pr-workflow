@@ -284,6 +284,8 @@ def _run_catch_all_age(args: argparse.Namespace, gateway: Gateway) -> int:
     else:
         for line in catch_all_age.human_lines(outcome):
             print(mask_tokens(line))
+    if args.queue:
+        catch_all_age.queue(outcome, args.repo, dry_run=args.dry_run)  # #1014: exit 0 whatever a registration does
     return 0
 
 
