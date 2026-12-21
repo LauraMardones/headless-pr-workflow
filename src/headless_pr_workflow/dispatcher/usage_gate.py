@@ -322,6 +322,9 @@ def decide_pause(facts: Mapping[str, Any], gateway: Gateway | None = None, *,
     elif step == "refine":
         next_text = (f"a later `--refine {issue}` starts a fresh session from the issue as it is on GitHub then, once the "
                      "usage limit and the allowance check allow it. Nothing is written to the board.")
+    elif step == "catch-all-sort":
+        next_text = (f"the scheduler chooses the sort step for #{issue} again on a later poll while the issue is unsorted, "
+                     "once the usage limit and the allowance check allow it. Nothing is written to the board.")
     elif step == "implement":
         next_text = (f"/implement starts again for #{issue} on a later poll, once the usage limit and the allowance check "
                      "allow it, and continues on the existing branch and PR.")

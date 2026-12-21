@@ -42,7 +42,7 @@ THRESHOLD_VARIABLE = "FAILED_SESSIONS_STOP_THRESHOLD"
 WINDOW_HOURS = 24
 FAILED_ACTION = "session-failed"
 STOP_ACTION = "failure-stop"
-STEPS = ("implement", "review", "refine")
+STEPS = ("implement", "review", "refine", "catch-all-sort")
 
 _THRESHOLD = re.compile(r"[0-9]+")
 _MARKER = re.compile(r"<!-- hpw:dispatcher action=(session-failed|failure-stop)((?: [A-Za-z0-9_.-]+=[^\s]+)*) -->")
