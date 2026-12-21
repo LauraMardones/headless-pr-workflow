@@ -129,6 +129,25 @@ def spec_record_gate(entry: Mapping[str, Any]) -> str | None:
     return unreadable or ("stale-record" if entry.get("stale") else None)
 
 
+def refine_after_unblock_gate(entry: Mapping[str, Any]) -> str | None:
+    """Whether an issue of the facts is due a refinement after the PO's ``/unblock`` (``refine_after_unblock``, #824).
+
+    ``unblocked`` when its decision blocker is answered and its latest refinement is older than the ``/unblock``
+    (``summary-before-unblock``); ``waiting`` when the refinement after it has not passed (``no-passing-summary``),
+    also while it waits for a spec merge; ``None`` otherwise, also for an entry that ``facts read`` counts as refined
+    (spec #519's exemption). Reads only ``refined``, ``reasons`` and ``decision_blocker.state`` and compares no times:
+    ``choose_next`` refines such a story in flight at step 2, ``in_flight.resume_gate`` stops its fix round, conflict
+    round, ``/review`` and ``/merge`` until the refinement passes.
+    """
+
+    if entry.get("refined") or (entry.get("decision_blocker") or {}).get("state") != "unblocked":
+        return None
+    reasons = {str(r) for r in entry.get("reasons") or []}
+    if "summary-before-unblock" in reasons:
+        return "unblocked"
+    return "waiting" if "no-passing-summary" in reasons else None
+
+
 def _refine_gate(entry: dict[str, Any], spec: dict[str, Any]) -> str | None:
     """``unblocked`` for a resume, a skip reason, or ``None`` when the rule may refine the issue."""
 
@@ -186,7 +205,7 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
     """
 
     implementing = set(in_implementation)  # counts for the WIP limit and the file overlap
-    active = implementing | set(in_flight)  # every story with work in flight: never started, refined only when stale
+    active = implementing | set(in_flight)  # work in flight: never started, refined when stale or answered (#824)
     epics = {int(e["number"]): e for e in facts.get("epics") or []}
     issues = {int(i["number"]): i for i in facts.get("issues") or []}
     stories = [i for i in issues.values() if i.get("type") in STORY_TYPES]
@@ -278,8 +297,9 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
             continue  # no-parent or parent-not-open-epic: nothing to schedule
         if entry.get("refined") or (epic.get("spec") or {}).get("state") != "merged":
             continue  # nothing to refine, or listed once under its Epic
-        if number in active and not entry.get("stale"):
-            continue  # in implementation: only a stale record is refined here; the rest is work in flight (step 1)
+        after_unblock = refine_after_unblock_gate(entry) if number in active else None
+        if number in active and not entry.get("stale") and not after_unblock:
+            continue  # in flight: only a stale record or an answer after it is refined here; the rest is step 1
         if epic_number not in ready_epics:
             skip(number, "epic-not-refined")
             continue
@@ -297,8 +317,11 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
         if number in active:
             if gate in ("open-decision-blocker", "last-refinement-failed"):
                 skip(number, gate)
-            else:
+            elif entry.get("stale"):
                 add(entry, "refine", epic_number, 2, 2, "stale-record", sort_key)
+            else:  # the refinement after the /unblock, or again once the spec it waited for merged (#824)
+                add(entry, "refine", epic_number, 2, 3, "unblocked" if after_unblock == "unblocked" else "spec-merged",
+                    sort_key)  # fmt: skip
         elif gate == "unblocked":
             add(entry, "refine", epic_number, 2, 3, "unblocked", sort_key)
         elif gate:

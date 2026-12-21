@@ -43,7 +43,9 @@ _REVIEWER_PROVIDER_LINE = re.compile(
 _FULL_SHA = re.compile(r"[0-9a-fA-F]{40}")
 _CODEX_CLEAN_START = re.compile(r"^Codex Review:\s*Didn['’]t find any major issues\.")
 _CODEX_REVIEWED_COMMIT = re.compile(r"\*\*Reviewed commit:\*\*[ \t]*`([0-9a-fA-F]{7,40})`")
-_CODEX_USAGE_LIMIT_START = "You have reached your Codex usage limits."
+# The two known usage-limit replies (2026-09-27; PR #952, 2026-12-15, #1001).
+# Any other continuation after `usage limits` stays `unknown`.
+_CODEX_USAGE_LIMIT_START = re.compile(r"^You have reached your Codex usage limits(?: for code reviews)?\.")
 _CODEX_NOT_SERVED = re.compile(
     r"^To use Codex here, (?:\[create a Codex account and connect to github\]\([^)\s]*\)|"
     r"create a Codex account and connect to github)\.?$",
@@ -282,7 +284,7 @@ def evaluate_codex_review(context: PullRequestContext) -> CodexReviewSummary:
                 prefix,
                 "a newer Codex review submission follows the clean Codex review comment",
             )
-        if event.kind == "comment" and classify_codex_event(event) not in {"clean", "usage-limit", "status"}:
+        if event.kind == "comment" and classify_codex_event(event) not in {"clean", "usage-limit", "status", "not-served"}:
             return CodexReviewSummary(
                 "superseded",
                 comment_url,
@@ -551,7 +553,7 @@ def _codex_comment_kind(body: str | None) -> str:
     text = (body or "").strip()
     if _CODEX_CLEAN_START.match(_strip_receipt_marker(text)) and _codex_reviewed_commit(text) is not None:
         return "clean"
-    if text.startswith(_CODEX_USAGE_LIMIT_START):
+    if _CODEX_USAGE_LIMIT_START.match(text):
         return "usage-limit"
     if _CODEX_NOT_SERVED.match(" ".join(text.split())):
         return "not-served"

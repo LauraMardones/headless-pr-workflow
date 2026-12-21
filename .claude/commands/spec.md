@@ -36,9 +36,17 @@ Read `$ARGUMENTS` before any GitHub mutation:
 
 - Empty, or a quoted working title → **new Epic** (section 2). It takes no
   issue number.
+- A quoted working title followed by one positive integer → **new Epic for a
+  catch-all finding** (section 2). The number is the catch-all issue whose
+  Decision blocker proposed the title (`.claude/commands/catch-all-sort.md` →
+  Decision options, option b). Read that issue and its blocker's goal
+  paragraph as a proposal for the opening dialogue; the number is not the
+  Epic's number, and the session writes nothing on that issue. After the spec
+  PR merges, the PO replies `Home: #<epic>` with `/unblock` on it.
 - A single positive integer → **existing Epic** (section 3).
 - Anything else → stop and state that `/spec` takes nothing, a quoted working
-  title, or one Epic issue number.
+  title, a quoted working title with its catch-all issue number, or one Epic
+  issue number.
 
 ## 2. New Epic
 

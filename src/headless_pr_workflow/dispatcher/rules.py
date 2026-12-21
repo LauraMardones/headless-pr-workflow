@@ -39,6 +39,7 @@ MARKER = _PY + "marker.py"
 WRITE = _PY + "write.py"
 SESSION_BLOCKER = _PY + "session_blocker.py"
 CODEX_WORKER = _PY + "codex_worker.py"
+CODEX_WORKER_STATE = _PY + "codex_worker_state.py"
 CODEX_RESERVE = _PY + "codex_reserve.py"
 MERGE_STEP = _PY + "merge_step.py"
 CLEANUP_RETRY = _PY + "cleanup_retry.py"
@@ -279,8 +280,15 @@ RULES: tuple[Rule, ...] = (
           "poll invoke resume",
           "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_dispatcher_scheduler.py "
           "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py"),
+    _rule("refine_after_unblock", "A story in flight whose refinement is older than the PO's /unblock is refined "
+          "again, and no session but that refinement starts for it until one after the /unblock passes.", SCHEDULER,
+          [(SCHEDULER, "choose_next"), (SCHEDULER, "refine_after_unblock_gate")],
+          "poll invoke resume",
+          "test_dispatcher_scheduler_unblocked.py test_dispatcher_in_flight_resume.py "
+          "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py"),
     _rule("resume_gate", "Whether the resume pass may start a fix round, conflict round, /review or /merge for an "
-          "in-flight story: not an executable story, no known executor label, unreadable facts, a stale spec record.",
+          "in-flight story: not an executable story, no known executor label, unreadable facts, a stale spec record, "
+          "a refinement older than the PO's /unblock.",
           IN_FLIGHT,
           [(IN_FLIGHT, "resume_gate")],
           "resume",
@@ -309,9 +317,9 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_in_flight.py test_dispatcher_rule_guard.py test_dispatcher_codex_pr_review.py "
           "test_dispatcher_parity_in_flight.py test_dispatcher_orchestration_matrix.py"),
     _rule("codex_claim_lease", "Whether the Codex worker's claim on a story is held, expired or retried.",
-          CODEX_WORKER,
-          [(CODEX_WORKER, "derive_state"), (CODEX_WORKER, "DEFAULT_LEASE_MINUTES"),
-           (CODEX_WORKER, "DEFAULT_RETRY_MINUTES")],
+          CODEX_WORKER_STATE,
+          [(CODEX_WORKER_STATE, "derive_state"), (CODEX_WORKER_STATE, "DEFAULT_LEASE_MINUTES"),
+           (CODEX_WORKER_STATE, "DEFAULT_RETRY_MINUTES")],
           "codex-worker",
           "test_codex_worker.py"),
     _rule("codex_resume_branch", "Whether the Codex worker resumes an existing branch or PR for a story.",

@@ -55,7 +55,7 @@ from .facts import _Facts, linked_pr
 from .gateway import Gateway
 from .admission import classify_executable_type, executor_labels, review_path
 from .marker import decide_holds, dispatcher_marker
-from .scheduler import spec_record_gate
+from .scheduler import refine_after_unblock_gate, spec_record_gate
 from .session_blocker import open_session_finding
 from .status import other_blocker_open
 from .usage_gate import PAUSE_HEADING
@@ -540,12 +540,14 @@ def resume_gate(number: int, *, labels: Sequence[str] | None = None, native: str
     ``/merge``): ``facts`` is the output of ``hpw dispatcher facts read`` (#283), read once per run; when it is not
     a ``read`` result no such session starts in this run. A story with no entry has no parent Epic or no merged
     spec and is never stale; otherwise the scheduler's ``spec_record_gate`` decides, so new work and the resume
-    pass skip the same stories (F2.7). Finishing a merged PR asks only the story part, so it is never held back.
+    pass skip the same stories (F2.7), and then its ``refine_after_unblock_gate``: an answered decision blocker
+    whose refinement after the ``/unblock`` has not passed stops the session (#824). Finishing a merged PR asks only
+    the story part, so it is never held back.
 
     Fields: ``allowed``; ``reason`` (``not-executable``, ``no-executor``, ``facts-unreadable``, the entry's
-    ``unreadable: <step>`` or ``stale-record``; ``None`` when allowed); ``detail``, the skip in words; ``log``, the
-    ``[RESUME SKIP]`` line of the spec part (``None`` for the story part, whose callers log ``detail``); and
-    ``stderr``, whether that line goes to the error stream.
+    ``unreadable: <step>``, ``stale-record`` or ``refine-after-unblock``; ``None`` when allowed); ``detail``, the
+    skip in words; ``log``, the ``[RESUME SKIP]`` line of the spec part (``None`` for the story part, whose callers
+    log ``detail``); and ``stderr``, whether that line goes to the error stream.
     """
 
     def skip(reason: str, detail: str, line: str | None = None, stderr: bool = True) -> dict[str, Any]:
@@ -580,6 +582,10 @@ def resume_gate(number: int, *, labels: Sequence[str] | None = None, native: str
             return skip(reason, "stale spec record",
                         f"#{number}: stale spec record ({record[:7]} is older than the Epic's {current[:7]}); "
                         "no fix round, conflict round, /review or /merge until it is re-refined", stderr=False)
+        if entry is not None and refine_after_unblock_gate(entry):
+            return skip("refine-after-unblock", "refinement older than the PO's /unblock",
+                        f"#{number}: refinement older than the PO's /unblock; no fix round, conflict round, /review "
+                        "or /merge until it is re-refined", stderr=False)  # fmt: skip
     return {"allowed": True, "reason": None, "detail": None, "log": None, "stderr": False}
 
 

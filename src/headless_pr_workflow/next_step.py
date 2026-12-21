@@ -15,6 +15,12 @@
 #   It is the only line without a number, and the terminal is the only place
 #   that has none; every other place requires the number.
 #
+# A session command may carry one quoted working title (issue #1009): the
+# catch-all sort's option for a new Epic is
+# ``Next step b: run `/spec "<working title>" 1009` in Claude Code or Codex; then <outcome>.``
+# It still names the catch-all issue's number; ``build`` checks the title and
+# names it in its error.
+#
 # A reply is written on the issue or PR, so its command keeps the exact text
 # the PO posts (``/unblock`` must be a line of its own, docs/PROJECT-STATUS.md
 # → Resolution) and the number names where to post it. A ``Type: decision``
@@ -56,6 +62,18 @@ _LINE_START = re.compile(rf"^{_LABEL_RE}")
 
 class NextStepError(ValueError):
     """A part is missing or invalid; the message names the part."""
+
+
+def _check_working_title(command: str) -> None:
+    """Raise unless a slash command with a quote carries exactly one non-empty quoted title after its name."""
+    _, _, rest = command.partition(" ")
+    if rest.count('"') != 2 or not (rest.startswith('"') and rest.endswith('"')):
+        raise NextStepError('the working title must be one quoted text after the command, as in `/spec "<working title>"`')
+    title = rest[1:-1].strip()
+    if not title:
+        raise NextStepError("the working title is missing")
+    if "`" in title:
+        raise NextStepError("the working title must not contain a backtick")
 
 
 @dataclass(frozen=True)
@@ -104,6 +122,8 @@ def build(command: str, number: int | str | None, where: str, then: str, option:
     command = " ".join((command or "").split())
     if not command:
         raise NextStepError("the command is missing")
+    if command.startswith("/") and '"' in command:
+        _check_working_title(command)
     if "`" in command:
         raise NextStepError("the command must not contain a backtick")
     where = normalize_where(where)

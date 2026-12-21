@@ -383,3 +383,17 @@ def test_dispatcher_error_and_red_flow_health_are_not_in_scope_and_not_pending()
     assert {"slack:dispatcher_error", "slack:red_flow_health"} <= {marker for marker, _ in excluded}
     assert not {"slack-dispatcher-error", "slack-red-flow-health"} & {kind.name for kind in kinds}
     assert not {"slack-dispatcher-error", "slack-red-flow-health", "slack-dispatch-trigger-stopped"} & PENDING_KINDS
+
+
+def test_the_refine_decision_blocker_example_shows_the_quoted_working_title() -> None:
+    kind = next(k for k in parse_inventory(_inventory())[0] if k.name == "refine-decision-blocker")
+    steps = parse_declaration(kind.example.replace("``", "").strip())
+
+    assert ".claude/commands/catch-all-sort.md" in kind.producers
+    assert [(s.option, s.command, s.where) for s in steps.values()] == [
+        ("b", '/spec "Standing review of flaky tests"', "Claude Code or Codex")
+    ]
+    assert steps["b"].number is not None
+    forms = _inventory().split("## Next-step text", 1)[1].split("\n## ", 1)[0]
+    assert "hpw next-step render --command '/spec \"<working title>\"'" in forms
+
