@@ -27,6 +27,7 @@ Map of the documentation. System map: [ATLAS.md](../ATLAS.md).
 - [`TEST-SCRATCH.md`](TEST-SCRATCH.md) — a scratch note from a Codex end-to-end check.
 - [`WORKTREE-MODEL.md`](WORKTREE-MODEL.md) — worktree and branch naming.
 - [`issue-132-implement-verification.md`](issue-132-implement-verification.md) — a file from the verification of `/implement 132`.
+- [`issue-543-codex-proof.md`](issue-543-codex-proof.md) — the live proof of the Codex worker for Epic #518 (`/implement 543`).
 - [`required-check-policy.json`](required-check-policy.json) — the required-check policy of `main`, read by tooling.
 
 ## Folders
