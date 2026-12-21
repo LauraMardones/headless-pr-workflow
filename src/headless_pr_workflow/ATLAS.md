@@ -34,6 +34,7 @@ Detailed map of the PR automation: [PR automation map](../../docs/PR-AUTOMATION-
 - [`pr_takeover.py`](pr_takeover.py) — PR takeover context summary command. (243 lines)
 - [`pre_merge.py`](pre_merge.py) — Composed merge-readiness evaluation. (369 lines)
 - [`re_review_needed.py`](re_review_needed.py) — Re-review gate built on shared PR review policy semantics. (52 lines)
+- [`refine_file_size_plan.py`](refine_file_size_plan.py) — Size-plan rule of `scripts/refine-check` for the files a story lists (issue #731). (73 lines)
 - [`required_check_policy.py`](required_check_policy.py) — Repository policy support for required status checks. (163 lines)
 - [`review_delta.py`](review_delta.py) — Post-review delta report built from GitHub review evidence and compare data. (372 lines)
 - [`review_policy.py`](review_policy.py) — Shared hard-gate policy for PR review and approval semantics. (609 lines)

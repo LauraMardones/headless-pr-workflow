@@ -17,7 +17,8 @@ Exit codes:
   1  one or more checks fail; each failure is named.
   2  the issue, its labels, the repository label list, a dependency or the
      recorded spec could not be read (a spec read that fails for a
-     reason other than not found), the local shell-size inputs could not be read,
+     reason other than not found), the local shell-size inputs or the file-size
+     module, config or file list could not be read,
      or the arguments are invalid. Never a pass.
 """
 
@@ -97,6 +98,9 @@ VERBATIM_DECLARATION = re.compile(r"verbatim|word[- ]for[- ]word|read exactly", 
 DISPATCHER_SCRIPTS = Path(__file__).resolve().parent
 SHELL_SIZE_MODULE = DISPATCHER_SCRIPTS.parent / "src/headless_pr_workflow/dispatcher/shell_size.py"
 TESTS_DIR = Path(__file__).resolve().parent.parent / "tests"
+FILE_SIZE_ROOT = DISPATCHER_SCRIPTS.parent
+FILE_SIZE_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/file_size.py"
+FILE_SIZE_PLAN_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/refine_file_size_plan.py"
 TEST_SOURCE_SUFFIXES = (".py", ".sh")
 
 
@@ -471,8 +475,24 @@ def shell_size_gate(sections: dict[str, str], paths: list[str]) -> Check:
     )
 
 
+def file_size_plan(sections: dict[str, str], paths: list[str], own: int) -> Check:
+    """Line counts, limits and the counted file set come from file_size.py and `.hpw/file-size.json` (#731)."""
+    check_id = "file_size_plan"
+    try:
+        size = runpy.run_path(str(FILE_SIZE_MODULE))
+        rule = runpy.run_path(str(FILE_SIZE_PLAN_MODULE))
+        config_path = FILE_SIZE_ROOT / size["DEFAULT_CONFIG"]
+        if not config_path.is_file():
+            return Check(check_id, "skip", f"{size['DEFAULT_CONFIG'].as_posix()} does not exist; the file-size adapter is not set up here")
+        counts = size["count_lines"](FILE_SIZE_ROOT, size["load_config"](config_path))
+    except Exception as error:  # a module or config that cannot be used is a read error, never a pass
+        raise ReadError(f"file size inputs: {error}") from error
+    status, detail = rule["evaluate"](sections, paths, counts, hard_dependencies(sections, own), size["WARN_LIMIT"], size["STOP_LIMIT"])
+    return Check(check_id, status, detail)
+
+
 def size_checks(issue: Issue, effective: str | None, test_reader) -> list[Check]:
-    ids = ("files_affected", "size_split", "haiku_limit", "shell_size_gate")
+    ids = ("files_affected", "size_split", "file_size_plan", "haiku_limit", "shell_size_gate")
     if effective not in EXECUTABLE_TYPES:
         return [Check(i, "skip", "issue type unknown" if effective is None else f"not applicable to type:{effective}") for i in ids]
     sections = parse_sections(issue.body)
@@ -502,6 +522,7 @@ def size_checks(issue: Issue, effective: str | None, test_reader) -> list[Check]
         checks.append(Check("size_split", "fail", "; ".join(over) + f"; keep-together needs at least executor:claude-code-sonnet, found {HAIKU_LABEL}"))
     else:
         checks.append(Check("size_split", "pass", "; ".join(over) + "; kept together with a recorded reason"))
+    checks.append(file_size_plan(sections, paths, issue.number))
     if not haiku:
         checks.append(Check("haiku_limit", "skip", "executor is not Haiku"))
         return checks
