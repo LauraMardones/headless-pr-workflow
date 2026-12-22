@@ -35,7 +35,7 @@ Out:
 ## Acceptance Criteria
 
 - **E1:** Codex refines and implements at least two real eligible stories through the WSL 2 worker without the PO starting model sessions.
-  - **Verified by:** Issue and PR timelines show claims from scheduled WSL runs, refinement evidence, commits, test results, PR handoffs and Session Summaries. No PO commands appear between assignment and PR handoff. This is the live proof in F3.4.
+  - **Verified by:** Issue and PR timelines show claims from scheduled WSL runs, refinement evidence, commits, test results, PR handoffs and Session Summaries. From assignment through PR handoff, the scheduled WSL worker starts every refinement and implementation session. The PO may answer product questions and use `/unblock` under the standard blocker protocol. For each such interruption, link the blocker, the PO reply and the next scheduled worker claim. A manual session start disqualifies the story. This is the live proof in F3.4.
 - **E2:** Claude independently reviews Codex PRs on the current head SHA. Blocking findings return to Codex for a bounded fix round before merge.
   - **Verified by:** At least one proof PR has a Claude review on its current head. A real blocker or the deterministic full-cycle test from #575, cited by name and CI run, shows a return to Codex, new tests and renewed review before merge. The WSL worker handles any live Codex fix round. This covers F3.5.
 - **E3:** An interruption, an unavailable laptop or WSL worker, or a reserve or usage limit leaves work waiting and resumable without a duplicate start, lost pushed commits or automatic transfer to Claude.
@@ -124,7 +124,15 @@ Lessons read: none matched
 
 The pre-mortem is recorded here and not under a `## Pre-mortem` heading, because this spec is on the exemption list in `scripts/spec-check` and the test of that list fails when an exempt spec gains the heading. The PO chose this on 2026-12-11; #897 fixes the test for all exempt specs.
 
+### G. PO decisions during unattended delivery — 2026-12-22
+
+**Chosen:** Apply the same blocker protocol to Codex and Claude. The PO may make product decisions and use `/unblock` as described in `docs/PROJECT-STATUS.md`. The scheduled worker resumes the work automatically. The PO may never start a refinement, implementation or fix-round session for a proof story. This replaces the blanket ban on PO commands in E1's verification instructions. The two-story minimum and the review and merge requirements remain unchanged.
+
+**Rejected:** Disqualifying every story with a PO command would exclude a scheduled run that paused for a required product decision and resumed automatically.
+
 ## Checked Against
+
+- Decision G checks Epic #518, F3.4 in #524 and AC 1–2 in #543 against `docs/PROJECT-STATUS.md` (decision blockers), `docs/DISPATCHER-DECISIONS.md` (`po_unblock`, `refine_after_unblock`) and ADR-008 through ADR-011. The blanket ban in the proof wording conflicts with the shared blocker protocol. G changes the verification instructions only. No ADR or dispatcher rule changes.
 
 - ADR-006, ADR-007 and `docs/MERGE-POLICY.md` require independent Claude review of Codex PRs at the current head SHA and the existing merge gates.
 - ADR-008 and ADR-011 govern the spec and its approval by the PO's personal merge.
@@ -153,6 +161,8 @@ The pre-mortem is recorded here and not under a `## Pre-mortem` heading, because
 - After this spec change merges, write the amendment criterion under #522 (serves E1 and E4), choosing its next unused criterion id and exact testable wording, and trace #787's existing amendment criteria to it. Reconcile #522, #523, #524 and #538 as listed above. Move #787's parent metadata and GitHub sub-issue relationship from #538 to #522, record the superseded one-off route without erasing its decision history, and remove #805 from #787's hard dependencies. This is post-merge refinement, not work performed by the spec session. It changes no content of decisions A–D or rule delivered by #805.
 - After this spec change merges (decision F): write the marker criterion under #523 (serves E1 and E4), choosing its next unused id and exact testable wording. Move #886's parent metadata and GitHub sub-issue relationship from #538 to #523 without erasing its decision history, and reconcile #538 and #543 as listed above. Choose where in the worker the two cases run, how the catch-up case reads the worker's own `done` record, the tests that show a foreign head gets no marker, and the wording in `docs/MERGE-POLICY.md` and `docs/DISPATCHER-CONFIG.md`. Never add a marker for a head the worker's own `done` record does not name.
 
+- After decision G merges, align F3.4 in #524 with E1 and check the evidence from #543 against G, including the PO replies and scheduled claims for #627 and #840. Preserve the original timelines and record any gaps before verifying #524.
+
 ## Dependencies
 
 - The accepted ADR-012 Codex Plus amendment (#527) established the local subscription-backed route. The separate WSL amendment tracked in #787, owned by #522 after this spec change merges, must be accepted through the PO's personal merge before implementing the revised route. #788 remains hard-dependent on #787. #787 has no dependency on #805; it uses the ordinary Feature route rather than the catch-all one-off route.
@@ -160,6 +170,13 @@ The pre-mortem is recorded here and not under a `## Pre-mortem` heading, because
 - External operating conditions are the PO's ChatGPT Plus and Claude subscriptions, the PO logged on to an awake Windows laptop with Task Scheduler and WSL 2 Ubuntu available, and GitHub access for the required checks and evidence.
 - Coordinate with the session, refinement and review contracts of Epics #160 and #306. Their closure is not a hard dependency.
 - There is no hard dependency on Epic #519.
+
+## Pre-mortem
+
+Lessons read: none matched
+
+- **Risk:** A manual restart after a PO reply passes as unattended work because the PO and worker share a GitHub account.
+  **Mitigation:** Trace the reply to the blocker and the next scheduled run's claim, attempt and Session Summary. If the evidence cannot establish who started the session, the story cannot count toward E1.
 
 ## Open Questions
 
