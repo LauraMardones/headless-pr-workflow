@@ -125,6 +125,10 @@ Out:
 - Epic #519 → E3 — `scripts/dispatcher-invoke.sh` is excluded from E1 and stays with #519. The ratchet stops it from growing, which matches #519's goal of shrinking it. Several open #519 stories add tests to test files over 1,000 lines; they must split those files first, or wait for this Epic's split (see Delegated to the Tech Lead). No conflict in goals.
 - Epic #236 → Repository and installation defaults — new projects get a version-pinned HPW project profile. This Epic makes the check ready to be part of that profile and does not change #236's scope. No conflict.
 - #730 — the PO decided on 2026-12-01 against continuing a handed-off draft without `/unblock`. This Epic keeps that decision.
+- #739 → Decisions → "The record and how it shrinks" (scope change of 2026-12-23) — conflict: it rejects comparing with the base commit. The decision "The ratchet's configuration is compared with the base version" replaces that part.
+- E4 and `docs/ADAPTERS.md` → File-size adapter (scope change of 2026-12-23) — the base version is optional for other repositories, so the check stays portable. The adapter's "What it does not catch" text must be updated with the change. No conflict.
+- `docs/MERGE-POLICY.md` → required checks (scope change of 2026-12-23) — the guard runs inside the existing `pytest` check, and no required check is added. No conflict.
+- Epic #519 (scope change of 2026-12-23) — its rule that the shell size limits may only be lowered points the same way. No conflict.
 
 ## Delegated to the Tech Lead
 
@@ -137,12 +141,34 @@ Out:
 - The exact file set the rule covers and its exclusions, such as generated files, fixtures, lockfiles and binary files, within the PO's decision that code, test and documentation files count.
 - How refinement detects a story that would take a file past the limit.
 - Whether #731 moves under this Epic. #730 moves under this Epic.
+- How CI supplies the base version, and how the check reads it.
+- How a rename is recognised, within the decision "Exceptions to the configuration guard".
+- Whether #929 moves under this Epic, and to which Feature.
 
 ## Dependencies
 
 - Epic #236 (soft) — its bootstrap installs the check in new projects.
 - Epic #519 (soft) — it shrinks `scripts/dispatcher-invoke.sh`, and its open stories touch large test files.
 - #731 (soft) — the refinement layer builds on its line count.
+
+## Pre-mortem
+
+Scope change of 2026-12-23 (the guard on the ratchet's configuration, E9). Assume it failed. Earlier parts of this spec merged before this section existed.
+
+- **Risk:** The guard never runs: CI fetches no history, so the base version is missing and the check passes without the comparison.
+  **Mitigation:** An unreadable base version fails the check on a pull request (E9), and closure needs the output of a real pull request that shows the comparison ran.
+- **Risk:** Honest pull requests turn red because `main` moved: another pull request lowered the record after this one branched.
+  **Mitigation:** The base version is the `main` commit the tested merge was built on, not the point where the branch started. A named test covers a record lowered on `main`.
+- **Risk:** The guard breaks runs without a pull request, such as local runs and the run on `main` that `/verify-closure` uses.
+  **Mitigation:** An unreadable base version fails only on a pull request. A named test covers a run without one.
+- **Risk:** A bad split causes a fault on `main` and cannot be reverted quickly.
+  **Mitigation:** Accepted in the decision "Exceptions to the configuration guard". HPW's splits are done, and only `scripts/dispatcher-invoke.sh` is still over the limit.
+- **Risk:** A pull request changes the check's own code or test so that it no longer catches anything.
+  **Mitigation:** Accepted. Review sees the change, and any check that lives in the repository has this limit.
+- **Risk:** A file set loosened in one pull request lets a file grow in a later one.
+  **Mitigation:** Accepted in the PO's decision of 2026-12-23.
+
+Lessons read: none matched
 
 ## Open Questions
 
