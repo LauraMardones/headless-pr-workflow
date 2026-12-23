@@ -65,7 +65,7 @@ def test_catch_all_sort_entry_ends_at_the_next_heading(mod):
 
 def test_catch_all_sort_skips_other_features(mod):
     c = sort_check(mod, catch_all_issue(mod, "", feature=11))
-    assert (c.status, c.detail) == ("skip", "not under the catch-all Feature")
+    assert (c.status, c.detail) == ("skip", "no sort entry outside the catch-all")
 
 
 def test_catch_all_sort_is_in_the_verdict_and_fails_the_exit_code(mod, monkeypatch, capsys):
@@ -438,3 +438,104 @@ def test_shell_size_gate_unreadable_module_exits_2(mod, monkeypatch, tmp_path, c
     patch_reads(mod, monkeypatch, make_issue(mod, files=("scripts/dispatcher-invoke.sh",)))
     assert mod.main(["--issue", "5", "--repo", REPO]) == 2
     assert "dispatcher shell files:" in capsys.readouterr().out
+
+
+# --- catch_all_sort: a Moved issue outside the catch-all Feature (#1022) ----------------
+
+SPEC_PATH_1022 = "specs/530-standing-slask-epic/spec.md"
+SPEC_TEXT = "# Spec\n\n## Scope\n\n### Decisions\n\nbody\n"
+
+
+def moved_issue(mod, entry, feature=911):
+    text = body().replace("Feature group: #11 Feature", f"Feature group: #{feature} Feature")
+    text = text.replace("Spec:", "Spec:", 1)
+    text += "\n## Decisions\n\n" + entry + "\n"
+    return mod.Issue(number=5, title="Story: x", body=text, labels=("type:story",), state="OPEN")
+
+
+def feature_issue(mod, criteria):
+    items = "".join(f"- **F{k}** (serves E1) - text\n" for k in criteria)
+    return mod.Issue(number=911, title="Feature: x", body="## Success Criteria\n\n" + items, labels=("type:feature",), state="OPEN")
+
+
+def moved(mod, entry, criteria=(), spec_text=SPEC_TEXT, feature_reader=None):
+    issue = moved_issue(mod, entry)
+    record = mod.SPEC_LINE.search(issue.body)
+    assert record, "fixture body needs a Spec: record"
+
+    def read_feature(repo, number):
+        if feature_reader:
+            return feature_reader(repo, number)
+        return feature_issue(mod, criteria)
+
+    def read_text(repo, path, ref):
+        if isinstance(spec_text, Exception):
+            raise spec_text
+        return spec_text
+
+    return mod.catch_all_sort_check(issue, REPO, None, read_feature, read_text), record.group(1)
+
+
+def sort_entry(*lines):
+    return "### Catch-all sort — 2026-12-23\n" + "\n".join(lines) + "\n"
+
+
+def cover(path, section="Scope"):
+    return f"Covering spec section: `{path}` → {section}"
+
+
+def test_moved_unrefined_target_passes_with_a_valid_section_line(mod):
+    path = mod.SPEC_LINE.search(moved_issue(mod, "").body).group(1)
+    c, _ = moved(mod, sort_entry("Moved to #911.", cover(path, "Decisions → \"x\"")))
+    assert c.status == "pass" and "covering spec section Decisions" in c.detail
+
+
+def test_moved_unrefined_target_fails_without_the_section_line(mod):
+    c, _ = moved(mod, sort_entry("Moved to #911."))
+    assert c.status == "fail" and "has no criteria" in c.detail
+
+
+def test_moved_unrefined_target_fails_for_an_entry_that_names_only_a_criterion(mod):
+    c, _ = moved(mod, sort_entry("Moved to #911 (F1.1)."))
+    assert c.status == "fail"
+
+
+def test_moved_fails_for_a_wrong_spec_path(mod):
+    c, _ = moved(mod, sort_entry(cover("specs/999-other/spec.md")))
+    assert c.status == "fail" and "not the recorded" in c.detail
+
+
+def test_moved_fails_for_a_heading_the_spec_lacks(mod):
+    path = mod.SPEC_LINE.search(moved_issue(mod, "").body).group(1)
+    c, _ = moved(mod, sort_entry(cover(path, "Nowhere")))
+    assert c.status == "fail" and "is not a ## or ###" in c.detail
+
+
+def test_moved_target_with_criteria_passes_with_a_criterion_or_a_section(mod):
+    path = mod.SPEC_LINE.search(moved_issue(mod, "").body).group(1)
+    assert moved(mod, sort_entry("Moved (F1.2)."), criteria=("1.1", "1.2"))[0].status == "pass"
+    assert moved(mod, sort_entry(cover(path)), criteria=("1.1",))[0].status == "pass"
+
+
+def test_moved_target_with_criteria_fails_with_neither(mod):
+    for entry in (sort_entry("Moved."), sort_entry("Moved (F1.9).")):
+        c, _ = moved(mod, entry, criteria=("1.1", "1.2"))
+        assert c.status == "fail" and "names none of them" in c.detail
+
+
+def test_moved_fails_when_the_feature_or_spec_cannot_be_read(mod):
+    def broken(repo, number):
+        raise mod.ReadError("boom")
+    path = mod.SPEC_LINE.search(moved_issue(mod, "").body).group(1)
+    c, _ = moved(mod, sort_entry(cover(path)), feature_reader=broken)
+    assert c.status == "fail" and "could not be read" in c.detail
+    c, _ = moved(mod, sort_entry(cover(path)), spec_text=mod.ReadError("gone"))
+    assert c.status == "fail" and "could not be read" in c.detail
+
+
+def test_moved_without_an_entry_still_skips_and_the_latest_entry_wins(mod):
+    path = mod.SPEC_LINE.search(moved_issue(mod, "").body).group(1)
+    c, _ = moved(mod, "Some text.")
+    assert c.status == "skip"
+    entries = sort_entry(cover(path)) + sort_entry("Moved to #911.")
+    assert moved(mod, entries)[0].status == "fail"

@@ -126,6 +126,14 @@ def test_catch_all_sort_command_carries_the_sort_rules() -> None:
     assert "M8 or M11" in step and "`M8`, `M11`" in step and "the allowed seven" in step
     assert "Decision-document PR: PO merge (ADR-011 item 5)" in step
     assert "Refinement continues as a story, task or bug of that Feature" in step
+    assert "no `F<k>.<m>` criteria (not refined yet)" in step and "never a target" in step
+    assert "starts no breakdown of the Feature" in step
+    assert "Covering spec section: `specs/<epic>-<slug>/spec.md` → <section>" in step
+    assert "Catch-all sort: moved to #<feature> (covering spec section)" in step
+    pipeline = (Path(__file__).resolve().parent.parent / "docs" / "REFINEMENT-PIPELINE.md").read_text(encoding="utf-8")
+    assert "Covering spec section: `specs/<epic>-<slug>/spec.md` → <section>" in pipeline
+    assert "Catch-all sort: moved to #<feature> (covering spec section)" in pipeline
+    assert "(a Moved issue skips)" not in pipeline
     assert "`type:story`, `type:task` or `type:bug`" in text
     assert "writes nothing and stops" in text
 

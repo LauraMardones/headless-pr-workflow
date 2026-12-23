@@ -190,6 +190,11 @@ def read_issue_comment(repo: str, comment_id: int) -> dict:
     return raw
 
 
+def read_spec_text(repo: str, path: str, ref: str) -> str:
+    """The text of `path` at `ref`; a ReadError when it cannot be read."""
+    return _gh(["api", f"repos/{repo}/contents/{path}?ref={ref}", "-H", "Accept: application/vnd.github.raw"], f"spec {path} at {ref}")
+
+
 def spec_exists(repo: str, path: str, ref: str) -> bool:
     """True when `path` exists at `ref`; False when GitHub answers not found."""
     try:
@@ -384,14 +389,63 @@ def one_off_check(issue: Issue, repo: str, entry: str, comment_reader) -> Check:
     return Check("catch_all_sort", "pass", f"PO one-off {COMMENT_LINK.search(line).group(0)}")
 
 
-def catch_all_sort_check(issue: Issue, repo: str = "", comment_reader=None) -> Check:
+COVERING_LINE = re.compile(r"^[ \t]*Covering spec section:\s*`([^`]+)`\s*\u2192\s*(.+?)\s*$", re.M)
+SPEC_HEADING = re.compile(r"^#{2,3}\s+(.+?)\s*$", re.M)
+
+
+def moved_check(issue: Issue, repo: str, group: int, entry: str, issue_reader, spec_text_reader) -> Check:
+    """A Moved issue: the entry names a criterion of the target Feature or a valid covering spec section."""
+    def fail(detail: str) -> Check:
+        return Check("catch_all_sort", "fail", detail)
+
+    try:
+        target = issue_reader(repo, group)
+    except ReadError as error:
+        return fail(f"target Feature #{group} could not be read: {error}")
+    items = list_items(parse_sections(target.body).get("Success Criteria", ""))
+    criteria = [m.group(1) for m in (re.match(r"\*\*(F\d+\.\d+)\*\*\s*\(serves", i) for i in items) if m]
+    named = [c for c in criteria if re.search(rf"(?<![\w.]){re.escape(c)}(?![\w])", entry)]
+    cover = COVERING_LINE.search(entry)
+    section_problem = None
+    if cover:
+        record = SPEC_LINE.search(issue.body.replace("\r\n", "\n"))
+        if not record:
+            section_problem = "the issue has no Spec: record to check the covering section against"
+        elif cover.group(1) != record.group(1):
+            section_problem = f"covering spec path {cover.group(1)} is not the recorded {record.group(1)}"
+        else:
+            try:
+                text = spec_text_reader(repo, record.group(1), record.group(3))
+            except ReadError as error:
+                return fail(f"spec {record.group(1)} could not be read: {error}")
+            section = cover.group(2).split(" \u2192 ", 1)[0].strip()
+            if section in {h.strip() for h in SPEC_HEADING.findall(text)}:
+                return Check("catch_all_sort", "pass", f"moved to #{group}, covering spec section {section}")
+            section_problem = f"covering spec section '{section}' is not a ## or ### heading of {record.group(1)}"
+    if named:
+        return Check("catch_all_sort", "pass", f"moved to #{group}, criterion {named[0]}")
+    if section_problem:
+        return fail(section_problem)
+    if criteria:
+        return fail(f"target Feature #{group} has criteria and the entry names none of them and has no Covering spec section line")
+    return fail(f"target Feature #{group} has no criteria and the entry has no Covering spec section line")
+
+
+def catch_all_sort_check(issue: Issue, repo: str = "", comment_reader=None, issue_reader=None, spec_text_reader=None) -> Check:
     feature = re.search(r"^[ \t]*Feature group:\s*#(\d+)\b", issue.body.replace("\r\n", "\n"), re.I | re.M)
-    if not feature or int(feature.group(1)) != catch_all_feature():
+    if not feature:
         return Check("catch_all_sort", "skip", "not under the catch-all Feature")
+    moved = int(feature.group(1)) != catch_all_feature()
     decisions = parse_sections(issue.body).get("Decisions", "")
     starts = [m.start() for m in SORT_HEADING.finditer(decisions)]
+    if moved and not starts:
+        return Check("catch_all_sort", "skip", "no sort entry outside the catch-all")
     if not starts:
         return Check("catch_all_sort", "fail", "no sort entry")
+    if moved:
+        rest = decisions[starts[-1]:].split("\n", 1)[1] if "\n" in decisions[starts[-1]:] else ""
+        entry = re.split(r"^###\s", rest, maxsplit=1, flags=re.M)[0]
+        return moved_check(issue, repo, int(feature.group(1)), entry, issue_reader or read_issue, spec_text_reader or read_spec_text)
     rest = decisions[starts[-1]:].split("\n", 1)[1] if "\n" in decisions[starts[-1]:] else ""
     entry = re.split(r"^###\s", rest, maxsplit=1, flags=re.M)[0]
     if ONE_OFF_LINE.search(entry):
@@ -608,7 +662,7 @@ def decision_document_pr_check(issue: Issue, effective: str | None) -> Check:
 
 # --- checks --------------------------------------------------------------------------
 
-def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None, spec_reader=None, test_reader=None, list_reader=None, comment_reader=None) -> tuple[str | None, list[Check]]:
+def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None, spec_reader=None, test_reader=None, list_reader=None, comment_reader=None, spec_text_reader=None) -> tuple[str | None, list[Check]]:
     issue_reader = issue_reader or read_issue
     labels_reader = labels_reader or read_repo_labels
     spec_reader = spec_reader or spec_exists
@@ -713,7 +767,7 @@ def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None
     checks.append(spec_record_check(issue, repo, effective, spec_reader))
     checks.append(feature_criteria_check(issue, effective))
     checks.append(epic_children_have_feature_check(issue, repo, effective, issue_reader, list_reader))
-    checks.append(catch_all_sort_check(issue, repo, comment_reader))
+    checks.append(catch_all_sort_check(issue, repo, comment_reader, issue_reader, spec_text_reader))
     checks.extend(size_checks(issue, effective, test_reader))
     checks.append(decision_document_pr_check(issue, effective))
     return effective, checks
