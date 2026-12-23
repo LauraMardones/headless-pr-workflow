@@ -27,7 +27,7 @@ Detailed maps of the dispatcher:
 - [`codex_worker_queue.py`](codex_worker_queue.py) — Queue and in-flight reading of the local Codex worker (#528): what it may claim and what is in flight. (316 lines)
 - [`codex_worker_state.py`](codex_worker_state.py) — Claim state of the local Codex worker (#528): constants, config, result types, markers and ``derive_state``. (286 lines)
 - [`conflict_round.py`](conflict_round.py) — Conflict-round rule: ``hpw dispatcher conflict-round`` (issue #683, ADR-014). (296 lines)
-- [`facts.py`](facts.py) — Facts reader: ``hpw dispatcher facts read`` (issue #283, ADR-010, ADR-014). (643 lines)
+- [`facts.py`](facts.py) — Facts reader: ``hpw dispatcher facts read`` (issue #283, ADR-010, ADR-014). (654 lines)
 - [`failure_stop.py`](failure_stop.py) — The failure stop (issue #503, Epic #160 spec → E8, Feature #560 → F1.4). (361 lines)
 - [`gateway.py`](gateway.py) — The one gateway between the dispatcher building blocks and GitHub (ADR-014 → Decision → 2). (864 lines)
 - [`in_flight.py`](in_flight.py) — In-flight rule: ``hpw dispatcher in-flight plan`` (issue #475, ADR-010, ADR-014). (640 lines)
