@@ -222,6 +222,24 @@ def test_story_waits_for_a_stale_feature_and_for_a_missing_feature():
     assert skips(d) == {20: "last-refinement-failed", 30: "feature-not-refined #20", 31: "feature-not-refined #99"}
 
 
+def moved(number=30, feature=21):
+    """A story that a sort moved after its passing refinement (#1023)."""
+    return issue(number, feature=feature, refined=False, ready=False, refinement=passed(),
+                 reasons=["sorted-after-refinement"])  # fmt: skip
+
+
+def test_a_moved_story_waits_under_its_unrefined_feature():
+    d = decide([epic()], [feature(20), feature(21, refined=False, blocker=OPEN), moved()])
+    assert d.action is None and skips(d) == {21: "open-decision-blocker", 30: "feature-not-refined #21"}
+    d = decide([epic()], [feature(20), feature(21, refined=False), moved()])
+    assert chosen(d) == ("refine", 21, 4, "not-refined") and skips(d)[30] == "feature-not-refined #21"
+
+
+def test_a_moved_story_is_refined_once_its_feature_is_refined():
+    d = decide([epic()], [feature(20), feature(21), moved()])
+    assert chosen(d) == ("refine", 30, 6, "not-refined")  # step 5 comes first, so the story is no start candidate
+
+
 def test_story_without_feature_group():
     d = decide([epic()], [issue(30, feature=None, refined=False)])
     assert d.action is None and skips(d) == {30: "no-feature"}
