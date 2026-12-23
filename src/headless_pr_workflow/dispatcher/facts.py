@@ -35,6 +35,8 @@ _FEATURE_GROUP = re.compile(r"^[ \t]*Feature group:\s*#(\d+)\b", re.I | re.M)
 _SORT_HEADING = re.compile(r"^###\s+Catch-all sort\b.*$", re.M)
 _CRITERION_PREFIX = re.compile(r"^[ \t]*Criterion prefix:\s*(F\d+)\b", re.I | re.M)
 _REFINE_COMMAND = re.compile(r"^[ \t]*Command:\s*refine(?:-[A-Za-z]+)?[ \t]*$", re.M)
+# The sort's Session Summary (.claude/commands/catch-all-sort.md), for the `sorted-after-refinement` reason (#1023).
+_SORT_COMMAND = re.compile(r"^[ \t]*Command:\s*catch-all-sort[ \t]*$", re.M)
 # The refine-check item may follow other checks on the line, e.g. "spec-check — pass; refine-check — pass" (#492).
 _CHECK_RESULT = re.compile(
     r"^[ \t]*Checks run:[^\n]*?(?<![\w-])refine-check\s*[—–-]+\s*(pass|fail|unreadable)\b", re.I | re.M
@@ -321,6 +323,12 @@ class _Facts:
         return {"created_at": latest.get("created_at"), "refine_check": check, "url": latest.get("html_url"),
                 "waits_for_spec": None if check == "pass" else self.waits_for_spec(body)}  # fmt: skip
 
+    def sorted_at(self, comments: list[dict[str, Any]]) -> str:
+        """The ``created_at`` of the latest trusted ``Command: catch-all-sort`` Session Summary, or ``""`` (#1023)."""
+        return max((str(c.get("created_at") or "") for c in comments if self.trusted(c)
+                    and "## Session Summary" in str(c.get("body") or "") and _SORT_COMMAND.search(str(c.get("body") or ""))),
+                   default="")  # fmt: skip
+
     def waits_for_spec(self, body: str) -> dict[str, Any] | None:
         """The spec named in the summary's ``Next action:`` line and when it merged (issue #872), or ``None``.
 
@@ -541,6 +549,9 @@ def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, 
     if entry["refinement"]["refine_check"] != "pass":
         refined = False
         reasons.append("no-passing-summary")
+    elif kind in STORY_TYPES and facts.sorted_at(comments) > str(entry["refinement"]["created_at"] or ""):
+        refined = False  # moved by a sort after its refinement: it waits under its new Feature (#1023)
+        reasons.append("sorted-after-refinement")
     blocker = entry["decision_blocker"]
     if blocker["state"] == "open":
         refined = False

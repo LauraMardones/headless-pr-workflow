@@ -361,6 +361,57 @@ def test_untrusted_authors_are_ignored(gw, capsys):
     assert facts_of(out, 30)["refinement"]["refine_check"] == "none"
 
 
+# ── A sort after the refinement (#1023) ───────────────────────────────────────
+
+SORT = summary(command="catch-all-sort")
+
+
+def test_a_sort_after_a_passing_refinement_is_not_refined(gw, capsys):
+    story(gw, 30, summary_text=summary(command="refine-story"))
+    gw.comment(30, SORT)
+    _, out, _ = run(capsys, gw)
+    entry = facts_of(out, 30)
+    assert (entry["refined"], entry["ready"], entry["reasons"]) == (False, False, ["sorted-after-refinement"])
+    assert entry["refinement"]["refine_check"] == "pass"
+
+
+@pytest.mark.parametrize("same_time", [False, True])
+def test_a_refinement_after_or_with_the_sort_is_refined(gw, capsys, same_time):
+    story(gw, 30, summary_text=SORT)
+    gw.comment(30, summary(command="refine-story"))
+    if same_time:
+        gw.comments[30][1]["created_at"] = gw.comments[30][0]["created_at"]
+    _, out, _ = run(capsys, gw)
+    entry = facts_of(out, 30)
+    assert (entry["refined"], entry["ready"], entry["reasons"]) == (True, True, [])
+
+
+def test_a_sort_summary_by_an_untrusted_commenter_is_ignored(gw, capsys):
+    story(gw, 30, summary_text=summary(command="refine-story"))
+    gw.comment(30, SORT, login="stranger", assoc="CONTRIBUTOR")
+    _, out, _ = run(capsys, gw)
+    entry = facts_of(out, 30)
+    assert (entry["refined"], entry["ready"], entry["reasons"]) == (True, True, [])
+
+
+@pytest.mark.parametrize("refine", [None, summary("fail: x", command="refine-story")])
+def test_a_sort_without_a_passing_refinement_gives_only_no_passing_summary(gw, capsys, refine):
+    story(gw, 30, summary_text=refine)
+    gw.comment(30, SORT)
+    _, out, _ = run(capsys, gw)
+    entry = facts_of(out, 30)
+    assert (entry["refined"], entry["ready"], entry["reasons"]) == (False, False, ["no-passing-summary"])
+
+
+def test_a_sort_summary_on_a_feature_changes_nothing(gw, capsys):
+    gw.add_issue(20, ["type:feature"], story_body(dependencies=False))
+    gw.comment(20, summary(command="refine-feature"))
+    gw.comment(20, SORT)
+    _, out, _ = run(capsys, gw)
+    entry = facts_of(out, 20)
+    assert (entry["refined"], entry["reasons"]) == (True, [])
+
+
 @pytest.mark.parametrize("kw", [{"assoc": "OWNER"}, {"assoc": "MEMBER"}, {"assoc": "COLLABORATOR"}, {"kind": "Bot"}])
 def test_trusted_authors_count(gw, capsys, kw):
     story(gw, 30, summary_text=None)
