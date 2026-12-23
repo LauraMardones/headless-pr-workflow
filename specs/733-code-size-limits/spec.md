@@ -14,6 +14,7 @@ In:
 
 - One size rule for code, test and documentation files: a warning at 500 lines and a stop at 1,000 lines per file.
 - A ratchet in the required `pytest` check: a new file must stay at or under the stop limit, a file at or under it must not grow past it, and a file already over it must not grow. A file over the warning limit gives a visible warning and does not stop the pull request.
+- A guard on the ratchet's own configuration (#929): on a pull request, the check compares the size record and the counted file set with those of the pull request's base version, so a pull request cannot loosen them to let a file through. Another repository chooses whether to supply a base version; without one, its check works as before.
 - Splitting every tracked HPW file that is over 1,000 lines, except `scripts/dispatcher-invoke.sh`.
 - Every new file that such a split creates starts with a few lines that say what it is responsible for.
 - The check as a reusable part: a repository built with HPW can switch it on without copying HPW code, and `docs/ADAPTERS.md` describes it as a repo adapter.
@@ -47,6 +48,8 @@ Out:
   - **Verified by:** the record of the first planned handoff after the change, with the story, its listed file count, the files its pull request changed, and its number of `/implement` sessions.
 - **E8:** Every file created by this Epic's splits says at its top what it is responsible for, so a session can tell from the first lines whether it needs to read further.
   - **Verified by:** a named test lists the files the splits created and checks that each starts with such a description.
+- **E9:** A pull request cannot get a file past the ratchet by loosening the ratchet's own configuration. It cannot merge when it raises a recorded line count, adds a record for a file over 1,000 lines, or changes the counted file set so that a file over 1,000 lines that the base version's file set counts is no longer counted. A pull request that only renames a recorded file, without adding lines to it, can merge. In HPW, a pull request whose base version cannot be read cannot merge.
+  - **Verified by:** named tests for each of these five cases fail or pass as stated inside the required `pytest` check, a named test shows that a repository that supplies no base version keeps the check it has today, and the `pytest` check output of one real pull request shows that the comparison with the base version ran.
 
 ## Decisions
 
@@ -85,6 +88,31 @@ Out:
 **Chosen:** Every new file that a split in this Epic creates starts with a few lines that say what it is responsible for. They become the file level of the code atlas, which gets its own Epic, so the split files need not be revisited later.
 **Rejected:** Leaving the descriptions to the atlas Epic — the split files would be touched twice.
 
+### The ratchet's configuration is compared with the base version — 2026-12-23
+
+**Chosen:** On a pull request, the check compares the size record and the counted file set with the base version and rejects a raised count, a new record, and a change that stops counting a file over the stop limit. This carries out the PO's `Decision a` on #929 (2026-12-15) and extends it to the counted file set. It replaces the part of #739 → Decisions → "The record and how it shrinks" that rejected comparing with the base commit; that was a Tech Lead decision, not a decision of this spec.
+**Rejected:** Accepting the gap, with review as the only protection — one pull request can raise the record and the file together, which E2 says cannot merge. Guarding the record only — a file could still be let through by excluding it from the count.
+
+### When the base version cannot be read — 2026-12-23
+
+**Chosen:** In HPW the pull request's check fails. Another repository chooses whether to supply a base version; without one, it keeps the check without the comparison, so the check stays portable (E4).
+**Rejected:** Skipping the comparison with a warning in HPW — an error in the CI setup would silently turn the guard off.
+
+### Exceptions to the configuration guard — 2026-12-23
+
+**Chosen:** One: a pull request may move a record to a file's new name when the old file is gone and the new one has no more lines. Everything else follows "No exception to the ratchet" (2026-12-01), which stays in force. A split that turns out wrong is fixed forward, not reverted, when the revert would bring back a file over the stop limit; a file already over the limit is split before it starts to be counted.
+**Rejected:** No exception at all — renaming a recorded file would require splitting it first. Allowing reverts too — a revert is hard to recognise reliably, and the exception would reopen the gap.
+
+### The guard gets its own criterion — 2026-12-23
+
+**Chosen:** A new criterion, E9. E2 keeps its text, which its finished stories delivered.
+**Rejected:** Extending E2 — the guard could not be verified on its own at closure.
+
+### Loosening the file set in one pull request and growing the file in a later one — 2026-12-23
+
+**Chosen:** Accepted. A pull request may exclude a path that holds no file over the stop limit, and a later one may then make a file there large. Review sees the change to the file set in the first pull request. Large generated files and fixtures are excluded the same way.
+**Rejected:** The PO's approval of every change to the excluded files — it costs the PO's time, the reason an exception approved by the PO was rejected on 2026-12-01.
+
 ## Checked Against
 
 - ADR-008, ADR-011 — this spec is written on a spec branch and approved by the PO's merge of the spec PR. No conflict.
@@ -97,6 +125,10 @@ Out:
 - Epic #519 → E3 — `scripts/dispatcher-invoke.sh` is excluded from E1 and stays with #519. The ratchet stops it from growing, which matches #519's goal of shrinking it. Several open #519 stories add tests to test files over 1,000 lines; they must split those files first, or wait for this Epic's split (see Delegated to the Tech Lead). No conflict in goals.
 - Epic #236 → Repository and installation defaults — new projects get a version-pinned HPW project profile. This Epic makes the check ready to be part of that profile and does not change #236's scope. No conflict.
 - #730 — the PO decided on 2026-12-01 against continuing a handed-off draft without `/unblock`. This Epic keeps that decision.
+- #739 → Decisions → "The record and how it shrinks" (scope change of 2026-12-23) — conflict: it rejects comparing with the base commit. The decision "The ratchet's configuration is compared with the base version" replaces that part.
+- E4 and `docs/ADAPTERS.md` → File-size adapter (scope change of 2026-12-23) — the base version is optional for other repositories, so the check stays portable. The adapter's "What it does not catch" text must be updated with the change. No conflict.
+- `docs/MERGE-POLICY.md` → required checks (scope change of 2026-12-23) — the guard runs inside the existing `pytest` check, and no required check is added. No conflict.
+- Epic #519 (scope change of 2026-12-23) — its rule that the shell size limits may only be lowered points the same way. No conflict.
 
 ## Delegated to the Tech Lead
 
@@ -109,12 +141,34 @@ Out:
 - The exact file set the rule covers and its exclusions, such as generated files, fixtures, lockfiles and binary files, within the PO's decision that code, test and documentation files count.
 - How refinement detects a story that would take a file past the limit.
 - Whether #731 moves under this Epic. #730 moves under this Epic.
+- How CI supplies the base version, and how the check reads it.
+- How a rename is recognised, within the decision "Exceptions to the configuration guard".
+- Whether #929 moves under this Epic, and to which Feature.
 
 ## Dependencies
 
 - Epic #236 (soft) — its bootstrap installs the check in new projects.
 - Epic #519 (soft) — it shrinks `scripts/dispatcher-invoke.sh`, and its open stories touch large test files.
 - #731 (soft) — the refinement layer builds on its line count.
+
+## Pre-mortem
+
+Scope change of 2026-12-23 (the guard on the ratchet's configuration, E9). Assume it failed. Earlier parts of this spec merged before this section existed.
+
+- **Risk:** The guard never runs: CI fetches no history, so the base version is missing and the check passes without the comparison.
+  **Mitigation:** An unreadable base version fails the check on a pull request (E9), and closure needs the output of a real pull request that shows the comparison ran.
+- **Risk:** Honest pull requests turn red because `main` moved: another pull request lowered the record after this one branched.
+  **Mitigation:** The base version is the `main` commit the tested merge was built on, not the point where the branch started. A named test covers a record lowered on `main`.
+- **Risk:** The guard breaks runs without a pull request, such as local runs and the run on `main` that `/verify-closure` uses.
+  **Mitigation:** An unreadable base version fails only on a pull request. A named test covers a run without one.
+- **Risk:** A bad split causes a fault on `main` and cannot be reverted quickly.
+  **Mitigation:** Accepted in the decision "Exceptions to the configuration guard". HPW's splits are done, and only `scripts/dispatcher-invoke.sh` is still over the limit.
+- **Risk:** A pull request changes the check's own code or test so that it no longer catches anything.
+  **Mitigation:** Accepted. Review sees the change, and any check that lives in the repository has this limit.
+- **Risk:** A file set loosened in one pull request lets a file grow in a later one.
+  **Mitigation:** Accepted in the PO's decision of 2026-12-23.
+
+Lessons read: none matched
 
 ## Open Questions
 
