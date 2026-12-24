@@ -287,6 +287,15 @@ def test_f18_rename_that_grows_fails(tmp_path):
     assert run_cli(root, "check", "--base", "HEAD").returncode == 1
 
 
+def test_f18_deleted_file_allowance_does_not_transfer_to_existing_file(tmp_path):
+    root = base_repo(tmp_path, {"old.py": lines(1100), "existing.py": lines(10)}, {"old.py": 1100})
+    subprocess.run(["git", "-C", str(root), "rm", "-q", "old.py"], check=True)
+    (root / "existing.py").write_text(lines(1050))
+    write_config(root, {"existing.py": 1050})
+    stage(root)
+    assert run_cli(root, "check", "--base", "HEAD").returncode == 1
+
+
 def test_f18_record_lowered_on_main_passes(tmp_path):
     root = base_repo(tmp_path, {"big.py": lines(1100)}, {"big.py": 1100})
     (root / "big.py").write_text(lines(1050))

@@ -48,7 +48,7 @@ Keeps files from growing past 1,000 lines and lists files over 500 lines. The mo
 - Commands: `python -m headless_pr_workflow.file_size check`, `python -m headless_pr_workflow.file_size report` (both take `--root DIR` and `--config PATH`; `check` also takes `--base REF`) and the pytest helper `assert_within_limits(root)` (which also reads `HPW_FILE_SIZE_BASE`).
 - Core gate it depends on: the required check (the repository's required `pytest` check in HPW).
 - Gate it adds: a counted file over 1,000 lines fails unless the record holds its exact count; a file over 500 lines gives a warning that never fails.
-- Gate it adds with a base version: the check fails when the tree raises a recorded count, adds a record entry (a pure rename that keeps no more lines than the base entry passes), or stops selecting a file over 1,000 lines that the base `include`/`exclude` select. Without a base version it behaves as before.
+- Gate it adds with a base version: the check fails when the tree raises a recorded count, adds a record entry (a pure rename passes: a path the base did not have, with no more lines than a deleted base entry), or stops selecting a file over 1,000 lines that the base `include`/`exclude` select. Without a base version it behaves as before.
 - What it does not catch: a file set loosened in one pull request and a file grown in a later one; a revert that brings back a file over 1,000 lines (no exception other than a rename); and a change to the check's own code, test or CI wiring that makes it catch nothing.
 - Blocking or advisory: blocking for the 1,000-line ratchet and for an unreadable config or file list; advisory for the 500-line warning.
 

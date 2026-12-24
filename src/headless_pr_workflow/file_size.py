@@ -162,9 +162,10 @@ def load_base(root: Path, config_path: Path | None, ref: str) -> tuple[dict, str
     return _parse_config(_git_text(root, "show", f"{sha}:{rel}"), f"{rel} at {ref}"), sha
 
 
-def base_violations(root: Path, base: dict, config: dict, counts: dict[str, int]) -> list[str]:
+def base_violations(root: Path, base: dict, config: dict, counts: dict[str, int], base_sha: str) -> list[str]:
     """Edits a change makes to the record or the file set that the base commit does not allow."""
     found = []
+    in_base = set(_git_text(root, "ls-tree", "-r", "--name-only", "-z", base_sha).split("\0"))
     base_record, record = base["over_limit"], config["over_limit"]
     tracked = set(_tracked_files(root))
     spare = sorted((n, p) for p, n in base_record.items() if p not in tracked)  # rename sources
@@ -174,7 +175,8 @@ def base_violations(root: Path, base: dict, config: dict, counts: dict[str, int]
                 found.append(f"{path}: record raised from {base_record[path]} to {rec}; restore the record to {base_record[path]} and reduce the file")
             continue
         n = counts.get(path, rec)
-        match = next((i for i, (bn, _) in enumerate(spare) if bn >= n), None)
+        # a rename's destination is a path the base commit did not have
+        match = None if path in in_base else next((i for i, (bn, _) in enumerate(spare) if bn >= n), None)
         if match is None:
             found.append(f"{path}: record entry {rec} is not in the base record; remove the entry and split the file")
         else:
@@ -213,7 +215,7 @@ def _inputs_with_base(root: Path, config_path: Path | None, base: str | None):
         return config, counts, []
     base_config, sha = load_base(root, config_path, base)
     _write_base_summary(base, sha)
-    return config, counts, base_violations(root, base_config, config, counts)
+    return config, counts, base_violations(root, base_config, config, counts, sha)
 
 
 def check(root: Path, config_path: Path | None = None, out=None, base: str | None = None) -> int:
