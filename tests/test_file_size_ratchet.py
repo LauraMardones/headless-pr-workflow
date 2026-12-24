@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from headless_pr_workflow.file_size import FileSizeWarning, assert_within_limits
-from tests.test_file_size import lines, make_repo
+from tests.test_file_size import _no_ci_base, lines, make_repo  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / ".hpw/file-size.json"
@@ -77,3 +77,11 @@ def test_required_check_documents_ratchet():
     policy = (ROOT / "docs/MERGE-POLICY.md").read_text(encoding="utf-8")
     gate = policy.split("### Required-check gate\n", 1)[1].split("\n#", 1)[0]
     assert "The required `pytest` check includes the file-size ratchet configured in `.hpw/file-size.json`" in gate
+
+
+def test_workflow_gives_pull_requests_a_base_version():
+    text = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+    part = text.split("  pytest-part:", 1)[1].split("\n  pytest:", 1)[0]
+    assert "fetch-depth: 2" in part
+    assert "HPW_FILE_SIZE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}" in part
+    assert text.count("HPW_FILE_SIZE_BASE") == 1

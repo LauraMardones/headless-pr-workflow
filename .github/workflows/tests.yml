@@ -41,6 +41,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - uses: actions/setup-python@v5
         with:
@@ -50,6 +52,9 @@ jobs:
         run: pip install -e ".[dev]"
 
       - name: Run test suite part
+        env:
+          # The merge commit's first parent is the base the PR was tested against (issue #929).
+          HPW_FILE_SIZE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: python -m pytest -n auto --shard-index ${{ matrix.part }} --shard-count 3 --durations=30
 
   # The one check the merge gate reads. It must never be skipped (a skipped run
