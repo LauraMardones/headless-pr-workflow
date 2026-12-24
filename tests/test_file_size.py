@@ -18,6 +18,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 MODULE_PATH = REPO_ROOT / "src" / "headless_pr_workflow" / "file_size.py"
 
 
+@pytest.fixture(autouse=True)
+def _no_ci_base(request, monkeypatch):
+    """CI sets HPW_FILE_SIZE_BASE for the real repository; a temporary repository has no such base."""
+    if "tmp_path" in request.fixturenames:
+        monkeypatch.delenv(file_size.BASE_ENV, raising=False)
+
+
 def lines(n: int) -> str:
     return "x\n" * n
 

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from headless_pr_workflow.file_size import FileSizeWarning, assert_within_limits
-from tests.test_file_size import lines, make_repo
+from tests.test_file_size import _no_ci_base, lines, make_repo  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / ".hpw/file-size.json"
