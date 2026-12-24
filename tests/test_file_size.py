@@ -205,3 +205,129 @@ def test_ac10_report_lists_both_tiers_and_exits_0(tmp_path):
     assert "1200 huge.py" in over_stop and "mid.py" not in over_stop
     assert "1200 huge.py" in over_warn and "700 mid.py" in over_warn and "small.py" not in proc.stdout
     assert over_warn.index("huge.py") < over_warn.index("mid.py")
+
+
+# --- base version (issue #929, F1.8) ---------------------------------------------------
+
+def commit_base(root: Path) -> None:
+    git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+
+
+def write_config(root: Path, over_limit: dict[str, int], include=("*.py",), exclude=()) -> None:
+    config = {"include": list(include), "exclude": list(exclude), "over_limit": over_limit}
+    (root / ".hpw" / "file-size.json").write_text(json.dumps(config))
+
+
+def base_repo(tmp_path, files, over_limit):
+    root = make_repo(tmp_path, files, over_limit)
+    commit_base(root)
+    return root
+
+
+def stage(root: Path) -> None:
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+
+
+def test_f18_raised_record_with_grown_file_fails(tmp_path):
+    root = base_repo(tmp_path, {"big.py": lines(1100)}, {"big.py": 1100})
+    (root / "big.py").write_text(lines(1150))
+    write_config(root, {"big.py": 1150})
+    stage(root)
+    assert run_cli(root, "check").returncode == 0  # the old check passes: the defect
+    proc = run_cli(root, "check", "--base", "HEAD")
+    assert proc.returncode == 1 and "big.py" in proc.stdout and "restore the record to 1100" in proc.stdout
+
+
+def test_f18_new_record_entry_fails(tmp_path):
+    root = base_repo(tmp_path, {"a.py": lines(10)}, {})
+    (root / "new.py").write_text(lines(1200))
+    write_config(root, {"new.py": 1200})
+    stage(root)
+    proc = run_cli(root, "check", "--base", "HEAD")
+    assert proc.returncode == 1 and "new.py" in proc.stdout and "not in the base record" in proc.stdout
+
+
+def test_f18_loosened_exclude_fails(tmp_path):
+    root = base_repo(tmp_path, {"big.py": lines(1100)}, {"big.py": 1100})
+    write_config(root, {}, exclude=("big.py",))
+    stage(root)
+    proc = run_cli(root, "check", "--base", "HEAD")
+    assert proc.returncode == 1 and "big.py" in proc.stdout and "revert the pattern change" in proc.stdout
+
+
+def test_f18_narrowed_include_fails(tmp_path):
+    root = base_repo(tmp_path, {"big.py": lines(1100)}, {"big.py": 1100})
+    write_config(root, {}, include=("*.sh",))
+    stage(root)
+    assert run_cli(root, "check", "--base", "HEAD").returncode == 1
+
+
+def test_f18_pure_rename_passes(tmp_path):
+    root = base_repo(tmp_path, {"big.py": lines(1100)}, {"big.py": 1100})
+    subprocess.run(["git", "-C", str(root), "mv", "big.py", "moved.py"], check=True)
+    write_config(root, {"moved.py": 1100})
+    stage(root)
+    assert run_cli(root, "check", "--base", "HEAD").returncode == 0
+
+
+def test_f18_rename_that_grows_fails(tmp_path):
+    root = base_repo(tmp_path, {"big.py": lines(1100)}, {"big.py": 1100})
+    subprocess.run(["git", "-C", str(root), "mv", "big.py", "moved.py"], check=True)
+    (root / "moved.py").write_text(lines(1101))
+    write_config(root, {"moved.py": 1101})
+    stage(root)
+    assert run_cli(root, "check", "--base", "HEAD").returncode == 1
+
+
+def test_f18_record_lowered_on_main_passes(tmp_path):
+    root = base_repo(tmp_path, {"big.py": lines(1100)}, {"big.py": 1100})
+    (root / "big.py").write_text(lines(1050))
+    write_config(root, {"big.py": 1050})
+    stage(root)
+    commit_base(root)  # main lowered the record; the tested merge carries it
+    assert run_cli(root, "check", "--base", "HEAD^").returncode == 0
+    assert run_cli(root, "check", "--base", "HEAD").returncode == 0
+
+
+def test_f18_unreadable_base_exits_2(tmp_path):
+    root = base_repo(tmp_path, {"a.py": lines(10)}, {})
+    assert run_cli(root, "check", "--base", "no-such-ref").returncode == 2
+    subprocess.run(["git", "-C", str(root), "rm", "-q", "-r", "--cached", ".hpw"], check=True)
+    commit_base(root)
+    assert run_cli(root, "check", "--base", "HEAD").returncode == 2  # config absent at base
+
+
+def test_f18_no_base_behaves_as_before(tmp_path, monkeypatch):
+    monkeypatch.delenv(file_size.BASE_ENV, raising=False)
+    root = base_repo(tmp_path, {"big.py": lines(1100)}, {"big.py": 1100})
+    (root / "big.py").write_text(lines(1150))
+    write_config(root, {"big.py": 1150})
+    stage(root)
+    assert run_cli(root, "check").returncode == 0
+    assert_within_limits(root)
+
+
+def test_f18_env_variable_and_base_flag(tmp_path, monkeypatch):
+    root = base_repo(tmp_path, {"big.py": lines(1100)}, {"big.py": 1100})
+    (root / "big.py").write_text(lines(1150))
+    write_config(root, {"big.py": 1150})
+    stage(root)
+    monkeypatch.setenv(file_size.BASE_ENV, "HEAD")
+    assert run_cli(root, "check").returncode == 1
+    with pytest.raises(AssertionError, match="restore the record"):
+        assert_within_limits(root)
+    monkeypatch.setenv(file_size.BASE_ENV, "no-such-ref")  # --base wins over the variable
+    assert run_cli(root, "check", "--base", "HEAD").returncode == 1
+    assert run_cli(root, "check").returncode == 2
+    with pytest.raises(AssertionError, match="file-size:"):
+        assert_within_limits(root)
+
+
+def test_f18_summary_names_base_commit(tmp_path, monkeypatch):
+    root = base_repo(tmp_path, {"a.py": lines(10)}, {})
+    sha = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    assert run_cli(root, "check", "--base", "HEAD").returncode == 0
+    assert sha in summary.read_text()

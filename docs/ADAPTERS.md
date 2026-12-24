@@ -44,11 +44,12 @@ Keeps files from growing past 1,000 lines and lists files over 500 lines. The mo
 
 - Name: `file-size`.
 - Type: `repo`.
-- Inputs: the repository's `.hpw/file-size.json` (`include` and `exclude` patterns, and the `over_limit` record of each counted file over 1,000 lines with its exact line count) and `git ls-files`.
-- Commands: `python -m headless_pr_workflow.file_size check`, `python -m headless_pr_workflow.file_size report` (both take `--root DIR` and `--config PATH`) and the pytest helper `assert_within_limits(root)`.
+- Inputs: the repository's `.hpw/file-size.json` (`include` and `exclude` patterns, and the `over_limit` record of each counted file over 1,000 lines with its exact line count), `git ls-files` and, optionally, a base version: a git ref given as `--base REF` or in `HPW_FILE_SIZE_BASE` (`--base` wins), from which the base config is read with `git show`. HPW's `tests.yml` sets it to `HEAD^1` on `pull_request` runs with `fetch-depth: 2`; a base version that cannot be read exits `2`.
+- Commands: `python -m headless_pr_workflow.file_size check`, `python -m headless_pr_workflow.file_size report` (both take `--root DIR` and `--config PATH`; `check` also takes `--base REF`) and the pytest helper `assert_within_limits(root)` (which also reads `HPW_FILE_SIZE_BASE`).
 - Core gate it depends on: the required check (the repository's required `pytest` check in HPW).
 - Gate it adds: a counted file over 1,000 lines fails unless the record holds its exact count; a file over 500 lines gives a warning that never fails.
-- What it does not catch: the check compares the work tree with the record only, not with the base commit. A change that grows a recorded file and raises its record in `.hpw/file-size.json` by the same amount passes the check; the reviewer sees the raised record in the PR diff (#929).
+- Gate it adds with a base version: the check fails when the tree raises a recorded count, adds a record entry (a pure rename that keeps no more lines than the base entry passes), or stops selecting a file over 1,000 lines that the base `include`/`exclude` select. Without a base version it behaves as before.
+- What it does not catch: a file set loosened in one pull request and a file grown in a later one; a revert that brings back a file over 1,000 lines (no exception other than a rename); and a change to the check's own code, test or CI wiring that makes it catch nothing.
 - Blocking or advisory: blocking for the 1,000-line ratchet and for an unreadable config or file list; advisory for the 500-line warning.
 
 Switch-on steps for another repository:

@@ -1,16 +1,19 @@
 """File-size rule: a 500-line warning, a 1,000-line stop limit and a ratchet (issue #919).
 
 Stdlib-only, loadable by path. A repository configures it in ``.hpw/file-size.json``.
-Run ``python -m headless_pr_workflow.file_size check|report [--root DIR] [--config PATH]``.
+Run ``python -m headless_pr_workflow.file_size check|report [--root DIR] [--config PATH]``;
+``check`` also takes ``--base REF`` (or ``HPW_FILE_SIZE_BASE``) to compare with a base commit.
 """
 
 # Config: {"include": ["*.py"], "exclude": ["tests/data/*"], "over_limit": {"big.py": 1200}}
 # ``over_limit`` records every counted file over STOP_LIMIT with its exact line count. The
 # record must match the tree: a file may not grow past its record, and when it shrinks the
-# same change lowers or removes its entry. The check compares the tree with the record only,
-# not with the base commit, so a change that raises a record together with its file passes;
-# review sees the raised record in the diff. Exit 0 passes, 1 is a violation, 2 is an
-# unreadable config or file list.
+# same change lowers or removes its entry. Without a base version the check compares the tree
+# with the record in the same tree only. With a base version (a git ref, issue #929) it also
+# reads the base commit's config and fails when the tree raises a recorded count, adds a
+# record entry (a pure rename excepted) or stops selecting a file over STOP_LIMIT that the
+# base patterns select. Exit 0 passes, 1 is a violation, 2 is an unreadable config, file
+# list or supplied base version.
 
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from pathlib import Path
 WARN_LIMIT = 500
 STOP_LIMIT = 1000
 DEFAULT_CONFIG = Path(".hpw") / "file-size.json"
+BASE_ENV = "HPW_FILE_SIZE_BASE"
 LOCKFILES = (
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "uv.lock",
     "Cargo.lock", "Gemfile.lock", "composer.lock", "go.sum",
@@ -44,8 +48,16 @@ class FileSizeWarning(UserWarning):
 
 def load_config(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise FileSizeError(f"cannot read config {path}: {exc}") from exc
+    return _parse_config(text, path)
+
+
+def _parse_config(text: str, path) -> dict:
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
         raise FileSizeError(f"cannot read config {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise FileSizeError(f"config {path}: expected a JSON object")
@@ -120,6 +132,66 @@ def violations(counts: dict[str, int], record: dict[str, int]) -> list[str]:
     return found
 
 
+def _git_text(root: Path, *args: str) -> str:
+    try:
+        proc = subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=False)
+    except OSError as exc:
+        raise FileSizeError(f"cannot run git {args[0]} in {root}: {exc}") from exc
+    if proc.returncode != 0:
+        detail = proc.stderr.decode("utf-8", "replace").strip()
+        raise FileSizeError(f"git {' '.join(args)} failed in {root}: {detail}")
+    return proc.stdout.decode("utf-8", "replace")
+
+
+def _config_rel(root: Path, config_path: Path | None) -> str:
+    if config_path is None:
+        return DEFAULT_CONFIG.as_posix()
+    path = Path(config_path)
+    if path.is_absolute():
+        try:
+            path = path.resolve().relative_to(root.resolve())
+        except ValueError:
+            pass
+    return path.as_posix()
+
+
+def load_base(root: Path, config_path: Path | None, ref: str) -> tuple[dict, str]:
+    """The base commit's config and its full commit id; FileSizeError when unreadable."""
+    sha = _git_text(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip()
+    rel = _config_rel(root, config_path)
+    return _parse_config(_git_text(root, "show", f"{sha}:{rel}"), f"{rel} at {ref}"), sha
+
+
+def base_violations(root: Path, base: dict, config: dict, counts: dict[str, int]) -> list[str]:
+    """Edits a change makes to the record or the file set that the base commit does not allow."""
+    found = []
+    base_record, record = base["over_limit"], config["over_limit"]
+    tracked = set(_tracked_files(root))
+    spare = sorted((n, p) for p, n in base_record.items() if p not in tracked)  # rename sources
+    for path, rec in sorted(record.items()):
+        if path in base_record:
+            if rec > base_record[path]:
+                found.append(f"{path}: record raised from {base_record[path]} to {rec}; restore the record to {base_record[path]} and reduce the file")
+            continue
+        n = counts.get(path, rec)
+        match = next((i for i, (bn, _) in enumerate(spare) if bn >= n), None)
+        if match is None:
+            found.append(f"{path}: record entry {rec} is not in the base record; remove the entry and split the file")
+        else:
+            del spare[match]
+    for path, n in sorted(count_lines(root, base).items()):
+        if n > STOP_LIMIT and not _selected(path, config):
+            found.append(f"{path}: {n} lines is over {STOP_LIMIT} and the base patterns select it, but the include/exclude patterns no longer do; revert the pattern change")
+    return found
+
+
+def _write_base_summary(ref: str, sha: str) -> None:
+    target = os.environ.get("GITHUB_STEP_SUMMARY")
+    if target:
+        with open(target, "a", encoding="utf-8") as fh:
+            fh.write(f"File-size base version: `{ref}` = `{sha}`\n")
+
+
 def warnings_for(counts: dict[str, int]) -> list[tuple[str, int]]:
     return sorted(((p, n) for p, n in counts.items() if n > WARN_LIMIT), key=lambda item: (-item[1], item[0]))
 
@@ -133,16 +205,27 @@ def _inputs(root: Path, config_path: Path | None) -> tuple[dict, dict[str, int]]
     return config, count_lines(root, config)
 
 
-def check(root: Path, config_path: Path | None = None, out=None) -> int:
+def _inputs_with_base(root: Path, config_path: Path | None, base: str | None):
+    """Config, counts and the base violations (empty without a base version)."""
+    config, counts = _inputs(root, config_path)
+    base = base or os.environ.get(BASE_ENV) or None
+    if base is None:
+        return config, counts, []
+    base_config, sha = load_base(root, config_path, base)
+    _write_base_summary(base, sha)
+    return config, counts, base_violations(root, base_config, config, counts)
+
+
+def check(root: Path, config_path: Path | None = None, out=None, base: str | None = None) -> int:
     out = out or sys.stdout
     try:
-        config, counts = _inputs(root, config_path)
+        config, counts, extra = _inputs_with_base(root, config_path, base)
     except FileSizeError as exc:
         print(f"file-size: error: {exc}", file=out)
         return 2
     for path, n in warnings_for(counts):
         print(f"warning: {_warning_text(path, n)}", file=out)
-    found = violations(counts, config["over_limit"])
+    found = violations(counts, config["over_limit"]) + extra
     for line in found:
         print(f"violation: {line}", file=out)
     print(f"file-size: {'FAIL' if found else 'PASS'} ({len(found)} violations)", file=out)
@@ -177,18 +260,21 @@ def _write_summary(rows: list[tuple[str, int]]) -> None:
         fh.write("\n".join(lines) + "\n")
 
 
-def assert_within_limits(root: Path | str, config_path: Path | str | None = None) -> None:
-    """Pytest helper: warn per file over 500 lines, fail on any violation or unreadable input."""
+def assert_within_limits(root: Path | str, config_path: Path | str | None = None, base: str | None = None) -> None:
+    """Pytest helper: warn per file over 500 lines, fail on any violation or unreadable input.
+
+    ``base`` (or ``HPW_FILE_SIZE_BASE``) adds the comparison with a base commit.
+    """
     root = Path(root)
     try:
-        config, counts = _inputs(root, Path(config_path) if config_path is not None else None)
+        config, counts, extra = _inputs_with_base(root, Path(config_path) if config_path is not None else None, base)
     except FileSizeError as exc:
         raise AssertionError(f"file-size: {exc}") from exc
     rows = warnings_for(counts)
     for path, n in rows:
         warnings.warn(_warning_text(path, n), FileSizeWarning, stacklevel=2)
     _write_summary(rows)
-    found = violations(counts, config["over_limit"])
+    found = violations(counts, config["over_limit"]) + extra
     if found:
         raise AssertionError("file-size violations:\n" + "\n".join(found))
 
@@ -198,10 +284,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", choices=("check", "report"))
     parser.add_argument("--root", default=".")
     parser.add_argument("--config", default=None)
+    parser.add_argument("--base", default=None)
     args = parser.parse_args(argv)
     root = Path(args.root)
     config = Path(args.config) if args.config else None
-    return (check if args.command == "check" else report)(root, config)
+    if args.command == "check":
+        return check(root, config, base=args.base)
+    return report(root, config)
 
 
 if __name__ == "__main__":
