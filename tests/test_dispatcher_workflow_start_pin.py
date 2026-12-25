@@ -167,11 +167,21 @@ def test_trigger_check_and_retry_run_the_start_commits_scripts_after_a_branch_sw
     assert git(co.root, "status", "--porcelain") == ""
 
 
-def test_the_pinned_steps_keep_their_state_in_the_checkout(co):
+STATE = '#!/usr/bin/env bash\necho "{marker} $DISPATCHER_STATE_DIR $USAGE_LIMIT_STATE_DIR" >> "$STEP_LOG"\n'
+
+
+def test_the_copy_keeps_its_state_in_the_checkout_and_the_invoke_step_does_not_inherit_it(co):
+    for marker, name in (("copy", "dispatcher-trigger-check.sh"), ("checkout", "dispatcher-invoke.sh")):
+        (co.scripts / name).write_text(STATE.format(marker=marker), newline="\n")
+        (co.scripts / name).chmod(0o755)
+    git(co.root, "add", "-A")
+    git(co.root, "commit", "-qm", "state stubs")
     assert co.pin().returncode == 0
-    env = co.github_env()
-    assert env["DISPATCHER_STATE_DIR"] == f"{co.root.resolve().as_posix()}/.dispatcher-state"
-    assert env["USAGE_LIMIT_STATE_DIR"] == f"{co.root.resolve().as_posix()}/.dispatcher-usage"
+    assert set(co.github_env()) == {"HPW_START_DIR", "HPW_START_CHECKOUT"}
+    assert co.run_step("Check the dispatch trigger").returncode == 0
+    assert co.run_step("Run dispatcher invoke").returncode == 0
+    root = co.root.resolve().as_posix()
+    assert co.calls() == [f"copy {root}/.dispatcher-state {root}/.dispatcher-usage", "checkout  "]
 
 
 # ── AC 3: a failed pin stops the run before a session ────────────────────────

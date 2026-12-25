@@ -29,6 +29,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/app-token.sh
 source "$SCRIPT_DIR/lib/app-token.sh"
+# Issue #1032: run from the start commit's copy, the scripts keep their state in the checkout.
+# Set here, not in $GITHUB_ENV, so the invoke step's sessions do not inherit the run's state folders.
+if [[ -n "${HPW_START_CHECKOUT:-}" && "$SCRIPT_DIR" == "${HPW_START_DIR:-}/scripts" ]]; then
+    export DISPATCHER_STATE_DIR="${DISPATCHER_STATE_DIR:-$HPW_START_CHECKOUT/.dispatcher-state}" \
+        USAGE_LIMIT_STATE_DIR="${USAGE_LIMIT_STATE_DIR:-$HPW_START_CHECKOUT/.dispatcher-usage}"
+fi
 
 die() { echo "dispatcher-workflow-step: $*" >&2; exit 2; }
 
@@ -267,8 +273,7 @@ step_start_pin() {
     if ! (set -o pipefail; git -C "$root" archive "$commit" | tar -x -C "$dir") || [[ ! -f "$dir/scripts/${0##*/}" ]]; then
         rm -rf "$dir"; die "start-pin: the export of the start commit $commit failed; no session starts"
     fi
-    printf '%s\n' "HPW_START_DIR=$dir" "DISPATCHER_STATE_DIR=$root/.dispatcher-state" \
-        "USAGE_LIMIT_STATE_DIR=$root/.dispatcher-usage" >> "$GITHUB_ENV"
+    printf '%s\n' "HPW_START_DIR=$dir" "HPW_START_CHECKOUT=$root" >> "$GITHUB_ENV"
     echo "dispatcher-workflow-step: the steps after invoke run the start commit $commit from $dir" >&2
 }
 

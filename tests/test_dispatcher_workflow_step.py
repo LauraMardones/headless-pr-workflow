@@ -358,7 +358,8 @@ def test_invalid_usage_exits_two(sb, args):
 # ── the workflow file ────────────────────────────────────────────────────────
 
 NPM = re.compile(r"^npm install -g @anthropic-ai/claude-code@\d+\.\d+\.\d+$")
-SCRIPT_CALL = re.compile(r"^bash scripts/[A-Za-z0-9_.-]+\.sh( [A-Za-z0-9_-]+)*$")
+# Issue #1032: the steps after invoke run the start commit's copy of the step script.
+SCRIPT_CALL = re.compile(r'^bash (\"\$\{HPW_START_DIR:\?the start-pin step did not run\}\"/)?scripts/[A-Za-z0-9_.-]+\.sh( [A-Za-z0-9_-]+)*$')
 
 
 def run_lines(body: str) -> list[str]:
@@ -374,7 +375,7 @@ def test_every_run_in_the_workflow_is_one_command():
             assert command and command not in ("|", ">", "|-"), f"{name}: a multi-line run:"
             assert SCRIPT_CALL.match(command) or NPM.match(command), f"{name}: {command}"
             assert not re.search(r"(^|\s)gh\s", command), name
-    assert seen == 16  # + the git-identity step (issue #732), the api-usage step of the two jobs (issue #661) and the App token broker step (issue #666)
+    assert seen == 17  # + the start-pin step (issue #1032), the git-identity step (issue #732), the api-usage step of the two jobs (issue #661) and the App token broker step (issue #666)
     assert "run: |" not in WORKFLOW.read_text()
 
 
