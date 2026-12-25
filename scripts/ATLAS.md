@@ -19,7 +19,7 @@ Detailed maps: [PR automation map](../docs/PR-AUTOMATION-MAP.md) and [dispatcher
 - [`dispatcher-poll.sh`](dispatcher-poll.sh) — Finds work in flight from PR facts and asks the scheduler for the next new-work action. (443 lines)
 - [`dispatcher-trigger-check.sh`](dispatcher-trigger-check.sh) — Alerts through Slack when the dispatcher trigger has stopped firing. (105 lines)
 - [`dispatcher-usage-limit.sh`](dispatcher-usage-limit.sh) — Counts and limits the autonomous sessions the dispatcher starts per UTC day. (125 lines)
-- [`dispatcher-workflow-step.sh`](dispatcher-workflow-step.sh) — Holds the shell decisions of the dispatcher workflow steps so pytest reaches them. (307 lines)
+- [`dispatcher-workflow-step.sh`](dispatcher-workflow-step.sh) — Holds the shell decisions of the dispatcher workflow steps so pytest reaches them. (295 lines)
 - [`flow-review.sh`](flow-review.sh) — Generates the weekly flow review report from GitHub Projects v2. (482 lines)
 - [`hpw`](hpw) — The command-line entry point (POSIX shell): puts src/ on PYTHONPATH and runs the (18 lines)
 - [`hpw.ps1`](hpw.ps1) — The command-line entry point for Windows PowerShell: puts src\ on PYTHONPATH and (17 lines)
