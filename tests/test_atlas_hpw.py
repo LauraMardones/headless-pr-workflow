@@ -158,22 +158,11 @@ def test_docs_map_link_to_untracked_path_fails(tmp_path):
     assert docs_map_problems(tmp_path, "[A](A.md) [Z](Z.md)") == ["link to untracked path Z.md"]
 
 
-EXCEPTION = "scripts/dispatcher-invoke.sh"  # Epic #519 owns the file; F2.1 stays unmet for it
-
-
-def name_only_files(files, exception=EXCEPTION):
+def name_only_files(files):
     """Counted files whose first description line is only the file's name or path."""
     return sorted(
         f.path for f in files
-        if f.description and f.line.strip("`").strip() in (f.path, f.name) and f.path != exception
-    )
-
-
-def stale_exception(files, exception=EXCEPTION):
-    """True when the exception file no longer has a name-only first line."""
-    return not any(
-        f.path == exception and f.description and f.line.strip("`").strip() in (f.path, f.name)
-        for f in files
+        if f.description and f.line.strip("`").strip() in (f.path, f.name)
     )
 
 
@@ -184,7 +173,6 @@ def _file(path, line):
 def test_no_counted_file_has_a_name_only_first_line():
     files = counted_files(ROOT, load_config(ROOT))
     assert name_only_files(files) == []
-    assert not stale_exception(files)
 
 
 def test_bare_name_first_line_fails():
@@ -199,14 +187,9 @@ def test_descriptive_first_line_passes():
     assert name_only_files([_file("scripts/a.sh", "Does a thing.")]) == []
 
 
-def test_exception_file_may_be_name_only():
-    files = [_file(EXCEPTION, EXCEPTION)]
-    assert name_only_files(files) == []
-    assert not stale_exception(files)
-
-
-def test_exception_no_longer_needed_fails():
-    assert stale_exception([_file(EXCEPTION, "Dispatches sessions.")])
+def test_dispatcher_invoke_name_only_first_line_fails():
+    path = "scripts/dispatcher-invoke.sh"
+    assert name_only_files([_file(path, path)]) == [path]
 
 
 LIB_LINKS = {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/dispatcher-invoke.sh
+# Runs the dispatcher: the checks before a story starts, and the loop that runs one story after another.
 #
 # Dispatcher pre-flight gate and execution loop — executor routing, WIP check, stale detection, comment-
 # triggered decision-blocker resume, file-overlap check, conflict blocker, and story-cycle invocation with
