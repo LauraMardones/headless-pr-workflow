@@ -1,66 +1,40 @@
 #!/usr/bin/env bash
 # Holds the shell decisions of the dispatcher workflow steps so pytest reaches them.
 #
-# The decisions of the steps of .github/workflows/dispatcher.yml (issue #434,
-# ADR-014 → Block 3, #368 → F6). Every `run:` of the workflow is one call to a
-# script; this is the script for the steps that used to hold shell logic, so
-# pytest reaches it. Step names, order, `if:` conditions and cache keys stay in the workflow.
+# The steps of .github/workflows/dispatcher.yml (issue #434, ADR-014 → Block 3) each run
+# `bash .../dispatcher-workflow-step.sh <step>`; step names, order, `if:` conditions and cache
+# keys stay in the workflow. The steps: guard, scope, debounce (board-status.yml, issue #653),
+# cache-date, cache-save-date, app-token (the App token broker, issue #666), git-auth,
+# git-identity (issue #732), poll, invoke, status-sync (issue #478), trigger-check, retry
+# (issue #393), api-usage (issue #661), usage-limit-notify (issue #320) and start-pin (issue
+# #1032); the comment above each step_<name> function says what it does.
 #
-# Usage: bash scripts/dispatcher-workflow-step.sh <step>
-#
-#   guard               DISPATCHER_ENABLED=true → output enabled=true, else enabled=false
-#   scope               the state-writer rule: EVENT_NAME=schedule, or REF is the
-#                       default branch (DEFAULT_BRANCH) → output state_writer=true
-#   debounce            board-status.yml: wait DEBOUNCE_SECONDS (default 20), then output
-#                       latest=false when a newer `Board status` run will write the board
-#                       (issues, issue_comment, workflow_run, or a pull_request_target /
-#                       pull_request_review run whose base is DEFAULT_BRANCH), else
-#                       latest=true; an unreadable answer is latest=true (issue #653)
-#   cache-date          TODAY=<UTC date> to $GITHUB_ENV (the restore key)
-#   cache-save-date     SAVE_DAY=<UTC date> to $GITHUB_ENV (the save key)
-#   app-token           start the App token broker (scripts/lib/app-token.sh, issue #666):
-#                       APP_ID, APP_PRIVATE_KEY and GH_TOKEN (the first token) in, and
-#                       HPW_APP_TOKEN_SOCKET to $GITHUB_ENV; fails when no token can be had
-#   git-auth            gh auth setup-git, so a session's plain git push authenticates;
-#                       under the broker git asks the gh shim, so the token is fresh
-#   git-identity        git config --global user.name/email: the App's identity (issue #732)
-#   poll                dispatcher-poll.sh (--dry-run unless STATE_WRITER=true); outputs
-#                       issue_number (the poll's next_issue: the scheduler's choice,
-#                       issue #474) and resumable
-#   invoke              dispatcher-invoke.sh (--dry-run unless STATE_WRITER=true) with
-#                       --refine $REFINE_ISSUE when it is set (issue #319), else
-#                       with --repo only: work in flight, then the scheduler's
-#                       new-work decision, asked again with fresh facts (issue #474)
-#   status-sync         hpw dispatcher status sync (--dry-run unless STATE_WRITER=true): the
-#                       board's only writer of Status (issue #478, #476); its exit code
-#                       0 passes, 1, 2 and 3 fail the step
-#   trigger-check       dispatcher-trigger-check.sh (--dry-run unless STATE_WRITER=true)
-#   retry               dispatcher-notify-retry.sh scan-job-blockers (issue #393: registers the
-#                       po_blocker events of the bookkeeping job's blockers), then run
-#                       (both --dry-run unless STATE_WRITER=true); a failed scan never
-#                       prevents run, and the step fails when either failed
-#   api-usage           one stderr line `[API USAGE] workflow=.. event=.. job=.. calls=<n>
-#                       (rest=<r> graphql=<g>) remaining=<core> resets=<UTC>` from the
-#                       HPW_API_CALL_LOG file and `gh api rate_limit`; always exits 0
-#                       (issue #661)
-#   usage-limit-notify  the usage_limit_reached Slack notification, then mark-notified
-#
-# Environment: GITHUB_OUTPUT and GITHUB_ENV (files the runner provides), REPO
-# (<owner/repo>, the steps pass github.repository), STATE_WRITER, REFINE_ISSUE,
-# and the variables named per step above. Output goes to those files and to
-# stderr; stdout stays empty.
-# The App token (issue #666): git-auth, poll, invoke, trigger-check and retry
-# call GitHub through the gh shim with a token from the broker the app-token
-# step started (HPW_APP_TOKEN_SOCKET), renewed when it is 50 minutes old. With
+# Environment: GITHUB_OUTPUT and GITHUB_ENV (files the runner provides), REPO (<owner/repo>),
+# STATE_WRITER (the scripts run with --dry-run unless it is true), REFINE_ISSUE, and the
+# variables a step names. Output goes to those files and to stderr; stdout stays empty.
+# git-auth, poll, invoke, trigger-check and retry call GitHub through the gh shim with a token
+# from the broker (HPW_APP_TOKEN_SOCKET), renewed when it is 50 minutes old; with
 # HPW_APP_TOKEN_MODE=app and no broker they fail before any call.
+#
+# Issue #1032: the body is one `{ ...; }; exit $?` group, so bash reads the whole file before
+# it runs any of it: the invoke step runs this file from the checkout, and a session may switch
+# the checkout to a branch that changes it. Nothing may follow the group. The steps after
+# invoke run this file from the copy of the start commit that start-pin made (HPW_START_DIR).
 #
 # Exit codes: the exit code of the script a step runs; 2 for invalid usage.
 
+{
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/app-token.sh
 source "$SCRIPT_DIR/lib/app-token.sh"
+# Issue #1032: run from the start commit's copy, the scripts keep their state in the checkout.
+# Set here, not in $GITHUB_ENV, so the invoke step's sessions do not inherit the run's state folders.
+if [[ -n "${HPW_START_CHECKOUT:-}" && "$SCRIPT_DIR" == "${HPW_START_DIR:-}/scripts" ]]; then
+    export DISPATCHER_STATE_DIR="${DISPATCHER_STATE_DIR:-$HPW_START_CHECKOUT/.dispatcher-state}" \
+        USAGE_LIMIT_STATE_DIR="${USAGE_LIMIT_STATE_DIR:-$HPW_START_CHECKOUT/.dispatcher-usage}"
+fi
 
 die() { echo "dispatcher-workflow-step: $*" >&2; exit 2; }
 
@@ -286,7 +260,24 @@ step_api_usage() {
     return 0
 }
 
-[[ $# -eq 1 ]] || die "usage: $0 guard|scope|debounce|cache-date|cache-save-date|app-token|git-auth|git-identity|poll|invoke|status-sync|trigger-check|retry|api-usage|usage-limit-notify"
+# Issue #1032: the copy of the run's start commit (the checkout's HEAD before any
+# session) that the steps after invoke run from, as HPW_START_DIR; their state stays in the
+# checkout. Run once, after Checkout. Fail closed: no copy, no session.
+step_start_pin() {
+    require_file_var GITHUB_ENV
+    local root dir commit
+    root="$(cd "$SCRIPT_DIR/.." && pwd)"
+    commit=$(git -C "$root" rev-parse HEAD) || die "start-pin: the start commit is unreadable; no session starts"
+    dir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/dispatcher-start.XXXXXX") \
+        || die "start-pin: no temporary directory could be created; no session starts"
+    if ! (set -o pipefail; git -C "$root" archive "$commit" | tar -x -C "$dir") || [[ ! -f "$dir/scripts/${0##*/}" ]]; then
+        rm -rf "$dir"; die "start-pin: the export of the start commit $commit failed; no session starts"
+    fi
+    printf '%s\n' "HPW_START_DIR=$dir" "HPW_START_CHECKOUT=$root" >> "$GITHUB_ENV"
+    echo "dispatcher-workflow-step: the steps after invoke run the start commit $commit from $dir" >&2
+}
+
+[[ $# -eq 1 ]] || die "usage: $0 guard|scope|debounce|cache-date|cache-save-date|app-token|git-auth|git-identity|poll|invoke|status-sync|trigger-check|retry|api-usage|usage-limit-notify|start-pin"
 case "$1" in
     guard)              step_guard ;;
     scope)              step_scope ;;
@@ -303,5 +294,7 @@ case "$1" in
     retry)              step_retry ;;
     api-usage)          step_api_usage ;;
     usage-limit-notify) step_usage_limit_notify ;;
+    start-pin)          step_start_pin ;;
     *)                  die "unknown step: $1" ;;
 esac
+}; exit $?
