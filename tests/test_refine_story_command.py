@@ -331,3 +331,33 @@ def test_pipeline_adapters_and_lens_state_the_classification_contract() -> None:
     assert "`orchestration_executor` stays label-based" in pipeline
     assert "### Workflow classification decides the trigger labels before the executor" in adapters
     assert "`workflow_classification`" in lens and "do not read a missing label as a negative classification" in lens
+
+
+def test_catch_all_sort_resume_of_an_answered_home_blocker() -> None:
+    # Issue #1010 (F14.4, F14.5): the resume records the answer, names the next step per option and moves the issue.
+    resume = section(_command("catch-all-sort.md"), "## Resume of an answered home blocker", "## Applies to")
+    record = resume.split("**Record the answer.**", 1)[1].split("\n- **", 1)[0]
+    assert "recorded under `## Decisions` as a decision entry" in record
+    assert all(part in record for part in ("YYYY-MM-DD", "link to the PO's reply", "**Chosen:**", "**Rejected:**"))
+    assert "No answer is written as a scope change of spec #530" in record
+    steps = resume.split("**Next action per option.**", 1)[1].split("\n- **", 1)[0]
+    assert "made by `hpw next-step render`, never by hand" in steps and 'never reads "Needs PO decision"' in steps
+    a, b, c, d = (steps.split(f"`Decision {x}`:", 1)[1].split("\n", 1)[0] for x in "abcd")
+    assert '`--command /spec --number <epic> --where "Claude Code or Codex"' in a
+    assert '`--command "review and merge the spec PR" --number <pr> --where "a reply on GitHub"' in a
+    assert "`--command '/spec \"<working title>\"' --number <n>" in b and "`Home: #<epic>` with `/unblock`" in b
+    assert "while that Epic's spec PR is open, the review and merge of the spec PR" in b
+    assert "closes the issue as not planned" in c and "Session Summary" in c
+    assert "PO one-off path" in d and "unchanged" in d
+    move = resume.split("**Move after the home spec merges.**", 1)[1]
+    assert "has merged since the answer" in move and "record is `current`" in move and "sorts the issue Moved" in move
+    assert "rewrites `Parent epic:`, `Feature group:` and the spec record, keeps `Found under:` and `Origin:`" in move
+    assert "``Covering spec section:" in move and "`Answered blocker: <https link to the Blocked Declaration>`" in move
+    assert "#911" in move and "`home-epic-not-refined #<epic>`" in move
+
+
+def test_scheduler_and_facts_docs_describe_the_home_epic_hold() -> None:
+    scheduler, facts = read("docs/commands/dispatcher-scheduler.md"), read("docs/commands/dispatcher-facts.md")
+    assert "| `home-epic-not-refined #<n>` |" in scheduler and "`waits_for_spec.spec_epic`" in scheduler
+    assert "`spec_epic` (issue #1010)" in facts
+    assert "Resume of an answered home blocker" in read("docs/REFINEMENT-PIPELINE.md")

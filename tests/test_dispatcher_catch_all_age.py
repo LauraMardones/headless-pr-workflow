@@ -187,7 +187,8 @@ def test_a_working_title_spec_step_is_read_as_not_merged_with_no_epic_or_pr(gw, 
     waiting(gw, 738, "2026-12-04T00:00:00Z", "2026-12-05T09:12:00Z", "2026-12-05T10:00:00Z",
             step='run `/spec "Standing catch-all"` in Claude Code or Codex; then it resumes.')
     facts = read_facts(gw, "o/r", epic=CATCH_ALL_EPIC).fields["issues"]
-    assert facts[0]["refinement"]["waits_for_spec"] == {"epic": None, "pr": None, "state": "not-merged", "merged_at": None}
+    assert facts[0]["refinement"]["waits_for_spec"] == {"epic": None, "pr": None, "state": "not-merged", "merged_at": None,
+                                                         "spec_epic": None}
     assert block(gw, capsys)[1][1] == f"{H} #738 waits-for-spec 16d since 2026-12-05T09:12:00Z: /spec not merged — Title 738"
 
 

@@ -48,6 +48,8 @@ _NEXT_ACTION = re.compile(r"^[ \t]*Next action:([^\n]*)$", re.M)
 _WAITS_FOR_PR = re.compile(r"\breview and merge the spec PR\b[^#\n]*#(\d+)\b", re.I)
 _WAITS_FOR_EPIC = re.compile(r"(?<![\w/])/spec\s+#?(\d+)\b")
 _WAITS_FOR_TITLE = re.compile(r'(?<![\w/])/spec\s+"[^"\n]+"')  # a spec with no Epic number yet (#1013)
+# The Epic of a waited-for spec PR: the `specs/<epic>-<slug>/` folder the PR changes (issue #1010).
+_SPEC_FOLDER = re.compile(r"^specs/(\d+)-[^/]+/")
 
 # The linked-PR rule (issue #556, PO decision of 2026-11-16, option A): a PR is linked to issue <n> when its
 # body names it after one of GitHub's closing keywords, and of several open linked PRs the first in the list
@@ -333,7 +335,9 @@ class _Facts:
         """The spec named in the summary's ``Next action:`` line and when it merged (issue #872), or ``None``.
 
         ``state`` is ``merged`` (``merged_at`` set), ``not-merged`` or ``unreadable``; only ``merged_at`` lifts
-        the ``last-refinement-failed`` gate, so a read failure leaves the gate as it is.
+        the ``last-refinement-failed`` gate, so a read failure leaves the gate as it is. ``spec_epic`` is the Epic
+        whose spec is waited for (issue #1010): the ``/spec <epic>`` number, or the one Epic whose
+        ``specs/<epic>-*/`` folder the spec PR changes (``None`` for none or several, or a working title).
         """
 
         line = _NEXT_ACTION.search(body)
@@ -344,12 +348,15 @@ class _Facts:
         elif epic is not None:
             found = {"epic": int(epic.group(1)), "pr": None}
         elif _WAITS_FOR_TITLE.search(text):
-            return {"epic": None, "pr": None, "state": "not-merged", "merged_at": None}
+            return {"epic": None, "pr": None, "state": "not-merged", "merged_at": None, "spec_epic": None}
         else:
             return None
+        found["spec_epic"] = found["epic"]
         try:
             if found["pr"] is not None:
                 merged_at = self.gw.pull_request(found["pr"]).get("merged_at")
+                epics = {int(m.group(1)) for f in self.gw.pr_files(found["pr"]) if (m := _SPEC_FOLDER.match(f))}
+                found["spec_epic"] = next(iter(epics)) if len(epics) == 1 else None
             else:
                 spec = self.spec(found["epic"])
                 merged_at = spec["committed_at"] if spec["state"] == "merged" else None
