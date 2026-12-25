@@ -1,7 +1,7 @@
 """HPW's switch-on of the atlas check (issue #977): the config, its limits and the policy sentence.
 
 Runs assert_atlas_complete on this repository inside the required pytest check.
-Each folder F2 (#743) covers adds its include pattern to .hpw/atlas.json in the same PR.
+Issue #978 widened the config to the whole file set and requires the system map.
 """
 
 import json
@@ -18,8 +18,14 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / ".hpw" / "atlas.json"
 HPW_FILE_SET = ("src/", "scripts/", "tests/")
 POLICY_SENTENCE = (
-    "The `pytest` check includes the atlas check over the folders named in `.hpw/atlas.json`."
+    "The `pytest` check includes the atlas check over every code, script and test file, "
+    "with the system map `ATLAS.md` required."
 )
+EXACT_CONFIG = {
+    "include": ["src/*", "scripts/*", "tests/*"],
+    "exclude": ["tests/fixtures/*"],
+    "system_map": "ATLAS.md",
+}
 
 
 def validate_config(config):
@@ -29,6 +35,42 @@ def validate_config(config):
             raise ValueError(f"include pattern outside the HPW file set: {pattern}")
     if "tests/fixtures/*" not in config.get("exclude", []):
         raise ValueError("tests/fixtures/* must stay excluded")
+
+
+def exact_config_problems(config):
+    """Why the config differs from EXACT_CONFIG; an absent system_map key means ATLAS.md."""
+    problems = []
+    if config.get("include") != EXACT_CONFIG["include"]:
+        problems.append("include is not exactly src/*, scripts/*, tests/*")
+    if config.get("exclude") != EXACT_CONFIG["exclude"]:
+        problems.append("exclude is not exactly tests/fixtures/*")
+    if config.get("system_map", "ATLAS.md") != "ATLAS.md":
+        problems.append("system_map is not ATLAS.md")
+    return problems
+
+
+def test_hpw_config_is_exactly_the_whole_file_set():
+    assert exact_config_problems(json.loads(CONFIG.read_text(encoding="utf-8"))) == []
+
+
+@pytest.mark.parametrize("pattern", EXACT_CONFIG["include"])
+def test_config_missing_an_include_pattern_fails(pattern):
+    config = {**EXACT_CONFIG, "include": [p for p in EXACT_CONFIG["include"] if p != pattern]}
+    assert "include is not exactly src/*, scripts/*, tests/*" in exact_config_problems(config)
+
+
+def test_config_with_an_extra_exclude_fails():
+    config = {**EXACT_CONFIG, "exclude": ["tests/fixtures/*", "scripts/lib/*"]}
+    assert exact_config_problems(config) == ["exclude is not exactly tests/fixtures/*"]
+
+
+def test_config_with_null_system_map_fails():
+    assert exact_config_problems({**EXACT_CONFIG, "system_map": None}) == ["system_map is not ATLAS.md"]
+
+
+def test_config_without_system_map_key_passes():
+    config = {k: v for k, v in EXACT_CONFIG.items() if k != "system_map"}
+    assert exact_config_problems(config) == []
 
 
 def test_atlas_complete_on_repository():
