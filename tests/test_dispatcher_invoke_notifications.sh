@@ -524,6 +524,7 @@ test_failed_register_exits_one_without_dispatcher_error() {
     {
         echo 'set -euo pipefail'
         echo 'REPO=o/r; DRY_RUN=${DRY_RUN:-false}; DISPATCH_HANDLED=false; LAST_ACTION=x'
+        echo "SCRIPT_DIR='$tmpdir'"
         echo "notify_slack() { echo \"SLACK_CALLED: \$1\" >> '$tmpdir/slack.log'; }"
         sed -n '/^if \[\[ -z "\${DISPATCH_REGISTER_FAILURES_FILE/,/^fi$/p' "$INVOKE_SCRIPT"
         sed -n '/^_dispatcher_exit_hook() {/,/^}/p' "$INVOKE_SCRIPT"

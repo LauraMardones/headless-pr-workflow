@@ -190,17 +190,17 @@ set -euo pipefail
 # completely before it runs the first line of it, and `exit` sits on the same
 # line as the closing brace so that nothing is read from the file afterwards.
 # Keep it that way: no code after the group, and no `return` at the top level.
-# `exec bash "$0"` tail calls start a new process and so read the file anew, on
-# purpose: the next story runs the code that was just merged. Sibling scripts
-# are safe: lib/*.sh are sourced once at start and the others run as separate
-# processes read at call time. See docs/DISPATCHER-CONFIG.md.
+# The restart for the next story (`exec bash "$SCRIPT_DIR/dispatcher-invoke.sh"`)
+# runs the copy of the run's start commit (#1038), never a story branch's file;
+# lib/*.sh are sourced from SCRIPT_DIR, the same copy, and the other scripts run
+# from it as separate processes. See docs/DISPATCHER-CONFIG.md.
 {
 
 # ─── Job-level wall-clock deadline (ADR-003) — survives recursive exec ────────
 # One story's cycle calls invoke_executor_command() up to two times
 # (/implement and /review; /merge and /cleanup start no session, issue #264),
 # the resume pass adds sessions for other stories, and the tail-call
-# `exec bash "$0" ...` used to move to the next ready story replaces this
+# `exec bash ...` used to move to the next ready story replaces this
 # process without starting a new Actions job — so all of that shares one
 # 6-hour job ceiling. DISPATCH_JOB_START_TS must therefore be set ONCE, at the
 # first invocation of this script for the job, and must NOT reset on
@@ -349,19 +349,17 @@ export CONTINUE_DRAFT_AFTER_MINUTES
 CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-USAGE_LIMIT_SCRIPT="${USAGE_LIMIT_SCRIPT:-$SCRIPT_DIR/dispatcher-usage-limit.sh}"  # overridable for tests
-ALLOWANCE_SCRIPT="${ALLOWANCE_SCRIPT:-$SCRIPT_DIR/dispatcher-allowance.sh}"  # overridable for tests
-MERGE_SCRIPT="${MERGE_SCRIPT:-$SCRIPT_DIR/dispatcher-merge.sh}"          # /merge without a session (#264); overridable for tests
-CLEANUP_SCRIPT="${CLEANUP_SCRIPT:-$SCRIPT_DIR/dispatcher-cleanup.sh}"    # /cleanup without a session (#264); overridable for tests
-# The building blocks of ADR-014 (`hpw dispatcher ...`); overridable for tests.
-# By default `hpw` runs from an export of the commit the run started on (issue
-# #497): a session leaves its story branch checked out, and `scripts/hpw` runs
-# the `src/` of the checkout it sits in, so later scheduler calls would
-# otherwise decide with the branch's older code. The whole commit is exported (the
-# trial record runs its scripts/refine-check, #811), once per run: DISPATCH_HPW_PIN_DIR
-# survives `exec bash "$0"`, so a restart reuses the run's start commit; the process that exits for
-# good removes it (_dispatcher_exit_hook). Fail closed: no copy, no session.
+# The checkout, where the session runs and the git reads of its branch, head and push go. A restart
+# runs from the copy below, so the root travels in DISPATCH_CHECKOUT_ROOT (#1038).
+export DISPATCH_CHECKOUT_ROOT="${DISPATCH_CHECKOUT_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+REPO_ROOT="$DISPATCH_CHECKOUT_ROOT"
+# The building blocks of ADR-014 (`hpw dispatcher ...`); overridable for tests. By default the whole run
+# uses an export of the commit it started on (issues #497, #1038): a session leaves its story branch
+# checked out, so `hpw`, the libraries and scripts under SCRIPT_DIR, the command files of the sessions and
+# the restart for the next story would otherwise run the branch's unmerged code. The whole commit is exported (the
+# trial record runs its scripts/refine-check, #811), once per run: DISPATCH_HPW_PIN_DIR survives the
+# restart, which runs the copy's dispatcher-invoke.sh; the process that exits for good removes it
+# (_dispatcher_exit_hook). The scripts' state stays in the checkout. Fail closed: no copy, no session.
 if [[ -z "${HPW_BIN:-}" ]]; then
     if [[ ! -x "${DISPATCH_HPW_PIN_DIR:-}/scripts/hpw" ]]; then
         _hpw_pin_dir=$(mktemp -d "${TMPDIR:-/tmp}/dispatcher-hpw-pin.XXXXXX") || {
@@ -376,14 +374,18 @@ if [[ -z "${HPW_BIN:-}" ]]; then
             echo "Error: cannot pin hpw to the run's start commit (${_hpw_pin_commit:-unknown}): the export failed; no session starts." >&2
             exit 1
         fi
-        DISPATCH_HPW_PIN_DIR="$_hpw_pin_dir"
-        export DISPATCH_HPW_PIN_DIR
+        export DISPATCH_HPW_PIN_DIR="$_hpw_pin_dir"
         echo "hpw is pinned to the run's start commit $_hpw_pin_commit"
     fi
-    HPW_BIN="$DISPATCH_HPW_PIN_DIR/scripts/hpw"
-    export HPW_BIN  # the child scripts (usage-limit, merge, cleanup, ...) pin to the same copy
+    SCRIPT_DIR="$DISPATCH_HPW_PIN_DIR/scripts" HPW_BIN="$DISPATCH_HPW_PIN_DIR/scripts/hpw"
+    export HPW_BIN DISPATCHER_STATE_DIR="${DISPATCHER_STATE_DIR:-$REPO_ROOT/.dispatcher-state}" \
+        USAGE_LIMIT_STATE_DIR="${USAGE_LIMIT_STATE_DIR:-$REPO_ROOT/.dispatcher-usage}" ALLOWANCE_STATE_DIR="${ALLOWANCE_STATE_DIR:-$REPO_ROOT/.dispatcher-allowance}"
 fi
-COMMANDS_DIR="$REPO_ROOT/.claude/commands"
+USAGE_LIMIT_SCRIPT="${USAGE_LIMIT_SCRIPT:-$SCRIPT_DIR/dispatcher-usage-limit.sh}"  # overridable for tests
+ALLOWANCE_SCRIPT="${ALLOWANCE_SCRIPT:-$SCRIPT_DIR/dispatcher-allowance.sh}"  # overridable for tests
+MERGE_SCRIPT="${MERGE_SCRIPT:-$SCRIPT_DIR/dispatcher-merge.sh}"          # /merge without a session (#264); overridable for tests
+CLEANUP_SCRIPT="${CLEANUP_SCRIPT:-$SCRIPT_DIR/dispatcher-cleanup.sh}"    # /cleanup without a session (#264); overridable for tests
+COMMANDS_DIR="$SCRIPT_DIR/../.claude/commands"
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"  # Claude Code binary; overridable for tests (shared with #317)
 # Token cleaning and the ANTHROPIC_* scrub, shared with the allowance probe (#314).
 # shellcheck source=scripts/lib/claude-session.sh
@@ -435,7 +437,7 @@ WIP_LIMIT="$WIP_LIMIT_IMPLEMENTATION"
 LAST_ACTION="initializing"
 DISPATCH_HANDLED=false  # set true before any expected exit 1 (blocker posted)
 # Issue #352: events whose registration failed, one "<event> #<issue>" per line.
-# A file named by an exported variable, because `exec bash "$0"` drops shell
+# A file named by an exported variable, because `exec bash` restart drops shell
 # variables but keeps the environment; the process that exits for good reports
 # them and removes the file.
 if [[ -z "${DISPATCH_REGISTER_FAILURES_FILE:-}" ]]; then
@@ -537,14 +539,12 @@ post_comment() {
 notify_slack() {
     local event_type="$1"
     local context_json="$2"
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     if $DRY_RUN; then
         echo "[DRY RUN] Would notify Slack: $event_type $context_json"
         return 0
     fi
     SLACK_WEBHOOK_URL="${SLACK_WEBHOOK_URL:-}" \
-        bash "$script_dir/slack-notify.sh" "$event_type" "$context_json" || true
+        bash "$SCRIPT_DIR/slack-notify.sh" "$event_type" "$context_json" || true
 }
 
 # ─── Dispatcher error EXIT trap (issue #179) ──────────────────────────────────
@@ -583,12 +583,10 @@ trap _dispatcher_exit_hook EXIT
 
 register_actionable_event() {
     local event_type="$1" issue_num="$2" since="$3" context_json="$4"
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     local args=(register --repo "$REPO" --event "$event_type" --issue "$issue_num"
                 --since "$since" --context "$context_json")
     $DRY_RUN && args+=(--dry-run)
-    if ! bash "$script_dir/dispatcher-notify-retry.sh" "${args[@]}"; then
+    if ! bash "$SCRIPT_DIR/dispatcher-notify-retry.sh" "${args[@]}"; then
         echo "$event_type #$issue_num" >> "$DISPATCH_REGISTER_FAILURES_FILE" 2>/dev/null || true
         echo "Error: could not register $event_type for #$issue_num; it will not be delivered" >&2
     fi
@@ -623,7 +621,7 @@ register_po_blocker() {
 drain_actionable_events() {
     local flag=""; $DRY_RUN && flag=--dry-run
     [[ "$("$HPW_BIN" dispatcher notify drain-due $flag | jq -r '.due')" == "true" ]] || return 0
-    bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dispatcher-notify-retry.sh" run --repo "$REPO" --drain \
+    bash "$SCRIPT_DIR/dispatcher-notify-retry.sh" run --repo "$REPO" --drain \
         || echo "Warning: could not deliver queued notifications before the next story" >&2
 }
 
@@ -1754,7 +1752,7 @@ inflight_prepare() {
 }
 
 # Issues /implement was started for in this job. Carried across the
-# `exec bash "$0"` tail calls in the environment, like DISPATCH_JOB_START_TS, so
+# `exec bash` restarts in the environment, like DISPATCH_JOB_START_TS, so
 # the run never starts the same story twice when the facts lag behind.
 DISPATCH_RUN_STARTED_ISSUES="${DISPATCH_RUN_STARTED_ISSUES:-}"
 export DISPATCH_RUN_STARTED_ISSUES
@@ -2646,7 +2644,7 @@ skip_story_and_continue() {
     $DRY_RUN && _NEXT_ARGS+=(--dry-run)
     DISPATCH_HANDLED=true
     drain_actionable_events
-    exec bash "$0" "${_NEXT_ARGS[@]}"
+    exec bash "$SCRIPT_DIR/dispatcher-invoke.sh" "${_NEXT_ARGS[@]}"
 }
 
 # ─── Step 1: Fetch target story ───────────────────────────────────────────────
@@ -2810,14 +2808,14 @@ continue_with_next_new_work() {
     $DRY_RUN && _NEXT_ARGS+=(--dry-run)
 
     if $DRY_RUN; then
-        echo "[DRY RUN] Would exec: bash $0 ${_NEXT_ARGS[*]}"
+        echo "[DRY RUN] Would exec: bash $SCRIPT_DIR/dispatcher-invoke.sh ${_NEXT_ARGS[*]}"
         DISPATCH_HANDLED=true
         exit 0
     fi
 
     DISPATCH_HANDLED=true
     drain_actionable_events
-    exec bash "$0" "${_NEXT_ARGS[@]}"
+    exec bash "$SCRIPT_DIR/dispatcher-invoke.sh" "${_NEXT_ARGS[@]}"
 }
 
 # ─── Step E1: /implement ──────────────────────────────────────────────────────

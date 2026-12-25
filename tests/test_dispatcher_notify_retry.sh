@@ -258,10 +258,10 @@ test_drain_delivers_without_counting_failures() {
 
 test_invoke_drains_before_every_chained_exec() {
     local f="$REPO_ROOT/scripts/dispatcher-invoke.sh" n bad=0
-    n=$(grep -c '^ *exec bash "\$0"' "$f")
+    n=$(grep -c '^ *exec bash "\$SCRIPT_DIR/dispatcher-invoke.sh"' "$f")
     while IFS=: read -r ln _; do
         sed -n "$((ln - 1))p" "$f" | grep -q 'drain_actionable_events' || bad=1
-    done < <(grep -n '^ *exec bash "\$0"' "$f")
+    done < <(grep -n '^ *exec bash "\$SCRIPT_DIR/dispatcher-invoke.sh"' "$f")
     check "invoke has chained exec sites" $(( n >= 2 ? 0 : 1 ))
     check "each chained exec is preceded by drain_actionable_events" $bad
 }

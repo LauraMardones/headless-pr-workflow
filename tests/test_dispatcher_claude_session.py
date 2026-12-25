@@ -209,7 +209,8 @@ def test_723_the_run_pin_directory_never_reaches_a_session(d):
 
 def test_666_the_session_scrub_names_both_denied_variables():
     text = (REPO_ROOT / "scripts" / "lib" / "claude-session.sh").read_text(encoding="utf-8")
-    assert "CLAUDE_SESSION_DENIED_VARS=(APP_PRIVATE_KEY HPW_BOARD_TOKEN DISPATCH_HPW_PIN_DIR)" in text
+    assert ("CLAUDE_SESSION_DENIED_VARS=(APP_PRIVATE_KEY HPW_BOARD_TOKEN DISPATCH_HPW_PIN_DIR DISPATCH_CHECKOUT_ROOT "
+            "DISPATCHER_STATE_DIR USAGE_LIMIT_STATE_DIR ALLOWANCE_STATE_DIR)") in text
     allowance = (REPO_ROOT / "scripts" / "dispatcher-allowance.sh").read_text(encoding="utf-8")
     assert "claude_scrubbed_exec" in allowance  # the allowance probe runs through the same scrub
 
