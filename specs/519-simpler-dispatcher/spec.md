@@ -181,6 +181,21 @@ Out:
 - Samordning med Epic #160 → E10, som äger fortsättningen av en utkast-PR. Inget hårt beroende. #777 är redan stängd.
 - Samordning med #1032, som E6 löser, och med E5 (#878), som ändrar samma dispatcherfiler. Inget hårt beroende.
 
+## Pre-mortem
+
+Gäller ändringen för E6 (2026-12-25). Anta att den misslyckades.
+
+- **Risk:** Något skript glöms bort och körs fortfarande från storyns gren.
+  **Mitigation:** Testerna för E6 täcker invoke-steget, nästa story och de senare stegen.
+- **Risk:** AI-sessionen får fel kod och bygger inte på storyns gren.
+  **Mitigation:** Scope säger att sessionen arbetar på storyns gren som idag. Ett test kontrollerar det.
+- **Risk:** En lagning av dispatchern börjar gälla senare, först i nästa körning.
+  **Mitigation:** Accepterad. Dispatchern startas normalt var femte minut, men en pågående körning måste bli klar först.
+- **Risk:** Skalfilerna blir för stora när koden läggs till.
+  **Mitigation:** Storleksgränserna gäller utan undantag. Förfiningen (E4) och CI stoppar en story som bryter mot dem.
+
+Lessons read: none matched
+
 ## Open Questions
 
 None.
