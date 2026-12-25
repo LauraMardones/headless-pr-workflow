@@ -27,8 +27,8 @@
 # (the F308.2 test in tests/test_dispatcher_metered_path_removed.py checks that).
 
 # Never in a session's environment (issue #666): the App's private key and the
-# board-only PROJECT_TOKEN variable; the run's pinned hpw directory (#723).
-CLAUDE_SESSION_DENIED_VARS=(APP_PRIVATE_KEY HPW_BOARD_TOKEN DISPATCH_HPW_PIN_DIR)
+# board-only PROJECT_TOKEN variable; the run's pinned hpw directory (#723), checkout root and state folders (#1038).
+CLAUDE_SESSION_DENIED_VARS=(APP_PRIVATE_KEY HPW_BOARD_TOKEN DISPATCH_HPW_PIN_DIR DISPATCH_CHECKOUT_ROOT DISPATCHER_STATE_DIR USAGE_LIMIT_STATE_DIR ALLOWANCE_STATE_DIR)
 
 claude_clean_token() {
     printf '%s' "${1:-}" | tr -d '[:space:]'
