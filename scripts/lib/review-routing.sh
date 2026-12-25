@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lib/review-routing.sh
+# Shim that picks the review path of a story through `hpw dispatcher admission`.
 #
 # The review path of a story (issues #263, #293, #315, #709; ADR-006, ADR-012),
 # shared by scripts/dispatcher-invoke.sh and scripts/dispatcher-poll.sh. A thin

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/dispatcher-poll.sh
+# Finds work in flight from PR facts and asks the scheduler for the next new-work action.
 #
 # Finds the work in flight from pull request facts and asks the scheduler
 # (`hpw dispatcher scheduler next`, issue #473) for the next new-work action,

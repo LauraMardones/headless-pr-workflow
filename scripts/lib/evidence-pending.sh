@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lib/evidence-pending.sh
+# Writes and reads the evidence-pending comment for durable text that could not be posted.
 #
 # The "evidence pending" comment of issue #348. When the dispatcher's merge or
 # cleanup phase cannot write a comment that is durable evidence, it writes one

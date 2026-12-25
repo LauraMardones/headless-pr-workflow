@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_slack_notify_catch_all_wait.sh
+# Checks the Slack payload of the catch_all_wait event.
 #
 # Payload test for the catch_all_wait event of scripts/slack-notify.sh (issue #1014): the issue link, kind, since,
 # days and next step are shown, and "(unknown)" when a queued event carries no next step. No network: curl is a stub.

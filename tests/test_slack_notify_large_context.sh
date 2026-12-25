@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_slack_notify_large_context.sh
+# Checks that slack-notify.sh handles a context above the Windows command-line limit.
 #
 # Issue #426: decision_blocker, po_blocker, evidence_unwritable and
 # dispatch_trigger_stopped give the context to jq on standard input, so a

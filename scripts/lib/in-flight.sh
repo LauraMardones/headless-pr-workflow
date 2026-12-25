@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lib/in-flight.sh
+# Finds the work in flight from GitHub facts, never from a board status.
 #
 # Finds the work in flight from GitHub facts, never from a board status (issue
 # #475, ADR-010). scripts/dispatcher-poll.sh and the resume pass of

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_dispatcher_poll_no_feature_note.sh
+# Checks that dispatcher-poll.sh hands the scheduler output to the no-feature note rule.
 #
 # Issue #616: dispatcher-poll.sh hands the scheduler's output to
 # `hpw dispatcher no-feature-note`, writes no Slack event for it, and keeps the

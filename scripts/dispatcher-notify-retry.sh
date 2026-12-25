@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/dispatcher-notify-retry.sh
+# Queues and retries the Slack notifications that need PO action until delivered.
 #
 # Delivery of the Slack notifications that need PO action (issue #295):
 # decision_blocker, po_blocker, feature_closure_confirmation,

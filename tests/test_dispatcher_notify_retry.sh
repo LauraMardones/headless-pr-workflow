@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_dispatcher_notify_retry.sh
+# Checks the retry of PO-action Slack notifications by dispatcher-notify-retry.sh.
 #
 # Tests for scripts/dispatcher-notify-retry.sh (issue #295): retry of the
 # Slack notifications that need PO action, with a fake slack-notify.sh that

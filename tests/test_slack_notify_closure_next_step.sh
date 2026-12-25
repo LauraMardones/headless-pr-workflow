@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_slack_notify_closure_next_step.sh
+# Checks that the closure events of slack-notify.sh show the next step.
 #
 # Payload tests for the closure events of scripts/slack-notify.sh (issue #891):
 # feature_closure_confirmation and epic_closure_approval show the next step,

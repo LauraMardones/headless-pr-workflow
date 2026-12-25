@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_dispatcher_poll_rate_limit.sh
+# Checks the poll's [RATE LIMIT] line and exit code when GitHub's rate limit is used up.
 #
 # Issue #660: when the poll's read of the open pull requests fails because the
 # GitHub rate limit is used up, it prints one `[RATE LIMIT]` line with the reset
