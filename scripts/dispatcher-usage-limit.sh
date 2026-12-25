@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/dispatcher-usage-limit.sh
+# Counts and limits the autonomous sessions the dispatcher starts per UTC day.
 #
 # Usage limit of the dispatcher (issue #320, #308): the PO sets how many
 # autonomous sessions may start per UTC day in the repository variable

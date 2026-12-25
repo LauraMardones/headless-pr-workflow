@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_dispatcher_poll_red_flow_health_once.sh
+# Checks that the poll sends red_flow_health once when the board turns Red.
 #
 # Issue #596: dispatcher-poll.sh sends red_flow_health once when the board turns
 # Red, not on every poll while it stays Red. Runs the real poll from a copy of

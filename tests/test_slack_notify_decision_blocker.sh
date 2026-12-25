@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_slack_notify_decision_blocker.sh
+# Checks the Slack payload of the decision_blocker event.
 #
 # Payload tests for the decision_blocker event in scripts/slack-notify.sh
 # (issue #296). No network: curl is replaced by a stub that records the body.

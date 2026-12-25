@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/codex-worker.sh
+# Entry point of the local Codex worker: claim, progress and finish calls.
 #
 # Entry point of the local Codex worker (issue #528, ADR-012 → Codex Plus and
 # WSL 2 amendments). The scheduled WSL 2 launcher scripts/codex-run.sh (#788)

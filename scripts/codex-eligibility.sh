@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/codex-eligibility.sh
+# Eligibility hook that tells the local Codex worker whether it may start a session.
 #
 # The eligibility hook of the local Codex worker (issue #542, ADR-012 → Codex Plus
 # amendment). Set CODEX_WORKER_ELIGIBILITY_COMMAND to this script's path; the worker

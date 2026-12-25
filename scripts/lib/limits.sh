@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lib/limits.sh
+# Shared check of the WIP and queue limits set in repository variables.
 #
 # The shared check of the WIP and queue limits (issue #358). The PO sets them in
 # three repository variables; no script holds a number or a default for them, so

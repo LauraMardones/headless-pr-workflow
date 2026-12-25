@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/dispatcher-trigger-check.sh
+# Alerts through Slack when the dispatcher trigger has stopped firing.
 #
 # Stop alert for the dispatcher trigger (issue #339, ADR-013 → Decision 4).
 # Reads the creation time of the newest workflow_dispatch run of dispatcher.yml

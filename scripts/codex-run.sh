@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/codex-run.sh
+# Scheduled WSL 2 launcher that claims one item and starts a sandboxed Codex session.
 #
 # The scheduled WSL 2 launcher of the local Codex worker (issue #788, ADR-012 →
 # WSL 2 amendment, spec 518 decisions A–D). Windows Task Scheduler runs it every

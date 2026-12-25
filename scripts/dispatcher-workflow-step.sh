@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/dispatcher-workflow-step.sh
+# Holds the shell decisions of the dispatcher workflow steps so pytest reaches them.
 #
 # The decisions of the steps of .github/workflows/dispatcher.yml (issue #434,
 # ADR-014 → Block 3, #368 → F6). Every `run:` of the workflow is one call to a

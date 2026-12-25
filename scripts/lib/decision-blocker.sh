@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lib/decision-blocker.sh
+# Turns a decision Blocked Declaration comment into the decision_blocker Slack context.
 #
 # Parses a "## Blocked Declaration" comment body of Type: decision into the
 # context JSON of the decision_blocker Slack event (issue #296).

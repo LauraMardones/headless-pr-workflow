@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_dispatcher_invoke_notifications.sh
+# Checks the Slack notification wiring of dispatcher-invoke.sh.
 #
 # Tests for Slack notification wiring in scripts/dispatcher-invoke.sh (issue #179).
 #

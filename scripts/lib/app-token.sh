@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lib/app-token.sh
+# Starts and stops the App token broker and exports the App token for the dispatch job.
 #
 # The App installation token of the dispatch job (issue #666, ADR-016,
 # ADR-017). Source it; it defines functions and two variables only.

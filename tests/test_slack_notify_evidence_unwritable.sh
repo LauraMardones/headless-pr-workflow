@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_slack_notify_evidence_unwritable.sh
+# Checks the Slack payload of the evidence_unwritable event.
 #
 # Payload tests for the evidence_unwritable event in scripts/slack-notify.sh
 # (issue #372). No network: curl is replaced by a stub that records the body.

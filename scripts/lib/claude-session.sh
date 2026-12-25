@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lib/claude-session.sh
+# Shared helper that starts every Claude Code process on the PO's subscription token.
 #
 # Shared helper for every Claude Code process the dispatcher starts on the
 # PO's subscription token (ADR-012, issue #314): the allowance probe in

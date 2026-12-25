@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/slack-notify.sh
+# Posts a Block Kit message to the Slack webhook for each dispatcher notification event.
 #
 # Slack notification adapter — posts a Block Kit message to an incoming webhook
 # for any of the dispatcher notification event types.

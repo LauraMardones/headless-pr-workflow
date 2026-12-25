@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_dispatcher_invoke_non_executable.sh
+# Checks that dispatcher-invoke.sh skips a non-executable item with a warning instead of crashing.
 #
 # Regression tests for issue #256: a non-executable item (Epic, Feature,
 # missing or unsupported type) in "Ready to implement" must be skipped

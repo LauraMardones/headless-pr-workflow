@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lib/scheduler.sh
+# Asks the scheduler for the next new-work action and reads its JSON.
 #
 # Asks the scheduler for the next new-work action (issue #474). The decision
 # rule lives in `hpw dispatcher scheduler next` (issue #473, ADR-010); this file

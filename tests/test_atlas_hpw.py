@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from headless_pr_workflow.atlas import assert_atlas_complete
+from headless_pr_workflow.atlas import CountedFile, assert_atlas_complete, counted_files, load_config
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / ".hpw" / "atlas.json"
@@ -156,3 +156,84 @@ def test_docs_map_unlisted_file_fails(tmp_path):
 def test_docs_map_link_to_untracked_path_fails(tmp_path):
     _docs_repo(tmp_path, ["A.md"])
     assert docs_map_problems(tmp_path, "[A](A.md) [Z](Z.md)") == ["link to untracked path Z.md"]
+
+
+EXCEPTION = "scripts/dispatcher-invoke.sh"  # Epic #519 owns the file; F2.1 stays unmet for it
+
+
+def name_only_files(files, exception=EXCEPTION):
+    """Counted files whose first description line is only the file's name or path."""
+    return sorted(
+        f.path for f in files
+        if f.description and f.line.strip("`").strip() in (f.path, f.name) and f.path != exception
+    )
+
+
+def stale_exception(files, exception=EXCEPTION):
+    """True when the exception file no longer has a name-only first line."""
+    return not any(
+        f.path == exception and f.description and f.line.strip("`").strip() in (f.path, f.name)
+        for f in files
+    )
+
+
+def _file(path, line):
+    return CountedFile(path, "#", (line,), "", 10)
+
+
+def test_no_counted_file_has_a_name_only_first_line():
+    files = counted_files(ROOT, load_config(ROOT))
+    assert name_only_files(files) == []
+    assert not stale_exception(files)
+
+
+def test_bare_name_first_line_fails():
+    assert name_only_files([_file("scripts/a.sh", "a.sh")]) == ["scripts/a.sh"]
+
+
+def test_full_path_first_line_fails():
+    assert name_only_files([_file("scripts/a.sh", "scripts/a.sh")]) == ["scripts/a.sh"]
+
+
+def test_descriptive_first_line_passes():
+    assert name_only_files([_file("scripts/a.sh", "Does a thing.")]) == []
+
+
+def test_exception_file_may_be_name_only():
+    files = [_file(EXCEPTION, EXCEPTION)]
+    assert name_only_files(files) == []
+    assert not stale_exception(files)
+
+
+def test_exception_no_longer_needed_fails():
+    assert stale_exception([_file(EXCEPTION, "Dispatches sessions.")])
+
+
+LIB_LINKS = {
+    "scripts/lib/ATLAS.md": (
+        "docs/DISPATCHER-DECISIONS.md",
+        "docs/DISPATCHER-REVIEW-LOOP.md",
+        "docs/DISPATCHER-CONFIG.md",
+    ),
+    "scripts/lib/app-token-bin/ATLAS.md": ("docs/DISPATCHER-CONFIG.md",),
+}
+
+
+def missing_detail_links(map_rel, text, expected):
+    folder = posixpath.dirname(map_rel)
+    targets = {posixpath.normpath(posixpath.join(folder, t)) for t in LINK_RE.findall(text)}
+    return [e for e in expected if e not in targets]
+
+
+@pytest.mark.parametrize("map_rel", sorted(LIB_LINKS))
+def test_lib_maps_link_their_detailed_maps(map_rel):
+    text = (ROOT / map_rel).read_text(encoding="utf-8")
+    assert missing_detail_links(map_rel, text, LIB_LINKS[map_rel]) == []
+
+
+def test_lib_map_without_detail_link_fails():
+    text = "[config](../../docs/DISPATCHER-CONFIG.md)"
+    assert missing_detail_links("scripts/lib/ATLAS.md", text, LIB_LINKS["scripts/lib/ATLAS.md"]) == [
+        "docs/DISPATCHER-DECISIONS.md",
+        "docs/DISPATCHER-REVIEW-LOOP.md",
+    ]

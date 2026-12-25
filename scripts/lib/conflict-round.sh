@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lib/conflict-round.sh
+# Shim that asks `hpw` what a review-loop story's conflicting PR needs.
 #
 # The shim of the one conflict-round rule (issue #449, issue #683):
 # `hpw dispatcher conflict-round decide` (src/headless_pr_workflow/dispatcher/
