@@ -13,7 +13,7 @@ Detailed maps: [PR automation map](../docs/PR-AUTOMATION-MAP.md) and [dispatcher
 - [`dispatcher-allowance.sh`](dispatcher-allowance.sh) — Checks the subscription allowance before the dispatcher starts a model session. (294 lines)
 - [`dispatcher-change-check.sh`](dispatcher-change-check.sh) — Deterministic, read-only checks for dispatcher and Slack shell changes. (461 lines)
 - [`dispatcher-cleanup.sh`](dispatcher-cleanup.sh) — scripts/dispatcher-cleanup.sh — /cleanup as a deterministic script (issue #264). (146 lines)
-- [`dispatcher-invoke.sh`](dispatcher-invoke.sh) — Runs the dispatcher: the checks before a story starts, and the loop that runs one story after another. (2880 lines)
+- [`dispatcher-invoke.sh`](dispatcher-invoke.sh) — Runs the dispatcher: the checks before a story starts, and the loop that runs one story after another. (2878 lines)
 - [`dispatcher-merge.sh`](dispatcher-merge.sh) — scripts/dispatcher-merge.sh — /merge as a deterministic script (issue #264). (218 lines)
 - [`dispatcher-notify-retry.sh`](dispatcher-notify-retry.sh) — Queues and retries the Slack notifications that need PO action until delivered. (444 lines)
 - [`dispatcher-poll.sh`](dispatcher-poll.sh) — Finds work in flight from PR facts and asks the scheduler for the next new-work action. (443 lines)

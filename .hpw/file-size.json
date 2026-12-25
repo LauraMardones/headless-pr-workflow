@@ -2,6 +2,6 @@
   "include": ["*"],
   "exclude": ["tests/fixtures/*", "*.json", "LICENSE", ".gitignore", ".gitattributes", ".env.example"],
   "over_limit": {
-    "scripts/dispatcher-invoke.sh": 2880
+    "scripts/dispatcher-invoke.sh": 2878
   }
 }
