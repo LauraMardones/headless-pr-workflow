@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
+from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from ..review_policy import CODEX_EXECUTOR_LABEL
 from .admission import overlapping_paths, wip_reached
 from .facts import STORY_TYPES, read_facts
@@ -168,6 +169,25 @@ def _refine_gate(entry: dict[str, Any], spec: dict[str, Any]) -> str | None:
     return None
 
 
+def home_epic_hold(entry: Mapping[str, Any], epics: Mapping[int, Mapping[str, Any]]) -> str | None:
+    """``home-epic-not-refined #<e>`` for a catch-all issue whose waited-for spec of Epic ``<e>`` has merged while
+    ``<e>`` is absent from the facts or its record is not ``current`` (issue #1010), else ``None``.
+
+    The resume of an answered home blocker moves the issue to a Feature of ``<e>``, which exists only once ``<e>``
+    is refined; the hold reads facts only and starts no session.
+    """
+
+    if entry.get("feature") != CATCH_ALL_FEATURE:
+        return None
+    waits = (entry.get("refinement") or {}).get("waits_for_spec") or {}
+    home = waits.get("spec_epic")
+    if waits.get("state") != "merged" or not isinstance(home, int) or home == CATCH_ALL_EPIC:
+        return None
+    if ((epics.get(home) or {}).get("record") or {}).get("state") == "current":
+        return None
+    return f"home-epic-not-refined #{home}"
+
+
 def _stories_left_to_refine(issues: Mapping[int, dict[str, Any]], epics: Mapping[int, dict[str, Any]],
                             stories: Sequence[dict[str, Any]], active: set[int]) -> list[int]:  # fmt: skip
     """Numbers of the stories an earlier Feature breakdown left to refine, lowest first (just-in-time breakdown).
@@ -190,7 +210,8 @@ def _stories_left_to_refine(issues: Mapping[int, dict[str, Any]], epics: Mapping
         if (epic is None or not feature.get("refined") or feature.get("stale")
                 or (story.get("refined") and not story.get("stale")) or number in active):  # fmt: skip
             continue
-        if _refine_gate(story, epic.get("spec") or {}) in ("open-decision-blocker", "last-refinement-failed"):
+        if (_refine_gate(story, epic.get("spec") or {}) in ("open-decision-blocker", "last-refinement-failed")
+                or home_epic_hold(story, epics)):  # fmt: skip
             continue
         left.append(number)
     return sorted(left)
@@ -331,8 +352,10 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
                 continue
         sort_key = key(entry, epic)
         gate = _refine_gate(entry, epic.get("spec") or {})
+        if gate not in ("open-decision-blocker", "last-refinement-failed"):
+            gate = home_epic_hold(entry, epics) or gate
         if number in active:
-            if gate in ("open-decision-blocker", "last-refinement-failed"):
+            if gate in ("open-decision-blocker", "last-refinement-failed") or str(gate).startswith("home-epic-"):
                 skip(number, gate)
             elif entry.get("stale"):
                 add(entry, "refine", epic_number, 2, 2, "stale-record", sort_key)

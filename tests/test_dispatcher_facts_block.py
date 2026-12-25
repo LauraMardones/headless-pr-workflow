@@ -63,6 +63,7 @@ class FakeGateway:
         self.calls: list[str] = []
         self.clock = 0
         self.spec_prs: dict[int, str | None] = {}  # PR number -> merged_at (#872)
+        self.pr_paths: dict[int, list[str]] = {}  # PR number -> the files it changes (#1010)
 
     def add_issue(self, number, labels, body="", title=None, **extra):
         issue = {"number": number, "title": title or f"T{number}", "body": body,
@@ -119,6 +120,12 @@ class FakeGateway:
         if number not in self.spec_prs:
             raise GatewayError(f"read PR #{number}", "Not Found (HTTP 404)", not_found=True)
         return {"number": number, "head": {"sha": "c" * 40}, "merged_at": self.spec_prs[number]}
+
+    def pr_files(self, number):
+        self.calls.append(f"files {number}")
+        if f"files {number}" in self.fail:
+            raise GatewayError(f"read files of PR #{number}", "HTTP 500")
+        return list(self.pr_paths.get(number, []))
 
     def compare_commits(self, base, head):
         self.calls.append(f"compare {base[:7]} {head}")
@@ -310,8 +317,8 @@ PR_STEP = "reply `review and merge the spec PR` on #640 on GitHub; then the next
 
 
 @pytest.mark.parametrize("next_action, expected", [
-    (SPEC_STEP, {"epic": 504, "pr": None, "state": "merged", "merged_at": "2026-11-05T00:00:00Z"}),
-    (PR_STEP, {"epic": None, "pr": 640, "state": "merged", "merged_at": "2026-11-06T00:00:00Z"}),
+    (SPEC_STEP, {"epic": 504, "pr": None, "state": "merged", "merged_at": "2026-11-05T00:00:00Z", "spec_epic": 504}),
+    (PR_STEP, {"epic": None, "pr": 640, "state": "merged", "merged_at": "2026-11-06T00:00:00Z", "spec_epic": 504}),
     ("Needs PO decision — reply `/unblock` on #30 on GitHub; then the dispatcher's next run starts `/refine 30`.", None),
     ("Refine Feature #858, then rerun `/refine 30` against its written criteria.", None),
 ])  # fmt: skip
@@ -319,6 +326,7 @@ def test_waits_for_spec_is_read_from_the_next_action_line(gw, capsys, next_actio
     gw.dirs.append("504-other")
     gw.commits["specs/504-other/spec.md"] = {"sha": "d" * 40, "date": "2026-11-05T00:00:00Z"}
     gw.spec_prs[640] = "2026-11-06T00:00:00Z"
+    gw.pr_paths[640] = ["specs/504-other/spec.md", "docs/x.md"]
     story(gw, summary_text=waiting_summary(next_action))
     _, out, _ = run(capsys, gw)
     assert facts_of(out, 30)["refinement"]["waits_for_spec"] == expected
@@ -344,6 +352,31 @@ def test_waits_for_spec_not_merged_and_unreadable_keep_the_issue_readable(gw, ca
     assert [(g["refinement"]["waits_for_spec"]["state"], g["refinement"]["waits_for_spec"]["merged_at"]) for g in got.values()] == [
         ("not-merged", None), ("not-merged", None), ("unreadable", None)]  # fmt: skip
     assert not any(str(r).startswith("unreadable") for g in got.values() for r in g["reasons"])
+
+
+@pytest.mark.parametrize("paths, merged_at, spec_epic", [
+    (["specs/700-home/spec.md", "specs/700-home/notes.md"], None, 700),  # open spec PR of Epic #700 (option b)
+    (["specs/700-home/spec.md", "specs/701-other/spec.md"], "2026-11-06T00:00:00Z", None),  # two Epics: none named
+    (["docs/x.md", "specs/README.md"], "2026-11-06T00:00:00Z", None),
+])  # fmt: skip
+def test_waits_for_spec_names_the_epic_of_the_folder_a_spec_pr_changes(gw, capsys, paths, merged_at, spec_epic):
+    gw.spec_prs[640], gw.pr_paths[640] = merged_at, paths
+    story(gw, summary_text=waiting_summary(PR_STEP))
+    _, out, _ = run(capsys, gw)
+    assert facts_of(out, 30)["refinement"]["waits_for_spec"] == {
+        "epic": None, "pr": 640, "state": "merged" if merged_at else "not-merged", "merged_at": merged_at,
+        "spec_epic": spec_epic}  # fmt: skip
+
+
+def test_waits_for_spec_with_unreadable_pr_files_is_unreadable_and_keeps_the_gate(gw, capsys):
+    gw.spec_prs[640] = "2026-11-06T00:00:00Z"
+    gw.fail.add("files 640")
+    story(gw, summary_text=waiting_summary(PR_STEP))
+    _, out, _ = run(capsys, gw)
+    got = facts_of(out, 30)
+    assert got["refinement"]["waits_for_spec"] == {"epic": None, "pr": 640, "state": "unreadable", "merged_at": None,
+                                                   "spec_epic": None}  # fmt: skip
+    assert not any(str(r).startswith("unreadable") for r in got["reasons"])
 
 
 def test_latest_summary_counts(gw, capsys):

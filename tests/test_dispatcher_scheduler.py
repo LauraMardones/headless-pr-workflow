@@ -447,10 +447,11 @@ def test_failed_refinement_after_the_spec_commit_is_not_restarted(make):
     assert d.action is not None and d.action["kind"] == "refine"
 
 
-def waits_for(at=AFTER, *, epic=504, pr=None, state="merged", merged_at=LATER, check="fail"):
+def waits_for(at=AFTER, *, epic=504, pr=None, state="merged", merged_at=LATER, check="fail", spec_epic=None):
     """A failed refine summary whose ``Next action:`` waits for another Epic's spec or a spec PR (issue #872)."""
 
-    waits = {"epic": None if pr else epic, "pr": pr, "state": state, "merged_at": merged_at if state == "merged" else None}
+    waits = {"epic": None if pr else epic, "pr": pr, "state": state, "merged_at": merged_at if state == "merged" else None,
+             "spec_epic": spec_epic}  # fmt: skip
     return {"created_at": at, "refine_check": check, "url": None, "waits_for_spec": waits}
 
 
@@ -498,6 +499,42 @@ def test_a_lifted_story_counts_as_left_to_refine_and_a_held_one_does_not():
     lifted, held = run(waits_for(AFTER, merged_at=LATER)), run(waits_for("2026-11-04T00:00:00Z", merged_at=LATER))
     assert chosen(lifted) == ("refine", 627, 6, "not-refined") and skips(lifted)[539] == "stories-left-to-refine #627"
     assert chosen(held) == ("refine", 539, 4, "not-refined") and skips(held)[627] == "last-refinement-failed"
+
+
+# ── Issue #1010: the hold until the home Epic is refined ─────────────────────
+
+
+@pytest.mark.parametrize("pr", [None, 843])
+def test_catch_all_issue_waits_for_its_home_epics_record_to_be_current(pr):
+    def run(home=None, *, refinement=None, parent=530, feature_number=538, active=(1, 2), **extra):
+        epics, items = catch_all_story(refinement or waits_for(AFTER, pr=pr, merged_at=LATER, spec_epic=504))
+        items[-1].update(epic=parent, feature=feature_number, **({"decision_blocker": extra["blocker"],
+                         "reasons": extra["reasons"]} if extra else {}))  # fmt: skip
+        if feature_number != 538:
+            epics.append(epic(parent))
+            items.append(feature(feature_number, parent=parent))
+        return decide(epics + ([home] if home else []), items, active=active)
+
+    absent, stale = run(), run(epic(504, record="stale"))
+    assert absent.action is None and skips(absent) == {627: "home-epic-not-refined #504"}
+    assert skips(stale)[627] == "home-epic-not-refined #504" and chosen(stale) == ("refine", 504, 2, "scope-change")
+    assert chosen(run(epic(504))) == ("refine", 627, 6, "not-refined")
+    in_flight = run(refinement=waits_for("2026-11-04T00:00:00Z", pr=pr, merged_at="2026-11-05T00:00:00Z", spec_epic=504),
+                    active=(627,), blocker=UNBLOCKED, reasons=["no-passing-summary"])  # answered, in flight (#824)
+    assert in_flight.action is None and skips(in_flight)[627] == "home-epic-not-refined #504"
+    # Outside the catch-all Feature the hold does not apply; a spec that has not merged stays last-refinement-failed.
+    assert chosen(run(parent=10, feature_number=20)) == ("refine", 627, 6, "not-refined")
+    not_merged = run(refinement=waits_for(AFTER, pr=pr, state="not-merged", spec_epic=504))
+    assert skips(not_merged) == {627: "last-refinement-failed"}
+
+
+def test_a_held_issue_does_not_count_as_left_to_refine_and_the_catch_all_epic_is_no_home():
+    epics, items = catch_all_story(waits_for(AFTER, merged_at=LATER, spec_epic=504))
+    items.append(feature(539, parent=530, refined=False))
+    d = decide(epics, items)
+    assert chosen(d) == ("refine", 539, 4, "not-refined") and skips(d)[627] == "home-epic-not-refined #504"
+    d = decide(*catch_all_story(waits_for(AFTER, epic=530, merged_at=LATER, spec_epic=530)), active=[1, 2])
+    assert chosen(d) == ("refine", 627, 6, "not-refined")
 
 
 # ── AC 11: implementation start ───────────────────────────────────────────────

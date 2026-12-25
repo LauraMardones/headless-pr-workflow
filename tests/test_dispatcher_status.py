@@ -254,7 +254,7 @@ class StatusGateway(FakeGateway):
         self.calls.append(f"pr_files {number}")
         if f"files {number}" in self.fail:
             raise GatewayError(f"read files of PR #{number}", "HTTP 500")
-        return self.files[number]
+        return self.files.get(number, [])
 
     def list_closed_issues(self):
         self.calls.append("list_closed_issues")
