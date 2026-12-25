@@ -11,6 +11,7 @@ import re
 
 PLAN_LINE = re.compile(r"^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?Size plan:[ \t]*(.*?)[ \t]*$", re.I | re.M)
 _ADDS = re.compile(r"adds (\d+) lines?", re.I)
+_ADDS_NONE_BECAUSE = re.compile(r"adds 0 lines? because (.*)", re.I)
 _SPLIT_BY = re.compile(r"split by this story into (.+)", re.I)
 _SPLIT_FIRST = re.compile(r"split first in #(\d+)", re.I)
 
@@ -27,10 +28,15 @@ def _plans(scope: str) -> list[tuple[str, str]]:
 def _verdict(path: str, count: int, form: str, paths: list[str], hard: list[int], warn: int, stop: int) -> str | None:
     """None when the plan passes, else what it lacks or exceeds."""
     adds, split, first = _ADDS.fullmatch(form), _SPLIT_BY.fullmatch(form), _SPLIT_FIRST.fullmatch(form)
-    if adds:
+    none_because = _ADDS_NONE_BECAUSE.fullmatch(form)
+    if none_because and none_because.group(1).strip():
+        return None
+    if adds or none_because:
+        adds = adds or _ADDS.match(form)
         grown = count + int(adds.group(1))
         if count > stop:
-            return f"{path} has {count} lines, over the {stop}-line limit; an 'adds' plan is not enough, split it"
+            return (f"{path} has {count} lines, over the {stop}-line limit; this 'adds' plan is not enough: split it, "
+                    "or plan 'adds 0 lines because <reason>' with a reason")
         if grown > stop:
             return f"{path} has {count} lines and the plan adds {adds.group(1)}, past the {stop}-line limit"
         return None

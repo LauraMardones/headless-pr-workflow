@@ -102,6 +102,24 @@ def test_file_over_the_stop_limit_fails_with_an_adds_plan_or_none(mod, tree):
     assert check(mod, ["huge.py"]).status == "fail"
 
 
+def test_adds_zero_lines_with_a_reason_passes_for_a_file_over_the_stop_limit(mod, tree):
+    c = check(mod, ["huge.py"], ["- Size plan: huge.py adds 0 lines because one comment line changes"])
+    assert (c.status, c.detail) == ("pass", "huge.py 1100")
+
+
+def test_file_over_the_stop_limit_still_fails_without_a_valid_reason_plan(mod, tree):
+    for plans in ([], ["- Size plan: huge.py adds 0 lines"], ["- Size plan: huge.py adds 0 lines because "],
+                  ["- Size plan: huge.py adds 0 lines because   ."], ["- Size plan: huge.py adds 1 lines"],
+                  ["- Size plan: huge.py adds 1 lines because tiny"]):
+        assert check(mod, ["huge.py"], plans).status == "fail", plans
+    c = check(mod, ["huge.py"], ["- Size plan: huge.py adds 1 lines"])
+    assert "split" in c.detail and "adds 0 lines because <reason>" in c.detail
+
+
+def test_adds_zero_lines_with_a_reason_passes_for_a_file_under_the_stop_limit(mod, tree):
+    assert check(mod, ["mid.py"], ["- Size plan: mid.py adds 0 lines because a comment changes"]).status == "pass"
+
+
 def test_plan_naming_no_listed_counted_file_fails(mod, tree):
     for plan in ("- Size plan: big.py adds 1 lines", "- Size plan: new_file.py adds 1 lines", "- Size plan: skip/other.py adds 1 lines"):
         files = ["small.py"]
@@ -178,3 +196,14 @@ def test_docs_describe_the_size_plan(name):
     text = (ROOT / name).read_text()
     for term in ("file_size_plan", "adds <N> lines", "split by this story into", "split first in #<n>"):
         assert term in text, (name, term)
+
+
+@pytest.mark.parametrize("name", [
+    ".claude/commands/refine-story.md", ".claude/commands/refine-task.md", ".claude/commands/refine-bug.md",
+    ".claude/commands/refinement-lenses/token-economics.md", "docs/REFINEMENT-PIPELINE.md",
+])
+def test_docs_describe_the_adds_zero_lines_form(name):
+    text = (ROOT / name).read_text()
+    assert "adds 0 lines because <reason>" in text, name
+    assert "judged at refinement and in review" in text, name
+    assert "larger rewrite" in text and "needs a split" in text, name
