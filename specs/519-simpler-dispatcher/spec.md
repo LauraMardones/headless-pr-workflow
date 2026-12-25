@@ -13,6 +13,8 @@ Minskningen ska också hålla. Skal-skriptens storleksgränser i `tests/test_dis
 
 Ett beslut som PO svarar på under /implement ska inte kosta en extra session. Den 2026-12-07 satte /implement #775 ett beslutsstopp och PO svarade efter sex minuter. Ändå behövdes ett andra `/unblock` för avlämningens stopp och en hel /refine-session för att skriva in svaret (#823).
 
+Dispatchern ska köra godkänd kod under hela körningen. Den 2026-12-25 bytte sessionen för /implement #1029 gren i samma checkout som dispatcherns skript körs från. Körningen blev röd fast båda sessionerna hade lyckats (#1032). Efter ett sådant grenbyte kör resten av körningen skript från en gren som inte är mergad.
+
 ## Scope
 
 In:
@@ -23,6 +25,7 @@ In:
 - Lägg till regressionstester för de berörda tillståndsövergångarna och felvägarna.
 - En spärr i förfiningen för skal-skriptens storleksgränser. När en story, task eller bug listar en av dispatcherns räknade skalfiler under `## Files affected` måste dess Scope eller Definition of Done säga att de räknade skalfilerna inte växer, eller namnge de rader den tar bort. Annars fallerar `scripts/refine-check` ärendet. De räknade skalfilerna är samma filer som `tests/test_dispatcher_shell_size.py` räknar. Spärren gäller alla tre gränserna där: taket för `dispatcher-invoke.sh`, det sammanlagda taket och gränsen för varje annan räknad skalfil.
 - PO-svar på ett beslutsstopp från /implement på en story med öppen PR. /implement fortsätter på samma gren och PR, skriver in svaret under storyns `## Decisions` och ändrar bara det kriterium som stoppet gäller, så som det valda alternativet säger. Avlämningen räknar inte en session som slutar i sitt eget beslutsstopp som misslyckad.
+- Dispatcherns egna skript och kommandofiler kommer från körningens startcommit under hela körningen. Det gäller även när en session har bytt gren, när samma körning startar nästa story och i arbetsflödets senare steg. Startcommit är den version av koden som körningen började med, normalt `main`.
 
 Out:
 
@@ -37,6 +40,9 @@ Out:
 - Ett svar som ändrar scope. Det går via en spec-PR (ADR-009 punkt 5).
 - Att /implement ändrar ett annat kriterium eller lägger till ett nytt.
 - Waiver-vägen för review-fynd. Den är oförändrad.
+- Att byta tillbaka grenen efter en session.
+- Vilken kod sessionen själv arbetar med. Den bygger storyn på storyns gren som idag.
+- Nya regler för val av story, granskning eller merge i och med startcommiten.
 
 ## Acceptance Criteria
 
@@ -50,6 +56,8 @@ Out:
   - **Verified by:** `scripts/refine-check`-tester för fyra fall: en räknad skalfil listad utan en sådan rad fallerar; med en rad om att skalfilerna inte växer godkänns; med namngivna borttagna rader godkänns; ingen räknad skalfil listad påverkas inte. Dessutom `refine-check`-utfallet för den första story som förfinas efter ändringen och listar en räknad skalfil.
 - **E5:** När PO svarar på ett beslutsstopp som /implement satte på en story med öppen PR, fortsätter arbetet på samma PR utan en /refine-session och utan ett andra `/unblock`.
   - **Verified by:** Tester för fyra fall: ett besvarat beslutsstopp från /implement på en story med öppen PR startar /implement på samma PR, och storyn räknas inte som inte förfinad; en session som slutar i sitt eget beslutsstopp med en utkast-PR ger inget externt stopp och räknas inte som misslyckad; ett beslutsstopp från /refine går till /refine som idag; ett svar som ändrar scope ändrar inget kriterium. Dessutom körloggen och kommentarerna för den första story där PO svarar på ett beslutsstopp från /implement efter ändringen: ett enda `/unblock`, ingen /refine-session och svaret under storyns `## Decisions`.
+- **E6:** När en session har bytt till en gren med ändrade dispatcherskript använder resten av körningen ändå koden från startcommiten. Körningen blir inte röd på grund av grenbytet.
+  - **Verified by:** Tester där en session lämnar en gren med ändrade skript. De täcker invoke-steget, nästa story och de senare stegen. Dessutom loggen från den första riktiga körningen efter ändringen där en story ändrar ett dispatcherskript.
 
 ## Decisions
 
@@ -107,6 +115,12 @@ Out:
 
 **Rejected:** Att också ta med stopp utan PR — då finns ingen gren att fortsätta på, och det var inte det fallet som kostade i #775.
 
+### Godkänd kod under hela körningen — 2026-12-25
+
+**Chosen:** Hela körningen använder koden från startcommiten, både skript och kommandofiler. Det ersätter regeln i `docs/DISPATCHER-CONFIG.md` om att nästa story kör den kod som just mergades. En mergad ändring av dispatchern gäller från nästa körning. Ändringen hör till Epic #519, som PO beslutade med `Decision A` på #1032 den 2026-12-25.
+
+**Rejected:** Att bara skydda de senare stegen — nästa story kan då fortfarande styras av ogodkänd kod. Att bara laga kraschen i #1032 — de senare stegen kör då fortfarande grenens kod.
+
 
 ## Checked Against
 
@@ -133,6 +147,14 @@ Out:
 - ADR-007 och `docs/MERGE-POLICY.md` — granskning och mergegrindar är oförändrade. Codex-granskningen ser det ändrade kriteriet.
 - ADR-014 — de nya reglerna för när /implement fortsätter och vad som räknas som förfinat ligger i testbar Python-kod.
 - #823 → Decisions — PO:s `Decision a` den 2026-12-08 väljer en ändring av spec #519. Denna ändring genomför det beslutet.
+- `docs/DISPATCHER-CONFIG.md` → The dispatcher script is read completely before any session starts — säger att nästa story kör den kod som just mergades. Konflikt; ersatt av beslutet "Godkänd kod under hela körningen" (2026-12-25). Dokumentet uppdateras i implementeringen.
+- `docs/DISPATCHER-CONFIG.md` → stycket om att `hpw` körs från startcommiten (#497) — säger att andra skript inte är låsta. E6 utökar samma regel till dem. Dokumentet uppdateras i implementeringen.
+- #497 → Decisions — valde en kopia av startcommiten i stället för att byta tillbaka grenen. E6 behåller det valet. Ingen konflikt.
+- ADR-003 — tidsgränsen gäller hela jobbet, även när dispatchern startar om för nästa story. E6 ändrar inte det. Ingen konflikt.
+- ADR-014 — Bash behåller körordning och sessionsstart. Ingen konflikt.
+- E3, E4 och `tests/test_dispatcher_shell_size.py` — skalfilerna får inte växa över sina gränser. E6 ger inget undantag. Ingen konflikt.
+- Beslutet "Beteendeneutral förenkling" (2026-11-10) — det gäller E1–E3. E6 ändrar beteende, som E4 och E5. Ingen konflikt.
+- #1032 → Decisions — PO:s `Decision A` den 2026-12-25 väljer Epic #519. Denna ändring genomför det beslutet.
 
 ## Delegated to the Tech Lead
 
@@ -146,6 +168,8 @@ Out:
 - Hur dispatchern ser att ett beslutsstopp kom från /implement, och i vilken modul regeln ligger.
 - Hur /implement skriver in PO:s svar och det ändrade kriteriet, och vilka dokument och kommandofiler som beskriver det.
 - Om E5 får en ny Feature eller hör till en befintlig, och var #823 hör hemma.
+- Hur skripten och kommandofilerna hämtas från startcommiten, och hur testerna för E6 byggs.
+- Om E6 får en ny Feature, och hur #1032 flyttas dit.
 - För inte in nya workflowregler, Codex-funktioner, ändrad autentisering, ändrad granskningspolicy eller försvagade mergegrindar utan ett nytt PO-beslut.
 
 ## Dependencies
@@ -155,6 +179,7 @@ Out:
 - Inget hårt beroende till Epic #518.
 - Samordning med #731 och Epic #733, eftersom de också ändrar storlekskontrollerna i `scripts/refine-check`. Inget hårt beroende.
 - Samordning med Epic #160 → E10, som äger fortsättningen av en utkast-PR. Inget hårt beroende. #777 är redan stängd.
+- Samordning med #1032, som E6 löser, och med E5 (#878), som ändrar samma dispatcherfiler. Inget hårt beroende.
 
 ## Open Questions
 
