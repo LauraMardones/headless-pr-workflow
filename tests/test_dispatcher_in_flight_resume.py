@@ -47,6 +47,7 @@ COMMAND_STEP = {"resume_in_merge_story": "merge", "resume_finish_story": "finish
                 "resume_review_story": "review"}  # fmt: skip
 GREEN_AT = "2026-10-13T08:00:00Z"
 RESUME_NOW = datetime(2026, 10, 13, 12, tzinfo=timezone.utc)
+SILENT_96 = "continue /implement on PR #96 (silent stop after 60 minutes)"  # the plan's log text (#1051)
 
 
 def every_step_rows() -> list[dict]:
@@ -65,7 +66,7 @@ def test_774_resume_rows_run_each_step_in_todays_order_with_its_arguments():
     assert [(r["step"], r["number"], r["args"]) for r in result["resume"]] == [
         ("merge", 11, ["91"]), ("merge", 21, ["101"]), ("finish", 12, ["812"]), ("finish", 22, ["822"]),
         ("fix_round", 13, ["start", "93", HEAD, "1", str(DEFAULT_FIX_ROUND_MAX)]),
-        ("continue", 16, ["start", "96", HEAD, "silent", "60"]), ("hand_off", 14, ["90"]),
+        ("continue", 16, ["start", "96", HEAD, "silent", "60", SILENT_96]), ("hand_off", 14, ["90"]),
         ("review", 15, ["loop", "95", HEAD]), ("review", 25, ["loop", "105", HEAD])]
     assert all(COMMAND_STEP[r["command"]] == r["step"] for r in result["resume"])
     assert [step for step, _ in RESUME_STEPS] == ["merge", "finish", "fix_round", "continue", "hand_off", "review"]
@@ -199,8 +200,8 @@ def branch_rows() -> list[dict]:
 
 
 BRANCHES = {31: ["start", "93", HEAD, "1", "3"], 32: ["attempted", "93", HEAD, "1", "3"],
-            33: ["over-max", "93", HEAD, "4", "3"], 34: ["start", "94", HEAD, "silent", "60"],
-            35: ["no-executor", "95", HEAD, "silent", "60"]}  # fmt: skip
+            33: ["over-max", "93", HEAD, "4", "3"], 34: ["start", "94", HEAD, "silent", "60", "continue /implement on PR #94 (silent stop after 60 minutes)"],
+            35: ["no-executor", "95", HEAD, "silent", "60", "continue /implement on PR #95 (silent stop after 60 minutes)"]}  # fmt: skip
 
 
 def test_775_the_plan_gives_each_fix_round_and_continue_row_its_branch_and_arguments():
@@ -213,7 +214,8 @@ def test_775_the_plan_gives_each_fix_round_and_continue_row_its_branch_and_argum
     limit = {"round": 4, "maximum": 3, "over": True}
     assert fix_round_branch({"pr": 9, "head": "e"}, {"attempted": True}, limit)["branch"] == "over-max"
     assert continue_branch({"pr": 9, "head": "e", "executors": ["a", "b"]}, "failed", 5) == {
-        "branch": "no-executor", "args": ["no-executor", "9", "e", "failed", "5"]}
+        "branch": "no-executor", "args": ["no-executor", "9", "e", "failed", "5",
+                                          "continue /implement on PR #9 (failed session after /unblock)"]}
 
 
 def test_775_the_plan_command_returns_the_branches(tmp_path, capsys):
@@ -287,7 +289,8 @@ def test_775_the_shims_run_the_plans_branch_and_choose_nothing():
     out = _shim(f"resume_fix_round 33 'over-max' 93 {HEAD} 4 3", ready)
     assert out[0] == "[RESUME SKIP] #33: fix round 4 on PR #93 is above the maximum of 3; no session started"
     assert out[1] == "blocker resource <marker action=fix-round-max pr=93>" and "gate" not in out
-    assert _shim(f"resume_continue_draft 34 start 94 {HEAD} silent 60", draft.replace("93", "94")) == [
+    log = "'continue /implement on PR #94 (silent stop after 60 minutes)'"
+    assert _shim(f"resume_continue_draft 34 start 94 {HEAD} silent 60 {log}", draft.replace("93", "94")) == [
         "gate", f"implement 34 94 {HEAD} <continue 94 {HEAD}> continue|continue /implement on PR #94 (silent stop after 60 minutes)"]
     assert _shim(f"resume_continue_draft 35 no-executor 95 {HEAD} failed 60", "") == [
         "[RESUME SKIP] #35: draft PR cannot be continued: the story has no single known executor label"]

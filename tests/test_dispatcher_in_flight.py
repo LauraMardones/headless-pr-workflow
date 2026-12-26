@@ -25,6 +25,7 @@ from tests.dispatcher_fakes import REPO_ROOT, bookkeeping_marker
 
 BOT, BK, PO = "hpw-bot", "hpw-bk", "LauraMardones"
 HEAD = "a" * 40
+PAUSED_93 = "continue /implement on PR #93 (paused at a provider usage limit)"  # the plan's log text (#1051)
 
 
 def comment(body: str, login: str = BOT, at: str = "2026-10-13T10:00:00Z", **extra) -> dict:
@@ -470,8 +471,8 @@ def test_798_a_paused_draft_is_continued_whatever_its_pytest_check(green):
     result = plan_at(draft_row(story=[pause()], green=green))
     assert continued(result) == [3] and result["continue"][0]["reason"] == "paused"
     assert result["in_implementation"] == [3] and result["in_flight"] == []
-    assert result["continue"][0]["args"] == ["start", "93", HEAD, "paused", "60"]
-    assert [r for r in result["resume"] if r["step"] == "continue"][0]["args"] == ["start", "93", HEAD, "paused", "60"]
+    assert result["continue"][0]["args"] == ["start", "93", HEAD, "paused", "60", PAUSED_93]
+    assert [r for r in result["resume"] if r["step"] == "continue"][0]["args"] == ["start", "93", HEAD, "paused", "60", PAUSED_93]
 
 
 def test_798_a_paused_draft_with_a_red_check_is_continued_from_the_row_check_runs():

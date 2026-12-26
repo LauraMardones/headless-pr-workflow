@@ -1,5 +1,7 @@
 """A draft PR left by a failed or silent /implement session is continued; a failed session's head gets an owner (issue #578).
 
+The PO's answer to an ``/implement`` decision blocker continues the draft too, with the plan's log text (issue #1051).
+
 Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in ``tests/dispatcher_fakes.py``.
 The pure rule is tested in ``tests/test_dispatcher_in_flight.py``.
 """
@@ -91,6 +93,25 @@ def test_798_a_paused_draft_with_a_red_check_is_continued_and_logs_the_pause(d):
     assert len(d.sessions) == 1 and len(d.pull_requests) == 1
     assert f"[RESUME] #{STORY}: continue /implement on PR #{PR} (paused at a provider usage limit)" in proc.stdout
     assert "failed session after /unblock" not in proc.stdout
+
+
+DECISION = (f"## Blocked Declaration\nType: decision\nQuestion: Which way?\nOptions:\nA) a — x\nB) b — y\n"
+            f"Recommendation: A\nDeclared by: claude-code (/implement #{STORY})\n"
+            f"Next step A: `/unblock` (a reply on GitHub), then /implement {STORY} continues\n"
+            f"Next step B: `/unblock` (a reply on GitHub), then /implement {STORY} continues")
+
+
+def test_1051_the_pos_answer_to_an_implement_decision_is_continued_and_logs_the_plans_text(d):
+    """Issue #1051 (AC 7): a draft with a red check is continued after the PO's answer; the text is the plan's row's."""
+
+    d.set_pytest(HEAD, "failure")
+    d.add_comment(STORY, DECISION)
+    d.add_comment(STORY, "Decision A\n\n/unblock", login=PO)
+    proc = d.resume()
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(d.sessions) == 1 and len(d.pull_requests) == 1
+    assert f"[RESUME] #{STORY}: continue /implement on PR #{PR} (the PO's answer to its decision blocker)" in proc.stdout
+    assert any(ATTEMPT in c for c in d.posted(STORY))
 
 
 @pytest.mark.parametrize("check", ["failure", "pending", "absent"])

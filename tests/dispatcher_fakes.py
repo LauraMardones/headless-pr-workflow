@@ -329,6 +329,9 @@ case "$path" in
         fi
         echo "$label_value" >> "$MOCK_DIR/repo_labels"
         echo '{}' ;;
+    repos/*/issues/*/events)  # a PR's draft events (#1051): events_<n>.json, none unless the test wrote them
+        n="${path#*/issues/}"; n="${n%%/*}"
+        if [[ -f "$MOCK_DIR/events_$n.json" ]]; then cat "$MOCK_DIR/events_$n.json"; else echo '[]'; fi ;;
     repos/*/issues/*)
         n="${path##*/}"
         [[ -f "$MOCK_DIR/issue_$n.json" ]] || { echo "fake gh: no issue $n" >&2; exit 1; }
