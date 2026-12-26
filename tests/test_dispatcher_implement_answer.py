@@ -235,3 +235,29 @@ def test_pure_parts_need_no_gateway():
     assert decide_implement_answer(found, pr(), []) == {**found, "pr": 994}
     assert decide_implement_answer(None, pr(), []) is None
     assert decide_implement_answer(found, None, []) is None
+
+
+# ── the gateway read ────────────────────────────────────────────────────────
+
+
+def test_gateway_reads_only_the_draft_events_of_every_page(monkeypatch):
+    from headless_pr_workflow.dispatcher.gateway import GhGateway
+
+    gateway = GhGateway("o/r")
+    calls: list[list[str]] = []
+    pages = ('[{"event": "labeled", "created_at": "2026-12-20T14:00:00Z"},'
+             ' {"event": "ready_for_review", "created_at": "2026-12-20T16:30:00Z"}]'
+             '[{"event": "convert_to_draft", "created_at": "2026-12-20T17:00:00Z"}]')  # fmt: skip
+    monkeypatch.setattr(gateway, "_run", lambda step, args: calls.append(args) or pages)
+    assert gateway.pr_draft_events(994) == [{"event": "ready_for_review", "created_at": "2026-12-20T16:30:00Z"},
+                                            {"event": "convert_to_draft", "created_at": "2026-12-20T17:00:00Z"}]  # fmt: skip
+    assert calls == [["api", "--paginate", "repos/o/r/issues/994/events?per_page=100"]]
+
+
+def test_gateway_raises_on_unparsable_events(monkeypatch):
+    from headless_pr_workflow.dispatcher.gateway import GhGateway
+
+    gateway = GhGateway("o/r")
+    monkeypatch.setattr(gateway, "_run", lambda step, args: "{not json")
+    with pytest.raises(GatewayError):
+        gateway.pr_draft_events(994)
