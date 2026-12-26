@@ -204,7 +204,7 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
     """
 
     from .facts import DEFAULT_PO_LOGIN, STORY_TYPES, linked_pr
-    from .in_flight import plan_in_flight
+    from .in_flight import add_draft_events, plan_in_flight
 
     minutes = continue_after_minutes(env)
     unread: set[int] = set()
@@ -246,6 +246,7 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
             continue
         rows.append({"number": number, "pr": None, **route, "story_comments": comments})
     po = (env.get("DECISION_BLOCKER_PO_LOGIN") or "").strip() or DEFAULT_PO_LOGIN
+    add_draft_events(gateway, rows, po)  # a draft answered by the PO is continued, as in the Actions plan (#1051)
     plan = plan_in_flight(rows, dispatcher=dispatcher, bookkeeping=bookkeeping, po=po, continue_after_minutes=minutes)
     # A Claude draft whose check runs could not be read holds a WIP and file-overlap place: the worker may start
     # less than the Actions scheduler, never more (fail closed, issue #745).

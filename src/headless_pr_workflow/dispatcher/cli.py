@@ -181,7 +181,7 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
     if args.block == "scheduler":
         return _run_scheduler(args, gateway)
     if args.block == "in-flight":
-        return _run_in_flight(args, settings)
+        return _run_in_flight(args, settings, gateway)
     if args.block == "session-blocker" and args.operation == "open":
         return _emit(read_open_blocker(gateway, args.issue, env=_open_blocker_env(args, settings),
                                        **_open_blocker_inputs(args)))  # fmt: skip

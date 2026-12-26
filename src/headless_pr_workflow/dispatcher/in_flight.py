@@ -51,8 +51,9 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Sequence, cast
 
+from . import implement_answer
 from .facts import _Facts, linked_pr
-from .gateway import Gateway
+from .gateway import Gateway, GatewayError
 from .admission import classify_executable_type, executor_labels, review_path
 from .marker import decide_holds, dispatcher_marker
 from .scheduler import refine_after_unblock_gate, spec_record_gate
@@ -76,6 +77,9 @@ RESUME_STEPS = (("merge", "resume_in_merge_story"), ("finish", "resume_finish_st
 DEFAULT_CONTINUE_AFTER_MINUTES = 60  # CONTINUE_DRAFT_AFTER_MINUTES default (issue #578)
 _DECLARED_BY_DISPATCHER = re.compile(r"^[ \t]*Declared by:[ \t]*dispatcher[ \t]*$", re.M | re.I)
 _TYPE_EXTERNAL = re.compile(r"^[ \t]*Type:\s*external\b", re.M | re.I)
+# The continue step's log text for each reason (#1051): ``resume_continue_draft`` logs the plan's text.
+CONTINUE_WHY = {"decision": "the PO's answer to its decision blocker", "failed": "failed session after /unblock",
+                "paused": "paused at a provider usage limit", "silent": "silent stop after {minutes} minutes"}  # fmt: skip
 
 
 def hand_off_pending_prefix(pr: int) -> str:
@@ -299,10 +303,32 @@ def green_completed_at(check_runs: Any) -> str | None:
     return None
 
 
+def add_draft_events(gateway: Gateway, rows: Sequence[dict[str, Any]], po: str) -> None:
+    """Add ``draft_events`` to each draft row whose story comments carry a candidate *``/implement`` answer* (#1051).
+
+    The plan command's and the Codex worker's read before the pure plan: ``gateway.pr_draft_events``, ``None`` when
+    it cannot be read (the rule then gives no answer). A row with no candidate is not read.
+    """
+
+    trust = _Facts(cast(Gateway, None), {"DECISION_BLOCKER_PO_LOGIN": po})
+    for row in rows:
+        pr, comments = row.get("pr") or {}, row.get("story_comments")
+        if not pr.get("draft") or pr.get("number") is None or not isinstance(comments, list) \
+                or implement_answer.candidate_answer(trust, comments, int(row["number"])) is None:
+            continue
+        try:
+            row["draft_events"] = gateway.pr_draft_events(int(pr["number"]))
+        except GatewayError:
+            row["draft_events"] = None
+
+
 def continue_reason(row: Mapping[str, Any], *, dispatcher: str, po: str, trust: _Facts,
                     after_minutes: int, now: datetime) -> str | None:
-    """``"failed"``, ``"paused"`` or ``"silent"`` when the draft PR of ``row`` is continued, else ``None`` (issue #578, E10).
+    """``"decision"``, ``"failed"``, ``"paused"`` or ``"silent"`` when the draft PR of ``row`` is continued, else
+    ``None`` (issue #578, E10).
 
+    Decision (#1051): the PO's ``/unblock`` is an *``/implement`` answer* (``implement_answer.decide_implement_answer``
+    on the row's ``draft_events``, #823), whatever the head's ``pytest`` check and with no wait.
     Failed session: the newest dispatcher ``Type: external`` declaration is lifted by the PO's ``/unblock``.
     Paused (issue #798): the story's newest pause record is the dispatcher's pause of ``/implement`` on this PR head
     (``paused_at_usage_limit``), whatever the head's ``pytest`` check; no timer, the usage limit and the allowance
@@ -323,6 +349,9 @@ def continue_reason(row: Mapping[str, Any], *, dispatcher: str, po: str, trust: 
         return None
     if decide_holds(comments, dispatcher, continue_attempt_marker(int(pr["number"]), head), po_login=po)[0] == "holds":
         return None
+    answer = implement_answer.candidate_answer(trust, comments, int(row["number"]))
+    if implement_answer.decide_implement_answer(answer, pr, row.get("draft_events")) is not None:
+        return "decision"
     if failed_session_unblocked(comments, dispatcher, po):
         return "failed"
     if paused_at_usage_limit(comments, int(row["number"]), int(pr["number"]), head, dispatcher):
@@ -368,11 +397,14 @@ def continue_branch(entry: Mapping[str, Any], reason: str, minutes: int) -> dict
     ``/implement`` again on the existing branch and PR (#578, E10); the step writes one ``continue-attempt``
     marker per head after a session that ran, never before the start, so a start refused by the usage limit or
     the allowance, or a pause at a provider limit, leaves the draft eligible. ``args``: the branch, the PR, its
-    head, the reason (``failed``, ``paused`` or ``silent``) and the minutes of ``CONTINUE_DRAFT_AFTER_MINUTES``.
+    head, the reason (``decision``, ``failed``, ``paused`` or ``silent``), the minutes of
+    ``CONTINUE_DRAFT_AFTER_MINUTES`` and the step's log text (``CONTINUE_WHY``, #1051).
     """
 
     branch = "start" if len(entry["executors"]) == 1 else "no-executor"
-    return {"branch": branch, "args": [branch, str(entry["pr"]), str(entry["head"]), reason, str(minutes)]}
+    why = CONTINUE_WHY[reason].format(minutes=minutes)
+    return {"branch": branch, "args": [branch, str(entry["pr"]), str(entry["head"]), reason, str(minutes),
+                                       f"continue /implement on PR #{entry['pr']} ({why})"]}  # fmt: skip
 
 
 def review_branch(entry: Mapping[str, Any]) -> dict[str, Any]:
@@ -438,7 +470,8 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
     story's comments failed), and ``green_completed_at`` (the ``completed_at`` of the newest ``pytest``
     check run on the PR head when it succeeded, else ``None``) or, instead, ``check_runs`` (the head's
     check-runs document, from which ``green_completed_at()`` selects it). An empty login finds no marker of it.
-    ``merged_pr`` (optional) is the merged linked PR's number, the finish step's argument.
+    ``merged_pr`` (optional) is the merged linked PR's number, the finish step's argument. ``draft_events``
+    (optional) are the draft PR's draft events, which ``add_draft_events`` reads for a candidate answer (#1051).
 
     The one source of the in-flight step, the merged-PR finish and the draft/ready signal (issue #708):
     the poll and the resume pass read it through ``scripts/lib/in-flight.sh`` and the
@@ -606,10 +639,14 @@ def gate(data: Any, number: int, *, executors: Sequence[str] = ()) -> Result:
 
 def plan(rows: Any, *, dispatcher: str, bookkeeping: str, po: str,
          continue_after_minutes: int = DEFAULT_CONTINUE_AFTER_MINUTES, now: datetime | None = None,
-         fix_round_max: int | None = None) -> Result:
+         fix_round_max: int | None = None, gateway: Gateway | None = None) -> Result:
+    """``plan_in_flight`` over the caller's rows; with ``gateway``, ``add_draft_events`` reads first (#1051)."""
+
     if not isinstance(rows, list) or not all(isinstance(r, dict) and "number" in r for r in rows):
         return Result(OPERATION, "unreadable", error="input: not a list of rows with a number", block=BLOCK)
     try:
+        if gateway is not None:
+            add_draft_events(gateway, rows, po)
         fields = plan_in_flight(rows, dispatcher=dispatcher, bookkeeping=bookkeeping, po=po,
                                 continue_after_minutes=continue_after_minutes, now=now, fix_round_max=fix_round_max)
     except (TypeError, ValueError, KeyError) as exc:

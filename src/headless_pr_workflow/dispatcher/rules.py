@@ -33,6 +33,7 @@ IN_FLIGHT = _PY + "in_flight.py"
 SCHEDULER = _PY + "scheduler.py"
 ADMISSION = _PY + "admission.py"
 FACTS = _PY + "facts.py"
+IMPLEMENT_ANSWER = _PY + "implement_answer.py"
 STATUS = _PY + "status.py"
 GATEWAY = _PY + "gateway.py"
 MARKER = _PY + "marker.py"
@@ -287,6 +288,15 @@ RULES: tuple[Rule, ...] = (
           "poll invoke resume",
           "test_dispatcher_scheduler_unblocked.py test_dispatcher_in_flight_resume.py "
           "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py"),
+    _rule("implement_answer", "Whether the PO's /unblock answers a decision blocker /implement declared on a story "
+          "with a draft PR: the story keeps its refinement (no summary-before-unblock) and its draft is continued "
+          "with the reason decision.",
+          IMPLEMENT_ANSWER,
+          [(IMPLEMENT_ANSWER, "candidate_answer"), (IMPLEMENT_ANSWER, "decide_implement_answer"),
+           (IMPLEMENT_ANSWER, "read_implement_answer")],
+          "poll invoke resume codex-worker",
+          "test_dispatcher_implement_answer.py test_dispatcher_implement_answer_entries.py "
+          "test_dispatcher_rule_guard.py"),
     _rule("resume_gate", "Whether the resume pass may start a fix round, conflict round, /review or /merge for an "
           "in-flight story: not an executable story, no known executor label, unreadable facts, a stale spec record, "
           "a refinement older than the PO's /unblock.",

@@ -327,7 +327,7 @@ def _run_scheduler(args: argparse.Namespace, gateway: Gateway) -> int:
                              in_flight=args.in_flight))  # fmt: skip
 
 
-def _run_in_flight(args: argparse.Namespace, settings: Settings) -> int:
+def _run_in_flight(args: argparse.Namespace, settings: Settings, gateway: Gateway | None = None) -> int:
     try:
         raw = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
         rows = json.loads(raw.decode("utf-8"))
@@ -356,7 +356,7 @@ def _run_in_flight(args: argparse.Namespace, settings: Settings) -> int:
         return _emit(Result(args.operation, "unreadable", error=f"--fix-round-max: {exc}", block="in-flight"))
     return _emit(plan_in_flight(rows, dispatcher=args.dispatcher.strip(), bookkeeping=args.bookkeeping.strip(),
                                 po=settings.po_login, continue_after_minutes=args.continue_after_minutes,
-                                now=now, fix_round_max=maximum))  # fmt: skip
+                                now=now, fix_round_max=maximum, gateway=gateway))  # fmt: skip
 
 
 def _run_conflict_round(args: argparse.Namespace, settings: Settings) -> int:

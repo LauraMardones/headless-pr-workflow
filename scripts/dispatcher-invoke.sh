@@ -2185,10 +2185,9 @@ resume_fix_round() {
     return 0
 }
 
-# The continue-draft step: the branch and its arguments are the plan's (in_flight.py continue_branch, #775).
+# The continue-draft step: the branch, its arguments and log text are the plan's (in_flight.py continue_branch, #775).
 resume_continue_draft() {
-    local issue_num="$1" branch="$2" pr_number="$3" pr_head="$4" reason="${5:-}" minutes="${6:-}"
-    local why="failed session after /unblock"
+    local issue_num="$1" branch="$2" pr_number="$3" pr_head="$4" log_text="${7:-}"
     load_story_context "$issue_num" || return 0
     [[ "$branch" == start ]] || {
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: the story has no single known executor label"; return 0; }
@@ -2196,9 +2195,7 @@ resume_continue_draft() {
     # An executor with no provider row is never started here (executor:codex stays with its own worker).
     [[ -n "${EXECUTOR_PROVIDER[$EXECUTOR_LABEL]:-}" && -n "${EXECUTOR_MODEL[$EXECUTOR_LABEL]:-}" ]] || {
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: executor '$EXECUTOR_LABEL' has no provider entry"; return 0; }
-    case "$reason" in silent) why="silent stop after ${minutes:-$CONTINUE_DRAFT_AFTER_MINUTES} minutes" ;; paused) why="paused at a provider usage limit" ;; esac
-    resume_implement "$issue_num" "$pr_number" "$pr_head" "$(continue_attempt_marker "$pr_number" "$pr_head")" \
-        continue "continue /implement on PR #$pr_number ($why)"
+    resume_implement "$issue_num" "$pr_number" "$pr_head" "$(continue_attempt_marker "$pr_number" "$pr_head")" continue "$log_text"
 }
 
 # resume_implement <issue> <pr> <head> <attempt-marker> <what> <log> — the /implement of the fix-round and continue
