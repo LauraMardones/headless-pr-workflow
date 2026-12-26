@@ -189,7 +189,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_refine_check_catch_all_and_classification.py`](test_refine_check_catch_all_and_classification.py) — refine-check tests for the catch-all sort, the PO one-off and M11 rule, and workflow classification with the (541 lines)
 - [`test_refine_check_file_size_plan.py`](test_refine_check_file_size_plan.py) — refine-check `file_size_plan` tests: line counts of the listed files, the size plan and its three forms (#731). (209 lines)
 - [`test_refine_check_size_and_dependencies.py`](test_refine_check_size_and_dependencies.py) — refine-check tests for the size gate and Haiku limit, the orchestration executor rule, the epic-children (358 lines)
-- [`test_refine_decision_document_pr.py`](test_refine_decision_document_pr.py) — AC 1, AC 3 and AC 4 of #484: the refine commands, the path rule and the pipeline doc. (61 lines)
+- [`test_refine_decision_document_pr.py`](test_refine_decision_document_pr.py) — The refine commands, the decision-document path rule (`docs/lessons/` is its only difference from `/merge`) and the pipeline doc. (99 lines)
 - [`test_refine_implementation_commands.py`](test_refine_implementation_commands.py) — Content assertions on the refine-story, refine-task and refine-bug command files. (165 lines)
 - [`test_refine_next_step.py`](test_refine_next_step.py) — Refine Session Summaries name the PO's next step (issue #612, Epic #566). (134 lines)
 - [`test_refine_story_command.py`](test_refine_story_command.py) — Content assertions on .claude/commands/refine-story.md: mapping, follow-ups and catch-all issue rules. (363 lines)

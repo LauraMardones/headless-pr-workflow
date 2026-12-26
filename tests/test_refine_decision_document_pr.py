@@ -1,4 +1,4 @@
-"""AC 1, AC 3 and AC 4 of #484: the refine commands, the path rule and the pipeline doc."""
+"""The refine commands, the decision-document path rule (`docs/lessons/` is its only difference from `/merge`) and the pipeline doc."""
 from __future__ import annotations
 
 import importlib.util
@@ -29,9 +29,21 @@ def _refine_check():
     return module
 
 
-def _shell_matches(path: str) -> bool:
+def _shell_pattern() -> str:
     text = (ROOT / "scripts" / "dispatcher-merge.sh").read_text(encoding="utf-8")
-    pattern = re.search(r"grep -E '([^']+)'", text).group(1)
+    return re.search(r"decision_files=\$\(grep -E '([^']+)'", text).group(1)
+
+
+def _alternatives(pattern: str) -> set[str]:
+    match = re.fullmatch(r"\^\((.+)\)", pattern)
+    assert match, f"pattern {pattern!r} does not have the ^(...|...) form"
+    parts = match.group(1).split("|")
+    assert all(parts), f"pattern {pattern!r} has an empty alternative"
+    return set(parts)
+
+
+def _shell_matches(path: str) -> bool:
+    pattern = _shell_pattern()
     result = subprocess.run(["grep", "-E", pattern], input=path + "\n", capture_output=True, text=True)
     return result.returncode == 0
 
@@ -59,3 +71,29 @@ def test_pipeline_doc_names_the_check_and_leaves_the_dispatcher_unchanged():
     text = (ROOT / "docs" / "REFINEMENT-PIPELINE.md").read_text(encoding="utf-8")
     assert "`decision_document_pr`" in text
     assert "The dispatcher and `/merge` are unchanged" in text
+
+
+LESSONS = "docs/lessons/"
+
+
+def test_lessons_is_the_only_difference_between_the_refine_check_and_merge_rules():
+    refine = _alternatives(_refine_check().DECISION_DOCUMENT.pattern)
+    assert len(refine) >= 2
+    assert _alternatives(merge_step.DECISION_DOCUMENT.pattern) == refine | {LESSONS}
+    assert _alternatives(_shell_pattern()) == refine | {LESSONS}
+    assert LESSONS not in refine
+
+
+@pytest.mark.parametrize("path", ["docs/lessons/README.md", "docs/lessons/x.md"])
+def test_lessons_paths_match_both_merge_rules_and_not_refine_check(path):
+    assert merge_step.DECISION_DOCUMENT.search(path)
+    assert _shell_matches(path)
+    assert not _refine_check().DECISION_DOCUMENT.search(path)
+
+
+def test_pipeline_doc_names_the_lessons_exception():
+    text = (ROOT / "docs" / "REFINEMENT-PIPELINE.md").read_text(encoding="utf-8")
+    paragraph = next(p for p in text.split("\n") if "`decision_document_pr`" in p and "`/merge`" in p)
+    assert "`docs/lessons/`" in paragraph
+    assert "#862" in paragraph
+    assert "Epic specs and ADRs only" in paragraph
