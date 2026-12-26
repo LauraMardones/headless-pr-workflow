@@ -48,7 +48,7 @@ Out:
 ## Acceptance Criteria
 
 - **E1:** The PO can see, for the last N merged PRs, how many review requests, Codex reviews, P1 findings and fix commits each PR needed, without manual work.
-  - **Verified by:** the report for PRs #309–#355 matches the manual analysis of 2026-10-15.
+  - **Verified by:** the report for PRs #309–#355 is compared with the manual analysis of 2026-10-15; each recorded figure matches, or the difference is documented with its cause, or as not reproducible from GitHub data.
 - **E2:** Orchestration and critical-path stories need fewer review and fix rounds: for the first 5 such stories delivered after #367 and #368, the median number of fix rounds per PR is at most half the median for the same kind of stories in PRs #309–#355.
   - **Verified by:** the E1 report on those 5 PRs, compared with the E1 report on the baseline PRs.
 - **E3:** Fewer implementation sessions end at the turn limit: in the 4 weeks after the fix for the main cause is merged, no story has more than one implementation session that ends with `error_max_turns`.
@@ -217,6 +217,13 @@ Out:
 **Chosen:** The count applies to refinements made after it merges, as the size rule did (Decisions → "Only refinements after the change"). Issues refined earlier are not re-checked.
 **Rejected:** Re-check every open refined story, bug and task — more work in this Epic for issues that are corrected one by one anyway.
 
+### E1 accepts documented differences from the manual analysis — 2026-12-26 (PO)
+
+Scope change of E1's **Verified by** only. The criterion E1 is unchanged. `/verify-closure 487` on 2026-12-26 found that the report cannot match the manual analysis exactly: #353 merged after the analysis, and #355 has 12 P1 findings in GitHub data where the analysis said 13.
+
+**Chosen:** Each recorded figure matches, or the difference is documented with its cause, or as not reproducible from GitHub data.
+**Rejected:** Keep the exact match — no code change can meet it, because no per-PR table of the analysis was kept.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
@@ -259,6 +266,11 @@ Out:
 - E8 — no conflict. E8 asks the handoff to name the selected test files; a run-only list in `## Files affected` helps that choice and changes nothing in E8.
 - ADR-009 — no conflict. Refinement still decides how to split; E9 only changes what is counted.
 
+- 2026-12-26 (E1 evidence) — `docs/REVIEW-ROUNDS.md` → "Baseline run: #309–#355" and PR #610: no conflict. They record the report's figures and the differences from the manual analysis.
+- 2026-12-26 (E1 evidence) — Feature #487, F3.4: the PO approved the matching change of F3.4 in the same session, recorded in #487 → Decisions → "F3.4 uses the reproducible figures".
+- 2026-12-26 (E1 evidence) — E2 and Decisions → "E2's bar is half the baseline": no conflict. The baseline figures and the fix-round definition are unchanged.
+- 2026-12-26 (E1 evidence) — ADR-008 item 5: the change comes as a spec PR. ADR-009 item 7: after the merge, the Tech Lead re-refines the open Features the change affects.
+
 ## Delegated to the Tech Lead
 
 - How to split the work into Features and Stories, and whether #367, #369 and #401 get a Feature.
@@ -281,6 +293,14 @@ Out:
 
 - Hard: #368 starts only after the Lane 1 work in Epic #160 (#339, #409, #406) is merged, because all of them change `scripts/dispatcher-invoke.sh`.
 - Nothing else. #384's PR #388 is already in merge. The size rule (#545) needs no other issue first. The CI test-evidence rule (#799) needs no open issue first. The run-only test count (#738) needs no open issue first; it builds on the size rule, whose story #545 is closed.
+
+## Pre-mortem
+
+### E1 evidence — 2026-12-26
+
+- **Risk:** "Not reproducible" becomes an easy way out for any difference. **Mitigation:** The wording covers only this one comparison with the analysis of 2026-10-15, and each difference must be documented.
+
+Lessons read: none matched
 
 ## Open Questions
 
