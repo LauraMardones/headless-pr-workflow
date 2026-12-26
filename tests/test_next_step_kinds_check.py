@@ -341,8 +341,11 @@ def test_declaration_readers_do_not_read_the_changed_field(path: str) -> None:
             assert _SESSION_BLOCKER_PRODUCER in text
             text = text.split(_SESSION_BLOCKER_PRODUCER)[0]
         # scripts/dispatcher-notify-retry.sh reads the Next step line of a job
-        # declaration into the po_blocker context (issue #606).
-        labels = ("Resume instruction",) if file.name == "dispatcher-notify-retry.sh" else ("Resume instruction", "Next step")
+        # declaration into the po_blocker context (issue #606), and the
+        # /implement answer rule reads the chosen option's Next step <letter>:
+        # line to leave out a /spec option (issue #823, Feature #878 → F4.1).
+        reads_next_step = file.name in ("dispatcher-notify-retry.sh", "implement_answer.py")
+        labels = ("Resume instruction",) if reads_next_step else ("Resume instruction", "Next step")
         for label in labels:
             assert label not in text, f"{file.relative_to(ROOT)} reads {label}"
 

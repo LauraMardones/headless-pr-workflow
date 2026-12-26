@@ -1,12 +1,13 @@
 """The *``/implement`` answer* rule (issue #823, Feature #878 → F4.1, F4.4).
 
-Decides whether a PO reply answers a decision blocker that ``/implement`` declared on a story with a
-draft PR. ``implement_declaration`` recognizes an ``/implement`` session's own decision declaration
-(#1052 reuses it for the open declaration). ``candidate_answer``, ``draft_at`` and ``decide_implement_answer``
-are pure: no gateway, no model, no write. ``read_implement_answer`` asks the gateway for the PR's draft
-events only when every condition on the comments holds (AC 5), and fails closed when they cannot be read.
+Decides whether a PO reply answers a decision blocker ``/implement`` declared on a story with a draft PR.
+The rule is pure; ``read_implement_answer`` reads the PR's draft events only for a candidate answer (AC 5).
 """
 
+# ``implement_declaration`` recognizes an ``/implement`` session's own decision declaration (#1052 reuses it
+# for the open declaration). ``candidate_answer``, ``draft_at`` and ``decide_implement_answer`` get no
+# gateway, use no model and write nothing; events that cannot be read count as not a draft.
+#
 # The trust rule and the ``/unblock`` line are the ones of ``facts.py`` and ``write.py``; the declaration
 # lines are the ones of ``session_blocker.py``. ``facts.py`` and ``session_blocker.py`` import this module
 # (#1051, #1052), so their names are imported inside the functions to keep the import graph acyclic.

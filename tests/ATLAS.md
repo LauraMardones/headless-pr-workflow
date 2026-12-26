@@ -169,7 +169,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_next_action.py`](test_next_action.py) — Tests for hpw next-action command. (327 lines)
 - [`test_next_action_cli.py`](test_next_action_cli.py) — CLI coverage for hpw next-action. (123 lines)
 - [`test_next_step.py`](test_next_step.py) — The shared next-step source (issue #605): ``headless_pr_workflow.next_step``, (479 lines)
-- [`test_next_step_kinds_check.py`](test_next_step_kinds_check.py) — E4 check of Epic #566 (issue #605): every comment kind that asks the PO (400 lines)
+- [`test_next_step_kinds_check.py`](test_next_step_kinds_check.py) — E4 check of Epic #566 (issue #605): every comment kind that asks the PO (403 lines)
 - [`test_parallel_pytest_suite.py`](test_parallel_pytest_suite.py) — Content assertions that the dev extra, the pytest defaults and CI run the suite in parallel under the ``pytest`` check name. (86 lines)
 - [`test_post_merge_sync.py`](test_post_merge_sync.py) — Unit tests for post_merge_sync classification logic and GitHub merged-state summarization. (773 lines)
 - [`test_post_merge_sync_cli.py`](test_post_merge_sync_cli.py) — CLI tests for hpw post-merge-sync command. (410 lines)
