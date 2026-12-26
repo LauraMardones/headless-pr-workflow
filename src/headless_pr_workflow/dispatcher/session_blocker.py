@@ -38,6 +38,10 @@
 # over facts ``hand_off_to_codex_review_loop`` in ``scripts/dispatcher-invoke.sh`` read; that shim keeps the writes
 # and the exit code.
 #
+# Issue #1052: with ``--pr``, ``read`` also reports ``own_decision``: the story's open trusted ``Type: decision``
+# declaration by ``/implement <n>`` (``implement_answer.implement_declaration``, open by ``decide_open_blocker``), a
+# waiver blocker left out. ``post_implement_outcome`` then gives a draft PR the outcome ``draft_own_decision``.
+#
 # Issue #684: ``blocker_declaration`` is the one rule for the blocker the dispatcher posts after a failed step (a conflict
 # with the WIP limit or file overlap, a failed or stopped session, a caller-named type). ``hpw dispatcher session-blocker
 # declare`` gives its body and the facts a caller registers; ``post_blocker`` in ``scripts/dispatcher-invoke.sh`` posts it.
@@ -70,6 +74,7 @@ _SUMMARY_COMMAND_IMPLEMENT = re.compile(r"^[ \t]*Command:[ \t]*implement[ \t]*$"
 _SUMMARY_NEXT = re.compile(r"^[ \t]*Next:[ \t]*([A-Za-z]+)[ \t]*$", re.M | re.I)
 _TURN_BUDGET = re.compile(r"turn limit\s+(\d+),\s*hand-off at\s+(\d+)", re.I)
 _MARKER_HEAD = re.compile(r"<!-- hpw:dispatcher [^>]*\bhead=([0-9a-fA-F]+)")
+_WAIVER_QUESTION = re.compile(r"^[ \t]*Question:.*\bwaiv", re.M | re.I)  # implement.md step 17's waiver blocker
 
 
 def _lifts(body: str) -> bool:
@@ -137,6 +142,24 @@ def turn_budget_handoff(facts: _Facts, comments: list[dict[str, Any]]) -> dict[s
     return {"limit": int(budget.group(1)), "handoff": int(budget.group(2))}
 
 
+def open_implement_declaration(facts: _Facts, comments: list[dict[str, Any]], story: int) -> dict[str, Any] | None:
+    """The story's open ``Type: decision`` declaration by ``/implement <story>`` as ``{url, declared_by, created_at}``,
+    or ``None`` (issue #1052). ``implement_declaration`` (#823) says who declared it and ``decide_open_blocker`` whether
+    it is open; a declaration of anyone else and the waiver blocker of a fix round (a ``Question:`` line with a form of
+    "waive", AC 6) do not count. Pure: no gateway, no model, no write."""
+
+    from .implement_answer import implement_declaration
+
+    def kept(comment: dict[str, Any]) -> bool:
+        body = str(comment.get("body") or "")
+        return not _DECLARATION.search(body) or (implement_declaration(facts, comment, story)
+                                                 and not _WAIVER_QUESTION.search(body))  # fmt: skip
+
+    found = decide_open_blocker(facts, [c for c in comments if kept(c)], types=("decision",),
+                                exclude_declarers=AUTOMATION_DECLARERS)  # fmt: skip
+    return None if found is None else {key: found[key] for key in ("url", "declared_by", "created_at")}
+
+
 def _story_too_large(gateway: Gateway, facts: _Facts, story: int, pr: int, comments: list[dict[str, Any]],
                      pr_comments: list[dict[str, Any]] | None) -> dict[str, Any]:
     """The planned-handoff record (issue #730): a fact that cannot be read is written ``unreadable``."""
@@ -173,7 +196,9 @@ def read_session_blocker(gateway: Gateway, story: int, *, env: Mapping[str, str]
             return Result(OPERATION, "unreadable", error=str(pr_error), fields={"outcome": "none"}, block=BLOCK)
         if budget:
             budget["record"] = _story_too_large(gateway, facts, story, pr, comments, pr_comments)
-        return Result(OPERATION, "read", fields={"outcome": "none", **({"turn_budget": budget} if budget else {})}, block=BLOCK)
+        own = open_implement_declaration(facts, list(comments), story)
+        return Result(OPERATION, "read", fields={"outcome": "none", **({"turn_budget": budget} if budget else {}),
+                                                 **({"own_decision": own} if own else {})}, block=BLOCK)  # fmt: skip
     blocker = open_session_blocker(facts, list(comments))
     if blocker is not None:
         return Result(OPERATION, "read", fields={"outcome": "open_blocker", **blocker}, block=BLOCK)
@@ -280,8 +305,8 @@ def read_open_blocker(gateway: Gateway, story: int, *, env: Mapping[str, str] | 
 
 WAITING_FOR_PO = "waiting for the PO's decision"
 POST_WAIVER = "post-waiver round: the PO's /unblock follows the decision blocker"
-OUTCOMES = ("open_blocker", "finding", "no_pr", "draft_conflict", "draft", "draft_pending", "waits_for_po", "missing_request",
-            "pushed_nothing", "hand_off")  # fmt: skip
+OUTCOMES = ("open_blocker", "finding", "no_pr", "draft_conflict", "draft", "draft_own_decision", "draft_pending", "waits_for_po",
+            "missing_request", "pushed_nothing", "hand_off")  # fmt: skip
 
 
 PENDING_STATUSES = ("queued", "in_progress")
@@ -403,6 +428,10 @@ def _post_for(outcome: str, facts: Mapping[str, Any], fields: Mapping[str, Any])
                 next_step=("/implement", str(issue), CLAUDE_OR_CODEX,
                            f"the PR conflict with main is resolved on the PR branch; the PO then replies /unblock on #{issue} "
                            "and the dispatcher resumes the story"))
+    elif outcome == "draft_own_decision":
+        own = session.get("own_decision") if isinstance(session.get("own_decision"), Mapping) else {}
+        post["log"] = [f"[HANDOFF] #{issue}: /implement stopped for its own decision blocker on draft PR #{n}: "
+                       f"{own.get('url')}; no dispatcher blocker"]
     elif outcome == "draft_pending":
         post["log"] = [f"[HANDOFF] #{issue}: /implement completed; draft PR #{n} waits for pytest on head {short}; "
                        "no dispatcher blocker, the silent-stop rule continues it"]
@@ -477,9 +506,10 @@ def _outcome(facts: Mapping[str, Any]) -> dict[str, Any]:
 
     * no PR: ``open_blocker`` or ``finding`` (the story's own record stays), else ``no_pr`` (a blocker; an unreadable
       ``session`` fails closed to it);
-    * a draft PR: ``draft_conflict`` or ``draft`` (a blocker), or ``draft_pending`` (no blocker): no conflict, no
-      turn-budget hand-off in ``session`` and the newest ``pytest`` run in ``check_runs`` (the head's check-runs
-      document, ``null`` when unreadable) is queued or in progress (issue #841);
+    * a draft PR: ``draft_conflict`` or ``draft`` (a blocker), or with no conflict and no turn-budget hand-off in
+      ``session``: ``draft_own_decision`` (no blocker) when ``session`` reports the story's open ``own_decision``
+      (issue #1052), else ``draft_pending`` (no blocker) when the newest ``pytest`` run in ``check_runs`` (the head's
+      check-runs document, ``null`` when unreadable) is queued or in progress (issue #841);
     * a due round on the head the PR had before the session (nothing pushed): ``waits_for_po`` (attempt recorded, no
       hand-off), ``missing_request`` or ``pushed_nothing`` (a blocker), or ``hand_off`` with ``attempt`` (the
       post-waiver round: attempt recorded, then handed off);
@@ -494,10 +524,12 @@ def _outcome(facts: Mapping[str, Any]) -> dict[str, Any]:
     if pr.get("draft") is True:
         if facts.get("conflicts") is True:
             return {"outcome": "draft_conflict"}
-        session = facts.get("session")
-        if not (isinstance(session, Mapping) and session.get("turn_budget")) and _pytest_pending(facts.get("check_runs")):
-            return {"outcome": "draft_pending"}
-        return {"outcome": "draft"}
+        session = facts.get("session") if isinstance(facts.get("session"), Mapping) else {}
+        if session.get("turn_budget"):
+            return {"outcome": "draft"}
+        if isinstance(session.get("own_decision"), Mapping):
+            return {"outcome": "draft_own_decision"}
+        return {"outcome": "draft_pending" if _pytest_pending(facts.get("check_runs")) else "draft"}
     head, before = str(pr.get("head") or "").lower(), str(facts.get("head_before") or "").lower()
     due = facts.get("due") is True
     if not (due and before and before == head):
