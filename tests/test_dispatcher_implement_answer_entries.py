@@ -204,6 +204,13 @@ def test_ac5_the_plan_lists_no_decision_reason(case):
     assert reasons(fields) == {} and STORY not in fields["in_implementation"]
 
 
+def test_ac5_open_prs_that_cannot_be_read_keep_summary_before_unblock(capsys):
+    gw = story(Gateway())
+    gw.list_open_prs = lambda: (_ for _ in ()).throw(GatewayError("read open PRs", "HTTP 500"))  # type: ignore[method-assign]
+    facts = entry(read(gw, capsys))
+    assert "summary-before-unblock" in facts["reasons"] and not facts["refined"]
+
+
 # ── AC 3: one rule for both entries ──────────────────────────────────────────
 
 

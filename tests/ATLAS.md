@@ -81,7 +81,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_github_quota_stop.py`](test_dispatcher_github_quota_stop.py) — A used-up GitHub quota stops the invoke script's reads with a named cause (issue #838, spec #160 → E12). (336 lines)
 - [`test_dispatcher_hpw_pin.py`](test_dispatcher_hpw_pin.py) — The dispatcher runs ``hpw`` from the commit the run started on (issue #497). (135 lines)
 - [`test_dispatcher_implement_answer.py`](test_dispatcher_implement_answer.py) — The *``/implement`` answer* rule and the PR draft state (issue #823, Feature #878 → F4.1, F4.4). (263 lines)
-- [`test_dispatcher_implement_answer_entries.py`](test_dispatcher_implement_answer_entries.py) — The *``/implement`` answer* through its two entries: ``facts read`` and ``in-flight plan`` (issue #1051). (261 lines)
+- [`test_dispatcher_implement_answer_entries.py`](test_dispatcher_implement_answer_entries.py) — The *``/implement`` answer* through its two entries: ``facts read`` and ``in-flight plan`` (issue #1051). (268 lines)
 - [`test_dispatcher_in_flight.py`](test_dispatcher_in_flight.py) — The in-flight rule: ``hpw dispatcher in-flight plan`` (issue #475). (607 lines)
 - [`test_dispatcher_in_flight_facts.py`](test_dispatcher_in_flight_facts.py) — The resume pass finds work in flight from PR facts, not from board statuses (issue #475). (571 lines)
 - [`test_dispatcher_in_flight_resume.py`](test_dispatcher_in_flight_resume.py) — The poll/resume equivalence tests for the in-flight rule (issues #774, #775, #776). (494 lines)
