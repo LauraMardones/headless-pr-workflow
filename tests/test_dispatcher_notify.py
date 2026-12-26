@@ -389,6 +389,47 @@ def test_the_feature_number_is_read_like_the_bash_copy_did():
         ("feature_closure_confirmation", FEATURE)]
 
 
+def quoted(number: int) -> str:
+    return f"Refinement notes: no issue named the line Feature group: #{number} before.\n- see Feature group: #{number}\n"
+
+
+def test_a_quoted_group_line_is_not_a_story_of_the_feature():
+    own = card(FEATURE, f"Parent epic: #{EPIC}\n" + quoted(FEATURE), "In implementation")
+    other = card(99, "Intro\n" + quoted(FEATURE))
+    board = FakeBoard([own, other, card(A, GROUP, "Done"), card(B, GROUP)], BODIES)
+    assert ("feature_closure_confirmation", FEATURE) in events(closure(board))
+
+
+def test_the_catch_all_feature_logs_its_skip_when_cards_quote_its_line():
+    group = f"Feature group: #{CATCH_ALL_FEATURE}\n"
+    cards = [card(CATCH_ALL_FEATURE, quoted(CATCH_ALL_FEATURE)), card(99, quoted(CATCH_ALL_FEATURE)), card(A, group, "Done"), card(B, group)]
+    result = closure(FakeBoard(cards, {CATCH_ALL_FEATURE: f"Parent epic: #{EPIC}\n"}), body=group)
+    assert events(result) == [] and any(f"Feature #{CATCH_ALL_FEATURE} is the standing catch-all" in line for line in result["log"])
+
+
+def test_a_quoted_line_before_the_real_metadata_line_is_not_read():
+    body = f"Quoted: Feature group: #99\n{GROUP}"
+    bodies = {FEATURE: f"See Parent epic: #99 in the notes\nParent epic: #{EPIC}\n"}
+    board = FakeBoard([card(FEATURE, bodies[FEATURE], "Done"), card(A, GROUP, "Done"), card(B, GROUP)], bodies)
+    assert events(closure(board, body=body)) == [("feature_closure_confirmation", FEATURE), ("epic_closure_approval", EPIC)]
+    assert events(closure(board, body="Quoted: Feature group: #10\n")) == []
+
+
+def test_a_card_that_only_quotes_the_parent_epic_line_does_not_hold_back_the_epic():
+    quoting = card(77, f"Notes: Parent epic: #{EPIC}\n", "In implementation")
+    quoted_story = card(78, "Feature group: #77\n", "In implementation")
+    board = FakeBoard([quoting, quoted_story, card(FEATURE, BODIES[FEATURE], "Done"), card(A, GROUP, "Done"), card(B, GROUP)], BODIES)
+    assert events(closure(board)) == [("feature_closure_confirmation", FEATURE), ("epic_closure_approval", EPIC)]
+
+
+def test_a_real_unfinished_story_still_holds_back_the_notification_next_to_a_quote():
+    board = FakeBoard([card(99, quoted(FEATURE)), card(A, GROUP, "In implementation"), card(B, GROUP)], BODIES)
+    assert events(closure(board)) == []
+    assert events(closure(FakeBoard([card(A, "  Feature group: #100\n", "In implementation"), card(B, GROUP)], BODIES))) == [
+        ("feature_closure_confirmation", FEATURE)]
+    assert events(closure(FakeBoard([card(A, "\tFeature group: #10 Title\n", "In implementation"), card(B, GROUP)], BODIES))) == []
+
+
 def test_the_standing_catch_all_feature_and_epic_never_get_an_event():
     group = f"Feature group: #{CATCH_ALL_FEATURE}\n"
     board = FakeBoard([card(A, group, "Done"), card(B, group)], {CATCH_ALL_FEATURE: f"Parent epic: #{EPIC}\n"})

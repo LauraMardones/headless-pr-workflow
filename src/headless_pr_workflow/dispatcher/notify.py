@@ -28,7 +28,7 @@ from typing import Any, Mapping
 
 from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from ..next_step import CLAUDE_CODE, CODEX, LABEL as NEXT_STEP_LABEL, render as render_next_step
-from .facts import _Facts
+from .facts import _FEATURE_GROUP, _PARENT_EPIC, _Facts
 from .gateway import BoardCard, Gateway, GatewayError, mask_tokens
 from .session_blocker import decide_open_blocker
 from .write import Result
@@ -144,28 +144,15 @@ def drain_due(dry_run: bool) -> Result:
 
 # ── closure ───────────────────────────────────────────────────────────────────
 
-_FEATURE_GROUP_LINE = re.compile(r".*Feature group: #(\d+)")
-_PARENT_EPIC_LINE = re.compile(r".*Parent epic: #(\d+)")
-
-
 def _first_number(pattern: re.Pattern[str], body: str) -> int | None:
-    """The number of the first line of ``body`` that matches ``pattern`` (the last match on that line)."""
+    """The number of the first line of ``body`` that starts with the label of ``pattern`` (a quoted line does not count)."""
 
-    for line in body.splitlines():
-        match = pattern.match(line)
-        if match:
-            return int(match.group(1))
-    return None
-
-
-def _names(body: str, label: str, number: int) -> bool:
-    """Whether a line of ``body`` names ``<label>: #<number>`` and not a longer number (``#100`` is not ``#10``)."""
-
-    return re.search(rf"{label}: #{number}(?![0-9])", body, re.MULTILINE) is not None
+    match = pattern.search(body)
+    return int(match.group(1)) if match else None
 
 
 def _stories_of(cards: list[BoardCard], feature: int) -> list[BoardCard]:
-    return [c for c in cards if c.number is not None and _names(c.body, "Feature group", feature)]
+    return [c for c in cards if c.number is not None and _first_number(_FEATURE_GROUP, c.body) == feature]
 
 
 def _done(card: BoardCard, finished: set[int]) -> bool:
@@ -202,7 +189,7 @@ def closure_decision(gateway: Gateway, repo: str, story: int, story_body: str, f
     """The closure events due after ``story`` finished and the log lines; raises ``GatewayError`` when the board cannot be read."""
 
     finished = finished | {story}
-    feature = _first_number(_FEATURE_GROUP_LINE, story_body)
+    feature = _first_number(_FEATURE_GROUP, story_body)
     if feature is None:
         return [], []
     cards = gateway.list_board_items().cards
@@ -217,7 +204,7 @@ def closure_decision(gateway: Gateway, repo: str, story: int, story_body: str, f
         log.append(f"Feature #{feature}: all {len(stories)} stories Done. Queuing Slack notification ({FEATURE_EVENT}).")
         events.append(_event(gateway, repo, FEATURE_EVENT, feature, "Feature"))
     try:
-        epic = _first_number(_PARENT_EPIC_LINE, gateway.issue_body(feature))
+        epic = _first_number(_PARENT_EPIC, gateway.issue_body(feature))
     except GatewayError:
         epic = None
     if epic is None:
@@ -225,7 +212,7 @@ def closure_decision(gateway: Gateway, repo: str, story: int, story_body: str, f
     if epic == CATCH_ALL_EPIC:
         log.append(f"Epic #{epic} is the standing catch-all Epic: no {EPIC_EVENT}.")
         return events, log
-    features = sorted({c.number for c in cards if c.number is not None and _names(c.body, "Parent epic", epic)})
+    features = sorted({c.number for c in cards if c.number is not None and _first_number(_PARENT_EPIC, c.body) == epic})
     if not features:
         return events, log
     for number in features:
@@ -241,7 +228,7 @@ def closure_result(gateway: Gateway, repo: str, story: int, story_body: str, fin
     """``notify closure``: ``events`` (event, issue, context) due after ``story`` finished, and the ``log`` lines to print."""
 
     if dry_run:
-        feature = _first_number(_FEATURE_GROUP_LINE, story_body)
+        feature = _first_number(_FEATURE_GROUP, story_body)
         log = [] if feature is None else [f"[DRY RUN] Would check feature #{feature} closure after #{story} Done"]
         return Result("closure", "read", fields={"events": [], "log": log}, block=BLOCK)
     try:
