@@ -217,6 +217,8 @@ class Gateway(Protocol):
 
     def pr_reviews(self, number: int) -> list[dict[str, Any]]: ...
 
+    def pr_draft_events(self, number: int) -> list[dict[str, Any]]: ...
+
     def check_runs(self, sha: str) -> dict[str, Any]: ...
 
 
@@ -660,6 +662,20 @@ class GhGateway:
         step = f"read reviews of PR #{number}"
         output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/pulls/{number}/reviews?per_page=100"])
         return self._pages(step, output, what="reviews")
+
+    def pr_draft_events(self, number: int) -> list[dict[str, Any]]:
+        """The ``ready_for_review`` and ``convert_to_draft`` events of PR ``number`` (all pages, issue #823).
+
+        Each as ``{"event", "created_at"}``, in the order of the issue events API.
+        """
+
+        step = f"read draft events of PR #{number}"
+        output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/issues/{number}/events?per_page=100"])
+        return [
+            {"event": event["event"], "created_at": str(event.get("created_at") or "")}
+            for event in self._pages(step, output, what="issue events")
+            if event.get("event") in ("ready_for_review", "convert_to_draft")
+        ]
 
     def check_runs(self, sha: str) -> dict[str, Any]:
         """The check-runs document of commit ``sha`` (``{"check_runs": [...]}``, the first 100 runs)."""
