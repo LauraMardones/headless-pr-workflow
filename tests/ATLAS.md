@@ -138,6 +138,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_script_only_phases_docs.py`](test_dispatcher_script_only_phases_docs.py) — /merge and /cleanup are documented as script-only dispatcher phases (issue #264). (50 lines)
 - [`test_dispatcher_self_edit.py`](test_dispatcher_self_edit.py) — A session that edits scripts/dispatcher-invoke.sh must not derail the run (issue #345). (78 lines)
 - [`test_dispatcher_session_blocker.py`](test_dispatcher_session_blocker.py) — A session that ends without a PR because of an open blocker (issue #533). (863 lines)
+- [`test_dispatcher_session_own_blocker.py`](test_dispatcher_session_own_blocker.py) — An /implement session that ends in its own decision blocker on a draft PR is not counted as failed (issue #1052). (207 lines)
 - [`test_dispatcher_shell_size.py`](test_dispatcher_shell_size.py) — Shell-size ceiling for the dispatcher (issue #680, Epic #519, Feature #526). (121 lines)
 - [`test_dispatcher_start_commit_pin.py`](test_dispatcher_start_commit_pin.py) — The whole dispatcher run uses the code of its start commit (issue #1038). (175 lines)
 - [`test_dispatcher_state_block.py`](test_dispatcher_state_block.py) — Block 3, saved state: ``hpw dispatcher state`` (issue #434, ADR-014). (415 lines)
