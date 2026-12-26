@@ -91,7 +91,11 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
 - **E2:** A catch-all finding is refined without the PO only when it is allowed maintenance (M1–M11 under Decisions; M11 added 2026-12-05). Every other finding reaches the PO. A finding whose content a merged Epic spec decides is refined under the catch-all Feature only after the PO approves it as a one-off with a reply on the issue (added 2026-12-06).
   - **Verified by:** #504's closure evidence (its E2 proof): one allowed finding refined with no PO action; one finding that is not allowed, such as a refactoring on its own, raised as a decision blocker; and one PO one-off, such as #787, whose `scripts/refine-check` run passes `catch_all_sort` with the PO's reply linked, together with a passing test in which a one-off entry whose linked comment the PO did not write fails the check.
 - **E3:** The PO never gets a closure request or a closure verification for this Epic or its catch-all Feature, even when the catch-all is empty.
-  - **Verified by:** the second Feature's closure evidence: the catch-all Feature with every issue closed, no `feature_closure_confirmation` or `epic_closure_approval` notification for it or for this Epic, and `/verify-closure 530` refusing with a stated reason.
+  - **Verified by:** the closure evidence of Feature #539, recorded at one `main` SHA that contains the fix of #1045 (changed 2026-12-26):
+    1. The required `pytest` check on that SHA is green. Its regression tests show that the catch-all Feature never gets `feature_closure_confirmation` and this Epic never gets `epic_closure_approval`, also when every catch-all story is Done, and that the log names each skip.
+    2. `hpw dispatcher notify closure` run against the real board, for a catch-all story, with every open catch-all story named in `--finished` so that it counts as Done. The output has no event for the catch-all Feature or this Epic, and it has both skip lines. As a control, the same command for a finished story of an ordinary Feature whose stories are all Done returns `feature_closure_confirmation` for that Feature. The evidence states the commands, the SHA and the full output. The catch-all does not have to be empty.
+    3. A real dispatcher log that names the skip of this Epic. Run 48232080000 (2026-12-09, before the fix of #1045) is accepted. If a later run with the fix has logged a skip of the catch-all Feature or this Epic, the first such run is linked too.
+    4. `/verify-closure 530` refuses with a stated reason.
 - **E4:** Everything except the board runs under the App's token, and dispatcher and board-status runs fail less often on the shared API rate limit than before the switch.
   - **Verified by:** the closure evidence of the Feature that delivers the account: the dispatcher and board-status runs over seven days after the switch, with the share failed on `could not read the work in flight` or `API rate limit exceeded` lower than the baseline of 11 failed runs in 40 (#626, 2026-11-21); a session the dispatcher started that pushed with the App's token; and a `scripts/merge-gate-summary` run under the App that reports its checks, not `required-unavailable`.
 
@@ -120,6 +124,20 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** the closure evidence of the Feature that delivers it: a passing test of the run-log list, with one issue of each kind listed oldest first and a younger one left out; and a passing test that one Slack event is queued when an item passes 5 days and none on a later run.
 
 ## Decisions
+
+### Evidence that the catch-all is skipped, without an empty catch-all (E3) — 2026-12-26
+
+Scope change of E3's **Verified by** only. The criterion E3 and the standing exception of 2026-11-13 are unchanged. No Epic criterion and no Feature is added.
+
+Problem: E3's evidence required every issue of the catch-all Feature #538 to be closed when #539 closes. The catch-all is refilled all the time, so that depends on chance and not on whether the code works. #823 was open when `/verify-closure 539` ran on `main` at `352cd6f` (2026-12-25). On 2026-12-26, 2 of the 31 catch-all issues were open (#823, #1048).
+
+A trial in this session ran `closure_decision` on the real issue data with every catch-all story set to Done, on a board built from that data. At `352cd6f` it gave no event and no skip line, because of the defect #1045. At `2bcdc15`, with the fix, it gave no event and both skip lines. The absence of an event therefore proves nothing alone: the defective rule passes that check too.
+
+**Chosen (evidence for the all-Done case):** The dispatcher's own command, `hpw dispatcher notify closure`, against the real board, with the open catch-all stories in `--finished`. It uses the real board read and the real rule, and it only prints its result; `scripts/dispatcher-invoke.sh` registers the events. The output must have no event for the two numbers, both skip lines, and a control in which an ordinary Feature gets its event.
+**Rejected:** A replay of `closure_decision` on issue data read from GitHub, with the same requirements — it runs without board access, but its board is constructed, so it hides faults in the board read. The same replay without required skip lines or a control — the defective rule before #1045 passes it. The evidence as it was, with every catch-all issue closed — it waits for a coincidence.
+
+**Chosen (dispatcher log):** Run 48232080000 is accepted, although it is from before the fix of #1045. It shows a real run that asked the rule, logged the skip of this Epic, and registered and delivered the event of Feature #805. It does not show the fixed rule or a skip of the catch-all Feature; items 1 and 2 of the evidence do. A later run with the fix is linked if one exists.
+**Rejected:** Requiring a log from a run with the fix — it depends on which story finishes when, the same coincidence this change removes.
 
 ### Evidence for a move to an unrefined Feature (E15) — 2026-12-21
 
