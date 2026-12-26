@@ -14,6 +14,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`phase_script_fakes.py`](phase_script_fakes.py) — Fakes for tests of scripts/dispatcher-merge.sh and scripts/dispatcher-cleanup.sh (issue #264). (157 lines)
 - [`script_tools.py`](script_tools.py) — Shared bash and ``PATH`` selection for tests that run the repository's shell scripts (issue #384). (190 lines)
 - [`test_ac_summary.sh`](test_ac_summary.sh) — Deterministic tests for scripts/ac-summary.sh (issue #211). (120 lines)
+- [`test_adapters_opus_tradeoff.py`](test_adapters_opus_tradeoff.py) — The Opus allowance trade-off in docs/ADAPTERS.md weighs the labelled baseline (issue #1054, F3.7). (28 lines)
 - [`test_adr_format.py`](test_adr_format.py) — Deterministic header checks for every docs/decisions/ADR-*.md file (issue #311). (98 lines)
 - [`test_app_token_proof.py`](test_app_token_proof.py) — The App token proof script and workflow (issue #664, F3.1). (263 lines)
 - [`test_approval_check.py`](test_approval_check.py) — Tests of the approval check: a current, stale, missing or change-requesting review decides the approval status. (324 lines)
