@@ -41,7 +41,7 @@ Detailed maps of the dispatcher:
 - [`rule_guard.py`](rule_guard.py) — Guard against a second implementation of a registered dispatcher rule (issue #570). (66 lines)
 - [`rules.py`](rules.py) — Registry of the dispatcher's next-step decision rules (issue #555, ADR-014 §7). (378 lines)
 - [`scheduler.py`](scheduler.py) — Scheduler rule: ``hpw dispatcher scheduler next`` (issue #473, ADR-010, ADR-014). (528 lines)
-- [`session_blocker.py`](session_blocker.py) — Session-blocker rule: ``hpw dispatcher session-blocker read`` (issue #533, ADR-014). (603 lines)
+- [`session_blocker.py`](session_blocker.py) — Session-blocker rule: ``hpw dispatcher session-blocker read`` (issue #533, ADR-014). (635 lines)
 - [`shell_size.py`](shell_size.py) — Discover dispatcher shell files counted by the refinement and CI gates. (29 lines)
 - [`state.py`](state.py) — Block 3: saved state (ADR-014 → Decision → 3 → Block 3, issue #434). (399 lines)
 - [`status.py`](status.py) — Status rule: ``hpw dispatcher status read`` (issue #258, ADR-010, ADR-014). (341 lines)

@@ -55,7 +55,7 @@ After a set number of failed sessions the dispatcher starts no new session and t
 
 **What counts as a failed session.** A model session the dispatcher started (`/implement` including a fix round, `/review`, `/refine`) that ends as a session error: a non-zero exit, no `result`, a `result` that is not a success, the wall-clock bound, a 401, or an `/implement` that exited `0` with no open linked PR and neither a blocker of its own nor a hand-off outcome (F1.3).
 
-**What does not count.** A provider usage-limit stop, a session that ends in a decision or other blocker it declared itself (F1.1, F1.2), a refused start (usage limit, allowance or reserve), `/merge` and `/cleanup` (script-only phases, no model session), and a session that succeeded.
+**What does not count.** A provider usage-limit stop, a session that ends in a decision or other blocker it declared itself (F1.1, F1.2; with no PR, and since #1052 also on a draft PR with no conflict and no turn-budget hand-off when the blocker is the session's open `Type: decision` declaration by `/implement <n>`, the outcome `draft_own_decision`, which posts no blocker and records no failed-session marker), a refused start (usage limit, allowance or reserve), `/merge` and `/cleanup` (script-only phases, no model session), and a session that succeeded.
 
 **The window.** The stop trips when the threshold is reached within a rolling 24 hours. The failures need not follow each other. The window is a constant (`WINDOW_HOURS` in `src/headless_pr_workflow/dispatcher/failure_stop.py`), not a setting.
 
