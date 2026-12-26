@@ -545,6 +545,9 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 
 ## Checked Against
 
+- 2026-12-26 (E3 evidence) — the decision "The standing exception is the constants in the catch-all module" (2026-11-13): no conflict; only the evidence changes. ADR-008 item 5: the change comes as a spec PR. The container rule and the fixed criteria list (E12): no conflict; no criterion or Feature is added.
+- 2026-12-26 (E3 evidence) — Feature #539, F2.1: conflict in its **Verified by**, which requires "the dispatcher log at this Feature's closure". Not changed here. Resolved by a re-refinement of #539 after this spec PR merges (Dependencies).
+- 2026-12-26 (E3 evidence) — `closure_decision` in `src/headless_pr_workflow/dispatcher/notify.py`, `notify_closure_if_complete` in `scripts/dispatcher-invoke.sh`, `tests/test_dispatcher_notify.py`, `tests/test_verify_closure_command_catch_all.py` and `docs/DISPATCHER-DECISIONS.md` (`closure_notify`), read on `main` at `2bcdc15`: no conflict. No code change is needed for the new evidence.
 - 2026-12-21 — Epic #530’s 2026-12-13 decision to use #699 as the first case conflicts with its actual move to F4.1. The PO's decision on #911 supersedes that evidence requirement only. ADR-008 item 5 and ADR-009 items 5–6 apply. The spec PR records the change and Feature breakdown remains just in time. ADR-010 and ADR-011 require no change.
 - `docs/REFINEMENT-PIPELINE.md` → Catch-all sort and `scripts/refine-check` currently skip the sort check after a move. Feature #911 must demonstrate both outcomes for an unrefined target under E15.
 
@@ -687,6 +690,10 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 
 ## Dependencies
 
+- #1045 — the fix of the closure rule must be on the `main` SHA that #539 is verified on. Merged 2026-12-26 with PR #1046 (`2bcdc15`). The new E3 evidence does not replace it: the skip lines it requires are missing without the fix (2026-12-26).
+- #539 — re-refined after this spec PR merges and before `/verify-closure 539`. F2.1 requires "the dispatcher log at this Feature's closure"; the re-refinement aligns that evidence with E3 (2026-12-26).
+- The command in E3's evidence needs `gh` with GraphQL and read access to the board, so it runs in a local session, not in a Claude Code cloud session (2026-12-26).
+- Order: the PO runs `/verify-closure` for #784, #785, #794, #908, #909, #910 and #912 before merging this spec PR. The merge makes the refinement of every open issue under this Epic stale. This is an order the PO chose, not a condition for the merge (2026-12-26).
 - #504 — E1 and E2 are verified through its closure evidence. Order: this spec merges, the Tech Lead creates the catch-all Feature, #504's F1 (#513) and F2 (#514) can start, #504 closes, E1 and E2 are verified. A chain, not a cycle.
 - #516 and #517 need this Epic's number (#530) and the catch-all Feature's number as constants in `src/headless_pr_workflow/catch_all.py`. The Feature's number exists only after the Epic refinement.
 - The documents that follow from the account decision (2026-11-21): a separate PR changes `docs/DISPATCHER-CONFIG.md` and ADR-012 (and ADR-014's wording if needed). It is a decision-document PR that the PO merges (ADR-011 item 5). #626 stays blocked until this spec and that PR merge.
@@ -723,6 +730,12 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 
 - **Risk:** A test appears green because the check skips issues that have left the catch-all. **Mitigation:** Check for an explicit pass with the covering section and an explicit failure when only that section is removed. A skip satisfies neither case.
 - **Risk:** Verification waits indefinitely for a real move. **Mitigation:** At closure, include the first qualifying move if one occurred. Otherwise use the test alone.
+
+### E3 closure evidence — 2026-12-26
+
+- **Risk:** A rule that does nothing looks like a rule that skips. **Mitigation:** Both skip lines are required, and a control shows that an ordinary Feature gets its event.
+- **Risk:** An open catch-all story is left out of `--finished`. **Mitigation:** The rule then prints no skip line, so the evidence fails instead of passing.
+- **Risk:** #539 is still blocked after this change, because F2.1 keeps its old evidence. **Mitigation:** #539 is re-refined before `/verify-closure 539`, and that refinement changes F2.1's evidence, not only its spec line.
 
 Lessons read: none matched
 
