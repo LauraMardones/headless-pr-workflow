@@ -17,6 +17,7 @@ import re
 from typing import Any, Mapping
 
 from ..catch_all import CATCH_ALL_FEATURE
+from . import implement_answer
 from .gateway import Gateway, GatewayError
 from .write import _UNBLOCK_LINE, DEFAULT_PO_LOGIN, Result, log
 
@@ -508,6 +509,27 @@ def story_type_label(labels: list[str]) -> str | None:
     return kind if kind in STORY_TYPES else None
 
 
+class _OpenPrs:
+    """The open PRs, read only when the rule asks for them: a story with no candidate answer reads none (#1051)."""
+
+    def __init__(self, gateway: Gateway) -> None:
+        self.gw = gateway
+
+    def __iter__(self) -> Any:
+        return iter(self.gw.list_open_prs())
+
+
+def _answered_implement_decision(facts: _Facts, number: int, comments: list[dict[str, Any]]) -> bool:
+    """The PO's ``/unblock`` is an *``/implement`` answer* (``implement_answer.read_implement_answer``, #823, #1051):
+    the story keeps its refinement. Open PRs that cannot be read give no answer (fail closed)."""
+
+    try:
+        found = implement_answer.read_implement_answer(facts.gw, facts, number, comments, _OpenPrs(facts.gw))  # type: ignore[arg-type]
+    except GatewayError:
+        return False
+    return found is not None
+
+
 def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, dict[str, Any]],
               parent: int | None) -> dict[str, Any]:  # fmt: skip
     number = int(issue["number"])
@@ -563,7 +585,8 @@ def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, 
     if blocker["state"] == "open":
         refined = False
         reasons.append("open-decision-blocker")
-    elif blocker["state"] == "unblocked" and str(entry["refinement"]["created_at"] or "") <= blocker["unblocked_at"]:
+    elif (blocker["state"] == "unblocked" and str(entry["refinement"]["created_at"] or "") <= blocker["unblocked_at"]
+          and not _answered_implement_decision(facts, number, comments)):
         refined = False
         reasons.append("summary-before-unblock")
     entry["refined"] = refined
