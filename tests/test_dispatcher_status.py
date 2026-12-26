@@ -778,6 +778,9 @@ def test_reader_gives_a_stale_story_with_an_open_pr_the_pr_status_and_logs_it(gw
     gw.comment(31, summary())
     gw.add_pr(60, "Closes #30", draft=True)
     items = by_number(read_status(gw, "o/r", env={"DECISION_BLOCKER_PO_LOGIN": PO}))
+    logged = [ln for ln in capsys.readouterr().err.splitlines() if ln.startswith("[STATUS] #30 ")]
+    assert len(logged) == 1
+    assert "In implementation" in logged[0] and "PR #60" in logged[0] and "spec record is stale" in logged[0]
     assert items[30]["status"] == "In implementation" and "PR #60" in items[30]["fact"]
     assert "spec record is stale" in items[30]["fact"]
     assert items[31]["status"] == "Not refined"  # stale with no open PR

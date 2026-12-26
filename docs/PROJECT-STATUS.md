@@ -44,7 +44,7 @@ The statuses are listed in the order of `STATUSES` in `status.py`. Each one name
 
 **Applies to:** all.
 
-**Fact:** the issue has no refinement for the current spec commit: it was never refined, it is a Feature not yet broken down, or it is stale after a scope change. This is the refinement queue, the issues the scheduler may refine next. A stale issue with an open linked PR shows the PR's status instead (see Precedence); no implementation session starts for it until it is re-refined (`docs/DISPATCHER-CONFIG.md` → Stale spec record).
+**Fact:** the issue has no refinement for the current spec commit: it was never refined, it is a Feature not yet broken down, or it is stale after a scope change. This is the refinement queue, the issues the scheduler may refine next. A stale issue with an open linked PR shows the PR's status instead (see Precedence); no implementation session starts for it until it is re-refined (`docs/DISPATCHER-REVIEW-LOOP.md` → Stale spec record).
 
 ### Blocked
 
@@ -119,7 +119,7 @@ Notes on the order:
 
 - An issue outside any open Epic that has an open linked PR shows the PR's status, not No spec.
 - A refined story under an Epic with no merged spec keeps its implementation statuses, because it can still be implemented.
-- An issue with a stale spec record and an open linked PR shows the PR's status (Mergeable, In review or In implementation), not Not refined, and no implementation session starts for it until it is re-refined (#460, #698; `docs/DISPATCHER-CONFIG.md` → Stale spec record). Without an open PR it stays Not refined.
+- An issue with a stale spec record and an open linked PR shows the PR's status (Mergeable, In review or In implementation), not Not refined, and no implementation session starts for it until it is re-refined (#460, #698; `docs/DISPATCHER-REVIEW-LOOP.md` → Stale spec record). Without an open PR it stays Not refined.
 
 ### Hand-off to review
 
