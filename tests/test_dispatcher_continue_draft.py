@@ -1,9 +1,8 @@
 """A draft PR left by a failed or silent /implement session is continued; a failed session's head gets an owner (issue #578).
 
-The PO's answer to an ``/implement`` decision blocker continues the draft too, with the plan's log text (issue #1051).
-
 Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in ``tests/dispatcher_fakes.py``.
-The pure rule is tested in ``tests/test_dispatcher_in_flight.py``.
+The pure rule is tested in ``tests/test_dispatcher_in_flight.py``; the PO's answer to an ``/implement`` decision
+blocker continues the draft too, with the plan's log text (issue #1051).
 """
 
 from __future__ import annotations
