@@ -32,6 +32,17 @@ def _chain(node: ast.AST) -> tuple[list[str], bool]:
     return parts[::-1], head
 
 
+_LAUNCHER = "scripts/<name>"
+
+
+def _dynamic_script(node: ast.BinOp) -> bool:
+    """True for `<dir> / "scripts" / <name>` where the script name is a variable: a harness that runs any script."""
+    left = node.left
+    return (not (isinstance(node.right, ast.Constant) and isinstance(node.right.value, str))
+            and isinstance(left, ast.BinOp) and isinstance(left.op, ast.Div)
+            and isinstance(left.right, ast.Constant) and left.right.value == "scripts")
+
+
 def _scan(node: ast.AST) -> tuple[list[tuple[str, bool]], set[str]]:
     """Path-like strings (with whether the path is a suffix) and variable names in `node`; reads of a file are skipped."""
     refs: list[tuple[str, bool]] = []
@@ -52,6 +63,8 @@ def _scan(node: ast.AST) -> tuple[list[tuple[str, bool]], set[str]]:
         elif isinstance(item, ast.Name):
             names.add(item.id)
         elif isinstance(item, ast.BinOp) and isinstance(item.op, ast.Div):
+            if _dynamic_script(item):
+                refs.append((_LAUNCHER, False))
             parts, head = _chain(item)
             if parts:
                 refs.append(("/".join(parts), not head))
@@ -123,32 +136,64 @@ def _candidates(root: str, module: str, names: list[str]) -> list[str]:
     return [f"{base}.py", f"{base}/__init__.py", *(f"{base}/{n}.py" for n in names)]
 
 
-def _python_facts(path: str, text: str, changed: set[str], known: set[str]) -> tuple[set[str], set[str]]:
-    """Changed files this Python test source imports or runs, and the `tests/` sources it imports."""
+def _script_names(tree: ast.AST, changed: set[str]) -> set[str]:
+    """Changed scripts whose file name is passed as a string argument of a call (for a harness that runs it by name)."""
+    return {f"scripts/{a.value}" for call in ast.walk(tree) if isinstance(call, ast.Call)
+            for a in [*call.args, *(k.value for k in call.keywords)]
+            if isinstance(a, ast.Constant) and isinstance(a.value, str) and re.search(r"[-.]", a.value)
+            and f"scripts/{a.value}" in changed}
+
+
+def _python_facts(path: str, text: str, changed: set[str], known: set[str]) -> tuple[set[str], set[str], bool, set[str]]:
+    """Changed files this Python test source imports or runs, the `tests/` sources it imports,
+    whether it runs a script it is given by name, and the changed scripts it names in calls."""
     try:
         tree = ast.parse(text)
     except SyntaxError:
-        return set(), set()
+        return set(), set(), False, set()
     reached, helpers = set(), set()
     for module, names in _names(path, tree):
         reached |= {c for c in _candidates("src/", module, names) if c in changed}
         modules = [module] if not module.startswith("tests.") else [module, module[len("tests."):]]
         for mod in modules:
             helpers |= {c for root in ("tests/", "") for c in _candidates(root, mod, names) if c in known and c != path}
+    launcher = False
     for ref, suffix in _executed_refs(tree):
+        if ref == _LAUNCHER:
+            launcher = True
+            continue
         reached |= {c for c in changed if c == ref or ref.endswith("/" + c) or (c.endswith("/" + ref) and (suffix or "/" in ref))}
-    return reached, helpers
+    return reached, helpers, launcher, _script_names(tree, changed)
 
 
-def _shell_facts(path: str, text: str, changed: set[str], known: set[str]) -> tuple[set[str], set[str]]:
-    reached = set()
+def _mentions(changed: set[str], text: str) -> set[str]:
+    return {c for c in changed if re.search(r"(?<![\w.-])" + re.escape(c) + r"(?![\w-]|\.\w)", text)}
+
+
+def _shell_facts(path: str, text: str, changed: set[str], known: set[str]) -> tuple[set[str], set[str], bool, set[str]]:
+    """A path counts when an executing line names it, or uses a variable that an earlier line assigned from it."""
+    reached: set[str] = set()
+    bound: dict[str, set[str]] = {}
     for line in text.splitlines():
-        words = line.strip().removeprefix("if ").removeprefix("! ").split()
+        line = line.strip()
+        for prefix in ("if ", "! ", "local ", "export ", "readonly ", "declare "):
+            line = line.removeprefix(prefix)
+        assign = re.match(r"(\w+)=(.*)", line)
+        if assign and not assign.group(2).startswith(("$(", "`")):
+            bound[assign.group(1)] = _mentions(changed, assign.group(2)) | set().union(
+                *(bound.get(v, set()) for v in re.findall(r"\$\{?(\w+)", assign.group(2))))
+            continue
+        if assign:
+            line = assign.group(2).lstrip("$(`").strip()
+        line = re.sub(r"^(?:(?:done|then|do|else)\s+)?(?:<\s*)?(?:<\(|\$\(|`)?\s*", "", line)
+        words = line.split()
         if not words or words[0] in _SHELL_READS or words[0].startswith(("#", "[")) or words[0] == "test":
             continue
-        reached |= {c for c in changed if re.search(r"(?<![\w.-])" + re.escape(c) + r"(?![\w-]|\.\w)", line)}
+        reached |= _mentions(changed, line)
+        for var in re.findall(r"\$\{?(\w+)", line):
+            reached |= bound.get(var, set())
     helpers = {m for m in _SHELL_SOURCE.findall(text) if m in known and m != path}
-    return reached, helpers
+    return reached, helpers, False, set()
 
 
 def run_only_tests(paths: list[str], sources: dict[str, str]) -> dict[str, str]:
@@ -157,9 +202,12 @@ def run_only_tests(paths: list[str], sources: dict[str, str]) -> dict[str, str]:
     known = set(sources)
     facts = {p: (_shell_facts if p.endswith(".sh") else _python_facts)(p, t, changed, known) for p, t in sources.items()}
 
+    def launches(path: str, seen: frozenset = frozenset()) -> bool:
+        return facts[path][2] or any(launches(h, seen | {path}) for h in facts[path][1] if h not in seen)
+
     def reach(path: str, seen: frozenset = frozenset()) -> set[str]:
-        direct, helpers = facts[path]
-        return direct.union(*(reach(h, seen | {path}) for h in helpers if h not in seen))
+        direct, helpers, _, named = facts[path]
+        return (direct | (named if launches(path) else set())).union(*(reach(h, seen | {path}) for h in helpers if h not in seen))
 
     out = {}
     for path in sorted(sources):

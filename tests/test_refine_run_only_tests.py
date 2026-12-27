@@ -159,3 +159,30 @@ def test_the_run_only_entry_form_is_read_as_the_same_path_by_refine_check_and_fa
     body = "## Files affected\n\n- `scripts/zz-a`\n- `tests/test_a.py` (runs `scripts/zz-a`)\n"
     entries, bad = mod.inventory_paths(mod.parse_sections(body))
     assert not bad and [p for p, _ in entries] == files_affected(body) == ["scripts/zz-a", "tests/test_a.py"]
+
+
+HARNESS = ('import subprocess\nfrom pathlib import Path\nREPO_ROOT = Path(__file__).parent.parent\n\nclass H:\n'
+           '    def run(self, script, *args):\n        return subprocess.run(["bash", (REPO_ROOT / "scripts" / script).as_posix(), *args])\n')
+HARNESS_USER = 'from tests.phase_script_fakes import H\n\ndef test_x():\n    H().run("dispatcher-merge.sh", "1")\n'
+
+
+def test_a_script_passed_by_name_to_a_harness_that_runs_scripts_must_be_listed():
+    sources = {"tests/phase_script_fakes.py": HARNESS, "tests/test_m.py": HARNESS_USER}
+    status, detail = evaluate(["scripts/dispatcher-merge.sh"], sources)
+    assert status == "fail" and "tests/test_m.py runs scripts/dispatcher-merge.sh" in detail
+    assert evaluate(["scripts/dispatcher-merge.sh", "tests/test_m.py", "tests/phase_script_fakes.py"], sources)[0] == "pass"
+    # a name passed to a call with no harness behind it is not an execution
+    assert evaluate(["scripts/dispatcher-merge.sh"], {"tests/test_m.py": HARNESS_USER.replace("from tests.phase_script_fakes import H", "H = print")})[0] == "pass"
+
+
+def test_a_shell_path_assignment_or_read_through_a_variable_or_substitution_is_not_a_run():
+    reads = 'SCRIPT="scripts/refine-check"\ngrep x "$SCRIPT"\nf="$REPO/scripts/refine-check"\nn=$(grep -c y "$f")\nbody=$(sed -n 1p scripts/refine-check)\n'
+    assert evaluate([SCRIPT], {"tests/test_r.sh": reads})[0] == "pass"
+    runs = 'SCRIPT="scripts/refine-check"\nbash "$SCRIPT" --issue 1\n'
+    assert evaluate([SCRIPT], {"tests/test_r.sh": runs})[0] == "fail"
+
+
+def test_a_shell_function_that_only_greps_the_script_through_a_local_variable_is_not_a_run():
+    reads = ('check() {\n    local f="$REPO_ROOT/scripts/refine-check" n=0\n    n=$(grep -c x "$f")\n'
+             '    while read -r l; do n=1; done < <(grep -n y "$f")\n}\n')
+    assert evaluate([SCRIPT], {"tests/test_r.sh": reads})[0] == "pass"
