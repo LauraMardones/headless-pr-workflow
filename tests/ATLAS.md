@@ -165,7 +165,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_implement_file_size_command.py`](test_implement_file_size_command.py) — implement.md step 11 keeps the file size rule of Epic #733 (issue #972). (45 lines)
 - [`test_implement_main_conflict_command.py`](test_implement_main_conflict_command.py) — implement.md keeps the merge-conflict text of issue #381. (36 lines)
 - [`test_implement_premortem_command.py`](test_implement_premortem_command.py) — Content assertions that .claude/commands/implement.md asks for the failure-path pre-mortem in its self-review step. (76 lines)
-- [`test_issue_parent_note_workflow.py`](test_issue_parent_note_workflow.py) — The issue parent note workflow (issue #699, Feature #856 F4.1, F4.5): triggers, concurrency, guard, token. (85 lines)
+- [`test_issue_parent_note_workflow.py`](test_issue_parent_note_workflow.py) — The issue parent note workflow (issue #699, Feature #856 F4.1, F4.5): triggers, concurrency, guard, token. (88 lines)
 - [`test_lessons.py`](test_lessons.py) — Tests for scripts/lessons and the lessons reading rule (issue #863). (196 lines)
 - [`test_local_pytest_setup.py`](test_local_pytest_setup.py) — The local pytest loop on any OS and checkout matches CI (issue #384). (320 lines)
 - [`test_merge_gate_summary.py`](test_merge_gate_summary.py) — Tests of scripts/merge-gate-summary: its argument checks, dry-run output and gate lines. (453 lines)
