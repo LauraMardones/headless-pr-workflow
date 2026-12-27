@@ -30,7 +30,7 @@ Detailed maps of the dispatcher:
 - [`facts.py`](facts.py) — Facts reader: ``hpw dispatcher facts read`` (issue #283, ADR-010, ADR-014). (684 lines)
 - [`failure_stop.py`](failure_stop.py) — The failure stop (issue #503, Epic #160 spec → E8, Feature #560 → F1.4). (361 lines)
 - [`gateway.py`](gateway.py) — The one gateway between the dispatcher building blocks and GitHub (ADR-014 → Decision → 2). (880 lines)
-- [`implement_answer.py`](implement_answer.py) — The *``/implement`` answer* rule (issue #823, Feature #878 → F4.1, F4.4). (152 lines)
+- [`implement_answer.py`](implement_answer.py) — The *``/implement`` answer* rule (issue #823, Feature #878 → F4.1, F4.4). (157 lines)
 - [`in_flight.py`](in_flight.py) — In-flight rule: ``hpw dispatcher in-flight plan`` (issue #475, ADR-010, ADR-014). (677 lines)
 - [`marker.py`](marker.py) — Block 2: markers under the dispatcher's own account (ADR-014 → Decision → 3 → Block 2, issue #433). (320 lines)
 - [`merge_step.py`](merge_step.py) — The merge-step outcome (issue #681, Epic #519, Feature #526). (383 lines)

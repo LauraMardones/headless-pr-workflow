@@ -74,7 +74,8 @@ _SUMMARY_COMMAND_IMPLEMENT = re.compile(r"^[ \t]*Command:[ \t]*implement[ \t]*$"
 _SUMMARY_NEXT = re.compile(r"^[ \t]*Next:[ \t]*([A-Za-z]+)[ \t]*$", re.M | re.I)
 _TURN_BUDGET = re.compile(r"turn limit\s+(\d+),\s*hand-off at\s+(\d+)", re.I)
 _MARKER_HEAD = re.compile(r"<!-- hpw:dispatcher [^>]*\bhead=([0-9a-fA-F]+)")
-_WAIVER_QUESTION = re.compile(r"^[ \t]*Question:.*\bwaiv", re.M | re.I)  # implement.md step 17's waiver blocker
+# implement.md step 17's waiver blocker; ``implement_answer.implement_declaration`` is its one reader (#1065)
+_WAIVER_QUESTION = re.compile(r"^[ \t]*Question:.*\bwaiv", re.M | re.I)
 
 
 def _lifts(body: str) -> bool:
@@ -144,16 +145,15 @@ def turn_budget_handoff(facts: _Facts, comments: list[dict[str, Any]]) -> dict[s
 
 def open_implement_declaration(facts: _Facts, comments: list[dict[str, Any]], story: int) -> dict[str, Any] | None:
     """The story's open ``Type: decision`` declaration by ``/implement <story>`` as ``{url, declared_by, created_at}``,
-    or ``None`` (issue #1052). ``implement_declaration`` (#823) says who declared it and ``decide_open_blocker`` whether
-    it is open; a declaration of anyone else and the waiver blocker of a fix round (a ``Question:`` line with a form of
-    "waive", AC 6) do not count. Pure: no gateway, no model, no write."""
+    or ``None`` (issue #1052). ``implement_declaration`` (#823) says who declared it and leaves out the waiver blocker of
+    a fix round (a ``Question:`` line with a form of "waive", #1065), and ``decide_open_blocker`` whether it is open; a
+    declaration of anyone else does not count. Pure: no gateway, no model, no write."""
 
     from .implement_answer import implement_declaration
 
     def kept(comment: dict[str, Any]) -> bool:
         body = str(comment.get("body") or "")
-        return not _DECLARATION.search(body) or (implement_declaration(facts, comment, story)
-                                                 and not _WAIVER_QUESTION.search(body))  # fmt: skip
+        return not _DECLARATION.search(body) or implement_declaration(facts, comment, story)
 
     found = decide_open_blocker(facts, [c for c in comments if kept(c)], types=("decision",),
                                 exclude_declarers=AUTOMATION_DECLARERS)  # fmt: skip
