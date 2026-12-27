@@ -1,8 +1,15 @@
-"""``implement.md`` declares a decision blocker the *``/implement`` answer* rule can read and records its answer (issue #823, AC 6, AC 7)."""
+"""``implement.md`` declares a decision blocker the *``/implement`` answer* rule can read and records its answer (issue #823, AC 6, AC 7).
+
+The rule leaves out the waiver blocker by the ``Question:`` wording step 17 prescribes (issue #1065, AC 5).
+"""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+from headless_pr_workflow.dispatcher.implement_answer import implement_declaration
+from tests.test_dispatcher_implement_answer import STORY, _facts, blocker
 
 ROOT = Path(__file__).resolve().parents[1]
 IMPLEMENT = (ROOT / ".claude" / "commands" / "implement.md").read_text(encoding="utf-8")
@@ -16,7 +23,9 @@ def _line(anchor: str) -> str:
 
 def _step(number: int) -> str:
     start = IMPLEMENT.index(f"\n{number}. ")
-    return IMPLEMENT[start:IMPLEMENT.index(f"\n{number + 1}. ", start)]
+    end = IMPLEMENT.find(f"\n{number + 1}. ", start)
+    last = re.compile(r"\n\n(?=\S)").search(IMPLEMENT, start + 1)  # the last step ends at the next unindented text
+    return IMPLEMENT[start:end if end != -1 else last.end() if last else len(IMPLEMENT)]
 
 
 def test_every_decision_blocker_names_its_implement_session():
@@ -43,3 +52,12 @@ def test_a_continued_session_records_the_answer_before_any_other_work():
         "The waiver blocker of step 17 is excluded",
     ):
         assert part in line, part
+
+
+def test_the_rule_leaves_out_the_waiver_blocker_step_17_prescribes():
+    line = _line("declare one `Type: decision` blocker on the story (Question: ")
+    assert line in _step(17)
+    question = re.search(r"\(Question: ([^;]+);", line)
+    assert question is not None
+    assert implement_declaration(_facts(), blocker(), STORY)
+    assert not implement_declaration(_facts(), blocker(question=question.group(1)), STORY), question.group(1)
