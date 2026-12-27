@@ -29,8 +29,8 @@ def comment(body: str, at: str, *, login: str = PO, kind: str = "User", associat
 
 
 def declaration(*, declared_by: str = f"claude-code (/implement #{STORY})", letters: str = "AB", type_: str = "decision",
-                spec_letter: str = "") -> str:  # fmt: skip
-    lines = ["## Blocked Declaration", f"Type: {type_}", "Checked: docs/PROJECT-STATUS.md", "Question: Which way?", "Options:"]
+                spec_letter: str = "", question: str = "Which way?") -> str:  # fmt: skip
+    lines = ["## Blocked Declaration", f"Type: {type_}", "Checked: docs/PROJECT-STATUS.md", f"Question: {question}", "Options:"]
     lines += [f"{x}) option {x} — consequence" for x in letters]
     lines += ["Recommendation: " + letters[0]]
     if declared_by:
@@ -200,6 +200,36 @@ def test_implement_declaration_recognizes_the_story():
     assert implement_declaration(facts, blocker(), STORY)
     assert not implement_declaration(facts, blocker(), 99)
     assert not implement_declaration(facts, blocker(type_="dependency"), STORY)
+
+
+# ── Issue #1065: the waiver blocker of a fix round is never an answer ───────
+
+
+@pytest.mark.parametrize("question", [
+    "waive the listed findings for this PR",
+    "Waive the listed findings for this PR",
+    "Should the PO WAIVE the findings?",
+    "Are the listed findings waived for this PR?",
+])  # fmt: skip
+def test_a_waiver_question_is_not_an_implement_declaration(question):
+    facts = _facts()
+    assert not implement_declaration(facts, blocker(question=question), STORY)
+    assert answer([blocker(question=question), REPLY]) is None
+
+
+def test_a_waiver_named_only_in_an_option_is_still_an_implement_declaration():
+    body = declaration().replace("A) option A — consequence", "A) waive the finding — it is tracked in a follow-up")
+    waiver_option = comment(body, "2026-12-20T15:00:00Z", login=BOT, kind="Bot", association="NONE", n=1)
+    assert "waive" in body and implement_declaration(_facts(), waiver_option, STORY)
+    found = answer([waiver_option, REPLY])
+    assert found is not None and found["letter"] == "A"
+
+
+def test_a_newer_waiver_blocker_after_an_answered_declaration_gives_no_answer():
+    comments = [blocker(), comment("Decision B\n/unblock", "2026-12-20T16:10:00Z"),
+                blocker("2026-12-21T09:00:00Z", question="waive the listed findings for this PR"),
+                comment("Decision A\n/unblock", "2026-12-21T10:00:00Z")]  # fmt: skip
+    assert answer(comments) is None
 
 
 # ── AC 5: no extra GitHub call without a candidate ──────────────────────────

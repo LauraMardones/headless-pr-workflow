@@ -31,8 +31,9 @@ CONVERTED = [{"event": "convert_to_draft", "created_at": LATER}]
 TEXT = f"continue /implement on PR #{PR} (the PO's answer to its decision blocker)"
 
 
-def declaration(declared_by: str = f"claude-code (/implement #{STORY})", spec_letter: str = "") -> str:
-    lines = ["## Blocked Declaration", "Type: decision", "Question: Which way?", "Options:", "A) a — x", "B) b — y",
+def declaration(declared_by: str = f"claude-code (/implement #{STORY})", spec_letter: str = "",
+                question: str = "Which way?") -> str:  # fmt: skip
+    lines = ["## Blocked Declaration", "Type: decision", f"Question: {question}", "Options:", "A) a — x", "B) b — y",
              "Recommendation: A", f"Declared by: {declared_by}"]  # fmt: skip
     for x in "AB":
         command = "`/spec 10` in Claude Code or Codex" if x == spec_letter else "`/unblock` (a reply on GitHub)"
@@ -67,11 +68,11 @@ class Gateway(FakeGateway):
 
 
 def story(gw: Gateway, *, declared_by: str | None = None, spec_letter: str = "",
-          reply: str = "Decision A\n\n/unblock") -> Gateway:  # fmt: skip
+          reply: str = "Decision A\n\n/unblock", question: str = "Which way?") -> Gateway:  # fmt: skip
     gw.add_issue(10, ["type:epic", "prio:P1"], spec_line())
     gw.add_issue(STORY, ["type:story", "prio:P2", f"executor:{EXECUTOR}"], story_body())
     gw.comment(STORY, summary())
-    gw.comment(STORY, declaration(declared_by or f"claude-code (/implement #{STORY})", spec_letter), login=BOT, kind="Bot")
+    gw.comment(STORY, declaration(declared_by or f"claude-code (/implement #{STORY})", spec_letter, question), login=BOT, kind="Bot")
     gw.comment(STORY, reply)
     return gw
 
@@ -180,6 +181,7 @@ NOT_ANSWERS = {
     "no-linked-open-pr": dict(gateway=dict(linked=False)),
     "waiver-on-a-ready-pr": dict(gateway=dict(draft=False)),
     "waiver-later-converted-to-draft": dict(gateway=dict(draft=True, events=CONVERTED)),
+    "waiver-question-on-a-draft-pr": dict(gateway=dict(draft=True), question="waive the listed findings for this PR"),
     "chosen-option-names-spec": dict(spec_letter="A"),
     "no-single-decision-letter": dict(reply="Decision A\nDecision B\n\n/unblock"),
     "draft-events-unreadable": dict(gateway=dict(events=None)),
