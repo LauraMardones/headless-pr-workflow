@@ -85,3 +85,5 @@ Issue / PR: #<issue-number>
 Catch-all sort: <moved to #<feature> (F<k>.<m>) | moved to #<feature> (covering spec section) | maintenance M<n> | PO one-off <link> | decision M<n> | decision general-line>
 Next action: <"Sorted; refinement next", or "Needs PO decision — <next step>">
 ```
+
+When the sort ends in a decision (outcome 4), `Next action:` is `Needs PO decision — <next step>`, with `<next step>` the step made by `hpw next-step render --command /unblock --number <n> --where "a reply on GitHub" --then "the dispatcher's next run starts `/refine <n>`"` without its leading `Next step: `, never written by hand: the PO replies on GitHub on the issue with `Decision <letter>` and a line `/unblock`. Every other outcome writes `Next action: Sorted; refinement next`.

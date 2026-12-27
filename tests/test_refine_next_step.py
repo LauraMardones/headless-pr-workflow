@@ -132,3 +132,35 @@ def test_dispatcher_facts_reads_next_action_only_for_the_waited_for_spec() -> No
     uses = [line for line in facts.splitlines() if "_NEXT_ACTION" in line and not line.lstrip().startswith("#")]
     assert len(uses) == 2 and uses[0].startswith("_NEXT_ACTION = ") and "line = _NEXT_ACTION.search(body)" in uses[1]
     assert "_CHECK_RESULT" in facts
+
+
+# --- catch-all sort (issue #1063) ---------------------------------------------------
+# `catch-all-sort` is a producer of `refine-decision-summary` (docs/NEXT-STEP-KINDS.md) but is not in
+# COMMANDS, whose tests assert refine-only text; its Session Summary rule is checked here.
+
+def catch_all_sort_summary_rule() -> str:
+    return read("catch-all-sort").split("\n## Session Summary\n", 1)[1]
+
+
+def test_catch_all_sort_decision_next_action_names_command_place_and_follow_up() -> None:
+    rule = catch_all_sort_summary_rule()
+
+    assert "Next action: <\"Sorted; refinement next\", or \"Needs PO decision — <next step>\">" in rule
+    assert "`Needs PO decision — <next step>`" in rule
+    assert "hpw next-step render --command /unblock --number <n>" in rule
+    assert '--where "a reply on GitHub"' in rule
+    assert "--then \"the dispatcher's next run starts `/refine <n>`\"" in rule
+    assert "without its leading `Next step: `" in rule
+    assert "never written by hand" in rule
+    assert "`Next action: Sorted; refinement next`" in rule
+
+
+def test_catch_all_sort_decision_next_action_is_read_back_by_the_shared_parser(capsys) -> None:
+    then = "the dispatcher's next run starts `/refine 1032`"
+    rendered = render_cli(capsys, "/unblock", 1032, "a reply on GitHub", then)
+    line = refine_next_action(rendered, answered=False)
+    step = parse("Next step: " + line.removeprefix(f"Next action: {DECISION_PREFIX}"))
+
+    assert line.startswith(f"Next action: {DECISION_PREFIX}reply `/unblock` on #1032 on GitHub")
+    assert step.command == "/unblock" and step.number == 1032
+    assert step.where == "a reply on GitHub" and step.then == then
