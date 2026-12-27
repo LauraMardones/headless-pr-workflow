@@ -80,38 +80,60 @@ def _scan(node: ast.AST) -> tuple[list[tuple[str, bool]], set[str]]:
     return refs, names
 
 
+def _own_nodes(scope: ast.AST):
+    """Descendants of `scope` without entering a nested function; the nested function itself is yielded."""
+    stack = list(ast.iter_child_nodes(scope))
+    while stack:
+        item = stack.pop()
+        yield item
+        if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            stack.extend(ast.iter_child_nodes(item))
+
+
 def _executed_refs(tree: ast.AST) -> list[tuple[str, bool]]:
-    """Path references that feed an executing or loading call, directly or through a variable assigned from them."""
-    bound: dict[str, tuple[list, set]] = {}
-    calls = []
-    for item in ast.walk(tree):
-        if isinstance(item, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and item.value is not None:
-            targets = item.targets if isinstance(item, ast.Assign) else [item.target]
-            refs, names = _scan(item.value)
-            for target in targets:
-                for name in (n.id for n in ast.walk(target) if isinstance(n, ast.Name)):
-                    old = bound.setdefault(name, ([], set()))
-                    old[0].extend(refs)
-                    old[1].update(names)
-        elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            refs = [r for d in item.decorator_list for r in _scan(d)[0]]
-            args = item.args
+    """Path references that feed an executing or loading call, directly or through a variable assigned from them
+    in the same function (or the enclosing scopes); a variable of another function is a different binding."""
+    found: list[tuple[str, bool]] = []
+
+    def visit(scope: ast.AST, outer: list[dict]) -> None:
+        bound: dict[str, tuple[list, set]] = {}
+        calls, inner = [], []
+        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            refs = [r for d in scope.decorator_list for r in _scan(d)[0]]
+            args = scope.args
             for arg in args.posonlyargs + args.args + args.kwonlyargs:
                 bound.setdefault(arg.arg, ([], set()))[0].extend(refs)
-        elif isinstance(item, ast.Call) and _RUNS.search(ast.unparse(item.func)):
-            calls.append(item)
-    found: list[tuple[str, bool]] = []
-    for call in calls:
-        refs, names = _scan(call)
-        found += refs
-        seen: set[str] = set()
-        while names:
-            name = names.pop()
-            if name in seen or name not in bound:
-                continue
-            seen.add(name)
-            found += bound[name][0]
-            names |= bound[name][1]
+        for item in _own_nodes(scope):
+            if isinstance(item, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and item.value is not None:
+                targets = item.targets if isinstance(item, ast.Assign) else [item.target]
+                refs, names = _scan(item.value)
+                for target in targets:
+                    for name in (n.id for n in ast.walk(target) if isinstance(n, ast.Name)):
+                        old = bound.setdefault(name, ([], set()))
+                        old[0].extend(refs)
+                        old[1].update(names)
+            elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                inner.append(item)
+            elif isinstance(item, ast.Call) and _RUNS.search(ast.unparse(item.func)):
+                calls.append(item)
+        chain = [bound, *outer]
+        for call in calls:
+            refs, names = _scan(call)
+            found.extend(refs)
+            seen: set[str] = set()
+            while names:
+                name = names.pop()
+                if name in seen:
+                    continue
+                seen.add(name)
+                entry = next((b[name] for b in chain if name in b), None)
+                if entry:
+                    found.extend(entry[0])
+                    names |= entry[1]
+        for fn in inner:
+            visit(fn, chain)
+
+    visit(tree, [])
     return found
 
 

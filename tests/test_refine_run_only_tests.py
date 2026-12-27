@@ -102,6 +102,16 @@ def test_a_path_that_is_only_read_does_not_count_because_of_an_unrelated_call_in
     assert evaluate([SCRIPT], {"tests/test_a.py": fake})[0] == "pass"
 
 
+def test_a_variable_of_another_function_is_a_different_binding():
+    leak = ('import subprocess\nfrom pathlib import Path\n\ndef test_read():\n'
+            '    script = Path("scripts/refine-check")\n    script.read_text()\n\n'
+            'def test_run():\n    script = "echo"\n    subprocess.run([script])\n')
+    assert evaluate([SCRIPT], {"tests/test_a.py": leak})[0] == "pass"
+    outer = ('import subprocess\n\nSCRIPT = "scripts/refine-check"\n\ndef test_run():\n'
+             '    subprocess.run([SCRIPT])\n')
+    assert evaluate([SCRIPT], {"tests/test_a.py": outer})[0] == "fail"
+
+
 def test_a_path_that_reaches_an_executing_call_through_a_variable_or_parameter_counts():
     via_name = ('import subprocess\n\nSCRIPT = "scripts/refine-check"\n\ndef test_x():\n'
                 '    cmd = ["bash", SCRIPT]\n    subprocess.run(cmd)\n')
