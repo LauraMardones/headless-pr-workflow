@@ -1,5 +1,9 @@
 """Tests for /verify-closure post-mortem facts, lesson proposals, retro line and template next steps."""
 
+import os
+import re
+import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -24,6 +28,7 @@ from headless_pr_workflow.closure_verification import (
     post_mortem_check_result,
     summary_section,
 )
+from tests.script_tools import host_script_path, windows_env
 from tests.test_verify_closure_command import (  # noqa: F401
     SHA,
     FACTS,
@@ -43,6 +48,7 @@ CONFIRMATION_TIME = "2026-08-09T10:01:00Z"
 
 # Issue #871: post-mortem facts, lesson proposals and the retro line.
 
+REPO = Path(__file__).resolve().parent.parent
 COMMAND_TEXT = (
     Path(__file__).resolve().parent.parent / ".claude/commands/verify-closure.md"
 ).read_text(encoding="utf-8")
@@ -61,7 +67,7 @@ def test_871_post_mortem_check_is_required_and_blocks_when_it_fails(
     github: Mock, local: Mock
 ) -> None:
     assert post_mortem_check_command(10) == (
-        "hpw post-mortem closure --issue 10 --repo LauraMardones/headless-pr-workflow"
+        "scripts/hpw post-mortem closure --issue 10 --repo LauraMardones/headless-pr-workflow"
     )
     assert post_mortem_check_result(10, 0, "x\n").outcome == "PASS"
     for code in (1, 2, 127):
@@ -71,23 +77,69 @@ def test_871_post_mortem_check_is_required_and_blocks_when_it_fails(
         CheckResult("python -m pytest tests/test_verify_closure_command.py", "PASS"),
         post_mortem_check_result(10, 2, "post-mortem: cannot read issues/11"),
     ]
-    with pytest.raises(VerificationBlocked, match="check is BLOCKED: hpw post-mortem"):
+    with pytest.raises(VerificationBlocked, match="check is BLOCKED: scripts/hpw post-mortem"):
         verify_closure("10", github, local)
 
     local.check_results.return_value = local.check_results.return_value[:1]
-    with pytest.raises(VerificationBlocked, match="required check is missing: hpw post-mortem"):
+    with pytest.raises(VerificationBlocked, match="required check is missing: scripts/hpw post-mortem"):
         verify_closure("10", github, local)
 
 
 def test_871_command_runs_the_post_mortem_check_in_section_6() -> None:
     section_6 = COMMAND_TEXT.split("## 6. Run and record checks")[1].split("## 7.")[0]
     assert (
-        "`hpw post-mortem closure --issue $ARGUMENTS --repo LauraMardones/headless-pr-workflow`"
+        "`scripts/hpw post-mortem closure --issue $ARGUMENTS --repo LauraMardones/headless-pr-workflow`"
         in section_6
     )
     assert "any other\n   exit is `BLOCKED`" in section_6
     section_7 = COMMAND_TEXT.split("## 7.")[1].split("## 8.")[0]
-    assert "`hpw post-mortem closure`\n  check" in section_7
+    assert "`scripts/hpw post-mortem closure`\n  check" in section_7
+
+
+def test_1060_every_hpw_command_runs_through_scripts_hpw() -> None:
+    plain = [
+        line
+        for line in COMMAND_TEXT.splitlines()
+        if re.search(r"(?<![/\w-])hpw (post-mortem|next-step|dispatcher|[a-z-]+ )", line)
+        and not line.startswith("- Retro:")
+    ]
+    assert [line for line in plain if "hpw" in line and "scripts/hpw" not in line] == plain
+    flat = " ".join(COMMAND_TEXT.split())
+    for command in ("post-mortem closure", "next-step render"):
+        assert f"`hpw {command}" not in flat
+        assert f"scripts/hpw {command}" in flat
+    section_6 = COMMAND_TEXT.split("## 6. Run and record checks")[1].split("## 7.")[0]
+    assert "from the root of the verified\ncheckout" in section_6
+    assert "An `hpw` from `PATH`" in section_6 and "never evidence" in section_6
+
+
+def test_1060_scripts_hpw_wins_over_another_copy_of_the_package(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    (checkout / "scripts").mkdir(parents=True)
+    shutil.copy(REPO / "scripts/hpw", checkout / "scripts/hpw")
+    pkg = checkout / "src/headless_pr_workflow"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("")
+    (pkg / "cli.py").write_text("print('ran: checkout')\n")
+    other = tmp_path / "other/headless_pr_workflow"
+    other.mkdir(parents=True)
+    (other / "__init__.py").write_text("")
+    (other / "cli.py").write_text("print('ran: other')\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "hpw").write_text("#!/bin/sh\necho ran: path\n")
+    (bin_dir / "hpw").chmod(0o755)
+    env = {
+        **os.environ,
+        **windows_env(),
+        "PATH": host_script_path(str(bin_dir)),
+        "PYTHONPATH": str(tmp_path / "other"),
+    }
+    result = subprocess.run(
+        ["sh", str(checkout / "scripts/hpw"), "post-mortem", "closure"],
+        env=env, capture_output=True, text=True, cwd=tmp_path,
+    )
+    assert result.stdout.strip() == "ran: checkout", result.stderr
 
 
 def test_871_facts_section_holds_the_exact_stdout(github: Mock, local: Mock) -> None:

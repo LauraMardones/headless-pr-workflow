@@ -359,7 +359,7 @@ def test_command_file_accepts_the_coverage_table_trace() -> None:
     text = (
         Path(__file__).resolve().parent.parent / ".claude/commands/verify-closure.md"
     ).read_text(encoding="utf-8")
-    step = " ".join(text[text.index("2. For an Epic with a merged spec") : text.index("3. `hpw post-mortem closure")].split())
+    step = " ".join(text[text.index("2. For an Epic with a merged spec") : text.index("3. `scripts/hpw post-mortem closure")].split())
     assert "2026-10-01" not in step
     for needle in (
         "skips closed child issues created before 2026-11-07 that carry no criterion ids (ADR-019)",

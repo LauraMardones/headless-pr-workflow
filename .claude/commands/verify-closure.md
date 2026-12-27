@@ -198,7 +198,7 @@ Then run only these local checks from the verified checkout:
    each issue the table names as closed. A named issue that is open or not a
    child of the Epic is a finding of the check (`coverage-table-issue-open`,
    `coverage-table-issue-not-child`), so the run exits `1`.
-3. `hpw post-mortem closure --issue $ARGUMENTS --repo LauraMardones/headless-pr-workflow`
+3. `scripts/hpw post-mortem closure --issue $ARGUMENTS --repo LauraMardones/headless-pr-workflow`
    as a required check (`docs/POST-MORTEM.md`). Exit `0` is `PASS`; any other
    exit is `BLOCKED` (`post_mortem_check_result` in the model). Keep its exact
    stdout for the `### Post-mortem facts` section. A `BLOCKED` row blocks the
@@ -212,6 +212,11 @@ not run locally, not even as a short extra check. Cite it from that run in the
 criterion row as "passed in the CI `pytest` run on the verified SHA (Checks)".
 That citation is valid only when the CI row in `### Checks` is `PASS`; otherwise
 the row is not `PASS`.
+
+Run every `hpw` command as `scripts/hpw` from the root of the verified
+checkout: it runs the `src/` of the checkout it sits in, which section 2 has
+bound to the verified `main` SHA. An `hpw` from `PATH` may run another commit
+and is never evidence.
 
 Record every exact command and classify its result as `PASS`, `FAIL`, or
 `BLOCKED`. A non-zero test result is `FAIL`. A command that cannot run because
@@ -233,7 +238,7 @@ Verification passes only when all of the following are true:
 - the Epic branch has no open child Feature;
 - every declared criterion row is `PASS`, or `PO CHECK` where the rules of
   section 5 allow it; and
-- the CI `pytest` run for the verified SHA, the `hpw post-mortem closure`
+- the CI `pytest` run for the verified SHA, the `scripts/hpw post-mortem closure`
   check and every required focused and criterion-specific check is `PASS`.
 
 If any condition fails or is blocked:
@@ -313,10 +318,10 @@ names, reported as closed.)
 | `python -m pytest tests/test_verify_closure_command.py` | PASS |
 | `scripts/criteria-check --epic <n> --repo LauraMardones/headless-pr-workflow --ref <FULL_MAIN_SHA>` (Epic with a merged spec only) | PASS |
 | CI `pytest` on `<full SHA>` — `<run URL>` | PASS |
-| `hpw post-mortem closure --issue <n> --repo LauraMardones/headless-pr-workflow` | PASS |
+| `scripts/hpw post-mortem closure --issue <n> --repo LauraMardones/headless-pr-workflow` | PASS |
 
 ### Post-mortem facts
-<exact stdout of hpw post-mortem closure>
+<exact stdout of scripts/hpw post-mortem closure>
 
 ### Lesson proposals
 none, or one block per proposal:
@@ -370,7 +375,7 @@ change; both sections live only in this one comment.
 When a row is `PO CHECK`, the next action reads instead: "Do the PO checks
 below; reply `yes` only if every check gave the expected result, otherwise
 `no`." The two `Next step` lines stay the same in both variants. Write them
-with `hpw next-step render` (`--command yes` or `--command no`, `--number <n>`,
+with `scripts/hpw next-step render` (`--command yes` or `--command no`, `--number <n>`,
 `--where "a reply on GitHub"`, `--then` as in the template; the option letters
 `a` and `b` prefix the lines), never by hand, with `<n>` the issue number. The
 accepted replies and the continuation do not change.
