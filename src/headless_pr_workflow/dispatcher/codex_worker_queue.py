@@ -122,12 +122,15 @@ def _queue(cards: list[Any], new_work: list[dict[str, Any]], in_flight: set[int]
     """Work in flight first (the resume pass comes before new work), then the scheduler's new work in its order.
 
     The worker has no order of its own (#712): ``new_work`` is ``scheduler.codex_queue``, and work in flight is
-    listed by number.
+    listed by number. A ``hold`` entry of ``new_work`` (``scheduler_new_work``) is a story ``in_flight.resume_gate``
+    stops (#1071): its ``implement`` entry is dropped and the gate's ``[RESUME SKIP]`` line logged, unless the
+    scheduler's ``refine`` action replaces it.
     """
 
     by_number = {card.number: card for card in cards if card.number is not None and card.state == "open"}
     queue = [{"issue": card.number, "status": card.status, "command": "implement"}
              for card in sorted(cards, key=lambda c: c.number or 0) if card.number in in_flight]  # fmt: skip
+    holds = {int(a["issue"]): a for a in new_work if a.get("kind") == "hold"}
     seen = {item["issue"] for item in queue}
     for action in new_work:
         issue = int(action["issue"])
@@ -141,7 +144,14 @@ def _queue(cards: list[Any], new_work: list[dict[str, Any]], in_flight: set[int]
             continue
         seen.add(issue)
         queue.append({"issue": issue, "status": card.status, "command": action["kind"]})
-    return queue
+    kept = []
+    for item in queue:
+        hold = holds.get(item["issue"])
+        if hold is not None and item["command"] == "implement":
+            log(str(hold.get("log") or f"[RESUME SKIP] #{item['issue']}: {hold.get('reason')}"))
+            continue
+        kept.append(item)
+    return kept
 
 
 def _own_marks(gateway: Gateway, issue: int, login: str) -> list[Mark]:
@@ -279,27 +289,30 @@ def scheduler_new_work(gateway: Gateway, repo: str, env: Mapping[str, str]) -> N
 
     It reads the facts and the scheduler limits like the Actions scheduler, and the in-implementation and in-flight
     lists from PR facts (``in_flight_lists``), as ``scripts/dispatcher-invoke.sh::ask_scheduler`` does; the board
-    status counts for neither (ADR-010). Limits that cannot be used queue no new work (fail closed); work in flight
-    is not affected.
+    status counts for neither (ADR-010). Limits that cannot be used queue no new work (fail closed). Work in flight
+    is held back by ``holds``, also with such limits; facts that cannot be read raise ``GatewayError``.
     """
 
     from .facts import read_facts
     from .scheduler import InvalidLimits, choose_next, codex_queue, load_limits
 
     def new_work() -> list[dict[str, Any]]:
+        invalid = None
         try:
             limits = load_limits(env)
             continue_after_minutes(env)
         except InvalidLimits as exc:
-            log(f"[CODEX-WORKER] no new work: scheduler limits: {exc}")
-            return []
+            invalid = f"scheduler limits: {exc}"
         except ValueError as exc:
-            log(f"[CODEX-WORKER] no new work: {exc}")
-            return []
+            invalid = str(exc)
         read = read_facts(gateway, repo, env=env)
         if read.result != "read":
             raise GatewayError("read scheduler facts", read.error or "unreadable")
         facts = read.to_dict()
+        stopped = holds(facts)
+        if invalid is not None:
+            log(f"[CODEX-WORKER] no new work: {invalid}")
+            return stopped
         plan = in_flight_lists(gateway, facts, env)
         first = choose_next(facts, in_implementation=plan["in_implementation"], in_flight=plan["in_flight"],
                             limits=limits, executor="codex")  # fmt: skip
@@ -311,7 +324,25 @@ def scheduler_new_work(gateway: Gateway, repo: str, env: Mapping[str, str]) -> N
         # closed). Comments that cannot be read only skip that story, as on the Actions path.
         if failed:
             raise GatewayError(f"read the facts of #{failed['issue']}", str(failed["reason"]))
-        return codex_queue(facts, in_implementation=plan["in_implementation"], in_flight=plan["in_flight"],
-                           limits=limits)  # fmt: skip
+        return stopped + codex_queue(facts, in_implementation=plan["in_implementation"], in_flight=plan["in_flight"],
+                                     limits=limits)  # fmt: skip
 
     return new_work
+
+
+def holds(facts: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """A ``hold`` entry for each ``executor:codex`` story of ``facts`` that the spec part of ``in_flight.resume_gate``
+    stops (#1071): a stale spec record or a refinement older than the PO's ``/unblock``. ``_queue`` drops its work
+    in flight, so the worker and the Actions resume pass give one answer; the rule has no copy here."""
+
+    from .in_flight import resume_gate
+
+    found: list[dict[str, Any]] = []
+    for entry in facts.get("issues") or []:
+        number = entry.get("number")
+        if not isinstance(number, int) or entry.get("executor") != CODEX_EXECUTOR_LABEL:
+            continue
+        gate = resume_gate(number, facts=facts, read_facts=True)
+        if not gate["allowed"]:
+            found.append({"kind": "hold", "issue": number, "reason": gate["reason"], "log": gate["log"]})
+    return found

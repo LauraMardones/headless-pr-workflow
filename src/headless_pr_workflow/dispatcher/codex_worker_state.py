@@ -49,8 +49,8 @@ class Reason(str):
 
 
 Eligibility = Callable[[str, int, str], "tuple[bool, str]"]
-# The scheduler's new work for executor:codex stories, in its order (#712): ``scheduler.codex_queue`` actions;
-# raises GatewayError.
+# The scheduler's new work for executor:codex stories, in its order (#712): ``scheduler.codex_queue`` actions, after
+# a ``hold`` entry for each story ``in_flight.resume_gate`` stops (#1071); raises GatewayError.
 NewWork = Callable[[], "list[dict[str, Any]]"]
 
 
