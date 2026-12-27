@@ -37,6 +37,9 @@ A lens uses the tag `lens-<lens file stem>`, added to the `Topic tags:` line by 
 ## Index
 
 - [`local-tests-focused-files.md`](local-tests-focused-files.md) — Name the focused test files; CI `pytest` on the PR head is their evidence — Tags: workflow, implement
+- [`next-step-names-an-accepted-command.md`](next-step-names-an-accepted-command.md) — A next step must name a command its target accepts — Tags: workflow, implement, review
+- [`partial-read-is-not-empty.md`](partial-read-is-not-empty.md) — A partial read failure is not an empty result — Tags: workflow, implement, dispatcher
+- [`shell-size-ceiling-before-push.md`](shell-size-ceiling-before-push.md) — Check the shell size ceiling before pushing a change to dispatcher-invoke.sh — Tags: workflow, implement, dispatcher
 - [`status-from-live-source.md`](status-from-live-source.md) — Report a status only from a live read — Tags: workflow, refine, implement, review, merge, verify-closure
 
 ## Promoted
