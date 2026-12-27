@@ -1147,7 +1147,7 @@ _claude_code_session() {
     # running cannot hold the step open.
     ( cd "$REPO_ROOT" && claude_scrubbed_exec "$token" \
           timeout "$remaining" "$CLAUDE_BIN" "${CLAUDE_SESSION_ARGS[@]}" \
-          --model "$alias" --max-turns "$AGENT_MAX_TURNS" \
+          --model "$alias" --max-turns "$AGENT_MAX_TURNS" $(claude_turn_hook_args "$work" "$slash_command" "$AGENT_MAX_TURNS" "$AGENT_TURN_HANDOFF") \
           < "$work/prompt.md" > "$work/stream.jsonl" 2> "$work/stderr.txt" ) &
     local claude_pid=$!
     # Follower (#717): live "[turn <n>/<limit>]" tool lines; tail ends with the session, so waiting drains it.
@@ -1156,7 +1156,7 @@ _claude_code_session() {
             -f "$SCRIPT_DIR/lib/session-tool-lines.jq" >&2 2>/dev/null ) &
     local follower_pid=$!
     wait "$claude_pid" || session_rc=$?
-    wait "$follower_pid" 2>/dev/null || true
+    wait "$follower_pid" 2>/dev/null || true; claude_turn_hook_log "$work" >&2
     jq -cR 'fromjson? // empty | select(type == "object")' "$work/stream.jsonl" > "$work/events.jsonl" 2>/dev/null || : > "$work/events.jsonl"
 
     local init result api_key_source

@@ -5,7 +5,7 @@ Detailed maps: [dispatcher decisions](../../docs/DISPATCHER-DECISIONS.md), [revi
 <!-- atlas:generated:start -->
 - [`app-token.sh`](app-token.sh) — Starts and stops the App token broker and exports the App token for the dispatch job. (136 lines)
 - [`app_token.py`](app_token.py) — The App installation token of the dispatch job, renewed before it expires (issue #666, ADR-016, ADR-017). (293 lines)
-- [`claude-session.sh`](claude-session.sh) — Shared helper that starts every Claude Code process on the PO's subscription token. (72 lines)
+- [`claude-session.sh`](claude-session.sh) — Shared helper that starts every Claude Code process on the PO's subscription token. (91 lines)
 - [`conflict-round.sh`](conflict-round.sh) — Shim that asks `hpw` what a review-loop story's conflicting PR needs. (29 lines)
 - [`decision-blocker.sh`](decision-blocker.sh) — Turns a decision Blocked Declaration comment into the decision_blocker Slack context. (45 lines)
 - [`evidence-pending.sh`](evidence-pending.sh) — Writes and reads the evidence-pending comment for durable text that could not be posted. (28 lines)
