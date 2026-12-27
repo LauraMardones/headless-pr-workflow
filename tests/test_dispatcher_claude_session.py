@@ -52,6 +52,15 @@ def expected_argv(alias: str) -> list[str]:
             "--model", alias, "--max-turns", "61"]  # AGENT_MAX_TURNS=61 in the fakes
 
 
+def base_argv(call) -> list[str]:
+    """The argv of a call without the ``--settings <file>`` pair an /implement session gets (#1059)."""
+    argv = list(call["argv"])
+    if "--settings" in argv:
+        i = argv.index("--settings")
+        del argv[i:i + 2]
+    return argv
+
+
 @pytest.fixture
 def d(tmp_path):
     """A Claude-tier story ready for implementation, with its PR already open."""
@@ -85,7 +94,7 @@ def test_session_starts_with_the_ac1_flags_and_the_tier_alias(tmp_path, tier, al
     assert proc.returncode == 0, proc.stdout + proc.stderr
     calls = d.claude_calls
     assert len(calls) == 1
-    assert calls[0]["argv"] == expected_argv(alias)
+    assert base_argv(calls[0]) == expected_argv(alias)
     assert "--bare" not in calls[0]["argv"]
     assert d.session_providers == ["implement claude-code"]
     assert f"[HANDOFF] #{STORY}: handed to the Codex review loop" in proc.stdout
@@ -305,7 +314,7 @@ def test_808_valid_or_empty_limit_reaches_max_turns_prompt_and_start_line(d, val
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     call = d.claude_calls[0]
-    assert call["argv"][-2:] == ["--max-turns", str(limit)]
+    assert base_argv(call)[-2:] == ["--max-turns", str(limit)]
     assert f"at most {limit} turns (hand-off at {handoff}) and " in proc.stderr
     assert call["stdin"].endswith(
         f"Session turn limit: {limit}; stop starting new work at turn {handoff}.")
@@ -317,7 +326,7 @@ def test_808_invalid_limit_falls_back_to_60_with_one_log_line(d, value):
     proc = d.run_issue(STORY, env={"AGENT_MAX_TURNS": value})
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert d.claude_calls[0]["argv"][-2:] == ["--max-turns", "60"]
+    assert base_argv(d.claude_calls[0])[-2:] == ["--max-turns", "60"]
     assert proc.stderr.count("[SESSION BOUNDS]") == 1
     assert BOUNDS_LINE.format(value) in proc.stderr
     assert "at most 60 turns (hand-off at 40) and " in proc.stderr
@@ -442,7 +451,7 @@ jq '. + {{"ITEM_{STORY}": "In review"}}' "$MOCK_DIR/state.json" > "$MOCK_DIR/s.t
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert d.session_providers == ["implement claude-code"]  # /merge and /cleanup start no session (#264)
     assert d.phases == ["merge 960", "cleanup 600"]
-    assert [call["argv"] for call in d.claude_calls] == [expected_argv("sonnet")]
+    assert [base_argv(call) for call in d.claude_calls] == [expected_argv("sonnet")]
 
 
 # ── Live tool lines (#717) ──────────────────────────────────────────────────

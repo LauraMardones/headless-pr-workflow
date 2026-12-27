@@ -8,7 +8,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 
 <!-- atlas:generated:start -->
 - [`__init__.py`](__init__.py) — Marks tests/ as a package so test modules import the shared helpers as ``tests.<name>``. (1 lines)
-- [`dispatcher_fakes.py`](dispatcher_fakes.py) — Fakes for tests that drive the real ``scripts/dispatcher-invoke.sh`` end to end. (949 lines)
+- [`dispatcher_fakes.py`](dispatcher_fakes.py) — Fakes for tests that drive the real ``scripts/dispatcher-invoke.sh`` end to end. (961 lines)
 - [`github_scenarios.py`](github_scenarios.py) — Builders and named scenarios of pull request facts (reviews, checks, threads, timelines) shared by the gate tests. (493 lines)
 - [`hpw_dispatcher_route.py`](hpw_dispatcher_route.py) — Run the real ``hpw dispatcher`` block against a bash ``gh`` fake (issue #432). (88 lines)
 - [`phase_script_fakes.py`](phase_script_fakes.py) — Fakes for tests of scripts/dispatcher-merge.sh and scripts/dispatcher-cleanup.sh (issue #264). (157 lines)
@@ -64,7 +64,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_catch_all_sort.py`](test_dispatcher_catch_all_sort.py) — The catch-all sort step (issue #999, Feature #909 → F13.1–F13.3). (264 lines)
 - [`test_dispatcher_catch_all_wait.py`](test_dispatcher_catch_all_wait.py) — The ``catch_all_wait`` event queued by ``hpw dispatcher catch-all-age --queue`` (issue #1014, Feature #912, F16.3). (130 lines)
 - [`test_dispatcher_change_check.sh`](test_dispatcher_change_check.sh) — Fixture tests for scripts/dispatcher-change-check.sh (issue #212). (458 lines)
-- [`test_dispatcher_claude_session.py`](test_dispatcher_claude_session.py) — Claude sessions run Claude Code on the subscription token (issue #314, ADR-012). (522 lines)
+- [`test_dispatcher_claude_session.py`](test_dispatcher_claude_session.py) — Claude sessions run Claude Code on the subscription token (issue #314, ADR-012). (531 lines)
 - [`test_dispatcher_cleanup_retry.py`](test_dispatcher_cleanup_retry.py) — The cleanup outcome and the cleanup retry in Python (issue #754, Epic #519, Feature #526). (211 lines)
 - [`test_dispatcher_cleanup_script.py`](test_dispatcher_cleanup_script.py) — scripts/dispatcher-cleanup.sh: /cleanup without a model session (issue #264). (271 lines)
 - [`test_dispatcher_codex_pr_review.py`](test_dispatcher_codex_pr_review.py) — executor:codex is skipped at /implement; a Codex-implemented PR is reviewed on the subscription (issue #315). (308 lines)
@@ -223,6 +223,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_split_file_descriptions.py`](test_split_file_descriptions.py) — Check the top-of-file description of every file the #740 splits created. (179 lines)
 - [`test_story_too_large.py`](test_story_too_large.py) — The "story too large for one session" record of a planned handoff (issue #730, Epic #733 E7). (225 lines)
 - [`test_token_saving_command_docs.py`](test_token_saving_command_docs.py) — Content assertions that the implement, review and merge commands use the helpers and generated handoffs that save tokens. (241 lines)
+- [`test_turn_count_hook.py`](test_turn_count_hook.py) — The turn-count hook of a dispatcher-started /implement session (issue #1059, Feature #488 → F4.4). (144 lines)
 - [`test_unresolved_review_threads.py`](test_unresolved_review_threads.py) — Tests of the unresolved review thread check: active, resolved and outdated threads and what blocks the head. (187 lines)
 - [`test_verify_closure_command.py`](test_verify_closure_command.py) — Tests for /verify-closure verification and closure continuation, plus the shared fixtures and helpers of the topic files. (757 lines)
 - [`test_verify_closure_command_catch_all.py`](test_verify_closure_command_catch_all.py) — Tests for /verify-closure catch-all handling: refusal of catch-all issues and the list found under an Epic. (233 lines)

@@ -453,6 +453,12 @@ n=$(cat "$MOCK_DIR/claude.count" 2>/dev/null || echo 0)
 n=$((n + 1))
 echo "$n" > "$MOCK_DIR/claude.count"
 printf '%s\n' "$@" > "$MOCK_DIR/claude_$n.argv"
+prev=; for arg in "$@"; do [[ "$prev" == --settings ]] && cp "$arg" "$MOCK_DIR/claude_$n.settings"; prev=$arg; done
+# claude_hook_input (#1059): run the PostToolUse hook of --settings once per line of that file, as Claude Code does.
+if [[ -f "$MOCK_DIR/claude_$n.settings" && -f "$MOCK_DIR/claude_hook_input" ]]; then
+    hook_cmd=$(jq -r '.hooks.PostToolUse[0].hooks[0].command' "$MOCK_DIR/claude_$n.settings")
+    while IFS= read -r hook_line; do printf '%s\n' "$hook_line" | bash -c "$hook_cmd" >> "$MOCK_DIR/claude_$n.hook_out"; done < "$MOCK_DIR/claude_hook_input"
+fi
 cat > "$MOCK_DIR/claude_$n.stdin"
 env > "$MOCK_DIR/claude_$n.env"
 first_line=$(head -n 1 "$MOCK_DIR/claude_$n.stdin")
@@ -905,8 +911,14 @@ class Dispatcher:
                 "argv": (self.mock / f"claude_{n}.argv").read_text(encoding="utf-8").splitlines(),
                 "stdin": (self.mock / f"claude_{n}.stdin").read_bytes().decode("utf-8"),
                 "env": env,
+                "settings": self._read_optional(f"claude_{n}.settings"),
+                "hook_out": self._read_optional(f"claude_{n}.hook_out"),
             })
         return calls
+
+    def _read_optional(self, name: str) -> str | None:
+        path = self.mock / name
+        return path.read_text(encoding="utf-8") if path.exists() else None
 
     @property
     def queued_events(self) -> list[dict]:
