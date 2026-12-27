@@ -45,10 +45,13 @@ def test_a_labeled_event_counts_only_for_a_story_task_or_bug_label(code: str) ->
     assert "type:epic" not in condition and "type:feature" not in condition
 
 
-def test_each_issue_has_its_own_concurrency_group_without_cancel(code: str) -> None:
-    block = re.search(r"^concurrency:\n((?:  .+\n)+)", code, re.M).group(1)
-    assert "github.event.issue.number" in block
-    assert re.search(r"cancel-in-progress: false", block)
+def test_the_concurrency_group_is_on_the_job_behind_its_if_not_on_the_workflow(code: str) -> None:
+    assert not re.search(r"^concurrency:", code, re.M)  # a workflow-level group lets a skipped run cancel a waiting one
+    job = re.search(r"^  note:\n((?:    .*\n|\n)+)", code, re.M).group(1)
+    assert job.index("    if:") < job.index("    concurrency:") < job.index("    runs-on:")
+    block = re.search(r"^    concurrency:\n((?:      .+\n)+)", job, re.M).group(1)
+    assert re.search(r"group: .*github\.event\.issue\.number", block)
+    assert re.search(r"^      cancel-in-progress: false$", block, re.M)
 
 
 def test_there_is_no_schedule_wait_or_debounce(code: str) -> None:
