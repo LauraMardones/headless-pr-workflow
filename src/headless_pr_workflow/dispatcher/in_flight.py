@@ -467,7 +467,7 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
     ``None``), ``merged`` (no open linked PR, and a merged linked PR among the closed PRs read),
     ``gates_pass`` (the merge gates of the non-draft PR pass on its head, ignoring mergeability), and
     ``story_comments`` / ``pr_comments`` (``None`` when not read), ``comments_unreadable`` (a read of the
-    story's comments failed), and ``green_completed_at`` (the ``completed_at`` of the newest ``pytest``
+    story's or the PR's comments failed), and ``green_completed_at`` (the ``completed_at`` of the newest ``pytest``
     check run on the PR head when it succeeded, else ``None``) or, instead, ``check_runs`` (the head's
     check-runs document, from which ``green_completed_at()`` selects it). An empty login finds no marker of it.
     ``merged_pr`` (optional) is the merged linked PR's number, the finish step's argument. ``draft_events``
@@ -477,7 +477,8 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
     the poll and the resume pass read it through ``scripts/lib/in-flight.sh`` and the
     ``find_merged_linked_pr`` shim, the board through ``status.derive_status``. A story with no PR whose
     comments could not be read is in ``in_flight``: it may carry an open blocker, so it is kept out of new
-    work (fail closed).
+    work (fail closed). A story with an open PR outside the merge step whose comments could not be read is
+    in ``in_implementation`` too, whatever its step (issue #1085).
 
     A draft PR is in ``in_implementation`` only when a session is about to work on it: a fix round is due, or
     the ``continue`` step lists it (issue #578). Every other draft PR is in ``in_flight``: no WIP place, no
@@ -527,6 +528,10 @@ def plan_in_flight(rows: Sequence[Mapping[str, Any]], *, dispatcher: str, bookke
             flight.add(number)
             steps["merge"].append(_entry(row))
             continue
+        if row.get("comments_unreadable"):
+            # Comments the rule needs could not be read: the story holds a WIP and file-overlap place, so a
+            # failed read never frees one (fail closed, issue #1085); its resume step is decided below as before.
+            implementing.add(number)
         pr_comments = row.get("pr_comments")
         # Comments that cannot be read add no fix round: the review step then asks the conflict
         # rule, which reads them again and skips the story this run when they stay unreadable.

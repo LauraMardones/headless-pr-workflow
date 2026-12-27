@@ -620,7 +620,7 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "fix-round-due": (running("1", prs=[pr(901, RUNNING, draft=False)], prc=FIX_ROUND), same(WIP, "no start")),
         "fix-round-pr-comments-unreadable": (running("1", prs=[pr(901, RUNNING, draft=False)], prc=FIX_ROUND,
                                                      fail=("comments 901",)),
-                                             but(WIP, "start", scheduler_new_work="unreadable")),
+                                             same(WIP, "no start")),
         "open-prs-unreadable": (running("1", fail=("open",)), same(WIP, "unreadable")),
         "running-story-unreadable": (running("2", fail=(f"issue {RUNNING}",)), but(WIP, "start", IN_IMPL_COUNT="unreadable")),
         "more-than-100-open-prs": (running("1", prs=[*fillers(), pr(901, RUNNING, draft=False)]), same(WIP, "no start")),
@@ -648,7 +648,7 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "running-story-without-parent-epic": (overlap(("src/a.py",), ("src/a.py",), parent=None),
                                               same(OVERLAP, "overlap src/a.py")),
         "running-comments-unreadable": (overlap(("src/a.py",), ("src/a.py",), fail=(f"comments {RUNNING}",)),
-                                        same(OVERLAP, "no overlap")),  # a fix round it cannot read is no work in implementation (#578)
+                                        same(OVERLAP, "overlap src/a.py")),  # comments it cannot read hold its place (#1085)
         "open-issues-unreadable": (overlap(("src/a.py",), ("src/a.py",), fail=("issues",)), same(OVERLAP, "unreadable")),
     },
     "next_new_work_selection": {
@@ -720,9 +720,6 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
         "contract", "Resolved by #707: the one rule keeps both answers under their own names (check_start counts the stories without the target; the in-flight list and the scheduler decide whether it is started again). The earlier note: A story with a draft linked PR already holds its WIP place (DISPATCHER-CONFIG.md, fix rounds): "
                     "the count leaves it out, as Step 5 does (#496); that it is not started again is the in-flight "
                     "rule's decision, which the scheduler applies through --in-implementation."),
-    ("wip_limit", "fix-round-pr-comments-unreadable"): (
-        "read defect", "Resolved by #712: the Codex worker reads the PR comments and fails closed when they cannot be read; the inflight_compute part stays. The earlier note: inflight_compute drops a due fix round when the PR comments cannot be read, so the story "
-                       "frees its WIP slot: fail closed and start nothing new while the count is unknown."),
     ("wip_limit", "running-story-unreadable"): (
         "read defect", "Resolved by #707: the one rule keeps both answers under their own names (check_start counts the stories without the target; the in-flight list and the scheduler decide whether it is started again). The earlier note: Step 5 stops when a running story cannot be read; the scheduler needs no such read. The "
                        "consolidated rule keeps the fail-closed read, since the file overlap needs that body."),
@@ -780,7 +777,12 @@ RESOLVED.update({
     ("executable_issue_type", "feature-and-story-labels"): ("contract", "Resolved by #712: " + RESOLVED_712),
     ("stale_spec_gate", "stale-record-buffer-full"): ("contract", "Resolved by #712: claim starts /implement only as choose_next decides, which checks the record."),
     ("stale_spec_gate", "record-unreadable"): ("read defect", "Resolved by #712: claim reports the failed read and starts nothing, as the scheduler does."),
+    ("wip_limit", "fix-round-pr-comments-unreadable"): (
+        "read defect", "Resolved by #712 and by #1085: a story with an open PR whose needed comments cannot be read holds its WIP place "
+                       "in plan_in_flight, for inflight_compute and the Codex worker alike (fail closed, no fix round started)."),
 })  # fmt: skip
+# Every case that issue #1085 resolves: its doc row and its RESOLVED entry name #1085 and no later story.
+RESOLVED_BY_1085 = {"wip_limit": ("fix-round-pr-comments-unreadable",)}
 # Every divergence row that issue #712 names: the doc row starts with "Resolved by #712".
 RESOLVED_BY_712 = {
     "wip_limit": ("board-lags-pr-facts", "board-only-in-implementation", "fix-round-pr-comments-unreadable"),
@@ -904,3 +906,13 @@ def test_712_each_divergence_row_it_names_starts_with_resolved_by_712_and_names_
 def test_ac4_a_resolved_case_is_recorded_with_agreeing_copies():
     for rule, case in RESOLVED:
         assert len(set(CASES[rule][case][1].values())) == 1, (rule, case)
+
+
+def test_1085_each_case_it_resolves_names_it_and_no_later_story():
+    doc = (REPO_ROOT / "docs" / "DISPATCHER-DECISIONS.md").read_text(encoding="utf-8")
+    for rule, cases in RESOLVED_BY_1085.items():
+        for case in cases:
+            assert (rule, case) in RESOLVED and (rule, case) not in DIVERGENCES, (rule, case)
+            assert "#1085" in RESOLVED[(rule, case)][1], (rule, case)
+            row = next(line for line in doc.splitlines() if line.startswith(f"| `{rule}` | `{case}` |"))
+            assert "#1085" in row.split(" | ")[5] and "later story" not in row, (rule, case)
