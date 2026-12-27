@@ -489,7 +489,7 @@ path, post:
 - PO hands-on checks: E<n>, … confirmed by the PO's reply
 - Catch-all issues listed: #<a>, #<b>, or `none` (Epic only)
 - Retro: specs/<n>-<slug>/retro.md through a later PR — hpw post-mortem retro --epic <n> (docs/POST-MORTEM.md) (Epic only)
-- Lessons: docs/lessons/ through a later PR — <k> lesson proposals (docs/POST-MORTEM.md → retro.md) (Feature under Epic #530 only)
+- Lessons: docs/lessons/ through a later PR — <k> lesson proposals (docs/POST-MORTEM.md → retro.md) (Feature under the catch-all Epic only)
 - Blockers: none
 - Close result: closed
 ```
@@ -510,7 +510,7 @@ the Tech Lead's later retro PR (`docs/POST-MORTEM.md` → `## retro.md`); the
 continuation writes no file.
 
 Include the `- Lessons:` line only for a `type:feature` target whose parent Epic
-is #530 (`CATCH_ALL_EPIC`) and whose consumed summary has lesson proposals
+is the catch-all Epic (`CATCH_ALL_EPIC`) and whose consumed summary has lesson proposals
 (`TechnicalSummary.lesson_proposals`, more than 0), on the close and the repair
 path alike. `<k>` is read from that summary, never re-read. It names the lessons
 PR the Tech Lead opens (`docs/POST-MORTEM.md` → `## retro.md`); the continuation
