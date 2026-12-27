@@ -238,6 +238,7 @@ def test_871_continuation_parses_a_summary_with_both_sections(
         ("E2",),
         (40,),
         "specs/10-x/spec.md",
+        1,
     )
     assert summary_section(_summary_body(), POST_MORTEM_HEADING).endswith("Totals: 1 children")
     assert "##### How to apply" in summary_section(_summary_body(), LESSON_PROPOSALS_HEADING)
@@ -328,3 +329,74 @@ def test_891_a_template_missing_a_part_fails_the_parse(missing: str) -> None:
     with pytest.raises(Exception):
         steps = _template_next_steps(broken)
         assert set(steps) == {"a", "b"}
+
+
+# Issue #1080: a Feature under the catch-all Epic names its lessons PR.
+LESSONS_LINE = (
+    "- Lessons: docs/lessons/ through a later PR"
+    " — 2 lesson proposals (docs/POST-MORTEM.md → retro.md)"
+)
+
+
+def _lessons_case(
+    closure_github: Mock, target_type: str, parent: int | None, proposals: int
+) -> None:
+    closure_github.issue.return_value = Issue(
+        10, "T", "OPEN", frozenset({target_type}), parent_number=parent
+    )
+    closure_github.technical_summaries.return_value = [
+        TechnicalSummary(
+            10, target_type, SHA, SUMMARY_TIME, "summary", lesson_proposals=proposals
+        )
+    ]
+
+
+def test_1080_feature_under_catch_all_epic_names_the_lessons_pr(
+    closure_github: Mock,
+) -> None:
+    _lessons_case(closure_github, "type:feature", 530, 2)
+    continue_closure("10", closure_github)
+    body = closure_github.post_closing_evidence.call_args.args[1]
+    assert LESSONS_LINE in body.splitlines()
+    assert "- Retro:" not in body
+
+    closure_github.reset_mock()
+    closure_github.issue.return_value = Issue(
+        10, "T", "CLOSED", frozenset({"type:feature"}), parent_number=530
+    )
+    assert continue_closure("10", closure_github).action == "REPAIRED"
+    assert LESSONS_LINE in closure_github.post_closing_evidence.call_args.args[1].splitlines()
+
+
+@pytest.mark.parametrize(
+    ("target_type", "parent", "proposals"),
+    [("type:feature", 20, 2), ("type:epic", None, 2), ("type:feature", 530, 0)],
+)
+def test_1080_no_lessons_line_elsewhere(
+    closure_github: Mock, target_type: str, parent: int | None, proposals: int
+) -> None:
+    _lessons_case(closure_github, target_type, parent, proposals)
+    continue_closure("10", closure_github)
+    body = closure_github.post_closing_evidence.call_args.args[1]
+    assert "- Lessons:" not in body
+    assert ("- Retro:" in body) == (target_type == "type:epic")
+
+
+def test_1080_summary_counts_lesson_proposals() -> None:
+    assert parse_technical_summary(_summary_body(), SUMMARY_TIME, "s").lesson_proposals == 1
+    none_body = _summary_body().replace(lesson_proposals_section((PROPOSAL,)), lesson_proposals_section(()))
+    assert parse_technical_summary(none_body, SUMMARY_TIME, "s").lesson_proposals == 0
+
+
+def test_1080_docs_state_the_lessons_pr_rule_and_the_line() -> None:
+    text = Path("docs/POST-MORTEM.md").read_text(encoding="utf-8")
+    for part in (
+        "`Parent epic:` is the catch-all Epic #530",
+        "one lessons PR",
+        "`## Index` entry",
+        "not accepted, with a reason",
+        "The PO merges it (ADR-011, #862)",
+        "`/verify-closure` writes no file",
+    ):
+        assert part in text
+    assert "- Lessons: docs/lessons/ through a later PR — <k> lesson proposals" in COMMAND_TEXT

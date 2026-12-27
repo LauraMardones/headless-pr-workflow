@@ -217,6 +217,7 @@ def parse_technical_summary(body: str, created_at: str, url: str) -> TechnicalSu
     checks = summary_section(body, "### Checks") or ""
     po_checks = summary_section(body, "### PO hands-on checks") or ""
     catch_all = summary_section(body, CATCH_ALL_HEADING) or ""
+    proposals = summary_section(body, LESSON_PROPOSALS_HEADING) or ""
     return TechnicalSummary(
         issue_number=int(marker.group(1)),
         target_type=target_type.group(1),
@@ -232,6 +233,7 @@ def parse_technical_summary(body: str, created_at: str, url: str) -> TechnicalSu
             int(n) for n in re.findall(r"^\| #(\d+) \|", catch_all, re.MULTILINE)
         ),
         spec_path=spec.group(1) if spec else None,
+        lesson_proposals=len(re.findall(r"^#### ", proposals, re.MULTILINE)),
     )
 
 
@@ -544,6 +546,16 @@ def _closing_body(
         if target_type == "type:epic"
         else ()
     )
+    lessons_line = (
+        (
+            "- Lessons: docs/lessons/ through a later PR"
+            f" — {summary.lesson_proposals} lesson proposals ({RETRO_DOC} → retro.md)",
+        )
+        if target_type == "type:feature"
+        and target.parent_number == CATCH_ALL_EPIC
+        and summary.lesson_proposals
+        else ()
+    )
     return "\n".join(
         (
             "## Closure Evidence",
@@ -560,6 +572,7 @@ def _closing_body(
             *po_line,
             *catch_all_line,
             *retro_line,
+            *lessons_line,
             "- Blockers: none",
             "- Close result: closed",
         )
