@@ -489,6 +489,7 @@ path, post:
 - PO hands-on checks: E<n>, … confirmed by the PO's reply
 - Catch-all issues listed: #<a>, #<b>, or `none` (Epic only)
 - Retro: specs/<n>-<slug>/retro.md through a later PR — hpw post-mortem retro --epic <n> (docs/POST-MORTEM.md) (Epic only)
+- Lessons: docs/lessons/ through a later PR — <k> lesson proposals (docs/POST-MORTEM.md → retro.md) (Feature under the catch-all Epic only)
 - Blockers: none
 - Close result: closed
 ```
@@ -507,6 +508,13 @@ alike. Its path is the folder of the summary's `Spec:` path (`retro_path` in the
 model), or `specs/<n>-<slug>/retro.md` for an Epic with no merged spec. It names
 the Tech Lead's later retro PR (`docs/POST-MORTEM.md` → `## retro.md`); the
 continuation writes no file.
+
+Include the `- Lessons:` line only for a `type:feature` target whose parent Epic
+is the catch-all Epic (`CATCH_ALL_EPIC`) and whose consumed summary has lesson proposals
+(`TechnicalSummary.lesson_proposals`, more than 0), on the close and the repair
+path alike. `<k>` is read from that summary, never re-read. It names the lessons
+PR the Tech Lead opens (`docs/POST-MORTEM.md` → `## retro.md`); the continuation
+writes no file.
 
 The evidence records the PO's comment; it must not claim that the verifier made
 the product judgment. Return a concise human-readable result with target URL,

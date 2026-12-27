@@ -173,6 +173,7 @@ class TechnicalSummary:
     po_check_criteria: tuple[str, ...] = ()
     catch_all_issues: tuple[int, ...] = ()
     spec_path: str | None = None
+    lesson_proposals: int = 0
 
 
 @dataclass(frozen=True)
