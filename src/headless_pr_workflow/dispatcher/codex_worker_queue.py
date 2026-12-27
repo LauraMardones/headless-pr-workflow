@@ -207,9 +207,10 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
     """``plan_in_flight``'s ``in_implementation`` and ``in_flight`` lists, the scheduler's inputs (issue #712).
 
     A shim: it reads the open PRs and the comments of a story with no PR, passes them to the one in-flight rule
-    (``in_flight.plan_in_flight``) and returns its answer. Open PRs or the comments of an open linked PR that
-    cannot be read raise ``GatewayError``; story comments that cannot be read add no blocker for that story, as
-    before. ``CODEX_BOOKKEEPING_LOGIN`` names the bookkeeping account whose findings make a fix round due; unset, it is
+    (``in_flight.plan_in_flight``) and returns its answer. Open PRs or open issues that cannot be read raise
+    ``GatewayError``; needed comments of a story with an open linked PR that cannot be read hold its WIP place
+    (``comments_unreadable``, issue #1085); the comments of a story with no PR that cannot be read add no blocker
+    for that story, as before. ``CODEX_BOOKKEEPING_LOGIN`` names the bookkeeping account whose findings make a fix round due; unset, it is
     the authenticated account (``marker.resolve_login``).
     """
 
@@ -234,10 +235,20 @@ def in_flight_lists(gateway: Gateway, facts: Mapping[str, Any], env: Mapping[str
         pr = linked_pr(open_prs, number)
         route = {k: v for k, v in routing.get(number, {}).items() if k in ("executors", "review_loop")}
         if pr is not None:
-            # A fix round due on the PR head holds a WIP place (issue #578): the story and PR comments are read,
-            # and a failed read stops new work (fail closed, issue #712) rather than free the place.
-            row = {"number": number, "pr": _plan_pr(pr), **route, "story_comments": gateway.list_comments(number),
-                   "pr_comments": gateway.list_comments(int(pr["number"]))}  # fmt: skip
+            # The comments inflight_compute reads: the story's and the PR's for a review-loop story (a fix round
+            # due holds a WIP place, issue #578), the story's for any other draft, none otherwise. A failed read
+            # holds the place as in the Actions plan (fail closed, issue #1085) rather than free it.
+            row = {"number": number, "pr": _plan_pr(pr), **route}
+            try:
+                if route.get("review_loop"):
+                    row["story_comments"] = gateway.list_comments(number)
+                    row["pr_comments"] = gateway.list_comments(int(pr["number"]))
+                elif row["pr"]["draft"]:
+                    row["story_comments"] = gateway.list_comments(number)
+            except GatewayError as exc:
+                log(f"[CODEX-WORKER] Warning: could not read the comments of #{number} or PR #{pr['number']}; it "
+                    f"holds a WIP place in this run: {exc}")  # fmt: skip
+                row.update(story_comments=None, pr_comments=None, comments_unreadable=True)
             # Only a Claude draft can be continued (continue_reason), so only its head's check runs are read (#745).
             if row["pr"]["draft"] and row["pr"]["head"] and any(
                     str(e).startswith("claude-code-") for e in route.get("executors") or []):
