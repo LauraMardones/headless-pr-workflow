@@ -121,6 +121,27 @@ def test_a_path_that_reaches_an_executing_call_through_a_variable_or_parameter_c
     assert evaluate([SCRIPT], {"tests/test_a.py": param})[0] == "fail"
 
 
+def _parametrized(decorator, body="subprocess.run([command])"):
+    return f"import subprocess\nimport pytest\n\n@pytest.mark.parametrize({decorator})\ndef test_x(command, expected):\n    {body}\n"
+
+
+@pytest.mark.parametrize("status, text", [
+    ("pass", _parametrized('"command, expected", [("echo", "scripts/refine-check")]')),
+    ("fail", _parametrized('"command, expected", [("scripts/refine-check", "echo")]')),
+    ("pass", _parametrized('("command", "expected"), [pytest.param("echo", "scripts/refine-check", id="a")]')),
+    ("fail", _parametrized('["command", "expected"], [pytest.param("scripts/refine-check", 0, id="a")]')),
+    ("pass", _parametrized('argnames="command, expected", argvalues=[("echo", "scripts/refine-check")]')),
+    ("pass", _parametrized('"command", [pytest.param("echo", id="scripts/refine-check")]')),
+    ("pass", _parametrized('"expected", ["scripts/refine-check"]')),
+    ("fail", 'CASES = ["scripts/refine-check"]\n' + _parametrized('"command", CASES')),
+    ("pass", 'import subprocess\ncommand, expected = "echo", "scripts/refine-check"\nsubprocess.run([command])\n'),
+    ("fail", 'import subprocess\ncommand, expected = "scripts/refine-check", "echo"\nsubprocess.run([command])\n'),
+    ("fail", 'import subprocess\nimport pytest\n\n@pytest.fixture(params=["scripts/refine-check"])\ndef fx(request):\n    subprocess.run([request.param])\n'),
+])
+def test_a_path_is_bound_only_to_the_argument_or_name_in_its_own_position(status, text):
+    assert evaluate([SCRIPT], {"tests/test_a.py": text})[0] == status
+
+
 def test_a_listed_tests_path_is_never_a_changed_file():
     assert evaluate(["tests/test_a.py"], {"tests/test_a.py": IMPORTER, "tests/test_b.py": "import test_a\n"})[0] == "pass"
 

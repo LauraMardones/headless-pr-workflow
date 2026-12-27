@@ -90,6 +90,43 @@ def _own_nodes(scope: ast.AST):
             stack.extend(ast.iter_child_nodes(item))
 
 
+def _unpacked(target: ast.AST, value: ast.AST) -> list[tuple[ast.AST, ast.AST]]:
+    """(target, value) pairs of an assignment; `a, b = x, y` is paired by position."""
+    seq = (ast.Tuple, ast.List)
+    if (isinstance(target, seq) and isinstance(value, seq) and len(target.elts) == len(value.elts)
+            and not any(isinstance(e, ast.Starred) for e in [*target.elts, *value.elts])):
+        return [pair for t, v in zip(target.elts, value.elts) for pair in _unpacked(t, v)]
+    return [(target, value)]
+
+
+def _decorator_values(node: ast.AST) -> list[tuple[str, ast.AST]]:
+    """(argument name, value) pairs a pytest decorator supplies: each `parametrize` column goes to its own argument,
+    and `fixture(params=...)` to `request`. Rows that are not written out in the decorator are not resolved."""
+    if not isinstance(node, ast.Call):
+        return []
+    kind, keywords = ast.unparse(node.func).rsplit(".", 1)[-1], {k.arg: k.value for k in node.keywords}
+    if kind == "fixture":
+        return [("request", keywords["params"])] if "params" in keywords else []
+    given = dict(zip(("argnames", "argvalues"), node.args)) | keywords
+    if kind != "parametrize" or not {"argnames", "argvalues"} <= set(given):
+        return []
+    spec, values = given["argnames"], given["argvalues"]
+    parts = spec.elts if isinstance(spec, (ast.Tuple, ast.List)) else [spec]
+    names = [n.strip() for p in parts if isinstance(p, ast.Constant) for n in str(p.value).split(",") if n.strip()]
+    if not isinstance(values, (ast.Tuple, ast.List)):
+        return [(names[0], values)] if len(names) == 1 else []
+    pairs: list[tuple[str, ast.AST]] = []
+    for row in values.elts:
+        if isinstance(row, ast.Call) and ast.unparse(row.func).rsplit(".", 1)[-1] == "param":
+            cells = row.args
+        elif len(names) > 1:
+            cells = row.elts if isinstance(row, (ast.Tuple, ast.List)) else []
+        else:
+            cells = [row]
+        pairs += zip(names, cells)
+    return pairs
+
+
 def _executed_refs(tree: ast.AST) -> list[tuple[str, bool]]:
     """Path references that feed an executing or loading call, directly or through a variable assigned from them
     in the same function (or the enclosing scopes); a variable of another function is a different binding."""
@@ -98,20 +135,22 @@ def _executed_refs(tree: ast.AST) -> list[tuple[str, bool]]:
     def visit(scope: ast.AST, outer: list[dict]) -> None:
         bound: dict[str, tuple[list, set]] = {}
         calls, inner = [], []
+
+        def bind(name: str, value: ast.AST) -> None:
+            refs, names = _scan(value)
+            entry = bound.setdefault(name, ([], set()))
+            entry[0].extend(refs)
+            entry[1].update(names)
+
         if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            refs = [r for d in scope.decorator_list for r in _scan(d)[0]]
-            args = scope.args
-            for arg in args.posonlyargs + args.args + args.kwonlyargs:
-                bound.setdefault(arg.arg, ([], set()))[0].extend(refs)
+            for name, value in (pair for d in scope.decorator_list for pair in _decorator_values(d)):
+                bind(name, value)
         for item in _own_nodes(scope):
             if isinstance(item, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and item.value is not None:
                 targets = item.targets if isinstance(item, ast.Assign) else [item.target]
-                refs, names = _scan(item.value)
-                for target in targets:
+                for target, value in (pair for t in targets for pair in _unpacked(t, item.value)):
                     for name in (n.id for n in ast.walk(target) if isinstance(n, ast.Name)):
-                        old = bound.setdefault(name, ([], set()))
-                        old[0].extend(refs)
-                        old[1].update(names)
+                        bind(name, value)
             elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 inner.append(item)
             elif isinstance(item, ast.Call) and _RUNS.search(ast.unparse(item.func)):

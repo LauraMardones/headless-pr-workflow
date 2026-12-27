@@ -197,7 +197,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_refine_decision_document_pr.py`](test_refine_decision_document_pr.py) — The refine commands, the decision-document path rule (`docs/lessons/` is its only difference from `/merge`) and the pipeline doc. (99 lines)
 - [`test_refine_implementation_commands.py`](test_refine_implementation_commands.py) — Content assertions on the refine-story, refine-task and refine-bug command files. (165 lines)
 - [`test_refine_next_step.py`](test_refine_next_step.py) — Refine Session Summaries name the PO's next step (issue #612, Epic #566). (134 lines)
-- [`test_refine_run_only_tests.py`](test_refine_run_only_tests.py) — `run_only_tests` of refine-check: test files that import or run a changed file must be listed (#738, Epic #418 E9). (143 lines)
+- [`test_refine_run_only_tests.py`](test_refine_run_only_tests.py) — `run_only_tests` of refine-check: test files that import or run a changed file must be listed (#738, Epic #418 E9). (219 lines)
 - [`test_refine_story_command.py`](test_refine_story_command.py) — Content assertions on .claude/commands/refine-story.md: mapping, follow-ups and catch-all issue rules. (363 lines)
 - [`test_refine_tech_lead_rules.py`](test_refine_tech_lead_rules.py) — Content assertions on the refine, refine-epic and refine-feature command files: spec check first, no question to the PO. (121 lines)
 - [`test_required_check_policy.py`](test_required_check_policy.py) — Tests of the required check policy loaded from the branch policy: unavailable checks and workflows decide what is required. (249 lines)
