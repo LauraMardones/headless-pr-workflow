@@ -33,7 +33,7 @@ Out:
 ## Acceptance Criteria
 
 - **E1:** Every kind of comment in Scope names the PO's command with its issue or PR number, where to run it (Claude Code, Codex, a reply on GitHub, or a terminal), and what happens afterwards. A notification that concerns no issue or PR names its command without a number.
-  - **Verified by:** a list of every such comment kind with one real or test example of each, and a test per kind that fails when one of the three parts is missing. The list marks the kinds that concern no issue or PR. The example for `dispatch_trigger_stopped` names the trigger check command, a terminal, and what happens afterwards. The example for a `/catch-all-sort` Session Summary that ends in a decision names the reply on the issue, a reply on GitHub, and what happens afterwards.
+  - **Verified by:** a list of every such comment kind with one real or test example of each, and a test per kind that fails when one of the three parts is missing. The list marks the kinds that concern no issue or PR. The example for `dispatch_trigger_stopped` names the trigger check command, a terminal, and what happens afterwards. The example for a `/catch-all-sort` Session Summary that ends in a decision names the reply on the issue, a reply on GitHub, and what happens afterwards. The first real `/catch-all-sort` Session Summary that ends in a decision after the fix merges has all three parts; if none exists at closure, the test example counts.
 - **E2:** A decision blocker names the next step for each of its options.
   - **Verified by:** the #545 case: option a) names `/spec 418` and where to run it.
 - **E3:** When the PO has answered and the next step is still the PO's, the next Session Summary names that step instead of "Needs PO decision".
@@ -105,6 +105,11 @@ Out:
 **Chosen:** E5 stays as written. The last Feature is now the one this change adds, so the first 3 manual stops after it merges count. "How E5 is measured" (2026-11-15) still holds.
 **Rejected:** Count the first 3 stops after #591 closed on 2026-12-15 — the Epic could close sooner, but the PO's check would leave out the fixed sort summary.
 
+### One real sort summary is checked at closure — 2026-12-27
+
+**Chosen:** E1 also checks the first real `/catch-all-sort` Session Summary that ends in a decision after the fix merges. If none exists at closure, the test example counts.
+**Rejected:** Rely on the tests and on E5 — the tests read the command file, not the posted comment, and the 3 stops of E5 may not include a sort summary.
+
 ## Checked Against
 
 - ADR-010 — no conflict. Commands record facts in comments; the next step is text for the PO. No script reads `Next action:` to set a status (only `hpw` prints it).
@@ -137,6 +142,19 @@ Out:
 
 - Hard: none.
 - Soft: Epic #519 changes the same dispatcher scripts. The scheduler's file-overlap rule keeps the two from colliding.
+
+## Pre-mortem
+
+For the scope change of 2026-12-27. Assume the Epic failed.
+
+- **Risk:** The tests read the command file, but a session writes the real comment. The session uses its own wording while all tests pass.
+  **Mitigation:** E1 checks the first real sort summary after the fix merges (Decisions, 2026-12-27).
+- **Risk:** The wider check stops unrelated pull requests with unclear errors.
+  **Mitigation:** The check's error names the file and the missing part.
+- **Risk:** #1063 gets stuck, because the Feature it belongs to does not exist yet.
+  **Mitigation:** `/refine 566` runs first and creates the Feature. The scheduler holds #1063 until then.
+
+Lessons read: none matched
 
 ## Open Questions
 
