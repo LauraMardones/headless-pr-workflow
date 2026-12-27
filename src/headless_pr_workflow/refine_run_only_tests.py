@@ -185,6 +185,7 @@ def _shell_facts(path: str, text: str, changed: set[str], known: set[str]) -> tu
             continue
         if assign:
             line = assign.group(2).lstrip("$(`").strip()
+        line = line.rsplit("<(", 1)[-1]
         line = re.sub(r"^(?:(?:done|then|do|else)\s+)?(?:<\s*)?(?:<\(|\$\(|`)?\s*", "", line)
         words = line.split()
         if not words or words[0] in _SHELL_READS or words[0].startswith(("#", "[")) or words[0] == "test":
