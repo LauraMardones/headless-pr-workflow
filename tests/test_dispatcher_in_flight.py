@@ -605,3 +605,47 @@ def test_841_a_draft_whose_pending_pytest_check_turned_green_is_continued_as_a_s
     result = plan_at({**base, "check_runs": green})
     assert continued(result) == [3] and result["continue"][0]["reason"] == "silent"
 
+
+
+# ── Comments that cannot be read hold a WIP place (issue #1085) ──────────────
+
+
+def unread(r: dict) -> dict:
+    """``r`` as ``scripts/lib/in-flight.sh`` passes it when a needed comment read failed."""
+
+    return {**r, "story_comments": None, "pr_comments": None, "comments_unreadable": True}
+
+
+@pytest.mark.parametrize("draft", [False, True], ids=["ready", "draft"])
+def test_1085_unread_comments_of_a_story_with_a_pr_hold_its_wip_place(draft):
+    result = plan(unread(row(3, pr=93, draft=draft)), row(4, pr=94, draft=draft))
+    # AC 1, AC 2: the unread story holds a WIP and file-overlap place; the readable one is in flight.
+    assert result["in_implementation"] == [3] and result["in_flight"] == [4]
+    # AC 3: no fix round, hand-off or continuation is started from comments that were not read.
+    assert steps(result)["fix_round"] == [] and steps(result)["hand_off"] == [] and result["continue"] == []
+
+
+def test_1085_a_ready_pr_with_unread_comments_stays_in_review():
+    result = plan(unread(row(3, pr=93)))
+    assert steps(result)["review"] == [3] and [e["number"] for e in result["resume"]] == [3]
+    assert result["in_implementation"] == [3] and result["in_flight"] == []
+
+
+def test_1085_a_pr_that_passes_the_merge_gates_stays_in_merge_and_takes_no_wip_place():
+    result = plan(unread(row(3, pr=93, gates=True)))
+    assert steps(result)["merge"] == [3] and steps(result)["review"] == []
+    assert result["in_implementation"] == [] and result["in_flight"] == [3]
+
+
+@pytest.mark.parametrize("draft", [False, True], ids=["ready", "draft"])
+def test_1085_the_place_is_held_only_while_the_read_fails(draft):
+    # AC 5: the next plan with readable comments gives the same lists as before #1085.
+    readable = plan(row(3, pr=93, draft=draft))
+    assert readable["in_implementation"] == [] and readable["in_flight"] == [3]
+    assert plan(unread(row(3, pr=93, draft=draft)))["in_implementation"] == [3]
+    assert plan(row(3, pr=93, draft=draft)) == readable
+
+
+def test_1085_a_story_without_a_pr_is_still_only_in_flight():
+    result = plan(unread(row(3)))
+    assert result["in_implementation"] == [] and result["in_flight"] == [3]
