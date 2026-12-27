@@ -49,6 +49,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_codex_worker_cli.py`](test_codex_worker_cli.py) — Local Codex worker tests: the eligibility hook, the CLI contract and the documented protocol (issue #528, (178 lines)
 - [`test_codex_worker_fix_round.py`](test_codex_worker_fix_round.py) — Local Codex worker tests: the bounded fix round after a Claude review with blockers (#536, #894). (356 lines)
 - [`test_codex_worker_merge_owner.py`](test_codex_worker_merge_owner.py) — Local Codex worker tests: the worker writes the merge-owner marker for the head its own done (253 lines)
+- [`test_codex_worker_refine_after_unblock.py`](test_codex_worker_refine_after_unblock.py) — The Codex worker continues no story in flight that ``in_flight.resume_gate`` stops (issue #1071). (252 lines)
 - [`test_codex_worker_resume.py`](test_codex_worker_resume.py) — Local Codex worker tests: an interrupted session resumes its pushed work, and unavailable, usage-limit (334 lines)
 - [`test_criteria_check.py`](test_criteria_check.py) — Tests of scripts/criteria-check: an Epic's or Feature's criteria are covered by its children. (701 lines)
 - [`test_delivery_baseline_doc.py`](test_delivery_baseline_doc.py) — Content assertions for the normative delivery-baseline contract (#240). (239 lines)

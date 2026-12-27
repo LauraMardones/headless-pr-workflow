@@ -279,15 +279,17 @@ RULES: tuple[Rule, ...] = (
           ""),
     _rule("stale_spec_gate", "No session for a story whose spec record is stale.", SCHEDULER,
           [(SCHEDULER, "choose_next"), (SCHEDULER, "spec_record_gate")],
-          "poll invoke resume",
+          "poll invoke resume codex-worker",
           "test_dispatcher_in_flight.py test_dispatcher_in_flight_facts.py test_dispatcher_scheduler.py "
-          "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py"),
+          "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py "
+          "test_codex_worker_refine_after_unblock.py"),
     _rule("refine_after_unblock", "A story in flight whose refinement is older than the PO's /unblock is refined "
           "again, and no session but that refinement starts for it until one after the /unblock passes.", SCHEDULER,
           [(SCHEDULER, "choose_next"), (SCHEDULER, "refine_after_unblock_gate")],
-          "poll invoke resume",
+          "poll invoke resume codex-worker",
           "test_dispatcher_scheduler_unblocked.py test_dispatcher_in_flight_resume.py "
-          "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py"),
+          "test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py "
+          "test_codex_worker_refine_after_unblock.py"),
     _rule("implement_answer", "Whether the PO's /unblock answers a decision blocker /implement declared on a story "
           "with a draft PR: the story keeps its refinement (no summary-before-unblock) and its draft is continued "
           "with the reason decision.",
@@ -302,9 +304,9 @@ RULES: tuple[Rule, ...] = (
           "a refinement older than the PO's /unblock.",
           IN_FLIGHT,
           [(IN_FLIGHT, "resume_gate")],
-          "resume",
+          "resume codex-worker",
           "test_dispatcher_in_flight_facts.py test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py "
-          "test_dispatcher_invoke_resume.sh"),
+          "test_dispatcher_invoke_resume.sh test_codex_worker_refine_after_unblock.py"),
     _rule("resume_step", "Which resume step runs for an in-flight row, with which command and arguments, and in "
           "which order the resume pass runs them (merge, finish, fix round, continue draft, hand-off, review).",
           IN_FLIGHT,
