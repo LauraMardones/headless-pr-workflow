@@ -9,6 +9,10 @@
 # No schedule wait and no debounce: every event runs, so the comment comes within two minutes.
 # One run per issue at a time, never cancelled: the `opened` and `labeled` events of one
 # `gh issue create` run one after the other, and the second finds the first's marker.
+# The group is set on the job, behind its `if`, so only runs for a qualifying event join it: a run
+# for another label (`prio:P1`, `executor:...`) is skipped and never replaces a waiting check.
+# A newer qualifying run may still replace a waiting one; that loses nothing, because each run
+# reads the issue's current labels and body from GitHub, not from the event.
 # DISPATCHER_ENABLED must be `true` (the pause switch, the same guard as dispatcher.yml).
 # It writes with the hpw-automation App's installation token, never PROJECT_TOKEN.
 
@@ -21,13 +25,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: issue-parent-note-${{ github.repository }}-${{ github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
   note:
     if: ${{ github.event.action == 'opened' || contains(fromJSON('["type:story", "type:task", "type:bug"]'), github.event.label.name) }}
+    concurrency:
+      group: issue-parent-note-${{ github.repository }}-${{ github.event.issue.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
