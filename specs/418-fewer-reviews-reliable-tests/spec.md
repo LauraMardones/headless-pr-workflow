@@ -24,6 +24,7 @@ In:
 - A rule that gives orchestration and critical-path stories a stronger implementer, with its cost trade-off recorded (#367).
 - Shared, tested dispatcher building blocks for verified GitHub writes, markers and saved state, and an ADR on where dispatcher logic lives (#368).
 - The cause of implementation sessions that end at the turn limit, and a fix for the main cause (#401).
+- During a dispatcher-started `/implement` session, the session itself is told its current turn count and limit, and at the hand-off point it is told to stop new work, push and hand off (#1059).
 - A trustworthy test suite: the local Windows run is green, and every `tests/*.sh` file runs in CI under a required check (#415 with #384, #398, #412).
 - A closure check (`/verify-closure`) takes its full-suite test result from CI for the verified commit, instead of running the full suite on the PO's machine. CI also runs on every push to `main`, so that commit has a run (#415 with #421).
 - A size rule in `/refine-story`, `/refine-bug` and `/refine-task`, enforced by `scripts/refine-check`: an issue that is too large for one session is split, or keeps a recorded reason and at least `executor:claude-code-sonnet`; `executor:claude-code-haiku` only for small changes that no test reads word for word (#545).
@@ -39,7 +40,7 @@ Out:
 - Requiring a test file that only names a changed file or reads its text. The Haiku limit's word-for-word check stays as it is.
 - Recording session duration or outcome per executor tier. The limits come from #401's survey.
 - Changing the reviewer or the review policy.
-- New dispatcher behaviour.
+- New dispatcher behaviour, except the turn-count message of #1059.
 - Changing the session guards (reserve, allowance probe, sessions per day).
 - WSL support, and changing `-n auto` in CI or `-n 4` locally.
 - Changing the test command CI runs. Adding the push trigger on `main` (#421) is in scope.
@@ -51,7 +52,7 @@ Out:
   - **Verified by:** the report for PRs #309–#355 is compared with the manual analysis of 2026-10-15; each recorded figure matches, or the difference is documented with its cause, or as not reproducible from GitHub data.
 - **E2:** Orchestration and critical-path stories need fewer review and fix rounds: for the first 5 such stories delivered after #367 and #368, the median number of fix rounds per PR is at most half the median for the same kind of stories in PRs #309–#355.
   - **Verified by:** the E1 report on those 5 PRs, compared with the E1 report on the baseline PRs.
-- **E3:** Fewer implementation sessions end at the turn limit: in the 4 weeks after the fix for the main cause is merged, no story has more than one implementation session that ends with `error_max_turns`.
+- **E3:** Fewer implementation sessions end at the turn limit: in the 4 weeks after #1059 is merged, no story has more than one implementation session that ends with `error_max_turns`.
   - **Verified by:** the `[SESSION]` lines in the dispatcher runs over those 4 weeks.
 - **E4:** On the PO's Windows machine, `python -m pytest` and `python -m pytest -n 4` finish with no failures and no setup errors. Each test that is skipped on Windows states why. Two runs started at the same time never delete each other's temp files.
   - **Verified by:** the PO runs both commands at closure, and the regression test from #384 passes.
@@ -224,6 +225,21 @@ Scope change of E1's **Verified by** only. The criterion E1 is unchanged. `/veri
 **Chosen:** Each recorded figure matches, or the difference is documented with its cause, or as not reproducible from GitHub data.
 **Rejected:** Keep the exact match — no code change can meet it, because no per-PR table of the analysis was kept.
 
+### A running `/implement` session is told its turn count — 2026-12-27 (PO)
+
+Scope change. `/verify-closure 488` on 2026-12-26 failed on E3's evidence: #681 had two `/implement` sessions that ended with `error_max_turns` within 4 weeks of #490's merge (#1059). The hand-off rule of #490 is given only once, at the start of the session.
+
+**Chosen:** Put the turn-count message of #1059 in Scope → In, as the one exception to "New dispatcher behaviour" in Scope → Out. This is option a of the [Blocked Declaration on #1059](https://github.com/LauraMardones/headless-pr-workflow/issues/1059#issuecomment-8117035871). The session guards stay out of scope.
+**Rejected:** Read #1059 as the fix already in scope, with no spec change — the Out line and E3's window are both written in this spec.
+**Rejected:** Do not build it — E3 stays failed.
+
+### E3's 4 weeks start when #1059 merges — 2026-12-27 (PO)
+
+This replaces the start of the window in "E3's bar is at most one turn-limit session per story over 4 weeks" (2026-11-01). The bar and the evidence stay: at most one session per story that ends with `error_max_turns`, read from the `[SESSION]` lines.
+
+**Chosen:** The 4 weeks start when #1059 is merged.
+**Rejected:** Keep the window after #490's merge — it has ended, and it failed.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
@@ -270,6 +286,12 @@ Scope change of E1's **Verified by** only. The criterion E1 is unchanged. `/veri
 - 2026-12-26 (E1 evidence) — Feature #487, F3.4: the PO approved the matching change of F3.4 in the same session, recorded in #487 → Decisions → "F3.4 uses the reproducible figures".
 - 2026-12-26 (E1 evidence) — E2 and Decisions → "E2's bar is half the baseline": no conflict. The baseline figures and the fix-round definition are unchanged.
 - 2026-12-26 (E1 evidence) — ADR-008 item 5: the change comes as a spec PR. ADR-009 item 7: after the merge, the Tech Lead re-refines the open Features the change affects.
+- 2026-12-27 (turn count) — Scope → Out "New dispatcher behaviour": conflict with #1059. Resolved by Decisions → "A running `/implement` session is told its turn count".
+- 2026-12-27 (turn count) — Scope → Out "Changing the session guards": no conflict. The reserve, the allowance probe and the sessions per day stay the same.
+- 2026-12-27 (turn count) — spec #160 → E13 and ADR-012 → "Session turn limit amendment" (#808): no conflict. The limit, its cap and the hand-off point at about two thirds stay the same; #1059 only tells the session where it is. A story that is handed off still waits for the PO's `/unblock`.
+- 2026-12-27 (turn count) — `scripts/dispatcher-invoke.sh` and #717: no conflict. The dispatcher already counts turns while a session runs, but writes them only to the job log.
+- 2026-12-27 (turn count) — Epic #519 → E4 (`shell_size_gate`): no conflict. The counted dispatcher shell files may not grow, so #1059 follows that rule at refinement.
+- 2026-12-27 (turn count) — Feature #488, F4.2 and F4.3: they name #490 and its window. The Tech Lead re-refines #488 after this spec merges (ADR-009 item 7).
 
 ## Delegated to the Tech Lead
 
@@ -288,17 +310,29 @@ Scope change of E1's **Verified by** only. The criterion E1 is unchanged. `/veri
 - Which Feature holds E9 (#564, or a new Feature) and how #738 is sliced.
 - How `scripts/refine-check` finds that a test file imports or runs a changed file, including through a fake, as long as each case in E9's **Verified by:** has a test.
 - How a run-only test file is written in `## Files affected`, as long as the dispatcher's file overlap check reads it unchanged.
+- How the turn-count message of #1059 works: the mechanism (a Claude Code hook or something else), the exact message, and whether the count may run slightly ahead of the real turn count. The count may never run behind it.
 
 ## Dependencies
 
 - Hard: #368 starts only after the Lane 1 work in Epic #160 (#339, #409, #406) is merged, because all of them change `scripts/dispatcher-invoke.sh`.
-- Nothing else. #384's PR #388 is already in merge. The size rule (#545) needs no other issue first. The CI test-evidence rule (#799) needs no open issue first. The run-only test count (#738) needs no open issue first; it builds on the size rule, whose story #545 is closed.
+- Nothing else. #384's PR #388 is already in merge. The size rule (#545) needs no other issue first. The CI test-evidence rule (#799) needs no open issue first. The run-only test count (#738) needs no open issue first; it builds on the size rule, whose story #545 is closed. The turn-count message (#1059) needs no open issue first; it builds on #490, #717 and #808, which are closed.
 
 ## Pre-mortem
 
 ### E1 evidence — 2026-12-26
 
 - **Risk:** "Not reproducible" becomes an easy way out for any difference. **Mitigation:** The wording covers only this one comparison with the analysis of 2026-10-15, and each difference must be documented.
+
+Lessons read: none matched
+
+### Turn-count message — 2026-12-27
+
+Assume #1059 is built, but E3 fails anyway or proves nothing.
+
+- **Risk:** The cause is wrong. That sessions lose count is inferred, not proven. **Mitigation:** The run log shows when the hand-off message was sent, so a new failure shows whether it was ignored.
+- **Risk:** The message never reaches the session while it runs. **Mitigation:** Refinement tests this before it chooses the mechanism.
+- **Risk:** The turn limit was raised on 2026-12-07 and may alone keep E3 green. **Accepted:** E3 measures the result, not the reason.
+- **Risk:** A fault in the counter stops a session's work. **Mitigation:** A counter failure never stops the session and is visible in the run log.
 
 Lessons read: none matched
 
