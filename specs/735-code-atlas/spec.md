@@ -41,8 +41,8 @@ Out:
   - **Verified by:** named tests for a missing description, a file missing from its folder map, and a map entry for a file that no longer exists, each failing the required `pytest` check; a test for a correct change that passes.
 - **E3:** A session is told to start in the atlas.
   - **Verified by:** a test that reads the rule in `AGENTS.md` and in the `/implement`, `/refine` and `/review` commands.
-- **E4:** The atlas halves the reading before the first edit.
-  - **Verified by:** the dispatcher logs of `/implement` sessions before and after the atlas: the median number of read calls before the first code edit after the atlas is at most half the median before it.
+- **E4:** The effect of the atlas on the reading before the first edit is measured and recorded, whether or not it falls.
+  - **Verified by:** the before group in `docs/ATLAS-READING.md` and the after group in the decision "E4 records the result instead of requiring half", both counted with `python -m headless_pr_workflow.atlas_reading`, at least 10 sessions each. The closure summary states both medians and that the original target was missed.
 - **E5:** A repository other than HPW can switch the atlas and its check on without copying HPW code.
   - **Verified by:** a test that runs the check against a repository layout other than HPW's, and the switch-on steps in `docs/ADAPTERS.md`.
 
@@ -83,6 +83,13 @@ Out:
 **Chosen:** `docs/DISPATCHER-DECISIONS.md`, `docs/PR-AUTOMATION-MAP.md` and the other detailed maps stay as the detailed level for their area. The folder maps link to them.
 **Rejected:** Merging them into the atlas — one source, but much more work, and their tests and owners would change.
 
+### E4 records the result instead of requiring half — 2026-12-27
+
+Replaces the target in "How the effect is measured" (2026-12-01).
+
+**Chosen:** The Epic can close with the measured result. Before: 38 sessions, median 4. After: 33 sessions, 16–27 December 2026, median 4. The target of 2 or fewer was missed. No saving is shown. The PO keeps the atlas because it makes the code base easier to understand, also in new projects.
+**Rejected:** Keep the target — the median was already 4, not the 14 of the #712 session, and following the instruction itself takes about 3 reads. Measure the amount of text read — the counted log lines do not show it. Remove the atlas — the PO values it without a proven saving.
+
 ## Checked Against
 
 - ADR-008, ADR-011 — this spec is written on a spec branch and approved by the PO's merge of the spec PR. No conflict.
@@ -111,6 +118,17 @@ Out:
 - Epic #733 (soft) — its splits create files whose descriptions follow this atlas's form; small files make the atlas more exact.
 - Epic #236 (soft) — its bootstrap installs the atlas in new projects.
 - #717 (soft) — a live log of each tool call makes E4 easier to read, but the existing end-of-session log is enough.
+
+## Pre-mortem
+
+- **Risk:** The closed Epic is read as proof that the atlas saves reading.
+  **Mitigation:** E4 and the closure summary state that the target was missed.
+- **Risk:** The atlas costs upkeep without a proven saving.
+  **Mitigation:** Accepted. The file lists are generated and the check keeps them current.
+- **Risk:** The logs expire after 90 days and the result can no longer be recounted.
+  **Mitigation:** The spec records the group sizes, dates and medians.
+
+Lessons read: none matched
 
 ## Open Questions
 
