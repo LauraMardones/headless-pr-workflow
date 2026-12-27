@@ -1,9 +1,8 @@
-"""Run-only test rule of `scripts/refine-check`: test files that run a changed file must be listed (issue #738).
+"""Run-only test rule of `scripts/refine-check`: test files that run a changed file must be listed (#738).
 
-Stdlib-only, loadable by path. A pure function of the listed paths and a mapping of test source
-path to text; it runs no test. A test source reaches a changed file when it imports the module,
-loads or runs it by path, or imports a `tests/` module that does (a chain of `tests/` imports is
-followed; imports inside `src/` are not).
+Stdlib-only, loadable by path; a pure function of the listed paths and a map of test source to text.
+A test source reaches a changed file when it imports the module, loads or runs it by path, or imports
+a `tests/` module that does (a chain is followed; imports inside `src/` are not). It runs no test.
 """
 
 from __future__ import annotations

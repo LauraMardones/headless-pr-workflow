@@ -127,17 +127,17 @@ def test_the_712_inventory_fixture_names_the_three_missing_test_files(mod):
 
 def test_listed_run_only_tests_count_toward_size_split_and_haiku_limit(mod):
     keep = "Split decision: keep together because one change"
-    files = ["`scripts/a`"] + [f"`tests/test_{i}.py` (runs `scripts/a`)" for i in range(6)] + [f"`docs/d{i}.md`" for i in range(5)]
-    sources = {f"tests/test_{i}.py": 'import subprocess\nsubprocess.run(["scripts/a"])\n' for i in range(6)}
+    files = ["`scripts/zz-a`"] + [f"`tests/test_{i}.py` (runs `scripts/zz-a`)" for i in range(6)] + [f"`docs/d{i}.md`" for i in range(5)]
+    sources = {f"tests/test_{i}.py": 'import subprocess\nsubprocess.run(["scripts/zz-a"])\n' for i in range(6)}
     checks = run(mod, files, sources)
     assert checks["run_only_tests"].status == "pass"
     assert checks["size_split"].status == "fail" and "12 files exceed 10" in checks["size_split"].detail and "6 test files exceed 5" in checks["size_split"].detail
-    haiku = run(mod, ["`scripts/a`"] + files[1:4], sources, labels=("type:story", "prio:P2", "executor:claude-code-haiku"))
+    haiku = run(mod, ["`scripts/zz-a`"] + files[1:4], sources, labels=("type:story", "prio:P2", "executor:claude-code-haiku"))
     assert haiku["haiku_limit"].status == "fail" and "4 files exceed the Haiku limit of 3" in haiku["haiku_limit"].detail
 
 
 def test_the_run_only_entry_form_is_read_as_the_same_path_by_refine_check_and_facts(mod):
     from headless_pr_workflow.dispatcher.facts import files_affected
-    body = "## Files affected\n\n- `scripts/a`\n- `tests/test_a.py` (runs `scripts/a`)\n"
+    body = "## Files affected\n\n- `scripts/zz-a`\n- `tests/test_a.py` (runs `scripts/zz-a`)\n"
     entries, bad = mod.inventory_paths(mod.parse_sections(body))
-    assert not bad and [p for p, _ in entries] == files_affected(body) == ["scripts/a", "tests/test_a.py"]
+    assert not bad and [p for p, _ in entries] == files_affected(body) == ["scripts/zz-a", "tests/test_a.py"]
