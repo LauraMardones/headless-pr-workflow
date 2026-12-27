@@ -4,8 +4,8 @@ Decides whether a PO reply answers a decision blocker ``/implement`` declared on
 The rule is pure; ``read_implement_answer`` reads the PR's draft events only for a candidate answer (AC 5).
 """
 
-# ``implement_declaration`` recognizes an ``/implement`` session's own decision declaration (#1052 reuses it
-# for the open declaration). ``candidate_answer``, ``draft_at`` and ``decide_implement_answer`` get no
+# ``implement_declaration`` recognizes an ``/implement`` session's own decision declaration, a waiver blocker
+# left out (#1065); #1052 reuses it for the open declaration. ``candidate_answer``, ``draft_at`` and ``decide_implement_answer`` get no
 # gateway, use no model and write nothing; events that cannot be read count as not a draft.
 #
 # The trust rule and the ``/unblock`` line are the ones of ``facts.py`` and ``write.py``; the declaration
@@ -43,12 +43,17 @@ def _decision_declaration(facts: Any, comment: Mapping[str, Any]) -> bool:
 
 
 def implement_declaration(facts: Any, comment: Mapping[str, Any], story: int) -> bool:
-    """``comment`` is a trusted ``Type: decision`` declaration whose ``Declared by:`` names ``/implement [#]<story>``."""
+    """``comment`` is a trusted ``Type: decision`` declaration whose ``Declared by:`` names ``/implement [#]<story>``.
 
-    from .session_blocker import _DECLARED_BY
+    The waiver blocker of a fix round (a ``Question:`` line with a form of "waive", ``implement.md`` step 17) is
+    never one (issue #1065); a waiver named only in an option does not exclude a declaration.
+    """
+
+    from .session_blocker import _DECLARED_BY, _WAIVER_QUESTION
 
     declared_by = _DECLARED_BY.search(_body(comment))
     return (_decision_declaration(facts, comment) and declared_by is not None
+            and not _WAIVER_QUESTION.search(_body(comment))
             and re.search(rf"(?<![\w/])/implement\s+#?{int(story)}\b", declared_by.group(1)) is not None)  # fmt: skip
 
 
