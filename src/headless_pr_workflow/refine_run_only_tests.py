@@ -12,8 +12,9 @@ import posixpath
 import re
 
 _RUNS = re.compile(
-    r"\b(?:subprocess|runpy|SourceFileLoader|spec_from_file_location|exec_module|Popen|check_output|check_call)\b"
-    r"|\bos\.system\b|\b(?:\w*_)?(?:run|invoke|execute)\w*\(")
+    r"subprocess\.|runpy\.|SourceFileLoader|spec_from_file_location|exec_module|Popen|check_output|check_call"
+    r"|os\.system|(?:^|[._])(?:run|invoke|execute)\w*$")
+_READS = {"read_text", "read_bytes", "open", "exists", "is_file", "stat", "read"}
 _SHELL_READS = ("grep", "cat", "wc", "sed", "head", "tail", "diff", "echo", "printf", "ls", "stat", "git")
 _SHELL_SOURCE = re.compile(r"(?:^|[\s;&|(])(?:source|\.|bash|sh)\s+[\"']?(?:\$\{?\w+\}?/)?(tests/[\w./-]+)")
 
@@ -31,38 +32,74 @@ def _chain(node: ast.AST) -> tuple[list[str], bool]:
     return parts[::-1], head
 
 
-class _Refs(ast.NodeVisitor):
-    """Path-like strings of a test source, each with the text of the function that holds it."""
+def _scan(node: ast.AST) -> tuple[list[tuple[str, bool]], set[str]]:
+    """Path-like strings (with whether the path is a suffix) and variable names in `node`; reads of a file are skipped."""
+    refs: list[tuple[str, bool]] = []
+    names: set[str] = set()
 
-    def __init__(self, text: str) -> None:
-        self.text, self.scope, self.found = text, None, []
-
-    def _add(self, path: str, suffix: bool) -> None:
-        self.found.append((path, suffix, self.scope if self.scope is not None else self.text))
-
-    def visit_FunctionDef(self, node) -> None:
-        outer, self.scope = self.scope, ast.get_source_segment(self.text, node) or self.text
-        self.generic_visit(node)
-        self.scope = outer
-
-    visit_AsyncFunctionDef = visit_FunctionDef
-
-    def visit_Constant(self, node: ast.Constant) -> None:
-        if isinstance(node.value, str) and "/" in node.value:
-            self._add(node.value, False)
-
-    def visit_BinOp(self, node: ast.BinOp) -> None:
-        if isinstance(node.op, ast.Div):
-            parts, head = _chain(node)
+    def walk(item: ast.AST) -> None:
+        if isinstance(item, ast.Call):
+            func = ast.unparse(item.func)
+            if func.rsplit(".", 1)[-1] in _READS:
+                return
+            if func.endswith("join") and item.args and all(isinstance(a, ast.Constant) and isinstance(a.value, str) for a in item.args):
+                refs.append(("/".join(a.value for a in item.args), True))
+                return
+        elif isinstance(item, ast.Constant):
+            if isinstance(item.value, str) and "/" in item.value:
+                refs.append((item.value, False))
+            return
+        elif isinstance(item, ast.Name):
+            names.add(item.id)
+        elif isinstance(item, ast.BinOp) and isinstance(item.op, ast.Div):
+            parts, head = _chain(item)
             if parts:
-                self._add("/".join(parts), not head)
-        self.generic_visit(node)
+                refs.append(("/".join(parts), not head))
+                while isinstance(item, ast.BinOp) and isinstance(item.op, ast.Div):
+                    item = item.left
+                if not isinstance(item, ast.Constant):
+                    walk(item)
+                return
+        for child in ast.iter_child_nodes(item):
+            walk(child)
 
-    def visit_Call(self, node: ast.Call) -> None:
-        name = ast.unparse(node.func)
-        if name.endswith("join") and node.args and all(isinstance(a, ast.Constant) and isinstance(a.value, str) for a in node.args):
-            self._add("/".join(a.value for a in node.args), True)
-        self.generic_visit(node)
+    walk(node)
+    return refs, names
+
+
+def _executed_refs(tree: ast.AST) -> list[tuple[str, bool]]:
+    """Path references that feed an executing or loading call, directly or through a variable assigned from them."""
+    bound: dict[str, tuple[list, set]] = {}
+    calls = []
+    for item in ast.walk(tree):
+        if isinstance(item, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and item.value is not None:
+            targets = item.targets if isinstance(item, ast.Assign) else [item.target]
+            refs, names = _scan(item.value)
+            for target in targets:
+                for name in (n.id for n in ast.walk(target) if isinstance(n, ast.Name)):
+                    old = bound.setdefault(name, ([], set()))
+                    old[0].extend(refs)
+                    old[1].update(names)
+        elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            refs = [r for d in item.decorator_list for r in _scan(d)[0]]
+            args = item.args
+            for arg in args.posonlyargs + args.args + args.kwonlyargs:
+                bound.setdefault(arg.arg, ([], set()))[0].extend(refs)
+        elif isinstance(item, ast.Call) and _RUNS.search(ast.unparse(item.func)):
+            calls.append(item)
+    found: list[tuple[str, bool]] = []
+    for call in calls:
+        refs, names = _scan(call)
+        found += refs
+        seen: set[str] = set()
+        while names:
+            name = names.pop()
+            if name in seen or name not in bound:
+                continue
+            seen.add(name)
+            found += bound[name][0]
+            names |= bound[name][1]
+    return found
 
 
 def _names(path: str, node: ast.AST) -> list[tuple[str, list[str]]]:
@@ -98,11 +135,8 @@ def _python_facts(path: str, text: str, changed: set[str], known: set[str]) -> t
         modules = [module] if not module.startswith("tests.") else [module, module[len("tests."):]]
         for mod in modules:
             helpers |= {c for root in ("tests/", "") for c in _candidates(root, mod, names) if c in known and c != path}
-    refs = _Refs(text)
-    refs.visit(tree)
-    for ref, suffix, scope in refs.found:
-        if _RUNS.search(scope):
-            reached |= {c for c in changed if c == ref or ref.endswith("/" + c) or (c.endswith("/" + ref) and (suffix or "/" in ref))}
+    for ref, suffix in _executed_refs(tree):
+        reached |= {c for c in changed if c == ref or ref.endswith("/" + c) or (c.endswith("/" + ref) and (suffix or "/" in ref))}
     return reached, helpers
 
 

@@ -93,6 +93,24 @@ def test_listed_run_only_tests_pass_and_naming_or_reading_a_changed_file_passes(
     assert evaluate([FACTS, SCRIPT], {"tests/test_a.py": reads})[0] == "pass"
 
 
+def test_a_path_that_is_only_read_does_not_count_because_of_an_unrelated_call_in_the_same_function():
+    unrelated = ('import subprocess\nfrom pathlib import Path\n\ndef test_x():\n'
+                 '    text = Path("scripts/refine-check").read_text()\n    subprocess.run(["echo", text])\n')
+    assert evaluate([SCRIPT], {"tests/test_a.py": unrelated})[0] == "pass"
+    fake = ('import subprocess\n\ndef test_x(tmp_path):\n    fake = tmp_path / "worker.sh"\n'
+            '    note = "scripts/refine-check"\n    subprocess.run([str(fake)])\n')
+    assert evaluate([SCRIPT], {"tests/test_a.py": fake})[0] == "pass"
+
+
+def test_a_path_that_reaches_an_executing_call_through_a_variable_or_parameter_counts():
+    via_name = ('import subprocess\n\nSCRIPT = "scripts/refine-check"\n\ndef test_x():\n'
+                '    cmd = ["bash", SCRIPT]\n    subprocess.run(cmd)\n')
+    assert evaluate([SCRIPT], {"tests/test_a.py": via_name})[0] == "fail"
+    param = ('import subprocess\nimport pytest\n\n@pytest.mark.parametrize("script", ["scripts/refine-check"])\n'
+             'def test_x(script):\n    subprocess.run([script])\n')
+    assert evaluate([SCRIPT], {"tests/test_a.py": param})[0] == "fail"
+
+
 def test_a_listed_tests_path_is_never_a_changed_file():
     assert evaluate(["tests/test_a.py"], {"tests/test_a.py": IMPORTER, "tests/test_b.py": "import test_a\n"})[0] == "pass"
 
