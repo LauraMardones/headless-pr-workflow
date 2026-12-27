@@ -227,7 +227,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_verify_closure_command.py`](test_verify_closure_command.py) — Tests for /verify-closure verification and closure continuation, plus the shared fixtures and helpers of the topic files. (757 lines)
 - [`test_verify_closure_command_catch_all.py`](test_verify_closure_command_catch_all.py) — Tests for /verify-closure catch-all handling: refusal of catch-all issues and the list found under an Epic. (233 lines)
 - [`test_verify_closure_command_epic_spec.py`](test_verify_closure_command_epic_spec.py) — Tests for /verify-closure on an Epic with a merged spec: spec criteria, coverage check and PO checks. (399 lines)
-- [`test_verify_closure_command_post_mortem.py`](test_verify_closure_command_post_mortem.py) — Tests for /verify-closure post-mortem facts, lesson proposals, retro line and template next steps. (278 lines)
+- [`test_verify_closure_command_post_mortem.py`](test_verify_closure_command_post_mortem.py) — Tests for /verify-closure post-mortem facts, lesson proposals, retro line and template next steps. (330 lines)
 - [`test_wip_queue_limits.py`](test_wip_queue_limits.py) — WIP and queue limits are repository variables, not hardcoded (issue #358). (315 lines)
 - [`test_workflow_status.py`](test_workflow_status.py) — Tests for hpw workflow-status summary, posture, JSON, warnings and helper parity. (691 lines)
 - [`test_workflow_status_cli.py`](test_workflow_status_cli.py) — CLI tests for hpw workflow-status: human and JSON output, the dirty warning (371 lines)

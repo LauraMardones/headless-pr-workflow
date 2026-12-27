@@ -356,4 +356,4 @@ class GitHubClosure(Protocol):
 
 
 def post_mortem_check_command(number: int) -> str:
-    return f"hpw post-mortem closure --issue {number} --repo {REPOSITORY}"
+    return f"scripts/hpw post-mortem closure --issue {number} --repo {REPOSITORY}"
