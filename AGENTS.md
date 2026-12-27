@@ -142,7 +142,7 @@ Quick reference for constraints specific to the Codex Windows sandbox. Each entr
 
 ## Catch-all Issues
 
-Follow-up work found outside `/implement` and `/review` is filed as a catch-all issue with `hpw catch-all-issue create --repo <owner/repo> --found-under <epic> --origin <link> --title <text> --reason <text>` (`--kind bug` for a defect). An existing issue is checked with `hpw catch-all-issue link <n> --repo <owner/repo>`. `--found-under` is an open `type:epic` issue, never a Story; the helper refuses any other number. Where `gh` is unavailable, the GitHub plugin creates the issue with the same lines.
+Follow-up work found outside `/implement` and `/review` is filed as a catch-all issue with `hpw catch-all-issue create --repo <owner/repo> --found-under <epic> --origin <link> --title <text> --reason <text>` (`--kind bug` for a defect, `--kind task` for technical work that needs no user story (for example tests, documentation or dependency updates), and the default story otherwise or when unclear). An existing issue is checked with `hpw catch-all-issue link <n> --repo <owner/repo>`. `--found-under` is an open `type:epic` issue, never a Story; the helper refuses any other number. Where `gh` is unavailable, the GitHub plugin creates the issue with the same lines and the chosen `type:` label.
 
 ## Branch Naming
 
