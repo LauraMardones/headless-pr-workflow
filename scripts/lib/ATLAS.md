@@ -13,4 +13,5 @@ Detailed maps: [dispatcher decisions](../../docs/DISPATCHER-DECISIONS.md), [revi
 - [`limits.sh`](limits.sh) — Shared check of the WIP and queue limits set in repository variables. (33 lines)
 - [`review-routing.sh`](review-routing.sh) — Shim that picks the review path of a story through `hpw dispatcher admission`. (20 lines)
 - [`scheduler.sh`](scheduler.sh) — Asks the scheduler for the next new-work action and reads its JSON. (65 lines)
+- [`turn-count-hook.sh`](turn-count-hook.sh) — Claude Code PostToolUse / PostToolUseFailure hook that tells a running /implement session its turn count (issue #1059). (42 lines)
 <!-- atlas:generated:end -->

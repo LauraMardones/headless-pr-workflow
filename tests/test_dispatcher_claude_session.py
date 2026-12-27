@@ -56,7 +56,8 @@ def base_argv(call) -> list[str]:
     """The argv of a call without the ``--settings <file>`` pair an /implement session gets (#1059)."""
     argv = list(call["argv"])
     if "--settings" in argv:
-        del argv[argv.index("--settings"):][:2]
+        i = argv.index("--settings")
+        del argv[i:i + 2]
     return argv
 
 
