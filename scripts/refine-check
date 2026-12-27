@@ -9,6 +9,8 @@ _DOC_REST = """
 Usage:
   scripts/refine-check --issue <n> [--repo <owner/repo>] [--json]
 
+Checks include run_only_tests (#738): a test file that imports or runs a changed file is listed.
+
 --repo defaults to $GITHUB_REPOSITORY. The first output line is the verdict,
 then one line per check: `<check-id>: pass|fail|skip - <detail>`.
 
@@ -101,6 +103,7 @@ TESTS_DIR = Path(__file__).resolve().parent.parent / "tests"
 FILE_SIZE_ROOT = DISPATCHER_SCRIPTS.parent
 FILE_SIZE_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/file_size.py"
 FILE_SIZE_PLAN_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/refine_file_size_plan.py"
+RUN_ONLY_TESTS_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/refine_run_only_tests.py"
 TEST_SOURCE_SUFFIXES = (".py", ".sh")
 
 
@@ -545,8 +548,17 @@ def file_size_plan(sections: dict[str, str], paths: list[str], own: int) -> Chec
     return Check(check_id, status, detail)
 
 
+def run_only_tests_check(paths: list[str], sources: dict[str, str]) -> Check:
+    """Test files that import or run a changed file must be listed too (#738); the rule is in the module."""
+    try:
+        status, detail = runpy.run_path(str(RUN_ONLY_TESTS_MODULE))["evaluate"](paths, sources)
+    except Exception as error:  # a module that cannot be used is a read error, never a pass
+        raise ReadError(f"run-only test module: {error}") from error
+    return Check("run_only_tests", status, detail)
+
+
 def size_checks(issue: Issue, effective: str | None, test_reader) -> list[Check]:
-    ids = ("files_affected", "size_split", "file_size_plan", "haiku_limit", "shell_size_gate")
+    ids = ("files_affected", "run_only_tests", "size_split", "file_size_plan", "haiku_limit", "shell_size_gate")
     if effective not in EXECUTABLE_TYPES:
         return [Check(i, "skip", "issue type unknown" if effective is None else f"not applicable to type:{effective}") for i in ids]
     sections = parse_sections(issue.body)
@@ -558,7 +570,9 @@ def size_checks(issue: Issue, effective: str | None, test_reader) -> list[Check]
                 *(Check(i, "skip", "no usable file inventory") for i in ids[1:])]
     paths = [path for path, _ in entries]
     tests = [path for path in paths if path.startswith("tests/")]
+    sources = test_reader()
     checks = [Check("files_affected", "pass", f"{len(paths)} files, {len(tests)} test files"),
+              run_only_tests_check(paths, sources),
               shell_size_gate(sections, paths)]
     haiku = HAIKU_LABEL in issue.labels
     sonnet_plus = not haiku
@@ -584,7 +598,6 @@ def size_checks(issue: Issue, effective: str | None, test_reader) -> list[Check]
     if len(paths) > HAIKU_MAX_FILES:
         problems.append(f"{len(paths)} files exceed the Haiku limit of {HAIKU_MAX_FILES}")
     declared = [path for path, item in entries if VERBATIM_DECLARATION.search(item)]
-    sources = test_reader()
     matched = [path for path in paths if path not in declared and any(
         path in text or Path(path).name in text for name, text in sources.items() if name != path)]
     for path in declared:

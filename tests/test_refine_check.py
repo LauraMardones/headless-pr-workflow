@@ -265,7 +265,7 @@ def test_issue_264_replay(mod):
     checks = Env(mod, issue).run()
     assert failing(checks) == ["executor_label"]
     assert mod.verdict_line(5, list(checks.values())).startswith(
-        "Refine check: #5 fail (1 of 12): executor_label")
+        "Refine check: #5 fail (1 of 13): executor_label")
 
 
 def patch_reads(mod, monkeypatch, issue, *, fail=None):
@@ -295,7 +295,7 @@ def test_main_exit_1_json(mod, monkeypatch, capsys):
         "type_label", "executor_label", "orchestration_executor", "workflow_classification", "prio_label",
         "hard_dependencies", "required_sections", "open_questions", "parent_refs",
         "spec_record", "feature_criteria", "epic_children_have_feature", "catch_all_sort",
-        "files_affected", "shell_size_gate", "size_split", "file_size_plan", "haiku_limit", "decision_document_pr"]
+        "files_affected", "run_only_tests", "shell_size_gate", "size_split", "file_size_plan", "haiku_limit", "decision_document_pr"]
     assert {c["id"]: c["status"] for c in data["checks"]}["executor_label"] == "fail"
 
 

@@ -1,0 +1,143 @@
+"""`run_only_tests` of refine-check: test files that import or run a changed file must be listed (#738, Epic #418 E9).
+
+Fixtures are literal test-source strings, so no repository file is read.
+"""
+
+from __future__ import annotations
+
+import runpy
+from pathlib import Path
+
+import pytest
+
+from tests.test_refine_check import (
+    Env, failing, make_issue,
+    _no_po_override,  # noqa: F401  (autouse fixture, registered here as in the original)
+    mod,  # noqa: F401
+)
+
+ROOT = Path(__file__).resolve().parent.parent
+rule = runpy.run_path(str(ROOT / "src/headless_pr_workflow/refine_run_only_tests.py"))
+evaluate = rule["evaluate"]
+
+IMPORTER = "from headless_pr_workflow.dispatcher import facts\n\ndef test_x():\n    assert facts\n"
+RUNS_SCRIPT = ('import subprocess\nfrom pathlib import Path\nROOT = Path(__file__).parent.parent\n\n'
+               'def test_x():\n    subprocess.run([str(ROOT / "scripts" / "refine-check")])\n')
+FACTS, SCRIPT = "src/headless_pr_workflow/dispatcher/facts.py", "scripts/refine-check"
+
+
+def test_a_test_that_imports_a_changed_module_must_be_listed():
+    status, detail = evaluate([FACTS], {"tests/test_a.py": IMPORTER})
+    assert status == "fail" and f"tests/test_a.py runs {FACTS}" in detail
+    assert evaluate([FACTS], {"tests/test_a.py": "import json\n"})[0] == "pass"
+
+
+@pytest.mark.parametrize("text", [
+    "import headless_pr_workflow.dispatcher.facts as f\n",
+    "from headless_pr_workflow.dispatcher.facts import files_affected\n",
+    "import runpy\nrunpy.run_path('src/headless_pr_workflow/dispatcher/facts.py')\n",
+    "import importlib.util\nspec = importlib.util.spec_from_file_location('f', ROOT / 'src' / 'headless_pr_workflow' / 'dispatcher' / 'facts.py')\n",
+])
+def test_import_and_load_by_path_forms_reach_the_module(text):
+    assert evaluate([FACTS], {"tests/test_a.py": text})[0] == "fail"
+
+
+@pytest.mark.parametrize("text", [
+    'import subprocess\nsubprocess.run(["scripts/refine-check"])\n',
+    RUNS_SCRIPT,
+    'import runpy\nrunpy.run_path(str(SCRIPTS / "refine-check"))\n',
+    'from importlib.machinery import SourceFileLoader\nSourceFileLoader("m", "scripts/refine-check").load_module()\n',
+])
+def test_a_test_that_runs_a_changed_script_must_be_listed(text):
+    status, detail = evaluate([SCRIPT], {"tests/test_a.py": text})
+    assert status == "fail" and f"tests/test_a.py runs {SCRIPT}" in detail
+
+
+def test_a_shell_test_that_runs_a_script_must_be_listed_but_one_that_reads_it_need_not():
+    status, detail = evaluate([SCRIPT], {"tests/test_a.sh": 'bash "$ROOT/scripts/refine-check" --issue 1\n'})
+    assert status == "fail" and f"tests/test_a.sh runs {SCRIPT}" in detail
+    assert evaluate([SCRIPT], {"tests/test_a.sh": 'grep -c x "$ROOT/scripts/refine-check"\n[ -x scripts/refine-check ]\n'})[0] == "pass"
+
+
+def test_the_712_shape_a_test_reaches_the_worker_through_a_fake_gateway():
+    worker = "scripts/codex-worker"
+    fakes = ("import subprocess\nWORKER = 'scripts/codex-worker'\n\n"
+             "def run_gateway():\n    subprocess.run([WORKER])\n")
+    sources = {"tests/dispatcher_fakes.py": fakes}
+    for name in ("test_codex_reserve", "test_codex_review_fix_cycle", "test_dispatcher_parity_in_flight"):
+        sources[f"tests/{name}.py"] = "from tests.dispatcher_fakes import run_gateway\n\ndef test_x():\n    run_gateway()\n"
+    status, detail = evaluate([worker], sources)
+    assert status == "fail"
+    for name in ("test_codex_reserve", "test_codex_review_fix_cycle", "test_dispatcher_parity_in_flight", "dispatcher_fakes"):
+        assert f"tests/{name}.py runs {worker}" in detail
+
+
+def test_a_chain_of_two_tests_imports_is_followed_but_src_imports_are_not():
+    sources = {
+        "tests/helper_a.py": IMPORTER,
+        "tests/helper_b.py": "from tests.helper_a import test_x\n",
+        "tests/test_top.py": "import helper_b\n",
+    }
+    detail = evaluate([FACTS], sources)[1]
+    assert "tests/test_top.py runs" in detail and "tests/helper_b.py runs" in detail
+    # a test importing a src module that itself imports the changed module is not required
+    other = {"tests/test_a.py": "from headless_pr_workflow import other\n"}
+    assert evaluate([FACTS], other)[0] == "pass"
+
+
+def test_listed_run_only_tests_pass_and_naming_or_reading_a_changed_file_passes():
+    status, detail = evaluate([FACTS, "tests/test_a.py"], {"tests/test_a.py": IMPORTER})
+    assert (status, detail) == ("pass", "1 run-only test files listed")
+    reads = ('from pathlib import Path\n\ndef test_x():\n'
+             '    assert "x" in Path("scripts/refine-check").read_text()\n    assert "src/headless_pr_workflow/dispatcher/facts.py"\n')
+    assert evaluate([FACTS, SCRIPT], {"tests/test_a.py": reads})[0] == "pass"
+
+
+def test_a_listed_tests_path_is_never_a_changed_file():
+    assert evaluate(["tests/test_a.py"], {"tests/test_a.py": IMPORTER, "tests/test_b.py": "import test_a\n"})[0] == "pass"
+
+
+# --- wiring and counting through run_checks ----------------------------------------
+
+def run(mod, files, sources, labels=("type:story", "prio:P2", "executor:claude-code-sonnet"), **kw):
+    return Env(mod, make_issue(mod, files=tuple(files), labels=labels, **kw), test_sources=sources).run()
+
+
+def test_run_checks_fails_with_the_missing_file_and_skips_without_an_inventory(mod):
+    checks = run(mod, ["`" + FACTS + "`"], {"tests/test_a.py": IMPORTER})
+    assert checks["run_only_tests"].status == "fail" and "tests/test_a.py" in checks["run_only_tests"].detail
+    assert "run_only_tests" in failing(checks)
+    skipped = run(mod, [], {"tests/test_a.py": IMPORTER})
+    assert skipped["run_only_tests"].status == "skip"
+    assert run(mod, ["`" + FACTS + "`", "`tests/test_a.py` (runs `" + FACTS + "`)"], {"tests/test_a.py": IMPORTER})["run_only_tests"].status == "pass"
+
+
+def test_the_712_inventory_fixture_names_the_three_missing_test_files(mod):
+    files = ["scripts/dispatcher-codex-worker.sh"] + [f"src/headless_pr_workflow/m{i}.py" for i in range(5)] \
+        + [f"tests/test_{i}.py" for i in range(4)]
+    helper = "def run_worker():\n    import subprocess\n    subprocess.run(['scripts/dispatcher-codex-worker.sh'])\n"
+    sources = {"tests/fakes.py": helper, **{f"tests/test_{n}.py": "" for n in range(4)}}
+    sources.update({f"tests/test_codex_{n}.py": "from tests.fakes import run_worker\n" for n in ("reserve", "cycle", "parity")})
+    checks = run(mod, [f"`{f}`" for f in files], sources)
+    detail = checks["run_only_tests"].detail
+    assert checks["run_only_tests"].status == "fail"
+    for n in ("reserve", "cycle", "parity"):
+        assert f"tests/test_codex_{n}.py runs scripts/dispatcher-codex-worker.sh" in detail
+
+
+def test_listed_run_only_tests_count_toward_size_split_and_haiku_limit(mod):
+    keep = "Split decision: keep together because one change"
+    files = ["`scripts/a`"] + [f"`tests/test_{i}.py` (runs `scripts/a`)" for i in range(6)] + [f"`docs/d{i}.md`" for i in range(5)]
+    sources = {f"tests/test_{i}.py": 'import subprocess\nsubprocess.run(["scripts/a"])\n' for i in range(6)}
+    checks = run(mod, files, sources)
+    assert checks["run_only_tests"].status == "pass"
+    assert checks["size_split"].status == "fail" and "12 files exceed 10" in checks["size_split"].detail and "6 test files exceed 5" in checks["size_split"].detail
+    haiku = run(mod, ["`scripts/a`"] + files[1:4], sources, labels=("type:story", "prio:P2", "executor:claude-code-haiku"))
+    assert haiku["haiku_limit"].status == "fail" and "4 files exceed the Haiku limit of 3" in haiku["haiku_limit"].detail
+
+
+def test_the_run_only_entry_form_is_read_as_the_same_path_by_refine_check_and_facts(mod):
+    from headless_pr_workflow.dispatcher.facts import files_affected
+    body = "## Files affected\n\n- `scripts/a`\n- `tests/test_a.py` (runs `scripts/a`)\n"
+    entries, bad = mod.inventory_paths(mod.parse_sections(body))
+    assert not bad and [p for p, _ in entries] == files_affected(body) == ["scripts/a", "tests/test_a.py"]
