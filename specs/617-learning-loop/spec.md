@@ -176,6 +176,19 @@ This spec predates the template section, so it is a trial of it.
 - A post-mortem on every deviation adds token cost to small work. Mitigation: Story and Task only after a deviation.
 - A lesson rewrites a rule on thin evidence. Mitigation: the PO approves each rule change by merge.
 
+Scope change 2026-12-27:
+
+- **Risk:** The new count hides a real CI failure.
+  **Mitigation:** A head with one failed and one cancelled part still counts as failed, and a test covers that case.
+- **Risk:** The lessons PRs for Epic #530 are forgotten, because no Epic closure reminds the Tech Lead.
+  **Mitigation:** E7 needs one merged lessons PR, and refinement decides which session opens it.
+- **Risk:** Promotion fails in practice, because E5 closes without a real one.
+  **Mitigation:** Accepted. `scripts/lessons check` fails in CI when a lesson names two Epics, so a missed promotion of a recorded lesson is seen.
+- **Risk:** Work directly under #530's catch-all Feature #538 gets no lesson proposals, because #538 never closes either.
+  **Mitigation:** Accepted by the PO on 2026-12-27. `/cleanup` still records the facts on the issue: for every Bug, and for a Story or Task after a deviation.
+
+Lessons read: none matched
+
 ## Open Questions
 
 None.
