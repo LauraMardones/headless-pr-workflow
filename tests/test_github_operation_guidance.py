@@ -296,6 +296,16 @@ def test_agents_md_names_the_catch_all_issue_helper() -> None:
     assert "--found-under" in section
     assert "open `type:epic` issue" in section
     assert "`gh` is unavailable" in section and "GitHub plugin" in section
+    assert "`--kind bug` for a defect" in section
+    assert (
+        "`--kind task` for technical work that needs no user story "
+        "(for example tests, documentation or dependency updates)"
+    ) in section
+    assert "the default story otherwise or when unclear" in section
+    assert (
+        "the GitHub plugin creates the issue with the same lines "
+        "and the chosen `type:` label"
+    ) in section
     text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
     for number in (catch_all.CATCH_ALL_EPIC, catch_all.CATCH_ALL_FEATURE):
         assert re.search(rf"(?<![0-9]){number}(?![0-9])", text) is None
