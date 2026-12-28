@@ -276,6 +276,7 @@ def patch_reads(mod, monkeypatch, issue, *, fail=None):
     monkeypatch.setattr(mod, "read_repo_labels", boom if fail == "labels" else lambda repo: {"executor:claude-code-sonnet"})
     monkeypatch.setattr(mod, "spec_exists", boom if fail == "spec" else lambda repo, path, ref: True)
     monkeypatch.setattr(mod, "read_issue_list", boom if fail == "list" else lambda repo: [])
+    monkeypatch.setattr(mod, "read_test_sources", lambda: {})  # the made-up changed file `scripts/a` is named in real tests
 
 
 def test_main_exit_0_human_first_line_is_verdict(mod, monkeypatch, capsys):

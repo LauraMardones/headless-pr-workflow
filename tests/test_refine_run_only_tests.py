@@ -1,6 +1,6 @@
-"""`run_only_tests` of refine-check: test files that import a changed module must be listed (#738, Epic #418 E9).
+"""`run_only_tests` of refine-check: test files that import or run a changed file must be listed (#738, #1097, Epic #418 E9).
 
-Fixtures are literal test-source strings, so no repository file is read.
+Fixtures are literal test-source strings, except the real-test-files test, which reads the repository's `tests/`.
 """
 
 from __future__ import annotations
@@ -79,9 +79,102 @@ def test_a_listed_tests_path_is_never_a_changed_file():
     assert evaluate(["tests/test_a.py"], {"tests/test_a.py": IMPORTER, "tests/test_b.py": "import test_a\n"})[0] == "pass"
 
 
-def test_a_test_that_only_runs_a_changed_script_is_not_found_by_this_check():
-    runs = 'import subprocess\nsubprocess.run(["scripts/refine-check"])\n'
-    assert evaluate([SCRIPT], {"tests/test_a.py": runs, "tests/test_a.sh": "bash scripts/refine-check\n"})[0] == "pass"
+MERGE = "scripts/dispatcher-merge.sh"
+SHIM = f"{PKG}/refine_run_only_tests.py"
+
+
+def missing(changed, sources):
+    status, detail = evaluate([changed], sources)
+    return status == "fail" and f"tests/test_a.py runs {changed}" in detail
+
+
+@pytest.mark.parametrize("text", [
+    'import subprocess\nsubprocess.run(["scripts/refine-check"])\n',
+    'import subprocess\nsubprocess.run([str(ROOT / "scripts" / "refine-check"), "x"])\n',
+    'import subprocess\nsubprocess.run(["bash", "-c", "scripts/refine-check --issue 1"])\n',
+    'def test_x(h):\n    h.run("refine-check", "--pr", "1")\n',
+])
+def test_a_test_that_runs_a_changed_script_must_be_listed(text):
+    assert missing(SCRIPT, {"tests/test_a.py": text})
+    assert evaluate([SCRIPT, "tests/test_a.py"], {"tests/test_a.py": text})[0] == "pass"
+
+
+def test_a_shell_test_that_runs_a_changed_script_must_be_listed():
+    for line in ("bash scripts/dispatcher-merge.sh --pr 1", "source scripts/dispatcher-merge.sh", 'out=$(scripts/dispatcher-merge.sh)'):
+        assert evaluate([MERGE], {"tests/test_a.sh": line + "\n"})[0] == "fail"
+
+
+@pytest.mark.parametrize("text", [
+    'import runpy\nrunpy.run_path("src/headless_pr_workflow/refine_run_only_tests.py")\n',
+    'from importlib.machinery import SourceFileLoader\nSourceFileLoader("m", "src/headless_pr_workflow/refine_run_only_tests.py")\n',
+    'import subprocess\nsubprocess.run(["python", "-m", "headless_pr_workflow.refine_run_only_tests"])\n',
+    'import importlib\nimportlib.import_module("headless_pr_workflow.refine_run_only_tests")\n',
+    'import subprocess\nPath("shim.py").write_text("import refine_run_only_tests")\nsubprocess.run(["python", "shim.py", "src/headless_pr_workflow/refine_run_only_tests.py"])\n',
+])
+def test_a_test_that_runs_or_loads_a_changed_module_must_be_listed(text):
+    assert missing(SHIM, {"tests/test_a.py": text})
+
+
+def test_a_test_reaches_a_changed_script_through_a_fake_it_imports():
+    sources = {"tests/fakes.py": 'import subprocess\n\ndef go():\n    subprocess.run(["scripts/refine-check"])\n',
+               "tests/test_a.py": "from tests.fakes import go\n"}
+    detail = evaluate([SCRIPT], sources)[1]
+    assert "tests/test_a.py runs scripts/refine-check" in detail and "tests/fakes.py runs scripts/refine-check" in detail
+    assert evaluate([SCRIPT, "tests/test_a.py", "tests/fakes.py"], sources)[0] == "pass"
+
+
+def test_the_two_ordinary_cases_pass():
+    text_only = f'DOC = "run {SCRIPT} to check"\n\ndef test_x():\n    assert DOC\n'
+    reads = ('from pathlib import Path\n\ndef test_x():\n    assert "x" in Path("scripts/refine-check").read_text()\n'
+             '    assert Path("scripts/refine-check").read_bytes()\n    open("scripts/refine-check").close()\n')
+    shell_reads = "grep -q set scripts/refine-check\ncat scripts/refine-check\n# bash scripts/refine-check\n"
+    for name, text in (("tests/test_a.py", text_only), ("tests/test_b.py", reads), ("tests/test_c.sh", shell_reads)):
+        assert evaluate([SCRIPT], {name: text}) == ("pass", "0 run-only test files listed")
+
+
+def test_a_sh_file_name_in_text_or_a_read_is_not_a_run():
+    sh = "scripts/dispatcher-merge.sh"
+    cases = (f'DOC = "{sh}"\n\ndef test_x():\n    assert DOC\n',
+             f'from pathlib import Path\n\ndef test_x():\n    assert Path("{sh}").read_text()\n',
+             f'def test_x():\n    assert "{sh}" in open("docs/a.md").read()\n')
+    for text in cases:
+        assert evaluate([sh], {"tests/test_a.py": text}) == ("pass", "0 run-only test files listed")
+    assert evaluate([sh], {"tests/test_a.py": f'import subprocess\nsubprocess.run(["bash", "{sh}"])\n'})[0] == "fail"
+
+
+def test_a_changed_file_only_named_in_a_test_that_runs_something_else_is_an_allowed_false_alarm():
+    # documents the bound (E9): this is required although it never runs the script; it is no blocker if the rule changes
+    text = f'import subprocess\nsubprocess.run(["git", "status"])\nNAME = "{SCRIPT}"\n'
+    assert evaluate([SCRIPT], {"tests/test_a.py": text})[0] == "fail"
+
+
+def test_the_import_half_ignores_a_changed_test_or_doc_path():
+    runs = 'import subprocess\nsubprocess.run(["docs/x.md", "tests/test_b.py"])\n'
+    assert evaluate(["docs/x.md", "tests/test_b.py"], {"tests/test_a.py": runs})[0] == "pass"
+
+
+# --- the repository's real test files (AC 6) ---------------------------------------
+
+def real_sources():
+    files = sorted(f for f in (ROOT / "tests").rglob("*") if f.is_file() and f.suffix in (".py", ".sh"))
+    return {f.relative_to(ROOT).as_posix(): f.read_text(encoding="utf-8", errors="replace") for f in files}
+
+
+@pytest.mark.parametrize("changed, test", [
+    (MERGE, "tests/test_dispatcher_merge_script.py"),  # h.run("dispatcher-merge.sh", ...), named in the reviews of PR #1068
+    (MERGE, "tests/test_dispatcher_parity_review_loop.py"),  # through a fake
+    (SCRIPT, "tests/test_dispatcher_catch_all_sort.py"),  # a subprocess call
+    (SHIM, "tests/test_refine_run_only_tests.py"),  # runpy.run_path
+    (WORKER, "tests/test_codex_worker.py"),  # an import
+    (WORKER, "tests/test_codex_review_fix_cycle.py"),  # the #712 case, through a fake
+])
+def test_known_real_test_files_that_import_or_run_a_changed_file_are_found(changed, test):
+    sources = real_sources()
+    assert test in sources
+    found = rule["run_only_tests"]([changed], sources)
+    assert test in found and found[test] == changed
+    status, detail = evaluate([changed], sources)
+    assert status == "fail" and f"{test} runs {changed}" in detail
 
 
 # --- wiring and counting through run_checks ----------------------------------------
