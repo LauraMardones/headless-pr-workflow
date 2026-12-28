@@ -151,9 +151,14 @@ def run_size_gate(repo: str, story: int) -> tuple[str, str]:
     """``scripts/refine-check`` for the story: ``(pass|fail|unreadable, evidence)``."""
 
     script = Path(__file__).resolve().parents[3] / "scripts" / "refine-check"
+    # The pinned copy has no .git, so the file sizes are read from the checkout (issue #1084).
+    root = os.environ.get("DISPATCH_CHECKOUT_ROOT", "").strip()
+    if not root or not (Path(root) / ".git").exists():
+        return "unreadable", f"DISPATCH_CHECKOUT_ROOT is unset or not a git checkout: {root or '-'}"
     try:
         done = subprocess.run(["python3", str(script), "--issue", str(story), "--repo", repo],
-                              capture_output=True, text=True, timeout=300, check=False)  # fmt: skip
+                              capture_output=True, text=True, timeout=300, check=False,
+                              env={**os.environ, "REFINE_CHECK_FILE_SIZE_ROOT": root})  # fmt: skip
     except (OSError, subprocess.SubprocessError) as exc:
         return "unreadable", f"refine-check could not run: {exc}"
     lines = done.stdout.strip().splitlines()

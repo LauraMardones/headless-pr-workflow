@@ -538,7 +538,8 @@ def file_size_plan(sections: dict[str, str], paths: list[str], own: int) -> Chec
         config_path = FILE_SIZE_ROOT / size["DEFAULT_CONFIG"]
         if not config_path.is_file():
             return Check(check_id, "skip", f"{size['DEFAULT_CONFIG'].as_posix()} does not exist; the file-size adapter is not set up here")
-        counts = size["count_lines"](FILE_SIZE_ROOT, size["load_config"](config_path))
+        counts_root = Path(os.environ.get("REFINE_CHECK_FILE_SIZE_ROOT") or FILE_SIZE_ROOT)  # #1084: a git checkout
+        counts = size["count_lines"](counts_root, size["load_config"](config_path))
     except Exception as error:  # a module or config that cannot be used is a read error, never a pass
         raise ReadError(f"file size inputs: {error}") from error
     status, detail = rule["evaluate"](sections, paths, counts, hard_dependencies(sections, own), size["WARN_LIMIT"], size["STOP_LIMIT"])
