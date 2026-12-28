@@ -73,11 +73,8 @@ OWN_MARKER_SHIMS=(dispatcher_marker marker_block resolve_dispatcher_login marker
 # Exceptions: one "<function> own-marker" per "stays" row of ADR-014 -> Decision
 # -> 7 that the rule would otherwise flag. Adding one means amending the ADR.
 OWN_MARKER_ALLOW=(
-    "latest_decision_blocker_json own-marker"  # reads Blocked Declarations and the PO's /unblock, not dispatcher markers
-    "conflict_round_rule own-marker"  # pure decision rule over the three logins it is given
     "evidence_pending_comment own-marker"  # builds the evidence-pending text of #348; read back through Block 2
     "scan_job_blockers own-marker"  # dispatcher-notify-retry.sh (issue #393): the bookkeeping job's declarations, posted under the PO account
-    "resolved own-marker"  # dispatcher-notify-retry.sh: the PO's /unblock line after a blocker event
 )
 # The shims of Block 3 in the dispatcher scripts: they call `hpw dispatcher state`.
 SAVED_STATE_SHIMS=(state_block state_write read_count load_state save_state)
