@@ -168,10 +168,14 @@ def test_real_folder_checks_and_matches():
         "docs/lessons/local-tests-focused-files.md",
         "docs/lessons/next-step-names-an-accepted-command.md",
         "docs/lessons/partial-read-is-not-empty.md",
+        "docs/lessons/reread-state-before-takeover.md",
         "docs/lessons/shell-size-ceiling-before-push.md",
         "docs/lessons/status-from-live-source.md",
+        "docs/lessons/test-fakes-match-live-facts.md",
     ]
     assert run("match", "--tag", "refine").stdout.split() == ["docs/lessons/status-from-live-source.md"]
+    for tag in ("spec", "lens-pre-mortem"):
+        assert run("match", "--tag", tag).stdout.split() == ["docs/lessons/run-the-real-chain-early.md"]
 
 
 def test_real_readme_states_the_lessons_folder_rules():
