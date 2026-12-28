@@ -337,7 +337,7 @@ resolved() {
         return
     fi
     state=$(gh api "repos/$REPO/issues/$issue" --jq '.state' 2>/dev/null) || state=""
-    [[ "$state" == closed ]] && return 0
+    [[ "$state" == closed && "$event" != failure_stop ]] && return 0  # a closed issue never ends a stop (#1107)
     if [[ "$event" == catch_all_wait ]]; then
         [[ -n "${AGE+x}" ]] || AGE=$("$HPW_BIN" dispatcher catch-all-age --repo "$REPO" --json 2>/dev/null) || AGE=""
         jq -e --argjson i "$issue" --arg s "$since" '(.result == "listed" or .result == "none")
