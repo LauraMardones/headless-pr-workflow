@@ -9,7 +9,7 @@ _DOC_REST = """
 Usage:
   scripts/refine-check --issue <n> [--repo <owner/repo>] [--json]
 
-Checks include run_only_tests (#738): a test file that imports or runs a changed file is listed.
+Checks include run_only_tests (#738): a test file that imports a changed module is listed.
 
 --repo defaults to $GITHUB_REPOSITORY. The first output line is the verdict,
 then one line per check: `<check-id>: pass|fail|skip - <detail>`.
@@ -549,7 +549,7 @@ def file_size_plan(sections: dict[str, str], paths: list[str], own: int) -> Chec
 
 
 def run_only_tests_check(paths: list[str], sources: dict[str, str]) -> Check:
-    """Test files that import or run a changed file must be listed too (#738); the rule is in the module."""
+    """Test files that import a changed module must be listed too (#738); the rule is in the module."""
     try:
         status, detail = runpy.run_path(str(RUN_ONLY_TESTS_MODULE))["evaluate"](paths, sources)
     except Exception as error:  # a module that cannot be used is a read error, never a pass
