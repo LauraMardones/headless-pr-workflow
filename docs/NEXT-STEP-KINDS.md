@@ -7,6 +7,7 @@ This is the inventory of every comment kind that asks the PO to act (Epic #566, 
 - a producer found in the repository by one of the markers below is not listed here, as a kind or as not in scope;
 - a listed producer file does not exist;
 - a `converted` kind's example lacks one of the three parts, read by the shared parser;
+- a listed producer file of a `converted` kind does not show its next step: the failure is `producer <path> of kind <name> lacks <part>`, one per missing part, where `<part>` is `the command`, `the number`, `the place` or `what happens afterwards` (see Per-producer check);
 - a kind is not marked as concerning an issue or PR (`yes`) or none (`no`) in the Concerns column, or a kind marked `yes` has a next step without a number;
 - a `pending` kind is not named in the check's pending list, or the pending list names a kind that is not `pending` here.
 
@@ -23,6 +24,16 @@ The shared source writes one line in one of three forms, chosen by the place:
 - a terminal command, for a notification that concerns no issue or PR (issue #890): ``Next step: run `gh run list --limit 5` in a terminal; then the PO sees whether the trigger runs.`` This is the only line without a number: `hpw next-step render` accepts it without `--number` and only with the place `a terminal`, and `--json` then reports no number.
 
 The place is `Claude Code`, `Codex`, `Claude Code or Codex`, `a reply on GitHub`, or `a terminal`. A reply is not run in a session, so it is not joined with a session place. A `Type: decision` declaration writes one `Next step <letter>:` line per option. The text never contains the Codex review trigger phrase (ADR-006); it names the command that posts it.
+
+## Per-producer check
+
+The example of a kind is text the check reads, not what a producer writes, so the check also reads every listed producer file of every `converted` kind (issue #1093). Each file is read once per run. The file type decides how it shows its next step:
+
+- a command file (`.claude/commands/*.md`) holds, in its own text, a `hpw next-step render` call (or the flags after `rendered with`) on one line. A part is present when some call in the file carries it: `--command` with the example's command or a `<...>` placeholder; `--number` with any value (a kind marked `yes` only); `--where` with the example's place or a `<...>` placeholder; `--then` with any value. A pointer to another file, such as `.claude/commands/refine.md`, does not count;
+- a script or module (`scripts/*.sh`, `src/**/*.py`) calls the shared source: `hpw next-step render`, `next_step.render` or an import of `next_step`. `render` refuses a call without a part, so the call is the evidence, and a file without it lacks all four parts;
+- a forwarding producer only passes on a line its caller rendered, so it shows its next step by the field named for it: `scripts/slack-notify.sh` by `next_step`, `scripts/session-summary.sh` by `--next-step`.
+
+`refine-decision-summary` lists seven command files (`refine.md`, `refine-epic.md`, `refine-feature.md`, `refine-story.md`, `refine-task.md`, `refine-bug.md` and `catch-all-sort.md`); each is read on its own. `tests/fixtures/catch-all-sort-7f2bd16.md` is `catch-all-sort.md` before its call was written (#1063); the check must fail on it.
 
 ## Markers
 

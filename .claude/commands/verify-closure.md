@@ -375,8 +375,8 @@ change; both sections live only in this one comment.
 When a row is `PO CHECK`, the next action reads instead: "Do the PO checks
 below; reply `yes` only if every check gave the expected result, otherwise
 `no`." The two `Next step` lines stay the same in both variants. Write them
-with `scripts/hpw next-step render` (`--command yes` or `--command no`, `--number <n>`,
-`--where "a reply on GitHub"`, `--then` as in the template; the option letters
+with `scripts/hpw next-step render --command yes --number <n> --where "a reply on GitHub" --then <outcome>`
+(`--command no` for the second line, `--then` as in the template; the option letters
 `a` and `b` prefix the lines), never by hand, with `<n>` the issue number. The
 accepted replies and the continuation do not change.
 
