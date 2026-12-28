@@ -20,9 +20,14 @@ In:
 - Two private working-practice notes move into lessons: status from a live source, and the focused-file-only rule for local tests.
 - Scope change 2026-12-27: `hpw post-mortem` counts a PR head as a failed `pytest` head only when a test part really failed (#1048).
 - Scope change 2026-12-27: when a Feature under an Epic that never closes (#530) closes with lesson proposals, the Tech Lead opens a lessons PR for them. The proposals already waiting in the closures of #793, #910 and #912 are handled the same way.
+- Scope change 2026-12-28: when the facts of a closure include a bug or a deviation, `/verify-closure` reads what is behind them. It then proposes a lesson, or gives a one-line reason for `none` (#1101).
+- Scope change 2026-12-28: an Epic's closure also looks for causes that several of its Features share.
+- Scope change 2026-12-28: one more lessons PR covers the two proposals under #530 that the change of 2026-12-27 missed, from the closures of #697 and #633.
 
 Out:
 
+- Scope change 2026-12-28: closures that are already done. Their comments are not rewritten. An open Epic picks up its closed Features when it closes.
+- Scope change 2026-12-28: a reason for `none` when the facts include no bug and no deviation.
 - Scope change 2026-12-27: how the required `pytest` check and the merge gate treat cancelled test parts. They still block.
 - Scope change 2026-12-27: a lessons PR at Feature closure for Epics that do close. Their lessons still come with the Epic's `retro.md` PR.
 - Changing the `/implement` step 15 pre-mortem.
@@ -45,6 +50,12 @@ Out:
   - **Verified by:** `hpw post-mortem story --issue 724` reports no failed `pytest` head for PR #906 (it reported 3), and a test covers a head whose `pytest` check is `failure` while its parts are only cancelled or successful.
 - **E7:** Lesson proposals from a Feature under an Epic that never closes reach the PO in a lessons PR.
   - **Verified by:** one merged lessons PR that covers the proposals from the closures of #793, #910 and #912, each added as a lesson or named in the PR as not accepted.
+- **E8:** A closure whose facts include a bug or a deviation proposes a lesson, or gives a one-line reason for `none` that names the issues it read.
+  - **Verified by:** tests where the closure check refuses a summary with a bare `none` in that case, and accepts a bare `none` when there is no bug and no deviation; and one real closure with a bug or a deviation, made after the change.
+- **E9:** An Epic's closure finds lessons that span its Features, without reading every bug again.
+  - **Verified by:** the summary of one real Epic closure made after the change, which may be this Epic's own. It names the Features whose lessons section it used, and the Features whose bugs and P1 findings it read again.
+- **E10:** The lesson proposals from the closures of #697 and #633 reach the PO in a lessons PR.
+  - **Verified by:** one merged lessons PR that covers both, each added as a lesson or named in the PR as not accepted.
 
 ## Decisions
 
@@ -131,6 +142,34 @@ Replaces only how E5 is verified. The criterion and "Promotion of recurring less
 **Chosen:** E5 is verified by the written promotion rule and the tests of the lessons folder. No real promotion is proven when this Epic closes.
 **Rejected:** Keeping one real promotion as the evidence — no lesson has recurred in a second Epic, so this Epic would stay open for an unknown time.
 
+### Closure lessons are read from the bugs and findings — 2026-12-28
+
+Scope change. Adds E8. The PO answered `Decision A` on #1101.
+
+Problem: the facts table shows counts, not causes, and the command allows a bare `none`. At least 17 of the 25 closed Features and Epics whose facts showed a bug or a deviation got a bare `none`. For Epic #518, reading the bugs and findings afterwards gave three lessons (PR #1096).
+
+**Chosen:** The change belongs to this Epic, as a new Feature "Closure lessons are read from defects and P1 findings". It applies to a closure whose facts include a bug or a deviation (review blocker, CI loop, rework or residual risk).
+**Rejected:** A new Epic "Closure lesson reasons" — a separate spec for a narrow change. Closing #1101 as not planned — the bare `none` would stay allowed. Only bugs or P1 findings as the condition — closures with other deviations could still skip the step. Every closure — a clean closure would have to write a reason that says little.
+
+### A bare `none` blocks the closure summary — 2026-12-28
+
+**Chosen:** When the facts include a bug or a deviation, `/verify-closure` does not post its summary until the lessons section holds a proposal, or `none` with a one-line reason that names the issues read. The session corrects this itself; the PO is not asked.
+**Rejected:** A written rule only — nothing would stop a bare `none`, so the step could be skipped again.
+
+### An Epic's closure reads its Features first — 2026-12-28
+
+Adds E9.
+
+**Chosen:** An Epic's closure reads the lessons section of each Feature's closure and looks for causes that several Features share. It reads the bugs and P1 findings again only for a Feature that wrote a bare `none` despite a bug or a deviation.
+**Rejected:** Reading every bug and finding again — it repeats work and costs most for large Epics. Only collecting what the Features wrote — lessons that span Features are missed, as in #518.
+
+### The two missed proposals get a lessons PR — 2026-12-28
+
+Adds E10. Adds to "Lessons from an Epic that never closes" (2026-12-27), which named only #793, #910 and #912.
+
+**Chosen:** The Tech Lead opens one more lessons PR for the proposals in the closures of #697 (a timeout must stop the whole process tree) and #633 (a credential switch covers every script that inherits the credential). The PO merges it.
+**Rejected:** Leaving them — they stay in closure comments, where no later session reads them.
+
 ## Checked Against
 
 - ADR-008, ADR-009 — no conflict. The spec is the PO's decision document; refinement and the Tech Lead's lessons follow it.
@@ -154,6 +193,15 @@ Checked for the scope change of 2026-12-27:
 - `.github/workflows/tests.yml` — no conflict. The `pytest` summary job is not changed.
 - Spec #530 — no conflict. Epic #530 still never closes, and none of its criteria changes.
 
+Checked for the scope change of 2026-12-28:
+
+- ADR-008 item 5, ADR-009 items 4 and 5 — no conflict. The change comes as a spec PR, and #1101 waits for its merge.
+- ADR-010, ADR-011 — no conflict. No board status is set, and the PO approves the lessons PR by merging it.
+- `.claude/commands/verify-closure.md` → section 9 — change: it allows a bare `none`. The Feature for E8 adds the condition. Phase 1 still posts one comment and writes no file, and a proposal still comes only from a fact in the facts table.
+- `docs/POST-MORTEM.md` → `## retro.md` — change in wording: it starts a lessons PR when the lessons section "is not `none`". `none` with a reason still counts as no proposal. `hpw post-mortem retro` copies the section, so the reason also reaches `retro.md`.
+- `docs/lessons/README.md` → Rules — no conflict. The Tech Lead writes lessons and the PO merges.
+- Spec #530 — no conflict. None of its criteria changes.
+
 ## Delegated to the Tech Lead
 
 - Slicing into Features and Stories, and their order.
@@ -162,11 +210,13 @@ Checked for the scope change of 2026-12-27:
 - How commands and lenses find the lessons whose tags match.
 - The list of facts a post-mortem records, and the exact deviation test for a Story or Task.
 - Scope change 2026-12-27: how the count reads the test parts, which session opens the lessons PR for E7, and which proposals the Tech Lead accepts as lessons.
+- Scope change 2026-12-28: the exact form of the reason line, what a session reads behind a CI loop, rework or residual risk, how the closure check finds a bare `none`, and which of the two proposals for E10 become lessons.
 
 ## Dependencies
 
 - Hard: none.
 - Soft: Epic #306 and Epic #600 also change the refine commands. The scheduler's file-overlap rule keeps them from colliding.
+- Soft, scope change 2026-12-28: E6 (#1078). Until it is delivered, a false `CI loop` can make a closure read more than it needs to.
 
 ## Pre-mortem
 
@@ -188,6 +238,21 @@ Scope change 2026-12-27:
   **Mitigation:** Accepted by the PO on 2026-12-27. `/cleanup` still records the facts on the issue: for every Bug, and for a Story or Task after a deviation.
 
 Lessons read: none matched
+
+Scope change 2026-12-28:
+
+- **Risk:** The reason becomes an empty phrase, such as "no lesson found".
+  **Mitigation:** The reason names the issues read (E8), and the PO sees it in the summary before replying `yes`.
+- **Risk:** Sessions propose weak lessons to avoid writing a reason, and the lessons folder fills up.
+  **Mitigation:** A proposal still needs a fact as its source. The Tech Lead accepts or rejects it, and the PO merges.
+- **Risk:** The block stops closures that are otherwise ready.
+  **Mitigation:** The session writes the reason itself and continues. Tests cover both the refused and the accepted case.
+- **Risk:** Closing a large Epic costs too many tokens.
+  **Mitigation:** The Epic reads its Features' lessons first, and reads bugs again only where a Feature left a bare `none` (E9).
+- **Risk:** The step works in tests but not in a real closure (lesson `run-the-real-chain-early.md`).
+  **Mitigation:** E8 and E9 each need one real closure. The change uses no new runtime, sandbox or account.
+
+Lessons read: docs/lessons/run-the-real-chain-early.md
 
 ## Open Questions
 
