@@ -15,7 +15,7 @@ This Epic owns the delivery flow after a story is ready, including a safe stop a
 
 In, delivered:
 
-- A dispatcher that starts implementation for ready stories without the PO, within a WIP limit of two parallel stories with no file overlap.
+- A dispatcher that starts implementation for ready stories without the PO, within the WIP limit the PO sets in the repository variable `WIP_LIMIT_IMPLEMENTATION`, with no file overlap.
 - Slack notifications for decision blockers, closure confirmation requests, Red flow health, a reached budget cap and dispatcher errors.
 - One Slack notification when an item becomes ready for refinement. It stays in use until Epic #306 makes refinement start without the PO.
 - Daily budget caps per executor type, and a pause switch (`DISPATCHER_ENABLED`).
@@ -80,8 +80,8 @@ Out:
   - **Verified by:** a provoked decision blocker with a timestamp comparison, and a simulated failed delivery followed by a delivered notification.
 - **E4:** The PO can decide a decision blocker from the notification alone, answer with a GitHub comment, and the work resumes without any further PO action.
   - **Verified by:** a provoked blocker whose notification states the question, options and recommendation, answered by one comment, after which the story continues on the next poll.
-- **E5:** Autonomous work stays within limits: at most two stories in implementation with no file overlap; a usage limit the PO sets, which pauses work and notifies the PO; a reserve of the PO's five-hour and weekly subscription allowance below which no new session starts; and a switch that stops new work. The PO can change the usage limit and the reserve without a code change.
-  - **Verified by:** setting `DISPATCHER_ENABLED=false` and seeing no session start on the next poll; setting the usage limit below current usage and receiving the pause notification; and changing the reserve without a code change and seeing a session start refused below the new value.
+- **E5:** Autonomous work stays within limits: at most as many stories in implementation as the PO sets in the repository variable `WIP_LIMIT_IMPLEMENTATION` (3 on 2026-12-28), with no file overlap; a usage limit the PO sets, which pauses work and notifies the PO; a reserve of the PO's five-hour and weekly subscription allowance below which no new session starts; and a switch that stops new work. The PO can change the usage limit and the reserve without a code change.
+  - **Verified by:** setting `DISPATCHER_ENABLED=false` and seeing no session start on the next poll; setting the usage limit below current usage and receiving the pause notification; changing the reserve without a code change and seeing a session start refused below the new value; and run logs that show the same WIP limit as `WIP_LIMIT_IMPLEMENTATION`, and no new story started when the limit is reached or when files overlap.
 - **E6:** Autonomous sessions start without the PO and use only the included allowance of the PO's existing subscriptions. No autonomous model work uses metered APIs, paid credits or other usage-based billing. Sessions pause cleanly at a provider limit.
   - **Verified by:** ADR-012 (#289) is accepted on `main`. The repository secret inventory shows that the model-provider API keys have been removed. The PO confirms the account controls under “Included allowance only” at setup and after any relevant change. For the same three eligible stories as E1, match every autonomous session, including failed attempts, reviews, retries and fix rounds, to its run configuration and authentication logs. They must show the subscription path in ADR-012 without a metered API key. Verify provider-limit pauses separately under E5 and E6. Missing or conflicting evidence leaves E6 unproven.
 - **E7:** Merge and cleanup use no model.
@@ -99,7 +99,7 @@ Out:
   - **Verified by:** a provoked GitHub-quota stop and a provoked turn-budget handoff in this repository or a copy, with run logs and before/after work records. They show the cause, any available reset time, the prescribed next action, preservation of pushed commits and E11's handling of remaining commits and uncommitted changes. A GitHub read that cannot be made starts no new work and causes no speculative write; the cause remains visible in the run log when GitHub cannot accept an issue record. The turn-budget handoff keeps the draft PR and waits for the PO's `/unblock` before continuation on the same branch and PR. Other restarts and failure counting follow E5, E6, E8 and E10; no automatic restart of an E8 failure stop is introduced.
 
 - **E13:** The PO can raise the session turn limit without a code change, within a cap of 150, and stories that were sized for one session finish in one `/implement` session more often. When the limit is not set it is 60; a value above 150 or an invalid value gives 60 and a line in the run log. The `/implement` hand-off point follows the configured limit at about two thirds of it. A story that is handed off still waits for the PO's `/unblock`; no automatic continuation is added.
-  - **Verified by:** setting `AGENT_MAX_TURNS` to 110 and seeing that limit, and the hand-off point that follows it, in the next session's run log; with the variable unset, set to 151 and set to an invalid value, each next session runs with 60, and the last two show a run-log line. With the limit at 110, at least two of the first three ready stories whose `/implement` starts after the limit was set finish in a single `/implement` session. The three are recorded on the Epic before their implementation starts, in implementation-start order, using #774–#779 while they are still open; no story is chosen afterwards. A hand-off among them still shows the blocker and the PO's `/unblock` before the next session.
+  - **Verified by:** setting `AGENT_MAX_TURNS` to 110 and seeing that limit, and the hand-off point that follows it, in the next session's run log; with the variable unset, set to 151 and set to an invalid value, each next session runs with 60, and the last two show a run-log line. With the limit at 110, at least two of the first three stories whose dispatcher `/implement` starts with that limit finish in a single `/implement` session. The three are read from the run logs and recorded on the Epic in start order. The record may come after the starts, because this fixed rule leaves no story to choose. A hand-off among them still shows the blocker and the PO's `/unblock` before the next session.
 
 ## Decisions
 
@@ -333,6 +333,27 @@ Out:
 **Chosen:** The PO confirmed on 2026-12-15 that extra usage and automatic purchases are disabled on both the Claude and ChatGPT subscriptions and agreed to forgo extra credits for manual use on those accounts too. Keep Claude usage credits off and Codex automatic reload off. Existing credits can still fund Codex sessions, so an account with spendable extra credits cannot establish this safeguard. The PO reconfirms the controls after changes to the plan, credit availability or billing settings. This extends the 2026-12-14 decision without a billing-page review for every trial.
 **Rejected:** Rely on subscription login and disabled automatic purchases alone. A session can consume credits already on the account.
 
+### The WIP limit in E5 is the value the PO sets — 2026-12-28
+
+Scope change. Changes E5 and the matching Scope item.
+
+**Chosen:** The limit is the number of stories the PO sets in the repository variable `WIP_LIMIT_IMPLEMENTATION`, 3 on 2026-12-28. The rule that files must not overlap stays. E5 said at most two, but the limit has been a repository variable since #358 and the variable has been 3 since 2026-10-15.
+**Rejected:** Keep "at most two" in E5 — the criterion would not match the limit the PO has set. Drop the file-overlap rule — the PO keeps it.
+
+### E5 also checks the WIP limit and the file overlap — 2026-12-28
+
+Scope change. Adds to E5's Verified by.
+
+**Chosen:** The run logs show the same limit as `WIP_LIMIT_IMPLEMENTATION`, and that no new story starts when the limit is reached or when files overlap.
+**Rejected:** Leave E5's Verified by as it was — it checked the pause, the usage limit and the reserve, but not the number of stories.
+
+### The three E13 stories may be recorded after they start — 2026-12-10
+
+Scope change. Reconfirmed by the PO on 2026-12-28. The PO first decided this on 2026-12-10, recorded on #810. It replaces "recorded before they start" and the use of #774–#779 as candidates in "A new criterion, E13, verified on the next three stories" (2026-12-06). The rest of that decision stays.
+
+**Chosen:** The three stories are the first three dispatcher `/implement` starts with limit 110, in start order, read from the run logs. The [record on this Epic](https://github.com/LauraMardones/headless-pr-workflow/issues/160#issuecomment-7530478854) of 2026-12-08 names #775, #776 and #777. It may come after the starts, because the fixed rule leaves no story to choose. The PO set `AGENT_MAX_TURNS` to 110 on 2026-12-07, before #816 could make the record.
+**Rejected:** Redo the check with three new stories recorded before they start — it delays E13 with no gain in evidence, since no story was chosen by hand.
+
 ## Checked Against
 
 - ADR-001 (runner integration) — no conflict; superseded by ADR-002.
@@ -391,6 +412,17 @@ Out:
 - `docs/NORMAL-FLOW-TRIAL.md` and #814, checked 2026-12-14 — the order of eligible starts, interruptions and proof of automated actions still apply. The change to E6 does not qualify older comments missing their run links.
 - The implementation index on #160 and F2.2 in #792 still require a billing observation. The 2026-12-14 E6 decision supersedes "Billing observation" in #792 (2026-12-06). After the spec merges, refinement updates both records under ADR-009.
 
+Checked for the scope change of 2026-12-28:
+
+- ADR-008 item 5, ADR-009 and ADR-011 — no conflict. The change comes as a spec PR that only the PO merges.
+- ADR-010 item 4 — it names "WIP 2 for implementation" as an example of a queue limit. No supersession is needed: the ADR's Consequences say that queue limits are working rules and do not belong in the ADR.
+- #358 (closed) and `docs/DISPATCHER-CONFIG.md` → WIP and queue limits — no conflict. The dispatcher and the flow review already read `WIP_LIMIT_IMPLEMENTATION`, and an unset or invalid value starts nothing. No code changes. The suggested value there is still 2; it is a suggestion, not the limit.
+- `docs/PROJECT-STATUS.md` → WIP Pre-Flight Check — conflict: it says that the current value is 2 parallel stories. Resolved by E5: the variable is the source. The sentence is corrected in its own change after this spec merges.
+- Epic #64 decision (WIP limit of two with no file overlap) — conflict for the number. Resolved by the decision "The WIP limit in E5 is the value the PO sets". The file-overlap rule stays.
+- `specs/306-spec-merge-to-ready-stories/spec.md` — no conflict. It names a WIP limit of two, and says that the value is a repository variable.
+- #810 (closed 2026-12-28), its decision of 2026-12-10 and F3.4 — no conflict. E13 now says the same as F3.4. The closure of #810 found that #776 and #777 finished in a single `/implement` session.
+- E1 and `docs/NORMAL-FLOW-TRIAL.md` — no conflict. The normal-flow trial still records each candidate before its implementation starts. Only E13 accepts a later record.
+
 ## Delegated to the Tech Lead
 
 - For the normal-flow trial: apply the existing readiness and size rules to the current session bounds, choose and record the fit and capacity evidence before each candidate starts, and collect the complete ordered attempt inventory. Publish the eligibility rules before the first start. The Tech Lead may choose suitable input stories and the evidence format, but may not choose successes afterwards, omit a failed attempt, waive a flow defect or change a restart authority.
@@ -418,7 +450,7 @@ Not delegated: if #289 finds that a script cannot read the remaining subscriptio
 - Epic #306 depends on #289 from this Epic. #160 does not depend on #306.
 
 - The normal-flow proof needs suitable ready stories under the existing session bounds and available GitHub and subscription capacity at their starts. The related improvements in #418, #530, #733 and #735 remain with those Epics; #160 does not acquire a hard dependency on their full completion. Capacity and size stops still need the separate E12 evidence.
-- E13 adds no hard dependency. The ADR-012 amendment is a PO merge (ADR-011), and its verification needs three ready stories after the limit is set; #774–#779 (Feature #526) are the intended candidates while they are open.
+- E13 adds no hard dependency. The ADR-012 amendment is a PO merge (ADR-011), and its verification uses the first three dispatcher `/implement` starts with limit 110: #775, #776 and #777 (Feature #526).
 
 ## Pre-mortem
 
@@ -431,6 +463,19 @@ Not delegated: if #289 finds that a script cannot read the remaining subscriptio
   **Mitigation:** Retain the run link, attempt, revision and relevant non-secret authentication evidence for each session while the logs are available. Use the evidence for the actual executor. A Claude log cannot establish how a Codex session started.
 
 Lessons read: none matched
+
+Scope change 2026-12-28:
+
+- **Risk:** A higher WIP limit lets stories collide or uses up the subscription allowance.
+  **Mitigation:** The file-overlap rule, the usage limit and the reserve in E5 are unchanged and apply at every value.
+- **Risk:** The number in the documents and the variable differ again.
+  **Mitigation:** E5 names the variable as the limit. The 3 is only the value on a stated date.
+- **Risk:** A record made after the starts hides that a story was chosen for its result.
+  **Mitigation:** The rule is fixed: the first three starts with limit 110, in start order. The closure of #810 checked the order against the run logs.
+- **Risk:** The run logs expire before this Epic closes.
+  **Mitigation:** The closure summary of #810 keeps the start times, the number of sessions and the run links.
+
+Lessons read: docs/lessons/run-the-real-chain-early.md (this change uses no new runtime, sandbox or account)
 
 ## Open Questions
 
