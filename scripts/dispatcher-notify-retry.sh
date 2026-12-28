@@ -45,7 +45,7 @@
 # Resolved (record dropped, even if never delivered):
 #   decision_blocker,     the issue is closed, or the PO ($DECISION_BLOCKER_PO_LOGIN)
 #   po_blocker,           posted a standalone "/unblock" line after <since>
-#   failure_stop          (issue #503; <since> is the failure-stop comment's created_at)
+#   failure_stop          only that "/unblock", also on a closed issue (#503, #1107; <since>: the stop comment)
 #   closure events        the Feature or Epic issue is closed
 #   catch_all_wait        (issue #1014) the issue is closed, or one read per run of
 #                         `hpw dispatcher catch-all-age --json` is listed/none and
