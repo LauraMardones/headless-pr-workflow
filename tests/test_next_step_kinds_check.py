@@ -566,19 +566,26 @@ def test_the_refine_decision_blocker_example_shows_the_quoted_working_title() ->
 
 
 # Issue #1093: the per-producer check.
-_KIND_ROW = "| synthetic-kind | next-action | `.claude/commands/synthetic.md` → Synthetic comment | #590 | {concerns} | converted | {example} |\n"
+_SYNTHETIC_PRODUCER = "`.claude/commands/synthetic.md` → Synthetic comment"
+_KIND_ROW = "| {name} | next-action | {producer} | #590 | {concerns} | converted | {example} |\n"
 _COMPLETE_CALL = "## Synthetic comment\nNext action: made by `hpw next-step render --command /unblock --number <n> --where \"a reply on GitHub\" --then \"it resumes\"`\n"
 _UNBLOCK_STEP = render("/unblock", 605, "a reply on GitHub", "the dispatcher resumes")
 
 
-def _producer_failures(tmp_path: Path, body: str, concerns: str = "yes", example: str = _UNBLOCK_STEP) -> list[str]:
+def _producer_failures(
+    tmp_path: Path,
+    body: str,
+    concerns: str = "yes",
+    example: str = _UNBLOCK_STEP,
+    kinds: tuple[tuple[str, str], ...] = (("synthetic-kind", _SYNTHETIC_PRODUCER),),
+) -> list[str]:
     root = _synthetic_root(tmp_path)
     (root / ".claude/commands").mkdir(parents=True, exist_ok=True)
     (root / ".claude/commands/synthetic.md").write_text(body, encoding="utf-8")
     text = _inventory()
     anchor = text.index("\n## Not in scope")
-    row = _KIND_ROW.format(concerns=concerns, example=example)
-    return check_inventory(root, text[:anchor].rstrip("\n") + "\n" + row + text[anchor:], PENDING_KINDS)
+    rows = "".join(_KIND_ROW.format(name=name, producer=producer, concerns=concerns, example=example) for name, producer in kinds)
+    return check_inventory(root, text[:anchor].rstrip("\n") + "\n" + rows + text[anchor:], PENDING_KINDS)
 
 
 def _lacks(part: str) -> str:
@@ -671,3 +678,137 @@ def test_the_document_describes_the_per_producer_check() -> None:
         assert part in text
     for file_type in ("command file", "script or module", "forwarding producer"):
         assert file_type in text
+
+
+# --- Issue #1095: each comment a command file describes is read by its part ---
+
+_CALL_LINE = _COMPLETE_CALL.split("\n", 1)[1]
+_SYNTHETIC = ".claude/commands/synthetic.md"
+
+
+@pytest.mark.parametrize(
+    ("producer", "body", "failure"),
+    [
+        (f"`{_SYNTHETIC}`", _COMPLETE_CALL, f"producer {_SYNTHETIC} of kind synthetic-kind names no part"),
+        (_SYNTHETIC_PRODUCER, "## Another comment\n" + _CALL_LINE,
+         f"producer {_SYNTHETIC} → Synthetic comment of kind synthetic-kind matches no part of the file"),
+        (_SYNTHETIC_PRODUCER, _COMPLETE_CALL + "- **Synthetic comment:** the same name again\n",
+         f"producer {_SYNTHETIC} → Synthetic comment of kind synthetic-kind matches 2 parts of the file"),
+    ],
+    ids=["no-part-named", "no-match", "more-than-one-match"],
+)
+def test_a_command_file_producer_that_names_no_single_part_fails(tmp_path: Path, producer: str, body: str, failure: str) -> None:
+    assert _producer_failures(tmp_path, body, kinds=(("synthetic-kind", producer),)) == [failure]
+
+
+def test_a_fenced_line_is_never_a_part_and_never_ends_one(tmp_path: Path) -> None:
+    # As in catch-all-sort.md, whose Session Summary template holds a second `## Session Summary` line.
+    body = "## Synthetic comment\n```\n## Synthetic comment\n- Synthetic comment: a template line\n```\n" + _CALL_LINE
+
+    assert _producer_failures(tmp_path, body) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "inside"),
+    [
+        ("## Synthetic comment\n### Sub\nCALL\n", True),
+        ("## Synthetic comment\n## Next\nCALL\n", False),
+        ("### Synthetic comment\n# Top\nCALL\n", False),
+        ("- **Synthetic comment:** text\n  - nested item\n  CALL\n", True),
+        ("- Synthetic comment: text\n- next item\nCALL\n", False),
+        ("  - Synthetic comment (a note): text\n- outer item\nCALL\n", False),
+        ("- Synthetic comment: text\n## Heading\nCALL\n", False),
+        ("1. Synthetic comment: text\n   plain continuation\nCALL\n", True),
+    ],
+    ids=["lower-heading", "same-heading", "higher-heading", "nested-item", "same-item", "lower-indent-item", "item-then-heading", "numbered-item"],
+)
+def test_a_part_ends_at_the_next_heading_or_item_of_its_level(text: str, inside: bool) -> None:
+    parts = find_parts(text, "Synthetic comment")
+
+    assert len(parts) == 1
+    assert ("CALL" in parts[0]) is inside
+
+
+def test_two_comments_in_one_file_fail_only_for_the_part_without_a_call(tmp_path: Path) -> None:
+    kinds = (
+        ("synthetic-first", f"`{_SYNTHETIC}` → First comment"),
+        ("synthetic-second", f"`{_SYNTHETIC}` → Second comment"),
+    )
+    failing = "## First comment\n" + _CALL_LINE + "## Second comment\nNext action: written by hand.\n"
+    passing = "## First comment\n" + _CALL_LINE + "## Second comment\n" + _CALL_LINE
+
+    assert _producer_failures(tmp_path, failing, kinds=kinds) == [
+        f"producer {_SYNTHETIC} → Second comment of kind synthetic-second lacks {part}" for part in _PARTS
+    ]
+    assert _producer_failures(tmp_path, passing, kinds=kinds) == []
+
+
+@pytest.mark.parametrize(
+    ("flag", "failure"),
+    [
+        ("--command /unblock ", "producer .claude/commands/synthetic.md → Synthetic comment of kind synthetic-kind lacks the command"),
+        ("--number <n> ", "producer .claude/commands/synthetic.md → Synthetic comment of kind synthetic-kind lacks the number"),
+        ('--where "a reply on GitHub" ', "producer .claude/commands/synthetic.md → Synthetic comment of kind synthetic-kind lacks the place"),
+        ('--then "it resumes"', "producer .claude/commands/synthetic.md → Synthetic comment of kind synthetic-kind lacks what happens afterwards"),
+    ],
+)
+def test_each_missing_part_is_one_line_with_the_exact_text(tmp_path: Path, flag: str, failure: str) -> None:
+    assert _producer_failures(tmp_path, _COMPLETE_CALL.replace(flag, "")) == [failure]
+
+
+def test_catch_all_sort_without_its_session_summary_call_fails_for_that_part() -> None:
+    path = ".claude/commands/catch-all-sort.md"
+    kinds = {kind.name: kind for kind in parse_inventory(_inventory())[0]}
+    summary, blocker = kinds["refine-decision-summary"], kinds["refine-decision-blocker"]
+    text = (ROOT / path).read_text(encoding="utf-8")
+    [part] = find_parts(text, "Session Summary")
+    start = part.index("`hpw next-step render")
+    end = part.index("` without its leading", start) + 1
+    changed = text.replace(part, part[:start] + "the shared renderer" + part[end:])
+
+    assert producer_failures(path, text, summary) == []
+    assert producer_failures(path, changed, summary) == [
+        f"producer {path} → Session Summary of kind refine-decision-summary lacks {part}" for part in _PARTS
+    ]
+    # The call for the decision options is still in the text, and its kind still passes.
+    [options] = find_parts(changed, "Catch-all sort")
+    assert "hpw next-step render" in options
+    assert producer_failures(path, changed, blocker) == []
+
+
+_OWN_CALL_GAPS = [
+    *((f".claude/commands/refine-{name}.md", "refine-decision-blocker") for name in ("epic", "feature", "story", "task", "bug")),
+    (".claude/commands/implement.md", "implement-waiver-blocker"),
+    (".claude/commands/review.md", "review-waiver-blocker"),
+]
+
+
+@pytest.mark.parametrize(("path", "name"), _OWN_CALL_GAPS)
+def test_the_fixed_producers_hold_their_own_call_in_the_named_part(path: str, name: str) -> None:
+    kind = next(k for k in parse_inventory(_inventory())[0] if k.name == name)
+    [part] = find_parts((ROOT / path).read_text(encoding="utf-8"), kind.part(path))
+
+    assert "hpw next-step render --command" in part
+    assert missing_parts(path, part, kind) == []
+
+
+def test_every_command_file_producer_names_a_part() -> None:
+    for kind in parse_inventory(_inventory())[0]:
+        for path in kind.producers:
+            if path.startswith(".claude/commands/"):
+                assert kind.part(path), f"{kind.name}: {path} names no part"
+
+
+def test_the_document_describes_the_per_comment_rule() -> None:
+    check = _inventory().split("## Per-producer check", 1)[1].split("\n## ", 1)[0]
+
+    assert "producer <path> → <part> of kind <name> lacks <missing>" in _inventory()
+    for phrase in (
+        "`` `<path>` → <part> ``",
+        "a heading, by its title, or a list item, by its leading label",
+        "ends at the next heading of the same or a higher level",
+        "at the next item at the same or a lower indentation, or at the next heading",
+        "fenced code block",
+    ):
+        assert phrase in check, phrase
+    assert "A part is present when some call in the file carries it" not in _inventory()
