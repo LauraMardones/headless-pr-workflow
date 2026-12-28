@@ -360,7 +360,7 @@ def test_fix_round_blocker_names_the_unblock_command_and_not_a_bare_hand_fix():
 
 
 def _fix_round_blocker_after_max(gh, settings, monkeypatch, issues):
-    handed_off(gh, status="In review")
+    handed_off(gh, H4, fix=H3)
     for head in (H1, H2, H3, H4):
         gh.review(12, head)
     if issues is not None:
