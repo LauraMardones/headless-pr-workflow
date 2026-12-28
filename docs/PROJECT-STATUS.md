@@ -280,8 +280,12 @@ Checked: <required when Type is decision: repository documentation and parent Ep
 Question: <required when Type is decision: the decision itself, one sentence; omit for all other blocker types>
 Options: <required when Type is decision: 2-4 options, one per line, each as "<letter>) <option> — <consequence>"; omit for all other blocker types>
 Recommendation: <required when Type is decision: the letter of one listed option plus a one-sentence reason; omit for all other blocker types>
+Effect on Epic: <required when Type is decision: "#<epic> <title>", the Epic the effect is about, then one line per option in the order of Options, each "<letter>) <effect on the Epic's goal>; <effect on when the Epic can close>"; omit for all other blocker types>
 Declared by: <executor name or GitHub handle>
 Blocks: #<issue-number> — <story title>
+Feature: <#<n> <title> | none | unknown>
+Epic: <#<n> <title> | none | unknown>
+Found under: <#<n> <title> | none | unknown>
 Unblocked when: <specific, testable condition — not a general description>
 Owner: <who is responsible for resolving this blocker>
 State of in-progress work: <branch name and summary of work completed so far, or "none">
@@ -290,6 +294,8 @@ Next step <letter>: <required when Type is decision: one line per option in Opti
 ```
 
 All fields shown for the selected blocker type are required. The **"Checked"** field is mandatory for `Type: decision` and must name what was searched so the pre-declaration check is auditable; omit it for other types. The **"Unblocked when"** field must state a specific, testable condition — not a vague description like "when the dependency is done". The **"Next step"** field names the PO's next step in three parts: the command with its issue or PR number, where to run it (`Claude Code`, `Codex`, `Claude Code or Codex`, or `a reply on GitHub`), and what happens afterwards. Its text comes from the one shared source, `hpw next-step render` (`src/headless_pr_workflow/next_step.py`), never from a hand-written sentence, and it never contains the Codex review trigger phrase (`AGENTS.md` → Codex Review Requests): it names the command that posts it. For `Type: decision` the declaration carries one **"Next step <letter>"** line per option instead of the single field, so each answer says what follows it; the PO still answers with a reply that includes a line that is exactly `/unblock` (Resolution), and a next step that is that reply says so. The `Next step` field replaces the former `Resume instruction` field; `Type`, `Declared by`, `Unblocked when` and the `/unblock` rule are unchanged. `docs/NEXT-STEP-KINDS.md` lists every comment kind that waits for the PO and whether its producer writes the field yet; a producer listed there as `pending` still writes `Resume instruction: n/a` until its story converts it. The **"Question"**, **"Options"** and **"Recommendation"** fields are required for `Type: decision` and omitted for the other four types: `Question` is one sentence; `Options` is 2–4 lines, each `<letter>) <option> — <consequence>`; `Recommendation` names one listed option letter and a one-sentence reason. The `decision_blocker` Slack notification carries them so the PO can decide without opening the issue.
+
+The **"Feature"**, **"Epic"** and **"Found under"** lines follow `Blocks:` in all five types. Each is `#<n> <title>`, `none` or `unknown`: `none` means the issue has no such reference (an Epic has no Feature), `unknown` means the issue or the referenced issue could not be read, and neither stops the declaration. They are read from the issue body references `Feature group:`, `Parent epic:` and `Found under:` and the referenced issues' titles, at the time of writing, by `hpw blocker facts --repo <owner/repo> --issue <n>` (`src/headless_pr_workflow/blocker_facts.py`); an issue that is itself a Feature or an Epic is its own Feature or Epic. The **"Effect on Epic"** field of a `Type: decision` declaration follows `Recommendation:`; it names the Epic the effect is about, which is the `Found under` issue when there is one and otherwise the issue's own Epic (the fourth line of the command's output), and carries one effect line for every option letter of `Options`. The shared check `missing_lines` in the same module names each missing line.
 
 ### Decision blockers
 
