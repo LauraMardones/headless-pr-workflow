@@ -37,10 +37,11 @@ def _files(root: str, modules: set[str], known: set[str]) -> set[str]:
     return {path for base in bases for path in (f"{base}.py", f"{base}/__init__.py") if path in known}
 
 
-# Python: a call that starts a program or loads a file (a harness `.run(...)` included). Reading text is not in it.
+# Python: a call that starts a program or loads a file (a harness `.run(...)` included). Reading text is not in it;
+# `sh` and `bash` count as words, never as the extension or the stem of a file name (`x.sh`, `bash.py`).
 _PY_STARTS = re.compile(
     r"subprocess|Popen|os\.(?:system|exec|spawn)|runpy|SourceFileLoader|spec_from_file_location|importlib|exec_module"
-    r"|\.run\(|\.run_script\(|\.call\(|check_output|\bbash\b|\bsh\b|\bpython3?\s+-m\b|[\"']-m[\"']"
+    r"|\.run\(|\.run_script\(|\.call\(|check_output|(?<![\w.])(?:ba)?sh(?![\w.])|\bpython3?\s+-m\b|[\"']-m[\"']"
 )
 # Shell: a line that only prints or reads a file does not run it.
 _SH_READERS = {"grep", "egrep", "cat", "echo", "printf", "head", "tail", "wc", "test", "[", "[[", "ls", "diff"}

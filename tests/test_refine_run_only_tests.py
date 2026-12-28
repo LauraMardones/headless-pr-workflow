@@ -132,6 +132,16 @@ def test_the_two_ordinary_cases_pass():
         assert evaluate([SCRIPT], {name: text}) == ("pass", "0 run-only test files listed")
 
 
+def test_a_sh_file_name_in_text_or_a_read_is_not_a_run():
+    sh = "scripts/dispatcher-merge.sh"
+    cases = (f'DOC = "{sh}"\n\ndef test_x():\n    assert DOC\n',
+             f'from pathlib import Path\n\ndef test_x():\n    assert Path("{sh}").read_text()\n',
+             f'def test_x():\n    assert "{sh}" in open("docs/a.md").read()\n')
+    for text in cases:
+        assert evaluate([sh], {"tests/test_a.py": text}) == ("pass", "0 run-only test files listed")
+    assert evaluate([sh], {"tests/test_a.py": f'import subprocess\nsubprocess.run(["bash", "{sh}"])\n'})[0] == "fail"
+
+
 def test_a_changed_file_only_named_in_a_test_that_runs_something_else_is_an_allowed_false_alarm():
     # documents the bound (E9): this is required although it never runs the script; it is no blocker if the rule changes
     text = f'import subprocess\nsubprocess.run(["git", "status"])\nNAME = "{SCRIPT}"\n'
