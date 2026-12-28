@@ -20,7 +20,8 @@ from headless_pr_workflow.dispatcher.in_flight import plan_in_flight
 from headless_pr_workflow.dispatcher.scheduler import choose_next, load_limits
 from tests.dispatcher_fakes import needs_tools
 from tests.test_dispatcher_parity_new_work import (BK, BOT, CODEX, OPUS, OTHER_EPIC, PO, REPO, RUNNING, STEP1, STEP1B,
-                                                   STORY, TARGET, WIP, World, bash, codex_claim, codex_story, facts_of,
+                                                   STORY, TARGET, TYPES, WIP, World, bash, codex_claim, codex_story,
+                                                   executable_issue_type_decisions, facts_of,
                                                    next_new_work_selection_decisions, overlap, plan_rows, pr, routed,
                                                    running, select, story, typed, unrefined, wip_limit_decisions,
                                                    world)  # fmt: skip
@@ -131,7 +132,8 @@ TYPE_736 = {
     "type-bug": (typed("type:bug"), "executable"),
     "type-epic": (typed("type:epic"), "not executable"),
     "two-type-labels": (typed("type:feature", "type:story"), "not executable"),
-    "native-type-only": (typed(native="Bug"), "not executable"),
+    "native-type-only": (typed(native="Bug"), "executable"),
+    "story-and-feature-labels": (typed("type:story", "type:feature"), "not executable"),
     "other-label-native-story": (typed("type:spike", native="Story"), "not executable"),
 }
 
@@ -181,6 +183,52 @@ def test_736_unreadable_open_issues_are_unreadable_for_both_entries_and_claim_wr
     assert scheduler_codex(f) == "unreadable"
     assert same_next(f) == "unreadable"
     assert json.dumps(gateway.comments, sort_keys=True) == before  # no marker comment written
+
+
+# ── One issue-type decision in every entry point (issue #1086) ──────────────
+
+_TYPE_1086 = {
+    "native-type-only": (typed(native="Bug"), "executable"),
+    "story-and-feature-labels": (typed("type:story", "type:feature"), "not executable"),
+    "feature-and-story-labels": (typed("type:feature", "type:story"), "not executable"),
+    "story-and-bug-labels": (typed("type:story", "type:bug", native="Story"), "not executable"),
+}
+
+
+@pytest.mark.parametrize("name", list(_TYPE_1086))
+def test_1086_every_entry_point_decides_one_executable_type(name, tmp_path, monkeypatch):
+    # AC 1, AC 3, AC 6: the facts, the board status, new work, resume, the in-flight list and the Codex worker.
+    f, expected = _TYPE_1086[name]
+    assert executable_issue_type_decisions(f, tmp_path, monkeypatch) == dict.fromkeys(TYPES, expected)
+    assert executable_of(same_next(f)) == expected  # the scheduler and the Codex worker's claim
+
+
+def test_1086_the_entry_check_fails_when_one_entry_decides_another_type(tmp_path, monkeypatch):
+    f, _ = _TYPE_1086["native-type-only"]
+    decisions = executable_issue_type_decisions(f, tmp_path, monkeypatch)
+    with pytest.raises(AssertionError):
+        assert {**decisions, TYPES[0]: "not executable"} == dict.fromkeys(TYPES, "executable")
+
+
+@pytest.mark.parametrize(("native", "kind"), [("Story", "story"), ("Task", "task"), ("Bug", "bug"), ("bug", "bug")])
+def test_1086_a_native_type_gives_the_lower_case_type_in_the_facts(native, kind):
+    # AC 1: the rest of the code compares with story, task and bug.
+    facts = facts_of(typed(native=native))
+    assert next(i for i in facts["issues"] if i["number"] == STORY)["type"] == kind
+
+
+@pytest.mark.parametrize("labels", [("type:story", "type:feature"), ("type:feature", "type:story"),
+                                    ("type:spike", "type:bug")])  # fmt: skip
+def test_1086_the_facts_name_each_open_issue_with_more_than_one_type_label(labels, capsys):
+    # AC 4: an issue the rule leaves out does not disappear silently; one line per issue.
+    facts_of(typed(*labels))
+    lines = [line for line in capsys.readouterr().err.splitlines() if "more than one type: label" in line]
+    assert lines == [f"[FACTS] #{STORY} has more than one type: label: {' '.join(labels)}"]
+
+
+def test_1086_one_type_label_logs_no_line(capsys):
+    facts_of(typed("type:story"))
+    assert "more than one type: label" not in capsys.readouterr().err
 
 
 # ── Comments that cannot be read hold a WIP place in every entry point (issue #1085) ──

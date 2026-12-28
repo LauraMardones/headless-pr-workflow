@@ -12,9 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from headless_pr_workflow.dispatcher import board_sync, cli
+from headless_pr_workflow.dispatcher import admission, board_sync, cli, status
 from headless_pr_workflow.dispatcher.board_sync import PROGRESS_END, PROGRESS_START, sync_board
 from headless_pr_workflow.dispatcher.gateway import BoardCard, BoardItem, BoardSnapshot, GatewayError, GhGateway
+from headless_pr_workflow.dispatcher.facts import read_facts
 from headless_pr_workflow.dispatcher.status import STATUSES
 from headless_pr_workflow.dispatcher.write import Settings
 
@@ -36,14 +37,16 @@ class SyncGateway(StatusGateway):
         self.body_writes: list[tuple[int, str]] = []
         self.wrong_read_back = False
 
-    def card(self, number, status, *, state="open", kind="story"):
-        self.board[number] = {"status": status, "state": state, "type": kind}
+    def card(self, number, status, *, state="open", kind="story", labels=None):
+        self.board[number] = {"status": status, "state": state, "type": kind, "labels": labels}
 
     def list_board_items(self):
         self.calls.append("list_board_items")
         if "board" in self.fail:
             raise GatewayError("read board items", "HTTP 500")
-        cards = [BoardCard(f"item-{n}", n, c["state"], (f"type:{c['type']}",) if c["type"] else (), c["status"])
+        cards = [BoardCard(f"item-{n}", n, c["state"],
+                           tuple(c["labels"]) if c["labels"] is not None else (f"type:{c['type']}",) if c["type"] else (),
+                           c["status"])
                  for n, c in sorted(self.board.items())]  # fmt: skip
         return BoardSnapshot(options=dict(self.options), cards=cards + self.other_cards)
 
@@ -633,3 +636,48 @@ def test_a_failed_read_that_is_not_a_rate_limit_adds_no_rate_limit_line(capsys):
     gw.fail.add("board")
     assert sync(gw).result == "unreadable"
     assert "[RATE LIMIT]" not in capsys.readouterr().err
+
+
+# ── the one issue-type rule (issue #1086) ────────────────────────────────────
+
+
+def test_1086_a_native_type_card_gets_the_derived_status(gw):
+    gw.add_issue(32, [], story_body(), type={"name": "Task"})  # AC 2: no type: label; the card carries none either
+    gw.comment(32, summary())
+    gw.card(32, None, kind=None)
+    gw.add_closed(33, [], story_body())
+    gw.closed[-1]["type"] = {"name": "Bug"}
+    gw.card(33, "In review", state="closed", kind=None)
+    result = sync(gw)
+    assert (32, "Ready to implement") in gw.writes and (33, "Done") in gw.writes
+    assert (by_issue(result)[32]["type"], by_issue(result)[33]["type"]) == ("task", "bug")
+
+
+@pytest.mark.parametrize("labels", [("type:story", "type:feature"), ("type:story", "type:bug")])
+def test_1086_a_card_with_two_type_labels_is_left_alone(gw, labels):
+    gw.add_issue(32, list(labels), story_body())  # AC 3
+    gw.comment(32, summary())
+    gw.card(32, "Done", labels=labels)
+    gw.add_closed(33, list(labels), story_body())
+    gw.card(33, "In review", state="closed", labels=labels)
+    result = sync(gw)
+    assert all(n not in (32, 33) for n, _ in gw.writes) and not {32, 33} & set(by_issue(result))
+    assert all(s["issue"] not in (32, 33) for s in fields(result)["skipped"])
+
+
+def test_1086_the_facts_the_board_status_and_the_board_writer_follow_a_planted_type_rule(gw, monkeypatch):
+    # AC 5: a planted answer for a label that no rule knows; a module that decides from the labels on its own
+    # leaves #32 out and fails one of the assertions below.
+    real = admission.issue_type
+    monkeypatch.setattr(admission, "issue_type",
+                        lambda labels, native="": "task" if "type:spike" in list(labels) else real(labels, native))
+    gw.add_issue(32, ["type:spike"], story_body())
+    gw.comment(32, summary())
+    gw.card(32, "Done", kind="spike")
+    facts = read_facts(gw, "o/r").fields
+    assert next(i for i in facts["issues"] if i["number"] == 32)["type"] == "task"  # the facts
+    assert status._kind(gw.issues[-1]) == "task"  # the board status (and its progress counts)
+    read = status.read_status(gw, "o/r").fields
+    assert read["progress"]["features"]["20"]["total"] == 3
+    correction = by_issue(sync(gw))[32]  # the board writer
+    assert (correction["type"], correction["after"]) == ("task", "Ready to implement")
