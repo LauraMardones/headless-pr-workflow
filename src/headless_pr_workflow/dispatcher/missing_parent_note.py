@@ -1,7 +1,8 @@
 """The comment on a story, task or bug that has no ``Parent epic:`` or ``Feature group:`` line (issue #699, Feature #856, F4)."""
 
 # ``hpw dispatcher missing-parent-note`` reads one issue's current state, labels and body from
-# GitHub (never the event payload) and, when the issue is open, is a Story, Task or Bug and the
+# GitHub (never the event payload) and, when the issue is open, is a Story, Task or Bug (the one rule of
+# ``admission.issue_type``, from the labels and, with no ``type:`` label, the native type) and the
 # facts reader's parsing (``facts.missing_placement_lines``) finds a placement line missing,
 # posts one comment through the verified write of Block 1. The comment ends with the marker
 # ``action=missing-parent-note``. An issue gets at most one comment of the two notes: nothing is
@@ -14,8 +15,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import no_feature_note
-from .facts import missing_placement_lines, story_type_label
+from . import admission, no_feature_note
+from .facts import STORY_TYPES, missing_placement_lines
 from .gateway import Gateway, GatewayError
 from .marker import DEFAULT_AUTHOR, list_markers
 from .write import Result, Settings, write_comment
@@ -54,11 +55,12 @@ def note_one(gateway: Gateway, number: int, *, dry_run: bool, settings: Settings
         state = gateway.issue_state(number)
         labels = gateway.issue_labels(number)
         body = gateway.issue_body(number)
+        native = "" if any(label.startswith("type:") for label in labels) else gateway.issue_native_type(number)
     except GatewayError as exc:
         return {"issue": number, "result": "unreadable", "missing": [], "error": str(exc)}
     if state != "open":
         return {"issue": number, "result": "skipped", "missing": [], "reason": "closed"}
-    if story_type_label(labels) is None:
+    if admission.issue_type(labels, native) not in STORY_TYPES:
         return {"issue": number, "result": "skipped", "missing": [], "reason": "not-a-story-type"}
     missing = missing_placement_lines(body)
     if not missing:

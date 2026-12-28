@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from headless_pr_workflow.dispatcher import cli, facts
+from headless_pr_workflow.dispatcher import admission, cli, facts
 from headless_pr_workflow.dispatcher.gateway import GatewayError
 from headless_pr_workflow.dispatcher.missing_parent_note import MARKER, note_text
 from headless_pr_workflow.dispatcher.no_feature_note import MARKER as NO_FEATURE_MARKER
@@ -27,6 +27,15 @@ class IssueGateway(FakeGateway):
         self.state: dict[int, str] = {}
         self.bodies: dict[int, str] = {}
         self.read_failures = 0
+        self.native: dict[int, str] = {}
+        self.native_failures = 0
+
+    def issue_native_type(self, number: int) -> str:
+        self.calls.append(f"native {number}")
+        if self.native_failures:
+            self.native_failures -= 1
+            raise GatewayError(f"read native type of #{number}", "HTTP 500")
+        return self.native.get(number, "")
 
     def issue_state(self, number: int) -> str:
         self.calls.append(f"state {number}")
@@ -90,8 +99,7 @@ def test_other_issues_get_no_comment(gw, settings, capsys, labels, state, body, 
 def test_the_rule_reuses_the_facts_reader_parsing():
     assert facts.missing_placement_lines("Parent epic: #1\n") == ["Feature group:"]
     assert facts.missing_placement_lines("  parent EPIC: #1\nFeature group: #x\n") == ["Feature group:"]
-    assert facts.story_type_label(["type:epic", "type:story"]) is None
-    assert facts.story_type_label(["prio:P1", "type:bug"]) == "bug"
+    assert not hasattr(facts, "story_type_label")
 
 
 def test_the_text_names_each_missing_line_and_the_fix():
@@ -198,3 +206,64 @@ def test_only_reads_and_one_comment_write_reach_the_gateway(gw, settings, capsys
 @pytest.mark.parametrize("args", [[], ["--repo", REPO], ["--issue", "7"], ["--repo", REPO, "--issue", "0"]])
 def test_missing_or_bad_arguments_are_invalid(gw, settings, args):
     assert cli.main(["missing-parent-note", *args], gateway_factory=lambda repo: gw, settings=settings) == 2
+
+
+@pytest.mark.parametrize("native", ["Story", "Task", "Bug"])
+def test_an_issue_with_no_type_label_and_a_native_story_type_gets_one_comment(gw, settings, capsys, native):
+    issue(gw, 7, body="", labels=("prio:P1",))
+    gw.native[7] = native
+    code, out, _ = run_note(gw, settings, capsys, "--json")
+    assert code == 0 and json.loads(out)["result"] == "written"
+    assert gw.posts() == ["post 7"] and "native 7" in gw.calls
+
+
+@pytest.mark.parametrize("labels", [("type:story", "type:task"), ("type:task", "type:story"), ("type:bug", "type:epic"), ("type:epic", "type:bug")])
+def test_more_than_one_type_label_gets_no_comment_and_no_native_read(gw, settings, capsys, labels):
+    issue(gw, 7, body="", labels=labels)
+    gw.native[7] = "Story"
+    code, out, _ = run_note(gw, settings, capsys, "--json")
+    assert code == 0 and json.loads(out)["reason"] == "not-a-story-type"
+    assert gw.posts() == [] and not any(c.startswith("native") for c in gw.calls)
+
+
+@pytest.mark.parametrize("native", ["", "Epic", "Feature"])
+def test_no_type_label_and_no_story_native_type_gets_no_comment(gw, settings, capsys, native):
+    issue(gw, 7, body="", labels=())
+    gw.native[7] = native
+    code, out, _ = run_note(gw, settings, capsys, "--json")
+    assert code == 0 and json.loads(out)["reason"] == "not-a-story-type" and gw.posts() == []
+
+
+def test_the_native_type_is_not_read_when_a_type_label_is_there(gw, settings, capsys):
+    issue(gw, 7, body="", labels=("type:story",))
+    run_note(gw, settings, capsys, "--json")
+    assert not any(c.startswith("native") for c in gw.calls)
+
+
+def test_a_failed_native_type_read_is_unreadable_and_writes_nothing(gw, settings, capsys):
+    issue(gw, 7, body="", labels=())
+    gw.native_failures = 1
+    code, out, _ = run_note(gw, settings, capsys, "--json")
+    assert code == 3 and json.loads(out)["result"] == "unreadable"
+    assert gw.posts() == []
+
+
+@pytest.mark.parametrize("answer, expected", [("story", "written"), (None, "skipped")])
+def test_the_note_decides_from_the_one_type_rule(gw, settings, capsys, monkeypatch, answer, expected):
+    seen = []
+    monkeypatch.setattr(admission, "issue_type", lambda labels, native="": seen.append((list(labels), native)) or answer)
+    issue(gw, 7, body="", labels=("type:epic",))  # the labels alone say Epic; the planted answer decides
+    code, out, _ = run_note(gw, settings, capsys, "--json")
+    assert seen and json.loads(out)["result"] == expected
+
+
+def test_the_real_gateway_reads_the_native_type_from_a_gh_answer(monkeypatch):
+    from headless_pr_workflow.dispatcher.gateway import GhGateway
+
+    gateway = GhGateway("acme/example")
+    for answer, expected in [({"type": {"name": "Task"}}, "Task"), ({"type": None}, ""), ({"title": "x"}, "")]:
+        monkeypatch.setattr(GhGateway, "_json", lambda self, step, args, a=answer: a)
+        assert gateway.issue_native_type(7) == expected
+    monkeypatch.setattr(GhGateway, "_json", lambda self, step, args: [])
+    with pytest.raises(GatewayError):
+        gateway.issue_native_type(7)
