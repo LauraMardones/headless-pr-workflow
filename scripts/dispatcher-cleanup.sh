@@ -41,13 +41,13 @@ done
 
 fail() { echo "/cleanup stopped for #$ISSUE: $*" >&2; exit 1; }
 
-# Step 1: GitHub says the PR is merged, before anything local is touched.
+# Step 1: GitHub says the PR is merged, before anything local is touched. Which closed PR closes the issue is the
+# dispatcher's one rule, `hpw dispatcher in-flight linked` (#1118); a failed read or rule changes nothing.
 if [[ -z "$PR" ]]; then
-    PR=$(gh api "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100" 2>/dev/null \
-        | jq -r --argjson n "$ISSUE" '
-            map(select(.merged_at != null and
-                ((.body // "") | ascii_downcase | test("(closes|fixes|resolves)[[:space:]]+#\($n)\\b"))))
-            | first | .number // empty') || PR=""
+    closed=$(gh api "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100" 2>/dev/null) \
+        && jq -e 'type == "array"' >/dev/null 2>&1 <<< "$closed" || fail "the closed PRs could not be read from GitHub; nothing was changed."
+    links=$(jq -c --argjson n "$ISSUE" '{issues: [$n], open: [], closed: .}' <<< "$closed" | "$HPW_BIN" dispatcher in-flight linked --repo "$REPO" --input - 2>/dev/null) \
+        && PR=$(jq -er --arg n "$ISSUE" 'select(.result == "read") | .merged[$n] // ""' <<< "$links") || fail "hpw could not decide which closed PR closes #$ISSUE; nothing was changed."
 fi
 [[ -n "$PR" ]] || fail "no merged PR that closes #$ISSUE was found on GitHub; nothing was changed."
 merged=$(gh api "repos/$REPO/pulls/$PR" --jq '(.merged_at != null)|tostring' 2>/dev/null) || merged=""

@@ -220,6 +220,15 @@ def test_a_decision_document_pr_the_po_merged_needs_no_confirmation(settings, ca
     assert out["outcome"] == "po_merged" and out["notes"] == []
 
 
+@pytest.mark.parametrize("body, outcome", [("Fix #500", "po_merged"), ("Closed #500", "po_merged"),
+                                           ("discloses #500", "missing")])
+def test_1118_the_po_merge_check_uses_the_one_closing_keyword_rule(settings, capsys, body, outcome):
+    gw = Gateway(pr=merged_pr(body=body), files=["docs/decisions/ADR-020-x.md"])
+    _, out = run(gw, settings, capsys, "confirmation", "--repo", "o/r", "--pr", str(PR), "--issue", str(STORY),
+                 "--retry-rc", "0")
+    assert out["outcome"] == outcome
+
+
 def test_the_waived_gap_and_the_standing_give_up_blocker(settings, capsys):
     gw = Gateway(pr=merged_pr(merger="someone-else"))
     gw.add(STORY, f"## Blocked Declaration\n{GAVE_UP}")
@@ -253,6 +262,11 @@ def test_unreadable_facts_are_never_a_confirmation(settings, capsys):
     (merged_pr(merger="someone-else"), ["docs/lessons/x.md"], (False, "")),
     (merged_pr(merger="someone-else"), ["docs/decisions/ADR-020-x.md"], (False, "")),
     (merged_pr(body="Closes #5000"), ["docs/decisions/ADR-020-x.md"], (False, "")),
+    # #1118: the one closing-keyword rule (facts.closes_issue), in any letter case; a mention does not close
+    (merged_pr(body="Fix #500"), ["docs/decisions/ADR-020-x.md"], (True, "")),
+    (merged_pr(body="Closed #500"), ["docs/decisions/ADR-020-x.md"], (True, "")),
+    (merged_pr(body="RESOLVE #500"), ["docs/decisions/ADR-020-x.md"], (True, "")),
+    (merged_pr(body="This discloses #500"), ["docs/decisions/ADR-020-x.md"], (False, "")),
     ({**merged_pr(), "merged_at": None}, ["docs/decisions/ADR-020-x.md"], (False, "")),
     (merged_pr(merger=None), ["docs/decisions/ADR-020-x.md"],
      (False, "merged_by of PR #{pr} is not readable; handled as an unconfirmed merge")),

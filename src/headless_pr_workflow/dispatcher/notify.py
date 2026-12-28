@@ -31,7 +31,7 @@ from ..next_step import CLAUDE_CODE, CODEX, LABEL as NEXT_STEP_LABEL, render as 
 from .facts import _FEATURE_GROUP, _PARENT_EPIC, _Facts
 from .gateway import BoardCard, Gateway, GatewayError, mask_tokens
 from .session_blocker import decide_open_blocker
-from .write import Result
+from .write import Result, po_unblocks
 
 BLOCK = "notify"
 DECISION_EVENT = "decision_blocker"
@@ -39,9 +39,6 @@ PO_EVENT = "po_blocker"
 FEATURE_EVENT = "feature_closure_confirmation"
 EPIC_EVENT = "epic_closure_approval"
 MODES = ("scan", "open")
-
-_UNBLOCK_LINE = re.compile(r"^\s*/unblock\s*$")
-
 
 def _body(comment: Mapping[str, Any]) -> str:
     return str(comment.get("body") or "")
@@ -53,12 +50,10 @@ def _is_decision_declaration(comment: Mapping[str, Any]) -> bool:
 
 
 def _po_unblock_after(comments: list[dict[str, Any]], po_login: str, since: str) -> str:
-    """The time of the PO's latest standalone ``/unblock`` line after ``since``, ``""`` when there is none."""
+    """The time of the PO's latest ``/unblock`` after ``since`` (``write.po_unblocks``), ``""`` when there is none."""
 
-    times = [str(c.get("created_at") or "") for c in comments
-             if str((c.get("user") or {}).get("login") or "") == po_login and str(c.get("created_at") or "") > since
-             and any(_UNBLOCK_LINE.match(line) for line in _body(c).split("\n"))]  # fmt: skip
-    return max(times, default="")
+    found = po_unblocks(comments, po_login, since)
+    return str(found[-1].get("created_at") or "") if found else ""
 
 
 def latest_decision_blocker(comments: list[dict[str, Any]], po_login: str) -> dict[str, Any] | None:

@@ -76,6 +76,9 @@ READERS = (
     "scripts/dispatcher-notify-retry.sh",
     "src/headless_pr_workflow/codex_review_bookkeeping.py",
     "src/headless_pr_workflow/dispatcher/facts.py",
+    "src/headless_pr_workflow/dispatcher/failure_stop.py",
+    "src/headless_pr_workflow/dispatcher/implement_answer.py",
+    "src/headless_pr_workflow/dispatcher/notify.py",
 )
 
 

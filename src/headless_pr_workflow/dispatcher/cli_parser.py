@@ -271,6 +271,11 @@ def build_parser() -> argparse.ArgumentParser:
     m_decide.add_argument("--po-login", default=None)
     m_decide.add_argument("--input", default="-")  # one JSON array of comments, all authors; "-" reads stdin
 
+    m_unblock = marker_ops.add_parser("po-unblock", add_help=False)  # the PO's /unblock over comments already read (#1121)
+    m_unblock.add_argument("--since", required=True)
+    m_unblock.add_argument("--po-login", default=None)
+    m_unblock.add_argument("--input", default="-")  # one JSON array of comments; "-" reads stdin
+
     m_owner = marker_ops.add_parser("merge-owner", add_help=False)  # merge-owner evidence for a head (#647)
     m_owner.add_argument("--pr", type=_positive, required=True)
     m_owner.add_argument("--head", default="")  # empty: the PR's current head is read
