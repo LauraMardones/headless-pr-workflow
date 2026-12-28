@@ -103,11 +103,13 @@ def _rule(name: str, decides: str, owner: str, impls: list[tuple[str, str]], ent
 # equality or membership test, a match call), so a comment, a help text or a message that only names the text
 # does not match. ``rule_guard.find_pattern_copies`` applies them.
 _READ_CALL = r"\b(?:startswith|endswith|contains|test|match|search|compile|fullmatch|findall|finditer|index|find|grep)\b"
+# A closing keyword starts a word, or follows a regular-expression ``\b`` (as in ``\bcloses``).
+_KEYWORD_START = r"(?i)(?:(?<![a-z])|(?<=\\b))"
 LINKED_PR_PATTERNS = (
     # A closing keyword next to an issue number: the keyword, a regular-expression space and then ``#``.
-    r"(?i)\b(?:close|fix|resolve)[\w\[\]()?:|]*(?:(?:\\s|\[\[:space:\]\])[*+?{]?|\x20[*+])\S*#",
+    _KEYWORD_START + r"(?:close|fix|resolve)[\w\[\]()?:|]*(?:(?:\\s|\[\[:space:\]\])[*+?{]?|\x20[*+])\S*#",
     # Two closing keywords in one alternation, the keyword list of the rule written again.
-    r"(?i)\b(?:close|fix|resolve)[\w\[\]()?:]*\|(?:\(\?:)?(?:close|fix|resolve)",
+    _KEYWORD_START + r"(?:close|fix|resolve)[\w\[\]()?:]*\|(?:\(\?:)?(?:close|fix|resolve)",
     r"\bCLOSING_KEYWORDS\b",
 )
 PO_UNBLOCK_PATTERNS = (
@@ -124,12 +126,14 @@ OPEN_BLOCKER_PATTERNS = (
     _READ_CALL + r"[^\n]*## Blocked Declaration",
     r"""\^[^"'\n]{0,12}## Blocked Declaration""",
     # Its ``Type:`` line read the same ways with a blocker type, or by an expression over the line.
-    r"""(?<![\w-])Type: ?(?:decision|dependency|external|resource|conflict)["']\s*(?:not\s+)?in\b""",
+    r"""(?<![\w-])Type: ?(?:decision|dependency|external|resource|conflict|\{\w+\})["']\s*(?:not\s+)?in\b""",
     r"""[=!]=\s*["']Type: ?\w|(?<![\w-])Type: ?(?:decision|dependency|external|resource|conflict)["']\s*[=!]=""",
     _READ_CALL + r"[^\n]*(?<![\w-])Type: ?(?:decision|dependency|external|resource|conflict)",
     r"""startswith\(\s*["']Type:""",
     r"(?<![\w-])Type:(?:\\{1,2}s|\[\[:space:\]\])",
     r"\^(?:\[ \\t\]\*|\\{1,2}s\*|\[\[:space:\]\]\*)?Type:",
+    # The "Unblocked" comment that lifts a declaration, read by an anchored expression.
+    r"\^(?:\[ \\t\]\*|\\{1,2}s\*|\[\[:space:\]\]\*)?Unblocked\b",
     r"\b_DECLARATION\b|\b_TYPE_LINE\b",
 )
 
