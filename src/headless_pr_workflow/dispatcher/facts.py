@@ -633,10 +633,14 @@ def read_facts(gateway: Gateway, repo: str, *, epic: int | None = None, env: Map
 
 def _read(facts: _Facts, only_epic: int | None) -> Result:
     open_issues = [i for i in facts.gw.list_open_issues() if isinstance(i.get("number"), int)]
+    from .admission import issue_type, native_type  # admission imports this module
+
     typed: list[tuple[dict[str, Any], str]] = []
     for issue in open_issues:
-        kinds = [label.split(":", 1)[1] for label in _labels(issue) if label.startswith("type:")]
-        kind = next((k for k in kinds if k in KNOWN_TYPES), None)
+        type_labels = [label for label in _labels(issue) if label.startswith("type:")]
+        if len(type_labels) > 1:  # left out by the rule below unless it is an Epic or Feature: named, not silent (#1086)
+            log(f"[FACTS] #{issue['number']} has more than one type: label: {' '.join(type_labels)}")
+        kind = issue_type(_labels(issue), native_type(issue))
         if kind:
             typed.append((issue, kind))
 

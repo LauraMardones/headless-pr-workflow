@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
-from .facts import KNOWN_TYPES, STORY_TYPES, _FEATURE_GROUP, _PARENT_EPIC
+from .facts import STORY_TYPES, _FEATURE_GROUP, _PARENT_EPIC
 from .gateway import Gateway, GatewayError, mask_tokens
 from .rate_limit import report as rate_limit_report
 from .status import _kind, derive_status, read_status
@@ -152,8 +152,7 @@ def _sync(gateway: Gateway, only_epic: int | None, attempts: int, dry_run: bool,
         if card.number is None:
             continue  # a draft or a pull request: not touched
         on_board.add(card.number)
-        kinds = [label.split(":", 1)[1] for label in card.labels if label.startswith("type:")]
-        kind = next((k for k in kinds if k in KNOWN_TYPES), None)
+        kind = (by_number.get(card.number) or {}).get("type")  # the issue's type: a card carries no native type (#1086)
         if kind is None or card.number not in scope:
             continue
         if card.state == "closed":

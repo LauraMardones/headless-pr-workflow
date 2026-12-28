@@ -1,7 +1,8 @@
 """Status rule: ``hpw dispatcher status read`` (issue #258, ADR-010, ADR-014)."""
 
-# Derives exactly one board status for every open issue with a known ``type:``
-# label, and counts each Feature's and Epic's closed and remaining implementation
+# Derives exactly one board status for every open issue with a known type
+# (``admission.issue_type``: its one ``type:`` label, else its native type,
+# issue #1086), and counts each Feature's and Epic's closed and remaining implementation
 # issues, from GitHub facts alone. ``derive_status`` and ``count_progress`` are
 # pure: they get no gateway, use no model and write nothing. ``read_status``
 # collects the facts with read calls only: the facts of ``read_facts`` (#283) plus
@@ -19,7 +20,7 @@ import os
 import re
 from typing import Any, Mapping
 
-from .admission import known_type
+from . import admission
 from .facts import KNOWN_TYPES, STORY_TYPES, _FEATURE_GROUP, _PARENT_EPIC, _Facts, _labels, linked_pr, read_facts
 from .gateway import Gateway, GatewayError
 from .scheduler import _refine_gate
@@ -153,7 +154,7 @@ def count_progress(items: list[Mapping[str, Any]]) -> dict[str, dict[int, dict[s
 
 
 def _kind(issue: Mapping[str, Any]) -> str | None:
-    return known_type(_labels(dict(issue)))
+    return admission.issue_type(_labels(dict(issue)), admission.native_type(issue))
 
 
 def other_blocker_open(facts: _Facts, comments: list[dict[str, Any]], *, po_unblock: bool = False) -> bool:
