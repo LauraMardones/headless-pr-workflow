@@ -46,7 +46,7 @@ fails because something was *kept*.
 
 | `cleanup.md` step | Script branch | Helper reused | Test (`tests/test_dispatcher_cleanup_script.py`) |
 |---|---|---|---|
-| 1 confirm merged from GitHub | closed PR with `merged_at` that closes the issue (or `--pr N`); none → exit 1, nothing touched | `gh api pulls` | `test_unmerged_pr_touches_nothing`, `test_no_merged_pr_touches_nothing` |
+| 1 confirm merged from GitHub | closed PR with `merged_at` that closes the issue, as `hpw dispatcher in-flight linked` decides (#1118), or `--pr N`; none, an unreadable PR list or a failed `hpw` call → exit 1 with its own message, nothing touched | `gh api pulls`, `hpw dispatcher in-flight linked` | `test_unmerged_pr_touches_nothing`, `test_no_merged_pr_touches_nothing`, `test_1118_unreadable_prs_and_a_failed_hpw_stop_with_their_own_message`, `test_dispatcher_closing_pr_rule.py` |
 | 2 identify branch, SHAs, base, worktrees, status | read by the two helpers below and included in the report | `hpw post-merge-sync`, `hpw branch-cleanup` | `test_report_names_what_was_done` |
 | 3, 4 dirty base is not a stop | the sync helper classifies instead of stopping | `hpw post-merge-sync` | `test_stale_copy_is_restored_then_fast_forwarded` |
 | 5 stale copy: backup, restore PR paths, fast-forward, verify, remove backup | `hpw post-merge-sync --execute` runs it only for the `already_synced`, `safe_fast_forward` and `verified_stale_pr_copy` classifications | `hpw post-merge-sync` | `test_stale_copy_is_restored_then_fast_forwarded` |

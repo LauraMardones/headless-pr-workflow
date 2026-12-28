@@ -39,7 +39,7 @@ Detailed maps of the dispatcher:
 - [`notify.py`](notify.py) — Whether a decision-blocker, PO-blocker or closure notification is due, and which queued events are drained (issues #771, #772). (238 lines)
 - [`rate_limit.py`](rate_limit.py) — The GitHub-quota stop line: ``hpw dispatcher rate-limit report`` (issue #812, spec #160 → E12). (63 lines)
 - [`rule_guard.py`](rule_guard.py) — Guard against a second implementation of a registered dispatcher rule (issue #570). (66 lines)
-- [`rules.py`](rules.py) — Registry of the dispatcher's next-step decision rules (issue #555, ADR-014 §7). (380 lines)
+- [`rules.py`](rules.py) — Registry of the dispatcher's next-step decision rules (issue #555, ADR-014 §7). (382 lines)
 - [`scheduler.py`](scheduler.py) — Scheduler rule: ``hpw dispatcher scheduler next`` (issue #473, ADR-010, ADR-014). (528 lines)
 - [`session_blocker.py`](session_blocker.py) — Session-blocker rule: ``hpw dispatcher session-blocker read`` (issue #533, ADR-014). (635 lines)
 - [`shell_size.py`](shell_size.py) — Discover dispatcher shell files counted by the refinement and CI gates. (29 lines)
