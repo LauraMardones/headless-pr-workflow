@@ -12,6 +12,7 @@
 # - ``decide`` → as ``holds``, over comments read from ``--input`` instead of GitHub (issue #628)
 # - ``merge-owner`` → ``holds`` (0), ``absent`` (1), ``unreadable`` (3): merge-owner evidence for a head (issue #647)
 # - ``merge-owner-decide`` → as ``merge-owner``, over comments read from ``--input`` instead of GitHub
+# - ``po-unblock`` → ``holds`` (0) when a PO ``/unblock`` came after ``--since``, ``not-holds`` (1), ``unreadable`` (3)
 # - ``list``, ``whoami`` → ``read`` (0) or ``unreadable`` (3)
 # - ``write`` → Block 1's words (``written``, ``already``, ``dry-run``; ``failed`` is exit 1)
 
@@ -27,6 +28,7 @@ from .write import (
     Result,
     Settings,
     _by,
+    _po_unblock_times,
     _po_unblocked_after,
     trusted_logins,
     write_comment,
@@ -188,6 +190,20 @@ def decide_marker(
         return Result("decide", "unreadable", error="the login is empty", fields=_decided_by(None), block=BLOCK)
     word, comment = decide_holds(comments, login.strip(), marker, po_login=po_login, cancel=cancel)
     return Result("decide", word, fields=_decided_by(comment), block=BLOCK)
+
+
+def decide_po_unblock(comments: Any, *, po_login: str, since: str) -> Result:
+    """``marker po-unblock``: the one PO ``/unblock`` rule (``_po_unblocked_after``) over comments already read.
+
+    ``unblocked_at`` is the time of the earliest PO ``/unblock`` after ``since``, else ``None``.
+    """
+
+    if not isinstance(comments, list) or not all(isinstance(c, dict) for c in comments):
+        return Result("po-unblock", "unreadable", error="input: the comments are not a JSON array of objects",
+                      fields={"unblocked_at": None}, block=BLOCK)  # fmt: skip
+    times = _po_unblock_times(comments, po_login, since)
+    return Result("po-unblock", "holds" if times else "not-holds", fields={"unblocked_at": min(times, default=None)},
+                  block=BLOCK)  # fmt: skip
 
 
 def merge_owner_marker(pr: int, head: str) -> str:

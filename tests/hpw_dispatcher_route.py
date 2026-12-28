@@ -40,7 +40,8 @@ def fake_state_route() -> str:
 
     python = Path(sys.executable).as_posix()
     return (
-        'if [[ "${1:-} ${2:-}" == "dispatcher state" || "${1:-} ${2:-} ${3:-}" == "dispatcher marker po-login" ]]; then\n'
+        'if [[ "${1:-} ${2:-}" == "dispatcher state" || "${1:-} ${2:-} ${3:-}" == "dispatcher marker po-login"\n'
+        '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker po-unblock" ]]; then\n'
         f'    shift; PYTHONPATH="{(REPO_ROOT / "src").as_posix()}" exec "{python}" -m headless_pr_workflow.dispatcher "$@"\n'
         "fi\n"
     )

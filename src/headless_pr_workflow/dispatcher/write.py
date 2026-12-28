@@ -65,6 +65,7 @@ _EXIT_BY_RESULT = {
     "holds": EXIT_OK,
     "read": EXIT_OK,
     "absent": EXIT_NO,
+    "not-holds": EXIT_NO,
     "unblocked": EXIT_NO,
     "cancelled": EXIT_NO,
     "unreadable": EXIT_UNREADABLE,
@@ -443,13 +444,18 @@ def write_label(
 # ── retry-pending ─────────────────────────────────────────────────────────────
 
 
-def _po_unblocked_after(comments: list[dict[str, Any]], po_login: str, since: str) -> bool:
-    return any(
-        _author(c) == po_login
+def _po_unblock_times(comments: list[dict[str, Any]], po_login: str, since: str) -> list[str]:
+    return [
+        str(c.get("created_at") or "")
+        for c in comments
+        if _author(c) == po_login
         and str(c.get("created_at") or "") > since
         and any(_UNBLOCK_LINE.match(line) for line in str(c.get("body") or "").split("\n"))
-        for c in comments
-    )
+    ]
+
+
+def _po_unblocked_after(comments: list[dict[str, Any]], po_login: str, since: str) -> bool:
+    return bool(_po_unblock_times(comments, po_login, since))
 
 
 def _gave_up(comments: list[dict[str, Any]], login: str, marker: str, po_login: str) -> bool:

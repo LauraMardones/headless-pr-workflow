@@ -27,7 +27,7 @@ def _validate(args: argparse.Namespace) -> None:
     if args.block not in _BLOCKS or not args.operation:
         raise InvalidArguments(
             "usage: hpw dispatcher write comment|board-status|label|retry-pending|record-failure|unwritable-alert ... "
-            "| hpw dispatcher marker write|holds|decide|merge-owner|merge-owner-decide|list|whoami ... "
+            "| hpw dispatcher marker write|holds|decide|po-unblock|merge-owner|merge-owner-decide|list|whoami ... "
             "| hpw dispatcher state read|write|read-pending ... "
             "| hpw dispatcher facts read ... "
             "| hpw dispatcher scheduler next ... "
@@ -77,6 +77,10 @@ def _validate(args: argparse.Namespace) -> None:
         if args.operation == "attempt" and not _SHA.match(args.head):
             raise InvalidArguments("--head must be a commit SHA")
         return  # builds text or reads the environment: no repository
+    if args.block == "marker" and args.operation == "po-unblock":
+        if not args.since.strip():
+            raise InvalidArguments("--since must not be empty")
+        return  # decides over comments it is given: no repository
     if args.block == "marker" and args.operation == "decide":
         if not args.marker.strip():
             raise InvalidArguments("--marker must not be empty")
