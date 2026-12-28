@@ -1,13 +1,15 @@
-"""Run-only test rule of `scripts/refine-check`: test files that import a changed module must be listed (#738).
-
-Stdlib-only, loadable by path, runs no test. A test source reaches a changed `src/` module when it imports it or a
-`tests/` module that does (imports inside `src/` are not followed). Tests that only run a file are not found here.
+"""Run-only test rule of `scripts/refine-check`: test files that import or run a changed file must be listed (#738, #1097).
+Stdlib-only, loadable by path, runs no test. A test source reaches a changed file when it imports it, or names it (path,
+file name, dotted module name) and also starts a program or loads a file; imports of `tests/` modules are followed.
+Simple on purpose (Epic #418 E9): a test that starts no program or only reads the file is never required; any other
+test that names a changed file may be, an allowed false alarm. No variable or scope is traced.
 """
 
 from __future__ import annotations
 
 import ast
 import posixpath
+import re
 
 
 def _imported_modules(path: str, text: str) -> set[str]:
@@ -35,29 +37,80 @@ def _files(root: str, modules: set[str], known: set[str]) -> set[str]:
     return {path for base in bases for path in (f"{base}.py", f"{base}/__init__.py") if path in known}
 
 
+# Python: a call that starts a program or loads a file (a harness `.run(...)` included). Reading text is not in it.
+_PY_STARTS = re.compile(
+    r"subprocess|Popen|os\.(?:system|exec|spawn)|runpy|SourceFileLoader|spec_from_file_location|importlib|exec_module"
+    r"|\.run\(|\.run_script\(|\.call\(|check_output|\bbash\b|\bsh\b|\bpython3?\s+-m\b|[\"']-m[\"']"
+)
+# Shell: a line that only prints or reads a file does not run it.
+_SH_READERS = {"grep", "egrep", "cat", "echo", "printf", "head", "tail", "wc", "test", "[", "[[", "ls", "diff"}
+
+
+def _runnable(path: str) -> bool:
+    return not path.startswith("tests/") and (path.startswith("scripts/") or path.endswith((".py", ".sh")))
+
+
+def _names(path: str) -> list[str]:
+    """Spellings of a changed file in a test: path, file name and, for a module under `src/`, its dotted name."""
+    names = [path]
+    if posixpath.basename(path) != "__init__.py":
+        names.append(posixpath.basename(path))
+    if path.startswith("src/") and path.endswith(".py"):
+        dotted = path[len("src/"):-len(".py")].removesuffix("/__init__").replace("/", ".")
+        names.append(dotted)
+    return names
+
+
+def _named(text: str, names: list[str]) -> bool:
+    """A name counts as a word; a bare file name (no `.`, `-`, `_` or `/`, like `a` or `hpw`) only as joined parts."""
+    for name in names:
+        word = re.escape(name)
+        if not re.search(r"[./_-]", name):
+            parent = re.escape(posixpath.basename(posixpath.dirname(names[0])))
+            if not re.search(rf"[\"']{parent}[\"']\s*[,/]\s*[\"']{word}[\"']", text):
+                continue
+        elif not re.search(rf"(?<![\w-]){word}(?![\w-])", text):
+            continue
+        return True
+    return False
+
+
+def _runs(path: str, text: str, changed: set[str]) -> set[str]:
+    """Changed files that a test source names while it starts a program or loads a file."""
+    if path.endswith(".py"):
+        if not _PY_STARTS.search(text):
+            return set()
+        return {c for c in changed if _named(text, _names(c))}
+    lines = [ln for ln in text.splitlines() if ln.split(None, 1)[:1] and ln.split(None, 1)[0] not in _SH_READERS
+             and not ln.lstrip().startswith("#")]
+    return {c for c in changed if _named("\n".join(lines), _names(c))}
+
+
 def run_only_tests(paths: list[str], sources: dict[str, str]) -> dict[str, str]:
-    """Test source path -> one changed module it imports, for each test source that reaches a changed module."""
+    """Test source path -> one changed file it imports or runs, for each test source that reaches a changed file."""
     changed = {p for p in paths if p.startswith("src/") and p.endswith(".py")}
+    runnable = {p for p in paths if _runnable(p)}
     known = set(sources)
     imports = {p: _imported_modules(p, text) for p, text in sources.items() if p.endswith(".py")}
     direct = {p: _files("src/", modules, changed) for p, modules in imports.items()}
+    runs = {p: _runs(p, text, runnable) for p, text in sources.items()}
     helpers = {p: _files("tests/", modules, known) | _files("", modules, known) for p, modules in imports.items()}
 
     out = {}
-    for path in sorted(imports):
+    for path in sorted(sources):
         seen, todo = {path}, [path]
         while todo:
             new = helpers.get(todo.pop(), set()) - seen
             seen |= new
             todo += new
-        reached = set().union(*(direct.get(p, set()) for p in seen))
+        reached = set().union(*(direct.get(p, set()) | runs.get(p, set()) for p in seen))
         if reached:
             out[path] = min(reached)
     return out
 
 
 def evaluate(paths: list[str], sources: dict[str, str]) -> tuple[str, str]:
-    """(status, detail): fail names each unlisted test file and the changed module it imports."""
+    """(status, detail): fail names each unlisted test file and the changed file it imports or runs."""
     required = run_only_tests(paths, sources)
     missing = {t: c for t, c in required.items() if t not in set(paths)}
     if missing:

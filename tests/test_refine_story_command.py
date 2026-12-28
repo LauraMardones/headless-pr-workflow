@@ -363,6 +363,13 @@ def test_scheduler_and_facts_docs_describe_the_home_epic_hold() -> None:
     assert "Resume of an answered home blocker" in read("docs/REFINEMENT-PIPELINE.md")
 
 
+FINDS_AND_MAY_REQUIRE = (
+    "`scripts/refine-check` finds test files that import or run a changed file, directly or through a `tests/` helper, "
+    "and fails when one is missing; it may also require a test file that only names a changed file outside the two "
+    "ordinary cases below (an allowed false alarm, no review blocker)"
+)
+
+
 @pytest.mark.parametrize("name", ("refine-story", "refine-bug", "refine-task"))
 def test_refine_commands_list_the_test_files_that_run_the_change(name: str) -> None:
     command = read(f".claude/commands/{name}.md")
@@ -372,9 +379,9 @@ def test_refine_commands_list_the_test_files_that_run_the_change(name: str) -> N
     assert "`` - `tests/<file>` (runs `<changed path>`) ``" in command
     assert "count toward the 10-file, 5-test-file and 3-file Haiku limits" in command
     assert "`run_only_tests`" in command
-    assert "finds only test files that import a changed module" in command
-    assert "list by hand" in command
-    assert "until #1097 merges" in command
+    assert FINDS_AND_MAY_REQUIRE in command
+    for removed in ("finds only test files that import a changed module", "list by hand", "lists by hand", "until #1097 merges"):
+        assert removed not in command
     assert "`read_text`, `read_bytes` or `open` (this list is complete)" in command
 
 
@@ -382,14 +389,16 @@ def test_pipeline_and_lens_list_the_test_files_that_run_the_change() -> None:
     pipeline = read("docs/REFINEMENT-PIPELINE.md")
     lens = read(".claude/commands/refinement-lenses/token-economics.md")
 
+    assert FINDS_AND_MAY_REQUIRE in lens
     for text in (pipeline, lens):
         assert "also lists each test file that imports a changed module or runs a changed script" in text
         assert "directly or through a fake" in text
         assert "`` - `tests/<file>` (runs `<changed path>`) ``" in text
     assert "count toward the 10-file, 5-test-file and 3-file Haiku limits" in pipeline
     assert "`run_only_tests`" in pipeline
-    assert "finds only test files that import a changed module" in pipeline
-    assert "lists by hand" in pipeline
-    assert "until #1097 merges" in pipeline
+    assert FINDS_AND_MAY_REQUIRE in pipeline
+    for text in (pipeline, lens):
+        for removed in ("finds only test files that import a changed module", "list by hand", "lists by hand", "until #1097 merges"):
+            assert removed not in text
     assert "`read_text`, `read_bytes` or `open` (this list is complete)" in pipeline
     assert "count toward the 10, 5 and 3 limits" in lens
