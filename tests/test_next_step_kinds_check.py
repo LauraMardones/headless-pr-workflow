@@ -6,8 +6,10 @@ to act is registered in ``docs/NEXT-STEP-KINDS.md`` and names its next step."""
 # registered, when a ``converted`` kind's example lacks one of the three parts
 # (read by the shared parser of ``headless_pr_workflow.next_step``), when a kind
 # is not marked as concerning an issue or PR or when a kind marked so has a next
-# step without a number (issue #890), and when the pending kinds below and the
-# inventory's ``pending`` rows differ.
+# step without a number (issue #890), when a listed producer of a ``converted``
+# kind does not show its next step with the command, the number, the place and
+# what happens afterwards (issue #1093), and when the pending kinds below and
+# the inventory's ``pending`` rows differ.
 #
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from headless_pr_workflow.next_step import NextStepError, parse_declaration, render
+from headless_pr_workflow.next_step import NextStepError, normalize_where, parse_declaration, render
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -161,11 +163,74 @@ def check_inventory(root: Path, text: str, pending: frozenset[str]) -> list[str]
             failures.append(f"registered producer {path} ({marker}) does not exist")
     for marker, path in sorted(scan_producers(root) - registered):
         failures.append(f"producer {path} ({marker}) is not registered in {INVENTORY}")
+    failures.extend(check_producers(root, kinds))
     listed_pending = {kind.name for kind in kinds if kind.status == "pending"}
     for name in sorted(listed_pending - pending):
         failures.append(f"pending kind {name} is not named in the check's pending list")
     for name in sorted(pending - listed_pending):
         failures.append(f"the pending list names {name}, which is not a pending kind of {INVENTORY}")
+    return failures
+
+
+# Issue #1093: how a listed producer file shows its next step.
+_PARTS = ("the command", "the number", "the place", "what happens afterwards")
+# A call is read to the end of its line: `hpw next-step render` or the flags after `rendered with`.
+_CALL = re.compile(r"(?:next-step render|rendered with)(.*)")
+_SHARED_SOURCE = re.compile(r"next-step render|next_step\.render|^\s*(?:from|import)\s+\S*next_step\b", re.MULTILINE)
+# A producer that only forwards a line its caller rendered shows it by this field.
+FORWARDING = {"scripts/slack-notify.sh": "next_step", "scripts/session-summary.sh": "--next-step"}
+
+
+def _flag_values(call: str, flag: str) -> list[str]:
+    pattern = rf"{re.escape(flag)}\s+(?:'([^']*)'|\"([^\"]*)\"|(\S+))"
+    return ["".join(group or "" for group in match.groups()).strip("`,;.") for match in re.finditer(pattern, call)]
+
+
+def _is_place(value: str, places: set[str]) -> bool:
+    if value.startswith("<"):
+        return True
+    try:
+        return normalize_where(value) in places
+    except NextStepError:
+        return False
+
+
+def missing_parts(path: str, text: str, kind: Kind) -> list[str]:
+    """The parts of the next step a producer file of a converted kind does not show."""
+    if path in FORWARDING:
+        return [] if FORWARDING[path] in text else list(_PARTS)
+    if not path.endswith(".md"):
+        return [] if _SHARED_SOURCE.search(text) else list(_PARTS)
+    steps = parse_declaration(kind.example.replace("``", "").strip()).values()
+    commands = {step.command.split()[0] for step in steps}
+    places = {step.where for step in steps}
+    shown = dict.fromkeys(_PARTS, kind.concerns != "yes")
+    for line in text.splitlines():
+        for match in _CALL.finditer(line):
+            call = match.group(1)
+            shown["the command"] |= any(v.startswith("<") or v.split()[0] in commands for v in _flag_values(call, "--command") if v)
+            shown["the number"] |= bool(_flag_values(call, "--number"))
+            shown["the place"] |= any(_is_place(v, places) for v in _flag_values(call, "--where"))
+            shown["what happens afterwards"] |= bool(_flag_values(call, "--then"))
+    return [part for part in _PARTS if not shown[part]]
+
+
+def check_producers(root: Path, kinds: list[Kind]) -> list[str]:
+    """One failure per producer file, converted kind and missing part; each file is read once."""
+    texts: dict[str, str] = {}
+    failures = []
+    for kind in kinds:
+        if kind.status != "converted":
+            continue
+        try:
+            parse_declaration(kind.example.replace("``", "").strip())
+        except NextStepError:
+            continue  # the example's own failure is reported by check_inventory
+        for path in kind.producers:
+            if path not in texts:
+                file = root / path
+                texts[path] = file.read_text(encoding="utf-8") if file.is_file() else ""
+            failures.extend(f"producer {path} of kind {kind.name} lacks {part}" for part in missing_parts(path, texts[path], kind))
     return failures
 
 
@@ -208,13 +273,17 @@ def test_scan_finds_the_known_producers_and_skips_readers() -> None:
         assert ("blocker", reader) not in found
 
 
+# A producer file that shows every part of its next step, whatever its file type.
+_COMPLETE_PRODUCER = "hpw next-step render --command <command> --number <n> --where <where> --then <outcome> next_step --next-step\n"
+
+
 def _synthetic_root(tmp_path: Path) -> Path:
     for path in {path for _, path in parse_inventory(_inventory())[1]} | {
         path for kind in parse_inventory(_inventory())[0] for path in kind.producers
     }:
         target = tmp_path / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("", encoding="utf-8")
+        target.write_text(_COMPLETE_PRODUCER, encoding="utf-8")
     return tmp_path
 
 
@@ -239,7 +308,7 @@ def test_check_fails_on_a_synthetic_unregistered_producer(tmp_path: Path) -> Non
 def test_check_fails_on_each_other_synthetic_marker(tmp_path: Path, line: str) -> None:
     root = _synthetic_root(tmp_path)
     if line.strip().endswith(")"):
-        (root / "scripts" / "slack-notify.sh").write_text(f"case $event in\n{line}\n", encoding="utf-8")
+        (root / "scripts" / "slack-notify.sh").write_text(f"{_COMPLETE_PRODUCER}case $event in\n{line}\n", encoding="utf-8")
     else:
         (root / "src" / "new_producer.py").parent.mkdir(parents=True, exist_ok=True)
         (root / "src" / "new_producer.py").write_text(line + "\n", encoding="utf-8")
@@ -401,3 +470,108 @@ def test_the_refine_decision_blocker_example_shows_the_quoted_working_title() ->
     forms = _inventory().split("## Next-step text", 1)[1].split("\n## ", 1)[0]
     assert "hpw next-step render --command '/spec \"<working title>\"'" in forms
 
+
+
+# Issue #1093: the per-producer check.
+_KIND_ROW = "| synthetic-kind | next-action | `.claude/commands/synthetic.md` | #590 | {concerns} | converted | {example} |\n"
+_COMPLETE_CALL = "Next action: made by `hpw next-step render --command /unblock --number <n> --where \"a reply on GitHub\" --then \"it resumes\"`\n"
+_UNBLOCK_STEP = render("/unblock", 605, "a reply on GitHub", "the dispatcher resumes")
+
+
+def _producer_failures(tmp_path: Path, body: str, concerns: str = "yes", example: str = _UNBLOCK_STEP) -> list[str]:
+    root = _synthetic_root(tmp_path)
+    (root / ".claude/commands").mkdir(parents=True, exist_ok=True)
+    (root / ".claude/commands/synthetic.md").write_text(body, encoding="utf-8")
+    text = _inventory()
+    anchor = text.index("\n## Not in scope")
+    row = _KIND_ROW.format(concerns=concerns, example=example)
+    return check_inventory(root, text[:anchor].rstrip("\n") + "\n" + row + text[anchor:], PENDING_KINDS)
+
+
+def _lacks(part: str) -> str:
+    return f"producer .claude/commands/synthetic.md of kind synthetic-kind lacks {part}"
+
+
+def test_a_command_file_with_a_complete_call_passes(tmp_path: Path) -> None:
+    assert _producer_failures(tmp_path, _COMPLETE_CALL) == []
+
+
+@pytest.mark.parametrize(
+    ("flag", "part"),
+    [
+        ("--command /unblock ", "the command"),
+        ("--number <n> ", "the number"),
+        ('--where "a reply on GitHub" ', "the place"),
+        ('--then "it resumes"', "what happens afterwards"),
+    ],
+)
+def test_a_command_file_lacking_a_flag_fails_with_the_part(tmp_path: Path, flag: str, part: str) -> None:
+    body = _COMPLETE_CALL.replace(flag, "")
+
+    assert _producer_failures(tmp_path, body) == [_lacks(part)]
+
+
+def test_a_command_file_lacking_two_parts_fails_once_per_part(tmp_path: Path) -> None:
+    body = _COMPLETE_CALL.replace("--number <n> ", "").replace('--where "a reply on GitHub" ', "")
+
+    assert _producer_failures(tmp_path, body) == [_lacks("the number"), _lacks("the place")]
+
+
+def test_a_kind_that_concerns_no_issue_passes_without_a_number(tmp_path: Path) -> None:
+    body = _COMPLETE_CALL.replace("--number <n> ", "")
+    example = "Next step: run `gh run list` in a terminal; then you see the runs."
+
+    assert _producer_failures(tmp_path, body, concerns="no", example=example) == []
+
+
+def test_a_command_file_with_a_different_place_fails(tmp_path: Path) -> None:
+    body = _COMPLETE_CALL.replace("a reply on GitHub", "Codex")
+
+    assert _producer_failures(tmp_path, body) == [_lacks("the place")]
+
+
+def test_a_command_file_that_points_to_refine_holds_no_call(tmp_path: Path) -> None:
+    body = "Next action: made as in `.claude/commands/refine.md`, with `hpw next-step render`.\n"
+
+    assert _producer_failures(tmp_path, body) == [_lacks(part) for part in _PARTS]
+
+
+def test_the_catch_all_sort_text_before_the_1063_fix_fails() -> None:
+    kinds, _ = parse_inventory(_inventory())
+    kind = next(k for k in kinds if k.name == "refine-decision-summary")
+    old = (ROOT / "tests/fixtures/catch-all-sort-7f2bd16.md").read_text(encoding="utf-8")
+
+    assert missing_parts(".claude/commands/catch-all-sort.md", old, kind) == list(_PARTS)
+
+
+def test_a_script_producer_without_the_shared_call_fails(tmp_path: Path) -> None:
+    root = _synthetic_root(tmp_path)
+    (root / "scripts/dispatcher-invoke.sh").write_text("echo hello\n", encoding="utf-8")
+
+    failures = check_inventory(root, _inventory(), PENDING_KINDS)
+
+    assert failures and all(f.startswith("producer scripts/dispatcher-invoke.sh of kind ") for f in failures)
+    assert any(f.endswith(" lacks the command") for f in failures)
+
+
+def test_a_forwarding_producer_without_its_field_fails(tmp_path: Path) -> None:
+    root = _synthetic_root(tmp_path)
+    (root / "scripts/session-summary.sh").write_text("echo hello\n", encoding="utf-8")
+
+    failures = check_inventory(root, _inventory(), PENDING_KINDS)
+
+    assert failures == [
+        f"producer scripts/session-summary.sh of kind {name} lacks {part}"
+        for name in ("implement-session-summary", "review-session-summary")
+        for part in _PARTS
+    ]
+
+
+def test_the_document_describes_the_per_producer_check() -> None:
+    text = _inventory()
+
+    assert "producer <path> of kind <name> lacks <part>" in text
+    for part in _PARTS:
+        assert part in text
+    for file_type in ("command file", "script or module", "forwarding producer"):
+        assert file_type in text
