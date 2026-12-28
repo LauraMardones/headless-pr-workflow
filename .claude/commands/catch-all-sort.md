@@ -36,7 +36,7 @@ So a blocker has 3 or 4 options. No option names spec #530 as a home. `Recommend
 
 **Draft criteria and goal paragraph.** They are drafted only from the issue's `Reason`/Goal, its `Origin:` link and the picked spec's Goal. They go in a block after the declaration's fields, headed `Proposals (not scope):`, so `Options:` keeps one line per option. The block states that the draft criteria and the goal paragraph are proposals, and that only the PO's `/spec` session makes them scope and may change them (ADR-009 item 4).
 
-**Next steps.** Every option's `Next step <letter>:` line is made by `hpw next-step render --command <command> --number <n> --where <where> --then <outcome>`, with the label `Next step:` changed to `Next step <letter>:` (`docs/PROJECT-STATUS.md` → Declaration format), never by hand:
+**Next steps.** Every option's `Next step <letter>:` line is made by `hpw next-step render`, with the label `Next step:` changed to `Next step <letter>:` (`docs/PROJECT-STATUS.md` → Declaration format), never by hand, in the form `hpw next-step render --command <command> --number <n> --where <where> --then <outcome>`:
 
 - a) `--command /spec --number <epic> --where "Claude Code or Codex"`, then the PO merges the spec PR and the next `/refine <n>` resumes;
 - b) `--command '/spec "<working title>"' --number <n> --where "Claude Code or Codex"` (`.claude/commands/spec.md` → Choose the mode accepts a quoted working title with its catch-all issue number), then the PO replies `Home: #<epic>` with `/unblock` on #<n>;
