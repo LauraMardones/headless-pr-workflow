@@ -21,7 +21,7 @@ Detailed map of the PR automation: [PR automation map](../../docs/PR-AUTOMATION-
 - [`cli_pr_review.py`](cli_pr_review.py) — The hpw pull request context and review commands (review SHA, approval, evidence, delta). (222 lines)
 - [`closure_model.py`](closure_model.py) — Data types, constants and evidence protocols of the verify-closure decision model. (360 lines)
 - [`closure_verification.py`](closure_verification.py) — Deterministic decision model for the verify-closure workflow command. (730 lines)
-- [`codex_review_bookkeeping.py`](codex_review_bookkeeping.py) — Deterministic follow-up to a Codex review of a Claude-implemented PR (ADR-006). (820 lines)
+- [`codex_review_bookkeeping.py`](codex_review_bookkeeping.py) — Deterministic follow-up to a Codex review of a Claude-implemented PR (ADR-006). (813 lines)
 - [`codex_review_bookkeeping_events.py`](codex_review_bookkeeping_events.py) — Pure helpers of the Codex review bookkeeping job: Codex events and review threads. (154 lines)
 - [`codex_review_bookkeeping_model.py`](codex_review_bookkeeping_model.py) — The parts of the Codex review bookkeeping job, with no behaviour of their own. (343 lines)
 - [`file_size.py`](file_size.py) — File-size rule: a 500-line warning, a 1,000-line stop limit and a ratchet (issue #919). (299 lines)
