@@ -100,7 +100,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_merge_script.py`](test_dispatcher_merge_script.py) — scripts/dispatcher-merge.sh: /merge without a model session (issue #264). (433 lines)
 - [`test_dispatcher_merge_step.py`](test_dispatcher_merge_step.py) — The merge-step outcome in Python (issue #681, Epic #519, Feature #526). (501 lines)
 - [`test_dispatcher_metered_path_removed.py`](test_dispatcher_metered_path_removed.py) — No metered model-provider API path is left in the dispatcher (issues #314 and #315; F308.2). (79 lines)
-- [`test_dispatcher_missing_parent_note.py`](test_dispatcher_missing_parent_note.py) — The missing-placement comment (issue #699, Feature #856 F4): ``hpw dispatcher missing-parent-note``. (200 lines)
+- [`test_dispatcher_missing_parent_note.py`](test_dispatcher_missing_parent_note.py) — The missing-placement comment (issue #699, Feature #856 F4): ``hpw dispatcher missing-parent-note``. (269 lines)
 - [`test_dispatcher_next_step_blockers.py`](test_dispatcher_next_step_blockers.py) — Dispatcher Blocked Declarations name the PO's next step (issue #606, Epic #566). (324 lines)
 - [`test_dispatcher_no_feature_note.py`](test_dispatcher_no_feature_note.py) — The no-feature note (issue #616, Feature #460 F2.11): ``hpw dispatcher no-feature-note``. (141 lines)
 - [`test_dispatcher_no_feature_note_docs.py`](test_dispatcher_no_feature_note_docs.py) — The no-feature note (issue #616, AC 7), the missing-placement comment (issue #699, AC 6) and the catch-all sort step (issue #999, AC 5) are described in the docs. (51 lines)

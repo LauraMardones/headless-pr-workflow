@@ -501,14 +501,6 @@ def missing_placement_lines(body: str) -> list[str]:
     return missing
 
 
-def story_type_label(labels: list[str]) -> str | None:
-    """The Story, Task or Bug type of a label list, as the scheduler reads it; ``None`` for anything else."""
-
-    kinds = [label.split(":", 1)[1] for label in labels if label.startswith("type:")]
-    kind = next((k for k in kinds if k in KNOWN_TYPES), None)
-    return kind if kind in STORY_TYPES else None
-
-
 class _OpenPrs:
     """The open PRs, read only when the rule asks for them: a story with no candidate answer reads none (#1051)."""
 

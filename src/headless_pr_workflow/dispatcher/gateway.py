@@ -205,6 +205,8 @@ class Gateway(Protocol):
 
     def issue_body(self, number: int) -> str: ...
 
+    def issue_native_type(self, number: int) -> str: ...
+
     def issue_title(self, number: int) -> str: ...
 
     def edit_issue_body(self, number: int, body: str) -> None: ...
@@ -639,6 +641,17 @@ class GhGateway:
         if not isinstance(payload, dict):
             raise GatewayError(step, "GitHub returned an issue that could not be parsed")
         return str(payload.get("body") or "")
+
+    def issue_native_type(self, number: int) -> str:
+        """The name of the native GitHub issue type of one issue, ``""`` when it has none (issue #1087)."""
+
+        step = f"read native type of #{number}"
+        payload = self._json(step, ["api", f"repos/{self.repo}/issues/{number}"])
+        if not isinstance(payload, dict):
+            raise GatewayError(step, "GitHub returned an issue that could not be parsed")
+        from .admission import native_type  # admission imports facts, which imports this module
+
+        return native_type(payload)
 
     def issue_title(self, number: int) -> str:
         step = f"read title of #{number}"
