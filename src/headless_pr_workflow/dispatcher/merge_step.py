@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .conflict_round import merge_owner_missing_marker
+from .facts import closes_issue
 from .gateway import Gateway, GatewayError
 from .marker import attempt_marker, list_markers, marker_holds
 from .write import Result, Settings, evidence_gave_up_marker
@@ -252,8 +253,7 @@ def _merged_by_po(pr: Any, issue: int, po_login: str) -> tuple[bool, str]:
 
     if not isinstance(pr, Mapping):
         return False, "PR #{pr} could not be read for the PO-merge check; handled as an unconfirmed merge"
-    body = str(pr.get("body") or "").lower()
-    if pr.get("merged_at") is None or re.search(rf"(closes|fixes|resolves)\s+#{issue}\b", body) is None:
+    if pr.get("merged_at") is None or not closes_issue(str(pr.get("body") or ""), issue):  # the one rule (#1118)
         return False, ""
     by = pr.get("merged_by")
     merger = str(by.get("login") or "") if isinstance(by, Mapping) else ""

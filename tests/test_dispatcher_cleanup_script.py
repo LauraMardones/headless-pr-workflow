@@ -77,6 +77,24 @@ def test_no_merged_pr_touches_nothing(h):
     assert hpw_calls(h) == [] and h.posts == []
 
 
+def test_1118_unreadable_prs_and_a_failed_hpw_stop_with_their_own_message(h, tmp_path):
+    (h.mock / f"repos_{REPO.replace('/', '_')}_pulls.json").unlink()  # the closed-PR read fails
+    unread = run(h)
+    h.fixture(f"repos/{REPO}/pulls", [{"number": PR, "body": f"Fix #{ISSUE}", "merged_at": "2026-10-13T00:00:00Z"}])
+    failing = tmp_path / "hpw-fails"
+    failing.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8", newline="\n")
+    failing.chmod(0o755)
+    no_rule = h.run("dispatcher-cleanup.sh", "--issue", str(ISSUE), "--repo", REPO,
+                    env_overrides={"HPW_BIN": failing.as_posix()})
+    h.fixture(f"repos/{REPO}/pulls", [{"number": PR, "body": f"Fix #{ISSUE}", "merged_at": None}])
+    none = run(h)
+    assert [p.returncode for p in (unread, no_rule, none)] == [1, 1, 1]
+    assert "closed PRs could not be read" in unread.stderr and "hpw could not decide" in no_rule.stderr
+    assert "no merged PR that closes" in none.stderr and "no merged PR" not in unread.stderr + no_rule.stderr
+    assert all("nothing was changed" in p.stderr for p in (unread, no_rule, none))
+    assert hpw_calls(h) == [] and h.posts == []
+
+
 def test_unmerged_pr_touches_nothing(h):
     h.fixture(f"repos/{REPO}/pulls/{PR}", {"merged_at": None})
     proc = run(h)

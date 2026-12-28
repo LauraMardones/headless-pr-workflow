@@ -19,7 +19,7 @@ from typing import Any, Mapping
 from ..catch_all import CATCH_ALL_FEATURE
 from . import implement_answer
 from .gateway import Gateway, GatewayError
-from .write import _UNBLOCK_LINE, DEFAULT_PO_LOGIN, Result, log
+from .write import DEFAULT_PO_LOGIN, Result, log, po_unblocks
 
 BLOCK = "facts"
 OPERATION = "read"
@@ -431,12 +431,9 @@ class _Facts:
         return found
 
     def _unblock_times(self, comments: list[dict[str, Any]], since: str) -> list[str]:
-        return [
-            str(c.get("created_at") or "") for c in comments
-            if self.po_login and (c.get("user") or {}).get("login") == self.po_login
-            and str(c.get("created_at") or "") > since
-            and any(_UNBLOCK_LINE.match(line) for line in str(c.get("body") or "").split("\n"))
-        ]  # fmt: skip
+        """Every time the PO's ``/unblock`` came after ``since``, in time order (``write.po_unblocks``)."""
+
+        return [str(c.get("created_at") or "") for c in po_unblocks(comments, self.po_login, since)]
 
     def _blocker(self, comments: list[dict[str, Any]], *kinds: str) -> dict[str, Any]:
         blocker = None

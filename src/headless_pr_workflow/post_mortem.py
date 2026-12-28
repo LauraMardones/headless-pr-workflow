@@ -20,6 +20,8 @@ EXECUTABLE_TYPES = ("type:story", "type:task", "type:bug")
 CLOSURE_TYPES = ("type:feature", "type:epic")
 DEVIATION_REASONS = ("review blocker", "CI loop", "rework", "residual risk")
 CI_CHECK_NAME = "pytest"
+CI_PART_PREFIX = "pytest-part ("
+CI_FAILED = ("failure", "timed_out")
 
 _CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?:[\w.-]+/[\w.-]+)?#(\d+)", re.IGNORECASE)
 _CATCH_ALL = re.compile(r"^Catch-all issue: #(\d+)\s*$", re.MULTILINE)
@@ -88,17 +90,34 @@ def _check_runs(fetch: GhJson, repo: str, sha: str) -> list[dict[str, Any]]:
     return runs
 
 
+def _latest(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    return max(runs, key=lambda r: (r.get("started_at") or "", r.get("id") or 0))
+
+
 def _pytest_failed_heads(fetch: GhJson, repo: str, shas: list[str]) -> tuple[int, int]:
-    """(commits whose latest `pytest` run concluded failure, commits that have a `pytest` run)."""
+    """(commits with a failed test part, commits that have a `pytest` or `pytest-part` run).
+
+    A commit with `pytest-part (<n>)` runs is failed when the latest run of any part concluded
+    `failure` or `timed_out`; the summary `pytest` check is not read then, because it fails when
+    the parts were only cancelled. A commit with no part run falls back to its latest `pytest` run.
+    """
     failed = checked = 0
     for sha in shas:
-        runs = [r for r in _check_runs(fetch, repo, sha) if r.get("name") == CI_CHECK_NAME]
-        if not runs:
-            continue
-        checked += 1
-        latest = max(runs, key=lambda r: (r.get("started_at") or "", r.get("id") or 0))
-        if latest.get("conclusion") == "failure":
-            failed += 1
+        runs = _check_runs(fetch, repo, sha)
+        parts: dict[str, list[dict[str, Any]]] = {}
+        for r in runs:
+            name = r.get("name") or ""
+            if name.startswith(CI_PART_PREFIX):
+                parts.setdefault(name, []).append(r)
+        summary = [r for r in runs if r.get("name") == CI_CHECK_NAME]
+        if parts:
+            checked += 1
+            if any(_latest(rs).get("conclusion") in CI_FAILED for rs in parts.values()):
+                failed += 1
+        elif summary:
+            checked += 1
+            if _latest(summary).get("conclusion") == "failure":
+                failed += 1
     return failed, checked
 
 

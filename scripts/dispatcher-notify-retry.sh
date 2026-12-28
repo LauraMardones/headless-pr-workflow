@@ -255,8 +255,6 @@ print(json.dumps({"declared_by": j.DECLARED_BY, "marker": j.MARKER_PREFIX,
                 and (lines | any(. as $l | $job.actions | any(. as $a | ($job.marker + " action=" + $a) as $m | $l | startswith($m + " "))));
             ([.[] | select(is_job)] | last) as $d
             | if $d == null then empty
-              elif any(.[]; .user.login == $po and .created_at > $d.created_at
-                            and (lines | any(test("^\\s*/unblock\\s*$")))) then empty
               else {since: $d.created_at,
                     type: (if ($d | lines | any(. == "Type: resource")) then "resource" else "external" end),
                     unblocked_when: ($d | lines | map(select(startswith("Unblocked when: "))) | first // "" | sub("^Unblocked when: "; "")),
@@ -265,6 +263,10 @@ print(json.dumps({"declared_by": j.DECLARED_BY, "marker": j.MARKER_PREFIX,
               end' <<< "$comments" 2>/dev/null) \
             || { echo "[NOTIFY] Warning: cannot evaluate the comments of #$story; its job blockers are not scanned this cycle" >&2; continue; }
         [[ -n "$declaration" ]] || continue
+        # A later standalone /unblock line from the PO lifts it: the one rule of `hpw` (issue #1121).
+        "$HPW_BIN" dispatcher marker po-unblock --since "$(jq -r '.since' <<< "$declaration")" \
+            --po-login "$DECISION_BLOCKER_PO_LOGIN" --input - <<< "$comments" >/dev/null 2>&1 && continue
+        [[ $? -eq 1 ]] || { echo "[NOTIFY] Warning: cannot decide whether the PO answered #$story; its job blockers are not scanned this cycle" >&2; continue; }
         context=$(jq -nc --argjson d "$declaration" --arg st "$(jq -r '.title // ""' <<< "$info")" \
                          --arg iu "https://github.com/$REPO/issues/$story" \
                   '{story_title: $st, issue_url: $iu, blocker_type: $d.type,
@@ -347,10 +349,8 @@ resolved() {
     [[ "$event" == decision_blocker || "$event" == po_blocker || "$event" == failure_stop ]] || return 1
     comments=$(gh api --paginate "repos/$REPO/issues/$issue/comments?per_page=100" 2>/dev/null | jq -s 'add // []' 2>/dev/null) \
         || return 1
-    [[ "$(jq -r --arg login "$DECISION_BLOCKER_PO_LOGIN" --arg since "$since" \
-        '[.[] | select((.user.login // "") == $login and .created_at > $since
-              and ((.body // "") | split("\n") | any(test("^\\s*/unblock\\s*$"))))] | length > 0' \
-        <<< "$comments" 2>/dev/null)" == true ]]
+    "$HPW_BIN" dispatcher marker po-unblock --since "$since" --po-login "$DECISION_BLOCKER_PO_LOGIN" --input - \
+        <<< "$comments" >/dev/null 2>&1
 }
 
 if ! load_state; then

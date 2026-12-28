@@ -18,7 +18,7 @@ import re
 from typing import Any, Iterable, Mapping
 
 from .gateway import Gateway, GatewayError
-from .write import _UNBLOCK_LINE, _author
+from .write import _author, po_unblocks
 
 _DECISION_LETTER = re.compile(r"^[ \t]*Decision[ \t]+([A-Za-z])\b", re.I | re.M)
 _NEXT_STEP_LETTER = re.compile(r"^[ \t]*Next step ([A-Za-z]):[ \t]*(.*)$", re.M)
@@ -87,6 +87,7 @@ def candidate_answer(facts: Any, comments: list[Mapping[str, Any]], story: int) 
     since = _at(declaration)
     po = str(getattr(facts, "po_login", "") or "")
     replies = sorted((c for c in comments if po and _author(c) == po and _at(c) > since), key=_at)
+    unblocks = [id(c) for c in po_unblocks(comments, po, since)]
     letters: set[str] = set()
     reply: Mapping[str, Any] | None = None
     unblock: Mapping[str, Any] | None = None
@@ -95,7 +96,7 @@ def candidate_answer(facts: Any, comments: list[Mapping[str, Any]], story: int) 
         letters |= named
         if reply is None and named:
             reply = comment
-        if reply is not None and any(_UNBLOCK_LINE.match(line) for line in _body(comment).split("\n")):
+        if reply is not None and id(comment) in unblocks:
             unblock = comment
             break
     if reply is None or unblock is None or len(letters) != 1:

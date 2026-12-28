@@ -85,11 +85,13 @@ def _rule(name: str, decides: str, owner: str, impls: list[tuple[str, str]], ent
 
 
 RULES: tuple[Rule, ...] = (
-    _rule("linked_pr_lookup", "Which open PR is a story's linked PR.", FACTS,
+    # Callers (#1118): the merge step's ``_merged_by_po`` (MERGE_STEP) calls ``closes_issue``, and
+    # ``scripts/dispatcher-cleanup.sh`` without ``--pr`` takes the merged PR from ``hpw dispatcher in-flight linked``.
+    _rule("linked_pr_lookup", "Which open PR is a story's linked PR, and which merged PR closes it.", FACTS,
           [(FACTS, "closes_issue"), (FACTS, "linked_pr")],
           "poll invoke resume codex-worker",
           "test_dispatcher_poll_pagination.sh test_dispatcher_status.py test_codex_worker.py "
-          "test_dispatcher_review_loop.py test_dispatcher_parity_in_flight.py"),
+          "test_dispatcher_review_loop.py test_dispatcher_parity_in_flight.py test_dispatcher_closing_pr_rule.py"),
     _rule("merged_pr_finish", "A story with no open linked PR and a merged one goes to the finish step.", IN_FLIGHT,
           [(IN_FLIGHT, "plan_in_flight")],
           "poll resume",
@@ -271,11 +273,15 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_session_blocker.py test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py "
           "test_dispatcher_facts_block.py test_dispatcher_status.py test_dispatcher_conflict_round.py "
           "test_dispatcher_in_flight.py"),
+    # Callers of ``po_unblocks`` (#1119), each keeping only its own question: ``_po_unblocked_after`` (write.py;
+    # marker.py, in_flight.py, session_blocker.py), notify.py ``_po_unblock_after``, failure_stop.py
+    # ``_first_unblock``, facts.py ``_unblock_times``, implement_answer.py ``candidate_answer``,
+    # codex_review_bookkeeping.py ``open_decision_blocker`` and marker.py ``decide_po_unblock`` (#1121).
     _rule("po_unblock", "Whether a standalone PO `/unblock` line after a time lifts a blocker or marker.", WRITE,
-          [(WRITE, "_po_unblocked_after")],
+          [(WRITE, "po_unblocks"), (WRITE, "_po_unblocked_after")],
           "poll invoke resume codex-worker",
-          "test_dispatcher_po_login_env.py test_dispatcher_marker_block.py test_dispatcher_in_flight.py "
-          "test_dispatcher_invoke_resume.sh",
+          "test_dispatcher_po_unblock_rule.py test_dispatcher_notify_unblock_entry.py test_dispatcher_po_login_env.py "
+          "test_dispatcher_marker_block.py test_dispatcher_in_flight.py test_dispatcher_invoke_resume.sh",
           ""),
     _rule("stale_spec_gate", "No session for a story whose spec record is stale.", SCHEDULER,
           [(SCHEDULER, "choose_next"), (SCHEDULER, "spec_record_gate")],

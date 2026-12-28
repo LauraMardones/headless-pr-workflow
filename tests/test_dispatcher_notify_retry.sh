@@ -65,8 +65,8 @@ FAKE
     # issue #432 reaches the fake gh the way the script's old direct call did.
     cat > "$T/scripts/hpw" <<'FAKE'
 #!/usr/bin/env bash
-if [[ "$1 $2 $3" == "dispatcher marker po-login" ]]; then
-    # The one PO login read (#710): the real block, which reads the environment only.
+if [[ "$1 $2 $3" == "dispatcher marker po-login" || "$1 $2 $3" == "dispatcher marker po-unblock" ]]; then
+    # The one PO login read (#710) and the one /unblock rule (#1121): the real blocks, which read no GitHub.
     shift
     PYTHONPATH="$HPW_TEST_REPO_ROOT/src" exec "$HPW_TEST_PYTHON" -m headless_pr_workflow.dispatcher "$@"
 fi
