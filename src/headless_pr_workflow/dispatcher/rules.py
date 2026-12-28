@@ -272,7 +272,7 @@ RULES: tuple[Rule, ...] = (
     # ``latest_decision_blocker`` and codex_review_bookkeeping.py ``open_decision_blocker``; ``read_declaration`` alone
     # in notify.py (``scan``), in_flight.py ``failed_session_unblocked`` and implement_answer.py.
     _rule("open_blocker", "Whether a story has an open Blocked Declaration.", SESSION_BLOCKER,
-          [(SESSION_BLOCKER, "decide_open_blocker"), (SESSION_BLOCKER, "read_declaration")],
+          [(SESSION_BLOCKER, "decide_open_blocker")],
           "poll invoke resume codex-worker",
           "test_dispatcher_session_blocker.py test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py "
           "test_dispatcher_facts_block.py test_dispatcher_status.py test_dispatcher_conflict_round.py "
