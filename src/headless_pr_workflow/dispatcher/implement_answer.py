@@ -35,11 +35,10 @@ def _body(comment: Mapping[str, Any]) -> str:
 
 
 def _decision_declaration(facts: Any, comment: Mapping[str, Any]) -> bool:
-    from .session_blocker import _DECLARATION, _TYPE_LINE
+    from .session_blocker import read_declaration
 
-    body = _body(comment)
-    kind = _TYPE_LINE.search(body)
-    return bool(facts.trusted(comment) and _DECLARATION.search(body) and kind and kind.group(1).lower() == "decision")
+    declared = read_declaration(_body(comment))
+    return bool(facts.trusted(comment) and declared is not None and declared["type"] == "decision")
 
 
 def implement_declaration(facts: Any, comment: Mapping[str, Any], story: int) -> bool:

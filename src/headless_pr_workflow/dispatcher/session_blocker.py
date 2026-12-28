@@ -21,7 +21,9 @@
 #
 # ``decide_open_blocker`` (issue #646) is the one rule "open blocker"; since
 # #649 every caller reaches it: ``open_session_blocker`` here,
-# ``status.other_blocker_open``, ``facts._Facts.dependency_blocker``, and the
+# ``status.other_blocker_open``, ``facts._Facts`` (``decision_blocker``, ``dependency_blocker``,
+# ``other_blocker``, #1122), ``notify.latest_decision_blocker``,
+# ``codex_review_bookkeeping.open_decision_blocker`` (#1122), and the
 # shell through ``session-blocker decide`` (``conflict_round_rule`` in
 # ``scripts/lib/conflict-round.sh`` and ``latest_decision_blocker_json`` in
 # ``scripts/dispatcher-invoke.sh``). The declaration types, the declarers to leave out and the conflict
@@ -30,6 +32,8 @@
 # over the story's comments read from GitHub. Both give ``read`` (0; ``outcome``
 # ``open`` or ``none``) or ``unreadable`` (3; ``outcome`` ``unreadable``: the
 # input or the comments could not be read, so the caller fails closed).
+# ``read_declaration`` (issue #1122) is the one reading of whether a comment is a declaration and of which
+# type; those callers, ``notify``'s ``scan`` and ``in_flight.failed_session_unblocked`` use it.
 #
 # Issue #709: ``post_implement_outcome`` is the one rule for what the end of an ``/implement`` session of a story on
 # the Codex review loop leads to (no PR, a draft PR, a round that pushed nothing, or a hand-off), and
@@ -78,6 +82,22 @@ _MARKER_HEAD = re.compile(r"<!-- hpw:dispatcher [^>]*\bhead=([0-9a-fA-F]+)")
 _WAIVER_QUESTION = re.compile(r"^[ \t]*Question:.*\bwaiv", re.M | re.I)
 
 
+def read_declaration(body: str) -> dict[str, str | None] | None:
+    """Whether ``body`` is a Blocked Declaration, as ``{type, declared_by}``, or ``None`` (issue #1122).
+
+    The one reading of the declaration format (``PROJECT-STATUS.md`` → Declaration format): a line that starts with
+    the ``## Blocked Declaration`` heading; ``type`` is the first ``Type:`` line in lower case and ``declared_by`` the
+    first ``Declared by:`` line (``None`` without one). Prose that quotes the heading inside a line is no declaration.
+    Whether it is open is ``decide_open_blocker``'s question.
+    """
+
+    if not _DECLARATION.search(body):
+        return None
+    type_match, by_match = _TYPE_LINE.search(body), _DECLARED_BY.search(body)
+    return {"type": type_match.group(1).lower() if type_match else None,
+            "declared_by": by_match.group(1) if by_match else None}  # fmt: skip
+
+
 def _lifts(body: str) -> bool:
     """A trusted ``Unblocked`` comment that is not itself a declaration (its ``Unblocked when:`` field is no resolution)."""
 
@@ -92,8 +112,8 @@ def open_session_blocker(facts: _Facts, comments: list[dict[str, Any]]) -> dict[
     blocker: it names no declarer to leave out.
     """
 
-    named = [c for c in comments if not (_DECLARATION.search(str(c.get("body") or ""))
-                                         and not _DECLARED_BY.search(str(c.get("body") or "")))]  # fmt: skip
+    named = [c for c in comments
+             if (declared := read_declaration(str(c.get("body") or ""))) is None or declared["declared_by"]]
     return decide_open_blocker(facts, named, exclude_declarers=AUTOMATION_DECLARERS)
 
 
@@ -247,11 +267,10 @@ def decide_open_blocker(
     for comment in comments:
         body = str(comment.get("body") or "")
         trusted = facts.trusted(comment) or bool(bot) and _by(comment, bot)
-        if not (trusted and _DECLARATION.search(body)):
+        declared = read_declaration(body)
+        if not (trusted and declared):
             continue
-        type_match, by_match = _TYPE_LINE.search(body), _DECLARED_BY.search(body)
-        kind = type_match.group(1).lower() if type_match else None
-        declared_by = by_match.group(1) if by_match else None
+        kind, declared_by = declared["type"], declared["declared_by"]
         if wanted is not None and kind not in wanted:
             continue
         if (declared_by and excluded and _declared_by_any(declared_by, excluded)) or _stale_for_head(comment, bot, head):

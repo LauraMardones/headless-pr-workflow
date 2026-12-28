@@ -30,7 +30,7 @@ from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from ..next_step import CLAUDE_CODE, CODEX, LABEL as NEXT_STEP_LABEL, render as render_next_step
 from .facts import _FEATURE_GROUP, _PARENT_EPIC, _Facts
 from .gateway import BoardCard, Gateway, GatewayError, mask_tokens
-from .session_blocker import decide_open_blocker
+from .session_blocker import decide_open_blocker, read_declaration
 from .write import Result, po_unblocks
 
 BLOCK = "notify"
@@ -45,8 +45,10 @@ def _body(comment: Mapping[str, Any]) -> str:
 
 
 def _is_decision_declaration(comment: Mapping[str, Any]) -> bool:
-    body = _body(comment)
-    return "## Blocked Declaration" in body and "Type: decision" in body
+    """A ``Type: decision`` declaration, read by the one reading, ``session_blocker.read_declaration`` (#1122)."""
+
+    declared = read_declaration(_body(comment))
+    return declared is not None and declared["type"] == "decision"
 
 
 def _po_unblock_after(comments: list[dict[str, Any]], po_login: str, since: str) -> str:
