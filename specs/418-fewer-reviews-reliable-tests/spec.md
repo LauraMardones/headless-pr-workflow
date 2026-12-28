@@ -29,7 +29,7 @@ In:
 - A closure check (`/verify-closure`) takes its full-suite test result from CI for the verified commit, instead of running the full suite on the PO's machine. CI also runs on every push to `main`, so that commit has a run (#415 with #421).
 - A size rule in `/refine-story`, `/refine-bug` and `/refine-task`, enforced by `scripts/refine-check`: an issue that is too large for one session is split, or keeps a recorded reason and at least `executor:claude-code-sonnet`; `executor:claude-code-haiku` only for small changes that no test reads word for word (#545).
 - `/implement` and `AGENTS.md` → Running Tests take the focused test evidence from the required CI `pytest` run on the exact PR head. A local focused run is allowed but never required, and a skipped local run is no `--deviation`. Every local-test step of `/implement` changes: before the final push, in a conflict round and after a red CI run (#799).
-- The size rule counts the test files that import or run a file the story changes. `## Files affected` lists them, `scripts/refine-check` finds a missing one, and they count toward the 10-file, 5-test-file and 3-file Haiku limits (#738).
+- The size rule counts the test files that import or run a file the story changes. `## Files affected` lists them, `scripts/refine-check` finds a missing one, and they count toward the 10-file, 5-test-file and 3-file Haiku limits (#738 for test files that import a changed module, #1097 for test files that run a changed file).
 
 Out:
 
@@ -37,7 +37,7 @@ Out:
 - The refinement and `/implement` contract changes from the same analysis (#364, #365, #366, #416): Epic #272. The size rule (#545) is the one refinement change in this Epic (Decisions → "The size rule belongs to this Epic").
 - Re-checking issues refined before the size rule merges, such as #479. A wrong label on such an issue is corrected as its own issue. The same holds for the run-only test count (#738).
 - Changing the dispatcher's file overlap check. Run-only test files in `## Files affected` count as overlap like any other file.
-- Requiring a test file that only names a changed file or reads its text. The Haiku limit's word-for-word check stays as it is.
+- Requiring a test file that only names a changed file or reads its text, except the false alarms E9 allows. The Haiku limit's word-for-word check stays as it is.
 - Recording session duration or outcome per executor tier. The limits come from #401's survey.
 - Changing the reviewer or the review policy.
 - New dispatcher behaviour, except the turn-count message of #1059.
@@ -68,8 +68,8 @@ Out:
 - **E8:** An implementation handoff takes its focused test evidence from CI. `/implement` and `AGENTS.md` → Running Tests name the required CI `pytest` run for the exact PR head as the focused test evidence. The handoff names the selected test files with a reason for each, and cites that run's result, run URL and head SHA. A local focused run is allowed but never required, and a skipped local run is no `--deviation`. A missing, failed, pending or wrong-SHA CI run still blocks Ready for review, as today.
   - **Verified by:** command-text tests pin this rule in `.claude/commands/implement.md` and `AGENTS.md` → Running Tests, for every local-test step of `/implement` (before the final push, in a conflict round and after a red CI run). In addition, the first 5 `/implement` handoffs after the change cite the CI run and carry no `--deviation` line for a skipped local run.
 
-- **E9:** The size of a story, bug or task includes the test files that run its change. Refinement cannot report `Refined` when a test file imports or runs a file the issue changes and `## Files affected` does not list that test file. Listed run-only test files count toward the 10-file, 5-test-file and 3-file Haiku limits of E7. A test file that only names a changed file, or reads its text, is not required.
-  - **Verified by:** the `scripts/refine-check` tests pass for each case: a missing test file that imports a changed module, a missing test file that runs a changed script, a missing test file that runs a changed module through its own fake (the #712 case), all run-only test files listed, run-only test files that bring the count over 10 files, over 5 test files and over the Haiku limit of 3, and a test file that only names a changed file. In addition, the first 5 stories, bugs or tasks refined after the change follow the rule.
+- **E9:** The size of a story, bug or task includes the test files that run its change. Refinement cannot report `Refined` when a test file imports or runs a file the issue changes and `## Files affected` does not list that test file. Listed run-only test files count toward the 10-file, 5-test-file and 3-file Haiku limits of E7. A test file that only names a changed file, or reads its text, is not required in the two ordinary cases: the path is only text in the test, or the test reads the file with one of Python's ordinary read calls. The ordinary read calls are exactly `read_text`, `read_bytes` and `open`; this list is complete. In any other case the check may require such a test file; that false alarm is allowed. Every test file that is in the repository when #1097 merges and that imports or runs a changed file is found.
+  - **Verified by:** the `scripts/refine-check` tests pass for each case: a missing test file that imports a changed module, a missing test file that runs a changed script, a missing test file that runs a changed module through its own fake (the #712 case), all run-only test files listed, run-only test files that bring the count over 10 files, over 5 test files and over the Haiku limit of 3, a test file that only has a changed file's path as text, and a test file that only reads a changed file with Python's ordinary read calls. A test also runs the check against the repository's real test files and shows that known test files that run a changed file are found, including the ones the reviews of PR #1068 named. In addition, the first 5 stories, bugs or tasks refined after the change follow the rule.
 
 ## Decisions
 
@@ -240,6 +240,24 @@ This replaces the start of the window in "E3's bar is at most one turn-limit ses
 **Chosen:** The 4 weeks start when #1059 is merged.
 **Rejected:** Keep the window after #490's merge — it has ended, and it failed.
 
+### E9 allows false alarms outside the two ordinary cases — 2026-12-28 (PO)
+
+Scope change. This narrows "Only tests that import or run a changed file count" (2026-12-09), which allowed no false alarm. A false alarm is when the check requires a test file that only names or reads a changed file. Codex reviewed PR #1068 six times and reported eight findings about whether a test runs a path or only names or reads it. Each fix was followed by a new finding, so that half moved to #1097.
+
+**Chosen:** Option a of #1097. The check may require a test file that only names or reads a changed file in an unusual way. The cost is one extra line in `## Files affected`. Two ordinary cases must never give a false alarm, and tests pin them: the path is only text in the test, or the test reads the file with one of Python's ordinary read calls. E9 lists those calls exactly: `read_text`, `read_bytes` and `open`. Every other false alarm, such as a file read with any other call, is allowed and is no blocker in review.
+**Rejected:** Keep E9 as it is (option b of #1097) — the detection must be right for every test, and more review rounds like those of PR #1068 are expected.
+**Rejected:** Allow every false alarm — nearly every test that names a file could be required, which the PO rejected on 2026-12-09.
+
+### Test files in the repository must be found; a new way to run a file is a later bug — 2026-12-28 (PO)
+
+**Chosen:** Every test file that is in the repository when #1097 merges and that runs a changed file must be found. A test written later that runs a file in a way the check does not know is its own bug. It blocks neither #1097 nor E9.
+**Rejected:** The check must also find ways to run a file that no test in the repository uses — a review can always invent one more example, as in PR #1068.
+
+### E9 is also verified against the real test files — 2026-12-28 (PO)
+
+**Chosen:** A `scripts/refine-check` test runs the check against the repository's real test files, besides the made-up examples. This is the mitigation the PO confirmed in the pre-mortem.
+**Rejected:** Made-up examples only — in PR #1068 they passed while real test files were missed, such as `tests/test_dispatcher_merge_script.py`.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
@@ -293,6 +311,14 @@ This replaces the start of the window in "E3's bar is at most one turn-limit ses
 - 2026-12-27 (turn count) — Epic #519 → E4 (`shell_size_gate`): no conflict. The counted dispatcher shell files may not grow, so #1059 follows that rule at refinement.
 - 2026-12-27 (turn count) — Feature #488, F4.2 and F4.3: they name #490 and its window. The Tech Lead re-refines #488 after this spec merges (ADR-009 item 7).
 
+- 2026-12-28 (run detection) — Decisions → "Only tests that import or run a changed file count" (2026-12-09) and Scope → Out: conflict with a check that sometimes requires a test file that only names a changed file. Resolved by Decisions → "E9 allows false alarms outside the two ordinary cases".
+- 2026-12-28 (run detection) — #738 and PR #1068 (merged as `b6d3d5d`): no conflict. The import half in `src/headless_pr_workflow/refine_run_only_tests.py` stays as it is.
+- 2026-12-28 (run detection) — Feature #879, F7.1 and F7.3, and Story #1018: conflict. They say that a test which only names or reads a changed file is not required, with no exception. The Tech Lead re-refines them after this spec merges (ADR-009 item 7).
+- 2026-12-28 (run detection) — E7 and the Haiku limit: no conflict. The limits stay the same. A false alarm adds a file to the count, which the PO accepts (Pre-mortem → "Run detection").
+- 2026-12-28 (run detection) — `docs/REFINEMENT-PIPELINE.md` → Size gate and executor by size: no conflict. It does not describe the run-only check yet; #1018 adds that text.
+- 2026-12-28 (run detection) — `AGENTS.md` → Review Guidelines: no conflict. A finding is a `Blocker` when it breaks the acceptance criteria. An allowed false alarm does not break E9.
+- 2026-12-28 (run detection) — ADR-008 item 5: the change comes as a spec PR.
+
 ## Delegated to the Tech Lead
 
 - How to split the work into Features and Stories, and whether #367, #369 and #401 get a Feature.
@@ -308,14 +334,14 @@ This replaces the start of the window in "E3's bar is at most one turn-limit ses
 - Which Feature holds E8 (#415, or a new Feature) and how #799 is sliced.
 - How the command-text tests pin E8's rule, as long as each local-test step named in E8's **Verified by:** has a test.
 - Which Feature holds E9 (#564, or a new Feature) and how #738 is sliced.
-- How `scripts/refine-check` finds that a test file imports or runs a changed file, including through a fake, as long as each case in E9's **Verified by:** has a test.
+- How `scripts/refine-check` finds that a test file imports or runs a changed file, including through a fake, as long as each case in E9's **Verified by:** has a test. This includes which real test files the test against the repository names.
 - How a run-only test file is written in `## Files affected`, as long as the dispatcher's file overlap check reads it unchanged.
 - How the turn-count message of #1059 works: the mechanism (a Claude Code hook or something else), the exact message, and whether the count may run slightly ahead of the real turn count. The count may never run behind it.
 
 ## Dependencies
 
 - Hard: #368 starts only after the Lane 1 work in Epic #160 (#339, #409, #406) is merged, because all of them change `scripts/dispatcher-invoke.sh`.
-- Nothing else. #384's PR #388 is already in merge. The size rule (#545) needs no other issue first. The CI test-evidence rule (#799) needs no open issue first. The run-only test count (#738) needs no open issue first; it builds on the size rule, whose story #545 is closed. The turn-count message (#1059) needs no open issue first; it builds on #490, #717 and #808, which are closed.
+- Nothing else. #384's PR #388 is already in merge. The size rule (#545) needs no other issue first. The CI test-evidence rule (#799) needs no open issue first. The run-only test count (#738) needs no open issue first; it builds on the size rule, whose story #545 is closed. The turn-count message (#1059) needs no open issue first; it builds on #490, #717 and #808, which are closed. The run detection (#1097) builds on #738, which is closed.
 
 ## Pre-mortem
 
@@ -335,6 +361,17 @@ Assume #1059 is built, but E3 fails anyway or proves nothing.
 - **Risk:** A fault in the counter stops a session's work. **Mitigation:** A counter failure never stops the session and is visible in the run log.
 
 Lessons read: none matched
+
+### Run detection — 2026-12-28
+
+Assume #1097 is built, but it fails anyway.
+
+- **Risk:** The review gets stuck again on new examples. **Mitigation:** E9 says exactly which errors block: a false alarm in one of the two ordinary cases, or a missed test file that is in the repository when #1097 merges.
+- **Risk:** The review argues about which read calls are ordinary. **Mitigation:** E9 lists them exactly (`read_text`, `read_bytes`, `open`). A false alarm for anything outside the list is allowed and does not stop a review.
+- **Risk:** The check passes its made-up examples but misses a real test file. **Mitigation:** A test runs the check against the repository's real test files (Decisions → "E9 is also verified against the real test files").
+- **Risk:** False alarms make a story look too large. **Accepted:** The story can be kept together with a written reason and at least `executor:claude-code-sonnet` (`Split decision: keep together because …`).
+
+Lessons read: `docs/lessons/run-the-real-chain-early.md`
 
 ## Open Questions
 
