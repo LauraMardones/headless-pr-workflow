@@ -686,13 +686,10 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "type-bug": (typed("type:bug"), same(TYPES, "executable")),
         "type-epic": (typed("type:epic"), same(TYPES, "not executable")),
         "capitalised-label": (typed("type:Story"), same(TYPES, "not executable")),
-        "story-and-feature-labels": (typed("type:story", "type:feature"),
-                                     but(TYPES, "executable", classify_issue_type="not executable",
-                                         inflight_compute="not executable")),
+        "story-and-feature-labels": (typed("type:story", "type:feature"), same(TYPES, "not executable")),
         "feature-and-story-labels": (typed("type:feature", "type:story"),
                                      same(TYPES, "not executable")),
-        "native-type-only": (typed(native="Bug"), but(TYPES, "not executable", classify_issue_type="executable",
-                                                      inflight_compute="executable")),
+        "native-type-only": (typed(native="Bug"), same(TYPES, "executable")),
         "other-type-label-and-native-story": (typed("type:spike", native="Story"), same(TYPES, "not executable")),
         "issues-unreadable": (typed("type:story", fail=("issues",)), same(TYPES, "unreadable")),
     },
@@ -723,12 +720,6 @@ DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
     ("wip_limit", "running-story-unreadable"): (
         "read defect", "Resolved by #707: the one rule keeps both answers under their own names (check_start counts the stories without the target; the in-flight list and the scheduler decide whether it is started again). The earlier note: Step 5 stops when a running story cannot be read; the scheduler needs no such read. The "
                        "consolidated rule keeps the fail-closed read, since the file overlap needs that body."),
-    ("executable_issue_type", "story-and-feature-labels"): (
-        "contract", "Resolved by #707: the in-flight list takes the type from classify_executable_type. The earlier note: DISPATCHER-CONFIG.md (Executable Issue Types): more than one type: label is non-executable, as "
-                    "classify_issue_type decides."),
-    ("executable_issue_type", "native-type-only"): (
-        "contract", "Resolved by #707 and #712: the Codex worker takes the scheduler's type (TYPE_LABELS is gone); the facts and _kind remain. The earlier resolution: Resolved by #707: the in-flight list takes the native type from classify_executable_type; the remaining copies are the facts, _kind and TYPE_LABELS. The earlier note: DISPATCHER-CONFIG.md (Executable Issue Types): with no type: label the native Story, Task or Bug "
-                    "type is executable; the facts, _kind and TYPE_LABELS read the native type too."),
     ("executor_label_routing", "codex"): (
         "contract", "Resolved by #707: the copies answer two documented questions and executor_labels returns both (the first label for Step 2, the count for the review loop); the in-flight list reads its labels from it. The earlier note: ADR-012 and DISPATCHER-CONFIG.md: the dispatcher starts no /implement for executor:codex (no "
                     "EXECUTOR_PROVIDER row), the Codex worker does; resume and in-flight route its PR to review."),
@@ -777,12 +768,20 @@ RESOLVED.update({
     ("executable_issue_type", "feature-and-story-labels"): ("contract", "Resolved by #712: " + RESOLVED_712),
     ("stale_spec_gate", "stale-record-buffer-full"): ("contract", "Resolved by #712: claim starts /implement only as choose_next decides, which checks the record."),
     ("stale_spec_gate", "record-unreadable"): ("read defect", "Resolved by #712: claim reports the failed read and starts nothing, as the scheduler does."),
+    ("executable_issue_type", "story-and-feature-labels"): (
+        "contract", "Resolved by #707 and then by #1086: the facts, _kind and the board writer take the type from admission.issue_type, "
+                    "on top of classify_executable_type: more than one type: label is no Story, Task or Bug."),
+    ("executable_issue_type", "native-type-only"): (
+        "contract", "Resolved by #707 and #712, and then by #1086: the facts and _kind take the type from admission.issue_type, "
+                    "which falls back to the native type in lower case; the Codex worker follows the facts' type."),
     ("wip_limit", "fix-round-pr-comments-unreadable"): (
         "read defect", "Resolved by #712 and by #1085: a story with an open PR whose needed comments cannot be read holds its WIP place "
                        "in plan_in_flight, for inflight_compute and the Codex worker alike (fail closed, no fix round started)."),
 })  # fmt: skip
 # Every case that issue #1085 resolves: its doc row and its RESOLVED entry name #1085 and no later story.
 RESOLVED_BY_1085 = {"wip_limit": ("fix-round-pr-comments-unreadable",)}
+# Every case that issue #1086 resolves, checked the same way.
+RESOLVED_BY_1086 = {"executable_issue_type": ("story-and-feature-labels", "native-type-only")}
 # Every divergence row that issue #712 names: the doc row starts with "Resolved by #712".
 RESOLVED_BY_712 = {
     "wip_limit": ("board-lags-pr-facts", "board-only-in-implementation", "fix-round-pr-comments-unreadable"),
@@ -908,11 +907,12 @@ def test_ac4_a_resolved_case_is_recorded_with_agreeing_copies():
         assert len(set(CASES[rule][case][1].values())) == 1, (rule, case)
 
 
-def test_1085_each_case_it_resolves_names_it_and_no_later_story():
+@pytest.mark.parametrize(("story", "resolved"), [("1085", RESOLVED_BY_1085), ("1086", RESOLVED_BY_1086)])
+def test_each_case_a_story_resolves_names_it_and_no_later_story(story, resolved):
     doc = (REPO_ROOT / "docs" / "DISPATCHER-DECISIONS.md").read_text(encoding="utf-8")
-    for rule, cases in RESOLVED_BY_1085.items():
+    for rule, cases in resolved.items():
         for case in cases:
             assert (rule, case) in RESOLVED and (rule, case) not in DIVERGENCES, (rule, case)
-            assert "#1085" in RESOLVED[(rule, case)][1], (rule, case)
+            assert f"#{story}" in RESOLVED[(rule, case)][1], (rule, case)
             row = next(line for line in doc.splitlines() if line.startswith(f"| `{rule}` | `{case}` |"))
-            assert "#1085" in row.split(" | ")[5] and "later story" not in row, (rule, case)
+            assert f"#{story}" in row.split(" | ")[5] and "later story" not in row, (rule, case)

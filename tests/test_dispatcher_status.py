@@ -784,3 +784,30 @@ def test_reader_gives_a_stale_story_with_an_open_pr_the_pr_status_and_logs_it(gw
     assert items[30]["status"] == "In implementation" and "PR #60" in items[30]["fact"]
     assert "spec record is stale" in items[30]["fact"]
     assert items[31]["status"] == "Not refined"  # stale with no open PR
+
+
+# ── the one issue-type rule (issue #1086) ────────────────────────────────────
+
+
+def test_1086_a_native_type_without_a_type_label_gets_a_status_and_counts_in_the_progress(gw):
+    gw.add_issue(30, [], story_body(), type={"name": "Bug"})  # AC 1: no type: label, native type Bug
+    gw.comment(30, summary())
+    gw.add_closed(31, [], story_body())
+    gw.closed[-1]["type"] = {"name": "Task"}
+    result = read_status(gw, "o/r")
+    item = by_number(result)[30]
+    assert (item["type"], item["status"]) == ("bug", "Ready to implement")
+    assert result.fields["progress"]["features"]["20"] == {"closed": 1, "total": 2}
+    assert result.fields["progress"]["epics"]["10"]["issues_total"] == 2
+
+
+@pytest.mark.parametrize("labels", [["type:story", "type:feature"], ["type:feature", "type:story"],
+                                    ["type:story", "type:bug"], ["type:task", "type:story"]])  # fmt: skip
+def test_1086_more_than_one_type_label_is_no_story_task_or_bug_in_any_label_order(gw, labels):
+    gw.add_issue(30, labels, story_body(), type={"name": "Story"})  # AC 3: the native type does not decide either
+    gw.comment(30, summary())
+    gw.add_closed(31, labels, story_body())
+    result = read_status(gw, "o/r")
+    assert by_number(result).get(30, {}).get("type") not in ("story", "task", "bug")
+    assert result.fields["progress"]["features"]["20"] == {"closed": 0, "total": 0}
+    assert result.fields["progress"]["epics"]["10"]["issues_total"] == 0

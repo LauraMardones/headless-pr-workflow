@@ -4,7 +4,8 @@
 # ``scripts/dispatcher-invoke.sh`` and the resume pass through ``hpw dispatcher admission``, and by the poll through
 # ``scripts/lib/in-flight.sh``. Pure functions: no GitHub call, no clock.
 #
-# * executable type: ``classify_executable_type`` (the ``type:`` label wins; the native issue type is the fallback)
+# * executable type: ``classify_executable_type`` (the ``type:`` label wins; the native issue type is the fallback);
+#   ``issue_type`` gives the type it decides to the facts, the board status and the board writer (issue #1086)
 # * executor routing: ``executor_labels`` (every ``executor:`` label, in order; the first one routes, a review-loop
 #   story has exactly one)
 # * WIP limit and file overlap: ``wip_reached`` and ``overlapping_paths``
@@ -21,7 +22,7 @@ from typing import Any
 from .facts import KNOWN_TYPES, STORY_TYPES, files_affected
 
 __all__ = ["CODEX_REVIEW_LOOP_ROUTING", "REVIEW_EXECUTOR_ROUTING", "check_start", "classify_executable_type", "executable_stories",
-           "executor_labels", "known_type", "overlapping_paths", "review_path", "wip_reached"]
+           "executor_labels", "issue_type", "known_type", "native_type", "overlapping_paths", "review_path", "wip_reached"]
 
 
 def known_type(labels: Iterable[str]) -> str | None:
@@ -54,6 +55,26 @@ def classify_executable_type(labels: Iterable[str], native: str | None = "") -> 
             return True, f"native issue type '{native}'"
         return False, f"unsupported type: native issue type '{native}'"
     return False, "type missing: no type: label or native issue type"
+
+
+def native_type(issue: Mapping[str, Any]) -> str:
+    """The name of the native GitHub issue type (``type.name`` of ``GET /issues``), or ``""``."""
+
+    native = issue.get("type")
+    return str(native.get("name") or "") if isinstance(native, Mapping) else ""
+
+
+def issue_type(labels: Iterable[str], native: str | None = "") -> str | None:
+    """The type of an issue: ``story``, ``task`` or ``bug`` when ``classify_executable_type`` makes it executable
+    (exactly one ``type:`` label, else the native type, in lower case), otherwise ``epic`` or ``feature`` when the
+    first known ``type:`` label says so, otherwise ``None`` (issue #1086)."""
+
+    labels = list(labels)
+    if classify_executable_type(labels, native)[0]:
+        type_labels = [label for label in labels if label.startswith("type:")]
+        return type_labels[0][len("type:"):] if type_labels else str(native).lower()
+    kind = known_type(labels)
+    return kind if kind in ("epic", "feature") else None
 
 
 def executor_labels(labels: Iterable[str]) -> list[str]:
@@ -108,8 +129,7 @@ def executable_stories(issues: Iterable[Mapping[str, Any]]) -> list[dict[str, An
         if "pull_request" in issue:
             continue
         labels = [str(label.get("name") or "") for label in issue.get("labels") or [] if isinstance(label, Mapping)]
-        native = issue.get("type")
-        executable, _ = classify_executable_type(labels, str(native.get("name") or "") if isinstance(native, Mapping) else "")
+        executable, _ = classify_executable_type(labels, native_type(issue))
         if executable:
             executors = executor_labels(labels)
             out.append({"number": issue["number"], "title": issue.get("title") or "",
