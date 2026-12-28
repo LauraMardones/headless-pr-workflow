@@ -315,7 +315,7 @@ else
 fi
 for fn in $allow; do
     sed "/^    \"$fn own-marker\"/d" "$CHECKER" > "$TMP/check-without-$fn.sh"
-    (cd "$TMP" && bash "$TMP/check-without-$fn.sh" --files "$REPO_ROOT"/scripts/dispatcher-*.sh "$REPO_ROOT"/scripts/lib/*.sh) >"$TMP/out" 2>"$TMP/err"
+    (cd "$REPO_ROOT" && bash "$TMP/check-without-$fn.sh" --files "$REPO_ROOT"/scripts/dispatcher-*.sh "$REPO_ROOT"/scripts/lib/*.sh) >"$TMP/out" 2>"$TMP/err" || true
     if grep -q "^FAIL .* own-marker - .*function [^)]*$fn" "$TMP/out"; then
         pass "the own-marker allowlist entry $fn is needed"
     else
