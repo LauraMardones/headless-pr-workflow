@@ -28,7 +28,7 @@ from .write import (
     Result,
     Settings,
     _by,
-    _po_unblock_times,
+    po_unblocks,
     _po_unblocked_after,
     trusted_logins,
     write_comment,
@@ -201,9 +201,9 @@ def decide_po_unblock(comments: Any, *, po_login: str, since: str) -> Result:
     if not isinstance(comments, list) or not all(isinstance(c, dict) for c in comments):
         return Result("po-unblock", "unreadable", error="input: the comments are not a JSON array of objects",
                       fields={"unblocked_at": None}, block=BLOCK)  # fmt: skip
-    times = _po_unblock_times(comments, po_login, since)
-    return Result("po-unblock", "holds" if times else "not-holds", fields={"unblocked_at": min(times, default=None)},
-                  block=BLOCK)  # fmt: skip
+    found = po_unblocks(comments, po_login, since)
+    return Result("po-unblock", "holds" if found else "not-holds",
+                  fields={"unblocked_at": str(found[0].get("created_at") or "") if found else None}, block=BLOCK)  # fmt: skip
 
 
 def merge_owner_marker(pr: int, head: str) -> str:
