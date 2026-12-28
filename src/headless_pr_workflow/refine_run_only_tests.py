@@ -44,7 +44,7 @@ _PY_STARTS = re.compile(
     r"|\.run\(|\.run_script\(|\.call\(|check_output|(?<![\w.])(?:ba)?sh(?![\w.])|\bpython3?\s+-m\b|[\"']-m[\"']"
 )
 # Shell: a line that only prints or reads a file does not run it.
-_SH_READERS = {"grep", "egrep", "cat", "echo", "printf", "head", "tail", "wc", "test", "[", "[[", "ls", "diff"}
+_SH_READERS = {"grep", "egrep", "cat", "echo", "head", "tail", "wc", "test", "[", "[[", "ls", "diff"}
 
 
 def _runnable(path: str) -> bool:
@@ -59,7 +59,18 @@ def _names(path: str) -> list[str]:
     if path.startswith("src/") and path.endswith(".py"):
         dotted = path[len("src/"):-len(".py")].removesuffix("/__init__").replace("/", ".")
         names.append(dotted)
+    folder = posixpath.basename(posixpath.dirname(path))
+    if folder.endswith("-bin"):  # a test puts the folder on `PATH` through its variable, e.g. `$APP_TOKEN_BIN`
+        names.append(folder.replace("-", "_").upper())
     return names
+
+
+def _package_run(path: str) -> str:
+    """Pattern of `-m <package>` for the `__main__.py` at `path` under `src/`, else empty; `-m pkg.module` is no match."""
+    if not (path.startswith("src/") and path.endswith("/__main__.py")):
+        return ""
+    package = re.escape(path[len("src/"):-len("/__main__.py")].replace("/", "."))
+    return rf"(?<![\w-])-m[\"']?[\s,]+[\"']?{package}(?![\w.])"
 
 
 def _named(text: str, names: list[str]) -> bool:
@@ -79,12 +90,13 @@ def _named(text: str, names: list[str]) -> bool:
 def _runs(path: str, text: str, changed: set[str]) -> set[str]:
     """Changed files that a test source names while it starts a program or loads a file."""
     if path.endswith(".py"):
-        if not _PY_STARTS.search(text):
-            return set()
-        return {c for c in changed if _named(text, _names(c))}
-    lines = [ln for ln in text.splitlines() if ln.split(None, 1)[:1] and ln.split(None, 1)[0] not in _SH_READERS
-             and not ln.lstrip().startswith("#")]
-    return {c for c in changed if _named("\n".join(lines), _names(c))}
+        body, starts = text, bool(_PY_STARTS.search(text))
+    else:
+        lines = [ln for ln in text.splitlines() if ln.split(None, 1)[:1] and ln.split(None, 1)[0] not in _SH_READERS
+                 and not ln.lstrip().startswith("#")]
+        body, starts = "\n".join(lines), True
+    return {c for c in changed
+            if (starts and _named(body, _names(c))) or (_package_run(c) and re.search(_package_run(c), body))}
 
 
 def run_only_tests(paths: list[str], sources: dict[str, str]) -> dict[str, str]:
