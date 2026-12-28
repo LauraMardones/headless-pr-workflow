@@ -15,7 +15,10 @@ _RUNS = re.compile(
     r"subprocess\.|runpy\.|SourceFileLoader|spec_from_file_location|exec_module|Popen|check_output|check_call"
     r"|os\.system|(?:^|[._])(?:run|invoke|execute)\w*$")
 _READS = {"read_text", "read_bytes", "open", "exists", "is_file", "stat", "read"}
-_SHELL_READS = ("grep", "cat", "wc", "sed", "head", "tail", "diff", "echo", "printf", "ls", "stat", "git")
+_SHELL_READS = ("grep", "cat", "wc", "sed", "head", "tail", "diff", "echo", "printf", "ls", "stat", "git", "cmp", "awk", "rg", "file", "shellcheck")
+_MODULE_RUN = re.compile(r"(?<!\S)-m\s+([A-Za-z_]\w*(?:\.\w+)*)")
+_FORWARDING_SHIM = re.compile(_MODULE_RUN.pattern + r"""\s+\\?["']?\\?\$@""")  # program text a test writes to a file and runs
+_ENV_PREFIX = re.compile(r"""^(?:\w+=(?:"[^"`]*"|'[^']*'|[^\s"'`(]*)\s+)+(?=[^\s#;&|])(?!\w+=)""")
 _SHELL_SOURCE = re.compile(r"(?:^|[\s;&|(])(?:source|\.|bash|sh)\s+[\"']?(?:\$\{?\w+\}?/)?(tests/[\w./-]+)")
 
 
@@ -35,6 +38,25 @@ def _chain(node: ast.AST) -> tuple[list[str], bool]:
 _LAUNCHER = "scripts/<name>"
 
 
+def _module_paths(module: str) -> list[str]:
+    """Files that `python -m <module>` runs: the module, or the entry point of a package."""
+    base = "src/" + module.replace(".", "/")
+    return [f"{base}.py", f"{base}/__main__.py", f"{base}/__init__.py"]
+
+
+def _reads_operands(items: list[ast.AST]) -> bool:
+    """True for the words of a command that only reads its operands (`["cat", path]`, `["bash", "-n", path]`)."""
+    words = [i.value if isinstance(i, ast.Constant) and isinstance(i.value, str) else None for i in items[:2]]
+    first = (words[0] or "").rsplit("/", 1)[-1] if words else ""
+    return first in _SHELL_READS or (first in ("bash", "sh") and words[1:] == ["-n"])
+
+
+def _reads_only(command: str) -> bool:
+    """The same for a command written as one string; a compound command is not judged."""
+    words = command.split()
+    return len(words) > 1 and words[0].rsplit("/", 1)[-1] in _SHELL_READS and not re.search(r"[;&|`\n]|\$\(", command)
+
+
 def _dynamic_script(node: ast.BinOp) -> bool:
     """True for `<dir> / "scripts" / <name>` where the script name is a variable: a harness that runs any script."""
     left = node.left
@@ -49,6 +71,12 @@ def _scan(node: ast.AST) -> tuple[list[tuple[str, bool]], set[str]]:
     names: set[str] = set()
 
     def walk(item: ast.AST) -> None:
+        words = item.args if isinstance(item, ast.Call) else item.elts if isinstance(item, (ast.List, ast.Tuple)) else []
+        if _reads_operands(words):
+            return
+        for flag, module in zip(words, words[1:]):
+            if isinstance(flag, ast.Constant) and flag.value == "-m" and isinstance(module, ast.Constant):
+                refs.extend((path, False) for path in _module_paths(str(module.value)))
         if isinstance(item, ast.Call):
             func = ast.unparse(item.func)
             if func.rsplit(".", 1)[-1] in _READS:
@@ -57,8 +85,10 @@ def _scan(node: ast.AST) -> tuple[list[tuple[str, bool]], set[str]]:
                 refs.append(("/".join(a.value for a in item.args), True))
                 return
         elif isinstance(item, ast.Constant):
-            if isinstance(item.value, str) and "/" in item.value:
-                refs.append((item.value, False))
+            if isinstance(item.value, str) and not _reads_only(item.value):
+                refs.extend((path, False) for module in _MODULE_RUN.findall(item.value) for path in _module_paths(module))
+                if "/" in item.value:
+                    refs.append((item.value, False))
             return
         elif isinstance(item, ast.Name):
             names.add(item.id)
@@ -219,10 +249,15 @@ def _python_facts(path: str, text: str, changed: set[str], known: set[str]) -> t
         for mod in modules:
             helpers |= {c for root in ("tests/", "") for c in _candidates(root, mod, names) if c in known and c != path}
     launcher = False
+    for item in ast.walk(tree):
+        if isinstance(item, ast.Constant) and isinstance(item.value, str):
+            reached |= {p for m in _FORWARDING_SHIM.findall(item.value) for p in _module_paths(m) if p in changed}
     for ref, suffix in _executed_refs(tree):
         if ref == _LAUNCHER:
             launcher = True
             continue
+        if re.search(r"\s", ref):  # shell text given to `bash -c` or a shell call
+            reached |= _shell_facts(path, ref, changed, known)[0]
         reached |= {c for c in changed if c == ref or ref.endswith("/" + c) or (c.endswith("/" + ref) and (suffix or "/" in ref))}
     return reached, helpers, launcher, _script_names(tree, changed)
 
@@ -239,6 +274,7 @@ def _shell_facts(path: str, text: str, changed: set[str], known: set[str]) -> tu
         line = line.strip()
         for prefix in ("if ", "! ", "local ", "export ", "readonly ", "declare "):
             line = line.removeprefix(prefix)
+        line = _ENV_PREFIX.sub("", line)
         assign = re.match(r"(\w+)=(.*)", line)
         if assign and not assign.group(2).startswith(("$(", "`")):
             bound[assign.group(1)] = _mentions(changed, assign.group(2)) | set().union(
@@ -249,9 +285,9 @@ def _shell_facts(path: str, text: str, changed: set[str], known: set[str]) -> tu
         line = line.rsplit("<(", 1)[-1]
         line = re.sub(r"^(?:(?:done|then|do|else)\s+)?(?:<\s*)?(?:<\(|\$\(|`)?\s*", "", line)
         words = line.split()
-        if not words or words[0] in _SHELL_READS or words[0].startswith(("#", "[")) or words[0] == "test":
+        if not words or words[0] in _SHELL_READS or words[0].startswith(("#", "[", "-")) or words[0] == "test" or (words[0] in ("bash", "sh") and words[1:2] == ["-n"]):
             continue
-        reached |= _mentions(changed, line)
+        reached |= _mentions(changed, line) | {p for m in _MODULE_RUN.findall(line) for p in _module_paths(m) if p in changed}
         for var in re.findall(r"\$\{?(\w+)", line):
             reached |= bound.get(var, set())
     helpers = {m for m in _SHELL_SOURCE.findall(text) if m in known and m != path}

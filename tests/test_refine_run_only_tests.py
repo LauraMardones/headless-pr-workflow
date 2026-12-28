@@ -217,3 +217,43 @@ def test_a_shell_function_that_only_greps_the_script_through_a_local_variable_is
     reads = ('check() {\n    local f="$REPO_ROOT/scripts/refine-check" n=0\n    n=$(grep -c x "$f")\n'
              '    while read -r l; do n=1; done < <(grep -n y "$f")\n}\n')
     assert evaluate([SCRIPT], {"tests/test_r.sh": reads})[0] == "pass"
+
+
+ENTRY = "src/headless_pr_workflow/dispatcher/__main__.py"
+CLI = "src/headless_pr_workflow/cli.py"
+
+
+@pytest.mark.parametrize("name, changed, text", [
+    ("test_a.py", ENTRY, 'import subprocess\nsubprocess.run(["python", "-m", "headless_pr_workflow.dispatcher", "x"])\n'),
+    ("test_a.py", CLI, 'import subprocess, sys\ncmd = [sys.executable, "-m", "headless_pr_workflow.cli"]\nsubprocess.run(cmd)\n'),
+    ("test_a.py", CLI, 'import subprocess\nsubprocess.run("python -m headless_pr_workflow.cli x", shell=True)\n'),
+    ("test_a.py", ENTRY, 'def fake(path, py):\n    path.write_text(f\'exec "{py}" -m headless_pr_workflow.dispatcher "$@"\\n\')\n'),
+    ("test_a.sh", ENTRY, 'PYTHONPATH="$ROOT/src" exec "$PYTHON" -m headless_pr_workflow.dispatcher "$@"\n'),
+    ("test_a.sh", SCRIPT, 'MODE=x OTHER="a b" bash "$ROOT/scripts/refine-check"\n'),
+])
+def test_a_module_run_with_dash_m_or_after_an_env_prefix_must_be_listed(name, changed, text):
+    status, detail = evaluate([changed], {f"tests/{name}": text})
+    assert status == "fail" and f"tests/{name} runs {changed}" in detail
+
+
+def test_naming_a_dash_m_command_or_running_another_module_is_not_a_run():
+    names = 'def test_x(text):\n    assert "python -m headless_pr_workflow.cli" in text\n'
+    other = 'import subprocess\nsubprocess.run(["python", "-m", "headless_pr_workflow.atlas"])\n'
+    assert evaluate([CLI], {"tests/test_a.py": names, "tests/test_b.py": other})[0] == "pass"
+
+
+@pytest.mark.parametrize("status, name, text", [
+    ("pass", "test_a.py", 'import subprocess\nsubprocess.run(["cat", "scripts/refine-check"])\n'),
+    ("pass", "test_a.py", 'import subprocess\nsubprocess.run(["git", "ls-files", "-s", "scripts/refine-check"], check=True)\n'),
+    ("pass", "test_a.py", 'import subprocess\ncmd = ["/bin/grep", "x", "scripts/refine-check"]\nsubprocess.run(cmd)\n'),
+    ("pass", "test_a.py", 'import subprocess\nsubprocess.run("cat scripts/refine-check", shell=True)\n'),
+    ("pass", "test_a.py", 'import subprocess\nsubprocess.run(["bash", "-n", "scripts/refine-check"])\n'),
+    ("pass", "test_a.sh", 'bash -n "$ROOT/scripts/refine-check"\n'),
+    ("fail", "test_a.py", 'import subprocess\nTEXT = ". \\"$REPO/scripts/refine-check\\"\\nmain\\n"\nsubprocess.run(["bash", "-c", TEXT])\n'),
+    ("pass", "test_a.py", 'def test_x():\n    run("## Scope\\n- delete a rule in scripts/refine-check")\n'),
+    ("fail", "test_a.py", 'import subprocess\nsubprocess.run(["scripts/refine-check", "-n"])\n'),
+    ("fail", "test_a.py", 'import subprocess\nsubprocess.run(["bash", "-c", \'source "$1"\', "_", "scripts/refine-check"])\n'),
+    ("fail", "test_a.sh", 'local f="$ROOT/scripts/refine-check" n=0\nbash "$f"\n'),
+])
+def test_an_operand_of_a_command_that_only_reads_is_not_a_run(status, name, text):
+    assert evaluate([SCRIPT], {f"tests/{name}": text})[0] == status
