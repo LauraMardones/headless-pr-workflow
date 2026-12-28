@@ -57,7 +57,7 @@ from .gateway import Gateway, GatewayError
 from .admission import classify_executable_type, executor_labels, review_path
 from .marker import decide_holds, dispatcher_marker
 from .scheduler import refine_after_unblock_gate, spec_record_gate
-from .session_blocker import open_session_finding
+from .session_blocker import open_session_finding, read_declaration
 from .status import other_blocker_open
 from .usage_gate import PAUSE_HEADING
 from .write import Result, _author, _by, _po_unblocked_after
@@ -76,7 +76,6 @@ RESUME_STEPS = (("merge", "resume_in_merge_story"), ("finish", "resume_finish_st
                 ("hand_off", "resume_pending_hand_off"), ("review", "resume_review_story"))  # fmt: skip
 DEFAULT_CONTINUE_AFTER_MINUTES = 60  # CONTINUE_DRAFT_AFTER_MINUTES default (issue #578)
 _DECLARED_BY_DISPATCHER = re.compile(r"^[ \t]*Declared by:[ \t]*dispatcher[ \t]*$", re.M | re.I)
-_TYPE_EXTERNAL = re.compile(r"^[ \t]*Type:\s*external\b", re.M | re.I)
 # The continue step's log text for each reason (#1051): ``resume_continue_draft`` logs the plan's text.
 CONTINUE_WHY = {"decision": "the PO's answer to its decision blocker", "failed": "failed session after /unblock",
                 "paused": "paused at a provider usage limit", "silent": "silent stop after {minutes} minutes"}  # fmt: skip
@@ -262,8 +261,7 @@ def failed_session_unblocked(story_comments: list[dict[str, Any]], dispatcher: s
     """The newest dispatcher ``Type: external`` declaration is lifted by a standalone PO ``/unblock`` posted after it."""
 
     found = [c for c in story_comments if dispatcher and _by(c, dispatcher)
-             and "## Blocked Declaration" in str(c.get("body") or "")
-             and _TYPE_EXTERNAL.search(str(c.get("body") or ""))
+             and (declared := read_declaration(str(c.get("body") or ""))) is not None and declared["type"] == "external"
              and _DECLARED_BY_DISPATCHER.search(str(c.get("body") or ""))]  # fmt: skip
     if not found:
         return False
