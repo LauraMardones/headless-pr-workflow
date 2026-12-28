@@ -207,3 +207,26 @@ def test_docs_describe_the_adds_zero_lines_form(name):
     assert "adds 0 lines because <reason>" in text, name
     assert "judged at refinement and in review" in text, name
     assert "larger rewrite" in text and "needs a split" in text, name
+
+
+def _export_without_git(tmp_path_factory) -> Path:
+    """The dispatcher's pinned export: the config is there, `.git` is not (#1084)."""
+    export = tmp_path_factory.mktemp("export")
+    (export / ".hpw").mkdir()
+    (export / ".hpw" / "file-size.json").write_text(json.dumps({"include": ["*.py"], "exclude": ["skip/*"]}))
+    return export
+
+
+def test_the_size_root_variable_reads_the_counts_from_a_git_checkout(mod, monkeypatch, tree, tmp_path_factory):
+    monkeypatch.setattr(mod, "FILE_SIZE_ROOT", _export_without_git(tmp_path_factory))
+    monkeypatch.setenv("REFINE_CHECK_FILE_SIZE_ROOT", str(tree))
+    c = check(mod, ["huge.py"])  # without the variable this is "not a git repository"
+    assert c.status != "skip" and "huge.py" in c.detail
+
+
+def test_without_the_size_root_variable_the_counts_come_from_the_own_checkout(mod, monkeypatch, tree, tmp_path_factory):
+    monkeypatch.delenv("REFINE_CHECK_FILE_SIZE_ROOT", raising=False)
+    assert "huge.py" in check(mod, ["huge.py"]).detail
+    monkeypatch.setattr(mod, "FILE_SIZE_ROOT", _export_without_git(tmp_path_factory))
+    with pytest.raises(mod.ReadError, match="git"):
+        check(mod, ["huge.py"])

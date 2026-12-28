@@ -388,9 +388,43 @@ def test_the_size_gate_runs_refine_check_from_the_dispatchers_pinned_export(tmp_
     (fake_bin / "gh").chmod(0o755)
     code = ("from headless_pr_workflow.dispatcher import trial; import json; "
             "print(json.dumps([trial.__file__, trial.run_size_gate('owner/repo', 811)]))")
-    env = {**os.environ, "PYTHONPATH": str(pin / "src"), "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"}
+    env = {**os.environ, "PYTHONPATH": str(pin / "src"), "DISPATCH_CHECKOUT_ROOT": str(REPO_ROOT), "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"}
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
     module, (status, evidence) = json.loads(done.stdout)
     assert Path(module).resolve().is_relative_to(pin.resolve())
     # refine-check ran from the export and reached its first GitHub read, not "can't open file".
     assert status == "unreadable" and "fake gh reached" in evidence, evidence
+
+
+def _fake_refine_check(monkeypatch: pytest.MonkeyPatch, returncode: int, stdout: str = "") -> list[dict[str, str]]:
+    seen: list[dict[str, str]] = []
+
+    def run(_cmd, **kwargs):
+        seen.append(kwargs["env"])
+        return subprocess.CompletedProcess(_cmd, returncode, stdout, "")
+
+    monkeypatch.setattr(trial.subprocess, "run", run)
+    return seen
+
+
+def test_the_size_gate_hands_the_checkout_root_to_refine_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setenv("DISPATCH_CHECKOUT_ROOT", str(tmp_path))
+    seen = _fake_refine_check(monkeypatch, 0)
+    assert trial.run_size_gate("owner/repo", 1) == ("pass", "refine-check exit 0")
+    assert seen[0]["REFINE_CHECK_FILE_SIZE_ROOT"] == str(tmp_path)
+    seen = _fake_refine_check(monkeypatch, 1, "refine-check: fail\nfiles_affected: fail x\n")
+    assert trial.run_size_gate("owner/repo", 1) == ("fail", "refine-check exit 1: files_affected")
+
+
+@pytest.mark.parametrize("root", [None, "not-a-checkout"])
+def test_the_size_gate_is_unreadable_without_a_git_checkout_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                  root: str | None) -> None:
+    if root is None:
+        monkeypatch.delenv("DISPATCH_CHECKOUT_ROOT", raising=False)
+    else:
+        (tmp_path / root).mkdir()
+        monkeypatch.setenv("DISPATCH_CHECKOUT_ROOT", str(tmp_path / root))
+    seen = _fake_refine_check(monkeypatch, 0)
+    status, evidence = trial.run_size_gate("owner/repo", 1)
+    assert status == "unreadable" and "DISPATCH_CHECKOUT_ROOT" in evidence and not seen
