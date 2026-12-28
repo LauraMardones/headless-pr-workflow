@@ -2,7 +2,9 @@
 
 `status read` derives the statuses; `status sync` (below) writes them. The sections up to "Statuses" describe `read`.
 
-Derives one board status for every open issue with a `type:` label of epic, feature, story, task or bug, and counts each Feature's and Epic's closed and remaining implementation issues, from GitHub facts alone (ADR-010: the board shows state; ADR-014: one building block, one JSON line). `read` writes nothing: no board status, label, comment or issue body, and it never reads the board. [`status sync`](#status-sync) writes what it derives. Code: `src/headless_pr_workflow/dispatcher/status.py`.
+Derives one board status for every open issue with a known type, and counts each Feature's and Epic's closed and remaining implementation issues, from GitHub facts alone (ADR-010: the board shows state; ADR-014: one building block, one JSON line). `read` writes nothing: no board status, label, comment or issue body, and it never reads the board. [`status sync`](#status-sync) writes what it derives. Code: `src/headless_pr_workflow/dispatcher/status.py`.
+
+The type of an issue is its one `type:` label, else its native GitHub issue type in lower case: a story, task or bug as `admission.issue_type` decides on top of `classify_executable_type` ([DISPATCHER-CONFIG.md](../DISPATCHER-CONFIG.md) → Executable Issue Types). An issue that is not a story, task or bug is an Epic or a Feature when its first known `type:` label says so. An issue with more than one `type:` label is no story, task or bug, whatever the label order and the native type; the facts log one line that names it and its labels (issue #1086).
 
 ```
 hpw dispatcher status read --repo <owner/repo> [--epic <n>] [--dry-run]
@@ -60,7 +62,7 @@ Gap rules (the table of #461 leaves these open):
 
 1. An issue that is not refined whose Epic has an open spec PR and no merged spec is `In specification`.
 2. An issue with no `Parent epic:` line, or whose parent is not an open Epic, is `No spec`, unless a story, task or bug has an open linked PR: then `Mergeable`, `In review` or `In implementation` apply.
-3. A board item that is not an issue with a known `type:` label gets no derived status (`unknown`), so the writer leaves it alone.
+3. A board item that is not an issue with a known type (above) gets no derived status (`unknown`), so the writer leaves it alone.
 
 An Epic is refined when its spec record is current (if the spec is merged), its latest refine Session Summary passes, and no decision blocker is open or newer than that summary.
 
@@ -90,7 +92,7 @@ The command does not read `DISPATCHER_ENABLED`; the dispatcher decides whether t
 ### What it does
 
 1. Reads the statuses with the rule above (`read_status`), the board (every item of the repository's first Projects v2 board, all pages), and the open and closed issues. Each issue list is read once per invocation and reused by the status rule and the row builder (issue #565); a later invocation reads afresh.
-2. For each board item that is an issue with a known `type:` label, compares the derived status with the board's Status. A closed issue is `Done` from its state alone. A difference includes a card moved by hand. Each is written through `write_board_status` (write, read back, up to `--attempts`); an item that already matches is not written. One item that fails does not stop the others.
+2. For each board item that is an issue with a known type (taken from the issue, its labels and its native type, not from the card's labels: a card carries no native type), compares the derived status with the board's Status. A closed issue is `Done` from its state alone. A difference includes a card moved by hand. Each is written through `write_board_status` (write, read back, up to `--attempts`); an item that already matches is not written. One item that fails does not stop the others.
 3. An item whose status is `unknown` is left alone and listed in `skipped` with the reason (`unknown: <reason>`). An open typed issue that is not on the board is listed as `not_on_board` and never added. Items that are not issues, and issues without a known type, are not touched or listed.
 4. For each open Epic, builds the progress section and writes the Epic body only when it differs.
 
