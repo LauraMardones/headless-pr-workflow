@@ -279,7 +279,7 @@ RULES: tuple[Rule, ...] = (
     # codex_review_bookkeeping.py ``open_decision_blocker`` and marker.py ``decide_po_unblock`` (#1121).
     _rule("po_unblock", "Whether a standalone PO `/unblock` line after a time lifts a blocker or marker.", WRITE,
           [(WRITE, "po_unblocks"), (WRITE, "_po_unblocked_after")],
-          "poll invoke resume codex-worker notify-retry",
+          "poll invoke resume codex-worker",
           "test_dispatcher_po_unblock_rule.py test_dispatcher_notify_unblock_entry.py test_dispatcher_po_login_env.py "
           "test_dispatcher_marker_block.py test_dispatcher_in_flight.py test_dispatcher_invoke_resume.sh",
           ""),
