@@ -35,7 +35,7 @@ from typing import Any, Mapping
 from ..next_step import NextStepError, render
 from .gateway import Gateway, GatewayError
 from .marker import Unreadable, dispatcher_marker, marker_text, resolve_logins
-from .write import _UNBLOCK_LINE, EXIT_INVALID, EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _author, _by
+from .write import EXIT_INVALID, EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _by, po_unblocks
 
 BLOCK = "failure-stop"
 THRESHOLD_VARIABLE = "FAILED_SESSIONS_STOP_THRESHOLD"
@@ -118,15 +118,10 @@ def _fields_of(text: str) -> dict[str, str]:
     return dict(part.split("=", 1) for part in text.split())
 
 
-def _first_unblock(comments: list[dict[str, Any]], po_login: str, since: datetime) -> datetime | None:
-    """The time of the first standalone PO ``/unblock`` line after ``since``, or ``None``."""
+def _first_unblock(comments: list[dict[str, Any]], po_login: str, since: str) -> datetime | None:
+    """The time of the PO's first ``/unblock`` after the marker time ``since`` (``write.po_unblocks``), or ``None``."""
 
-    times = []
-    for c in comments:
-        at = _time(c.get("created_at") or "")
-        if (_author(c) == po_login and at is not None and at > since
-                and any(_UNBLOCK_LINE.match(line) for line in str(c.get("body") or "").split("\n"))):  # fmt: skip
-            times.append(at)
+    times = [at for c in po_unblocks(comments, po_login, since) if (at := _time(c.get("created_at") or "")) is not None]
     return min(times) if times else None
 
 
@@ -179,7 +174,7 @@ def _read(gateway: Gateway, threshold: int, settings: Settings, env: Mapping[str
                     failures.append({"issue": number, "step": values.get("step", ""),
                                      "run_url": values.get("run_url", ""), "at": at})  # fmt: skip
                     continue
-                lifted = _first_unblock(comments, settings.po_login, at)
+                lifted = _first_unblock(comments, settings.po_login, str(c.get("created_at") or ""))
                 if lifted is None:
                     holding.append({"issue": number, "at": at, "url": c.get("html_url") or c.get("url")})
                 else:
@@ -201,7 +196,7 @@ def _read(gateway: Gateway, threshold: int, settings: Settings, env: Mapping[str
             if not _by(c, login) or at is None:
                 continue
             if any(action == STOP_ACTION for action, _rest in _MARKER.findall(str(c.get("body") or ""))):
-                lifted = _first_unblock(comments, settings.po_login, at)
+                lifted = _first_unblock(comments, settings.po_login, str(c.get("created_at") or ""))
                 if lifted is not None:
                     resets.append(lifted)
     return _State(threshold, failures, holding, max(resets) if resets else None, titles)
