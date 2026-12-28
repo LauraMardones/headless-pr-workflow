@@ -166,7 +166,10 @@ def test_real_folder_checks_and_matches():
     assert run("check").returncode == 0
     assert run("match", "--tag", "implement").stdout.split() == [
         "docs/lessons/local-tests-focused-files.md",
+        "docs/lessons/next-step-names-an-accepted-command.md",
+        "docs/lessons/partial-read-is-not-empty.md",
         "docs/lessons/reread-state-before-takeover.md",
+        "docs/lessons/shell-size-ceiling-before-push.md",
         "docs/lessons/status-from-live-source.md",
         "docs/lessons/test-fakes-match-live-facts.md",
     ]
