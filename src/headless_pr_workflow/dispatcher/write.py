@@ -65,6 +65,7 @@ _EXIT_BY_RESULT = {
     "holds": EXIT_OK,
     "read": EXIT_OK,
     "absent": EXIT_NO,
+    "not-holds": EXIT_NO,
     "unblocked": EXIT_NO,
     "cancelled": EXIT_NO,
     "unreadable": EXIT_UNREADABLE,

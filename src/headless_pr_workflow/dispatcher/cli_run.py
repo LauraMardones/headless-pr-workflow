@@ -23,7 +23,7 @@ from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
 from . import catch_all_age, missing_parent_note, no_feature_note, notify
 from . import conflict_round, usage_gate
-from .marker import decide_marker, decide_merge_owner_result, list_markers, marker_holds, merge_owner_evidence, whoami, write_marker
+from .marker import decide_marker, decide_po_unblock, decide_merge_owner_result, list_markers, marker_holds, merge_owner_evidence, whoami, write_marker
 from .rate_limit import report as report_rate_limit
 from .scheduler import InvalidLimits, load_limits, next_action
 from .session_blocker import BLOCKED_TYPES, decide_open_blocker_result
@@ -149,6 +149,17 @@ def _run_marker_decide(args: argparse.Namespace, settings: Settings) -> int:
                             fields={"url": None, "created_at": None}, block="marker"))  # fmt: skip
     po_login = settings.po_login if args.po_login is None else args.po_login.strip()
     return _emit(decide_marker(comments, args.login, args.marker, po_login=po_login, cancel=args.cancel))
+
+
+def _run_po_unblock(args: argparse.Namespace, settings: Settings) -> int:
+    try:
+        raw = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
+        comments = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return _emit(Result("po-unblock", "unreadable", error=f"read input: {exc}",
+                            fields={"unblocked_at": None}, block="marker"))  # fmt: skip
+    po_login = settings.po_login if args.po_login is None else args.po_login.strip()
+    return _emit(decide_po_unblock(comments, po_login=po_login, since=args.since))
 
 
 def _run_merge_owner_decide(args: argparse.Namespace) -> int:
