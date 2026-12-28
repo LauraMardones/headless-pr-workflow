@@ -36,7 +36,7 @@ class Gh:
         self.timeline[number] = events
         self.issue_comments[number] = [{"body": b} for b in comments]
 
-    def add_pr(self, number, closes, merged=True, shas=("a",), reviews=(), review_comments=(), comments=(), failed=(), nopytest=()):
+    def add_pr(self, number, closes, merged=True, shas=("a",), reviews=(), review_comments=(), comments=(), failed=(), nopytest=(), parts=None):
         self.pulls[number] = {
             "number": number, "title": "t", "body": f"Closes #{closes}", "state": "closed" if not merged else "closed",
             "created_at": "2026-01-01T00:00:00Z", "merged_at": "2026-01-01T06:00:00Z" if merged else None,
@@ -50,6 +50,8 @@ class Gh:
                 self.checks[s] = []
             else:
                 self.checks[s] = [{"name": "pytest", "id": 1, "started_at": "t", "conclusion": "failure" if s in failed else "success"}]
+            for i, (name, conclusion) in enumerate((parts or {}).get(s, ()), start=2):
+                self.checks[s].append({"name": name, "id": i, "started_at": "t", "conclusion": conclusion})
 
     def __call__(self, args):
         self.calls.append(args)
@@ -132,6 +134,47 @@ def test_one_failed_pytest_head_is_no_ci_loop_and_two_are():
     gh.add_pr(10, 1, shas=("a", "b", "c"), failed=("a", "b"), nopytest=("c",))
     f = facts(gh)
     assert f["deviation"] == ["CI loop"] and f["ci"] == {"failed_heads": 2, "commits_checked": 2}
+
+
+def _parts(*conclusions):
+    return [(f"pytest-part ({i})", c) for i, c in enumerate(conclusions, start=1)]
+
+
+def test_cancelled_parts_under_a_failed_summary_are_no_ci_loop():
+    gh = clean()
+    cancelled = _parts("cancelled", "cancelled", "cancelled")
+    gh.add_pr(10, 1, shas=("a", "b"), failed=("a", "b"), parts={"a": cancelled, "b": cancelled})
+    f = facts(gh)
+    assert f["deviation"] == [] and f["ci"] == {"failed_heads": 0, "commits_checked": 2}
+
+
+@pytest.mark.parametrize(
+    "conclusions, failed",
+    [
+        (("cancelled", "success", "success"), 0),
+        (("failure", "cancelled", "success"), 1),
+        (("timed_out", "success", "success"), 1),
+        (("skipped", "success", "success"), 0),
+    ],
+)
+def test_one_head_is_failed_only_when_a_part_failed_or_timed_out(conclusions, failed):
+    gh = clean()
+    gh.add_pr(10, 1, failed=("a",), parts={"a": _parts(*conclusions)})
+    assert facts(gh)["ci"] == {"failed_heads": failed, "commits_checked": 1}
+
+
+def test_a_part_whose_later_run_succeeded_is_not_failed():
+    gh = clean()
+    gh.add_pr(10, 1, parts={"a": _parts("success", "success", "success")})
+    gh.checks["a"].append({"name": "pytest-part (1)", "id": 9, "started_at": "s", "conclusion": "failure"})
+    assert facts(gh)["ci"] == {"failed_heads": 0, "commits_checked": 1}
+
+
+def test_a_head_with_parts_and_no_pytest_run_is_checked():
+    gh = clean()
+    gh.add_pr(10, 1, nopytest=("a",))
+    gh.checks["a"] = [{"name": "pytest-part (1)", "id": 1, "started_at": "t", "conclusion": "failure"}]
+    assert facts(gh)["ci"] == {"failed_heads": 1, "commits_checked": 1}
 
 
 def test_rework_from_reopened_event():

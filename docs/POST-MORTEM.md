@@ -23,7 +23,7 @@ The facts, in this order. The review figures are those of `docs/REVIEW-ROUNDS.md
 1. **Issue**: the issue number and its type label.
 2. **Merged PR**: the merged PR that closes the issue (the latest merged one, or `--pr`), its merge time, and the hours from PR creation to merge.
 3. **Review**: review requests, Codex reviews, P1 findings and fix rounds as `docs/REVIEW-ROUNDS.md` defines them, plus the reviews with state `CHANGES_REQUESTED`.
-4. **CI**: the number of PR head commits whose `pytest` check concluded `failure`, of the commits checked. A commit is checked when it has a `pytest` check run; the latest run of a commit counts; a cancelled or skipped run is no failure.
+4. **CI**: the number of PR head commits with a failed test part, of the commits checked. A commit with `pytest-part (<n>)` check runs is failed when the latest run (by `started_at`, then `id`) of at least one part concluded `failure` or `timed_out`; the summary `pytest` check is not read for it, because it fails when its parts were only cancelled. A commit with no `pytest-part` run is failed when its latest `pytest` run concluded `failure`. A commit is checked when it has a `pytest` or a `pytest-part` run; a cancelled or skipped run is no failure.
 5. **Sessions**: the number of `Command: implement` Session Summaries on the PR and how many of them have `Next: implementation`.
 6. **Rework**: the number of `reopened` events on the issue, and the other PRs that close the issue and were closed without merge.
 7. **Residual risks**: the `residual risk:` items on the `Deviation:` line of the latest `Command: implement` Session Summary on the PR (items are joined by `; `); earlier summaries are not read.
@@ -37,7 +37,7 @@ Four reasons, each read only from the facts above:
 | Reason | True when |
 |---|---|
 | `review blocker` | at least one P1 or P0 Codex finding, or at least one `CHANGES_REQUESTED` review |
-| `CI loop` | `pytest` failed on two or more distinct head commits of the PR |
+| `CI loop` | a test part failed on two or more distinct head commits of the PR |
 | `rework` | the issue was reopened at least once, or another PR that closes the issue was closed without merge |
 | `residual risk` | at least one `residual risk:` item in the latest implement Session Summary |
 

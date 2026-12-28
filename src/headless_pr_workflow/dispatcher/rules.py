@@ -85,11 +85,13 @@ def _rule(name: str, decides: str, owner: str, impls: list[tuple[str, str]], ent
 
 
 RULES: tuple[Rule, ...] = (
-    _rule("linked_pr_lookup", "Which open PR is a story's linked PR.", FACTS,
+    # Callers (#1118): the merge step's ``_merged_by_po`` (MERGE_STEP) calls ``closes_issue``, and
+    # ``scripts/dispatcher-cleanup.sh`` without ``--pr`` takes the merged PR from ``hpw dispatcher in-flight linked``.
+    _rule("linked_pr_lookup", "Which open PR is a story's linked PR, and which merged PR closes it.", FACTS,
           [(FACTS, "closes_issue"), (FACTS, "linked_pr")],
           "poll invoke resume codex-worker",
           "test_dispatcher_poll_pagination.sh test_dispatcher_status.py test_codex_worker.py "
-          "test_dispatcher_review_loop.py test_dispatcher_parity_in_flight.py"),
+          "test_dispatcher_review_loop.py test_dispatcher_parity_in_flight.py test_dispatcher_closing_pr_rule.py"),
     _rule("merged_pr_finish", "A story with no open linked PR and a merged one goes to the finish step.", IN_FLIGHT,
           [(IN_FLIGHT, "plan_in_flight")],
           "poll resume",
