@@ -11,8 +11,10 @@
 #   comment the dispatcher posts on the story.
 # - The failure that brings the count to the threshold also leaves
 #   ``action=failure-stop`` in that comment.
-# - A stop holds while a ``failure-stop`` marker on an open issue has no later
-#   standalone PO ``/unblock`` line on the same issue (the ``marker holds`` rule).
+# - A stop holds while a ``failure-stop`` marker on an open issue, or on an issue
+#   closed within ``STOP_HOLD_DAYS``, has no later standalone PO ``/unblock`` line on
+#   the same issue (the ``marker holds`` rule, issue #1107): closing the issue never
+#   ends the stop.
 # - Failures recorded before the ``/unblock`` that lifted a stop do not count
 #   toward the next stop.
 #
@@ -40,6 +42,7 @@ from .write import EXIT_INVALID, EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Sett
 BLOCK = "failure-stop"
 THRESHOLD_VARIABLE = "FAILED_SESSIONS_STOP_THRESHOLD"
 WINDOW_HOURS = 24
+STOP_HOLD_DAYS = 7  # how long a ``failure-stop`` marker on a closed issue still holds the stop (issue #1107)
 FAILED_ACTION = "session-failed"
 STOP_ACTION = "failure-stop"
 STEPS = ("implement", "review", "refine", "catch-all-sort")
@@ -138,9 +141,9 @@ def _read(gateway: Gateway, threshold: int, settings: Settings, env: Mapping[str
           moment: datetime) -> _State:
     """Every marker of the dispatcher's own account on the open issues; raises ``Unreadable``.
 
-    Issues closed inside the window add restart evidence only: the PO's ``/unblock`` after a
-    ``failure-stop`` marker still moves the cutoff of the count after the stop issue is
-    closed. They never hold a stop and their failures do not count."""
+    Issues closed within ``STOP_HOLD_DAYS`` add their ``failure-stop`` markers only (issue #1107):
+    a marker with no later PO ``/unblock`` holds the stop as on an open issue, and the PO's
+    ``/unblock`` after one still moves the cutoff of the count. Their failures do not count."""
 
     login = resolve_logins(gateway, "dispatcher", env)
     try:
@@ -180,13 +183,16 @@ def _read(gateway: Gateway, threshold: int, settings: Settings, env: Mapping[str
                 else:
                     resets.append(lifted)
     try:
-        recently_closed = gateway.list_issues_closed_since(_iso(moment - timedelta(hours=WINDOW_HOURS)))
+        recently_closed = gateway.list_issues_closed_since(_iso(moment - timedelta(days=STOP_HOLD_DAYS)))
     except GatewayError as exc:
         raise Unreadable(str(exc)) from None
     for issue in recently_closed:
         number = issue.get("number")
         if not isinstance(number, int) or number in titles or issue.get("comments") == 0:
             continue
+        closed_at = _time(issue.get("closed_at") or "")
+        if closed_at is not None and closed_at < moment - timedelta(days=STOP_HOLD_DAYS):
+            continue  # updated recently but closed before the lookback: its stop has lapsed
         try:
             comments = gateway.list_comments(number)
         except GatewayError as exc:
@@ -197,7 +203,9 @@ def _read(gateway: Gateway, threshold: int, settings: Settings, env: Mapping[str
                 continue
             if any(action == STOP_ACTION for action, _rest in _MARKER.findall(str(c.get("body") or ""))):
                 lifted = _first_unblock(comments, settings.po_login, str(c.get("created_at") or ""))
-                if lifted is not None:
+                if lifted is None:
+                    holding.append({"issue": number, "at": at, "url": c.get("html_url") or c.get("url")})
+                else:
                     resets.append(lifted)
     return _State(threshold, failures, holding, max(resets) if resets else None, titles)
 

@@ -55,6 +55,7 @@ if [[ "\$path" == user ]]; then
     echo "dispatcher-bot"
 elif [[ "\$path" == */comments* ]]; then
     \$post && exit 0
+    [[ -e "$T/gh/comments_fail_\$n" ]] && exit 1
     cat "$T/gh/comments_\$n.json" 2>/dev/null || echo '[]'
 else
     cat "$T/gh/state_\$n" 2>/dev/null || echo open
@@ -136,6 +137,9 @@ retry() { bash "$T/scripts/dispatcher-notify-retry.sh" "$@" 2>"$T/stderr"; }
 reg_decision() {  # reg_decision <issue> <since>
     retry register --repo o/r --event decision_blocker --issue "$1" --since "$2" --context '{"story_title":"S"}'
 }
+reg_stop() {  # reg_stop <issue> <since>
+    retry register --repo o/r --event failure_stop --issue "$1" --since "$2" --context '{"threshold":3}'
+}
 slack_count() { [[ -e "$T/slack.log" ]] && wc -l < "$T/slack.log" || echo 0; }
 STATE() { echo "$T/state/o/r/actionable-events"; }
 
@@ -201,11 +205,38 @@ test_closed_issue_stops_retry() {
     setup
     reg_decision 7 2026-10-14T10:00:00Z
     retry register --repo o/r --event feature_closure_confirmation --issue 10 --context '{}'
-    echo closed > "$T/gh/state_7"; echo closed > "$T/gh/state_10"
+    reg_stop 8 2026-10-14T10:00:00Z
+    echo closed > "$T/gh/state_7"; echo closed > "$T/gh/state_10"; echo closed > "$T/gh/state_8"
     touch "$T/slack-fail"
     retry run --repo o/r
-    check "closed issue/Feature: no attempt" $(( $(slack_count) == 0 ? 0 : 1 ))
-    check "closed issue/Feature: records dropped" $(( $(wc -l < "$(STATE)") == 0 ? 0 : 1 ))
+    check "closed issue/Feature: only the failure_stop is attempted" $(( $(slack_count) == 1 ? 0 : 1 ))
+    check "closed issue/Feature: records dropped, the failure_stop kept (#1107)" \
+        $(jq -se '[.[].event] == ["failure_stop"]' "$(STATE)" >/dev/null; echo $?)
+}
+
+# Issue #1107: a closed issue never ends a failure stop, so its alert is sent once and kept until the PO's /unblock.
+test_failure_stop_on_a_closed_issue_is_sent_once_and_kept_until_the_po_unblock() {
+    setup
+    reg_stop 8 2026-10-14T10:00:00Z
+    echo closed > "$T/gh/state_8"
+    retry run --repo o/r; rc=$?
+    retry run --repo o/r
+    check "failure_stop closed issue: exit 0" $(( rc ))
+    check "failure_stop closed issue: sent once" $(( $(slack_count) == 1 ? 0 : 1 ))
+    check "failure_stop closed issue: record kept" $(( $(wc -l < "$(STATE)") == 1 ? 0 : 1 ))
+    echo '[{"user":{"login":"other"},"created_at":"2026-10-14T11:00:00Z","body":"/unblock"},
+          {"user":{"login":"LauraMardones"},"created_at":"2026-10-14T09:00:00Z","body":"/unblock"}]' > "$T/gh/comments_8.json"
+    retry run --repo o/r
+    check "failure_stop closed issue: another author's or an earlier /unblock keeps it" $(( $(wc -l < "$(STATE)") == 1 ? 0 : 1 ))
+    echo '[{"user":{"login":"LauraMardones"},"created_at":"2026-10-14T11:00:00Z","body":"/unblock"}]' > "$T/gh/comments_8.json"
+    touch "$T/gh/comments_fail_8"
+    retry run --repo o/r
+    check "failure_stop closed issue: unreadable comments keep it" $(( $(wc -l < "$(STATE)") == 1 ? 0 : 1 ))
+    rm "$T/gh/comments_fail_8"
+    retry run --repo o/r
+    check "failure_stop closed issue: dropped after the PO's /unblock" $(( $(wc -l < "$(STATE)") == 0 ? 0 : 1 ))
+    check "failure_stop closed issue: logged as resolved" $(grep -q 'Resolved, dropping: failure_stop:8' "$T/stderr"; echo $?)
+    check "failure_stop closed issue: still sent only once" $(( $(slack_count) == 1 ? 0 : 1 ))
 }
 
 test_new_blocker_after_resolved_one_notifies_once() {
@@ -544,6 +575,7 @@ test_closure_events_retried
 test_unblock_stops_retry_even_if_undelivered
 test_unblock_by_someone_else_or_before_blocker_does_not_resolve
 test_closed_issue_stops_retry
+test_failure_stop_on_a_closed_issue_is_sent_once_and_kept_until_the_po_unblock
 test_new_blocker_after_resolved_one_notifies_once
 test_persistent_failure_is_red_and_comments_once
 test_drain_delivers_without_counting_failures

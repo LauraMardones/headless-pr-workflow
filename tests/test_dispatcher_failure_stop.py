@@ -31,7 +31,8 @@ class FakeGateway:
         self.fail_comments: set[int] = set()
         self.fail_issues = False
         self.fail_closed = False
-        self.closed: set[int] = set()
+        self.closed: dict[int, str] = {}  # number -> closed_at
+        self.closed_since: list[str] = []
         self.reads: list[int] = []
 
     def viewer_login(self) -> str:
@@ -46,13 +47,17 @@ class FakeGateway:
                 if n not in self.closed]
 
     def list_issues_closed_since(self, since: str) -> list[dict[str, Any]]:
+        # Like GitHub's ``since``: closed issues updated at or after it; the last update is the later of
+        # the close and the newest comment.
+        self.closed_since.append(since)
         if self.fail_closed:
             raise GatewayError("read recently closed issues", "HTTP 502")
-        return [{**issue, "comments": len(self.comments.get(n, []))} for n, issue in self.issues.items()
-                if n in self.closed]
+        return [{**issue, "state": "closed", "closed_at": closed_at, "comments": len(self.comments.get(n, []))}
+                for n, issue in self.issues.items() if (closed_at := self.closed.get(n)) is not None
+                and max([closed_at] + [c["created_at"] for c in self.comments.get(n, [])]) >= since]
 
-    def close(self, number: int) -> None:
-        self.closed.add(number)
+    def close(self, number: int, hours_ago: float = 0.5) -> None:
+        self.closed[number] = at(hours_ago)
 
     def list_comments(self, number: int) -> list[dict[str, Any]]:
         self.reads.append(number)
@@ -266,15 +271,122 @@ def test_ac5_a_closed_stop_issue_keeps_its_restart_cutoff():
     assert check(gw)["result"] == "clear" and check(gw)["count"] == 0
 
 
-def test_ac5_a_closed_issue_never_holds_a_stop_and_its_failures_do_not_count():
+def test_ac5_a_closed_issue_holds_the_stop_but_its_failures_do_not_count():
+    # Issue #1107: closing the stop issue no longer ends the stop; its session-failed markers still do not count.
     gw = FakeGateway()
     gw.failure(5, 3)
-    gw.failure(7, 2, stop=True)  # no /unblock, then the PO closes #7
+    gw.failure(6, 2.5)
+    gw.failure(7, 2, stop=True)  # no /unblock, then #7 closes
+    gw.failure(9, 1)
+    gw.close(9)
     gw.close(7)
 
     out = check(gw)
 
-    assert out["result"] == "clear" and [s["issue"] for s in out["sessions"]] == [5]
+    assert out["result"] == "holds" and out["stop_issue"] == 7 and [s["issue"] for s in out["sessions"]] == [5, 6]
+
+
+# ── Issue #1107: a stop on a closed issue holds until the PO's /unblock ──────
+
+
+def test_1107_a_stop_marker_on_a_closed_issue_holds_and_names_the_closed_issue():
+    gw = FakeGateway()
+    gw.failure(7, 30, stop=True)  # older than the 24-hour window: the stop still holds
+    gw.close(7, hours_ago=29)
+
+    result = failure_stop.check(gw, settings=settings(), env=env(), now=NOW)  # type: ignore[arg-type]
+
+    assert result.result == "holds" and result.exit_code == 1 and result.fields["action"] == "stop"
+    assert result.fields["stop_issue"] == 7 and result.fields["stop_url"] == "https://github.com/o/r/issues/7#c0"
+    assert gw.closed_since == [at(7 * 24)]  # the closed-issue read looks back STOP_HOLD_DAYS
+    assert failure_stop.STOP_HOLD_DAYS == 7
+
+
+def test_1107_a_stop_on_a_closed_issue_blocks_the_next_stop_record():
+    gw = FakeGateway()
+    gw.failure(7, 4, stop=True)
+    gw.close(7)
+    gw.failure(5, 2)
+    gw.failure(6, 1)
+
+    out = record(gw, 8)
+
+    assert out["holds"] is True and out["reached"] is False
+
+
+def test_1107_a_po_unblock_after_the_marker_on_a_closed_issue_clears():
+    gw = FakeGateway()
+    gw.failure(5, 6)
+    gw.failure(7, 4, stop=True)
+    gw.close(7, hours_ago=3.5)
+    assert check(gw)["result"] == "holds"
+    gw.unblock(7, 3)  # the PO's /unblock on the closed issue
+
+    out = check(gw)
+
+    assert out["result"] == "clear" and out["count"] == 0
+
+
+@pytest.mark.parametrize("login,body,hours_ago", [
+    ("someone-else", "/unblock", 1),   # not the PO
+    (PO, "please /unblock", 1),         # not a standalone line
+    (PO, "/unblock", 3),                # before the marker
+])
+def test_1107_another_authors_or_an_earlier_unblock_on_a_closed_issue_does_not_clear(login, body, hours_ago):
+    gw = FakeGateway()
+    gw.unblock(7, hours_ago, body=body, login=login)
+    gw.failure(7, 2, stop=True)
+    gw.close(7)
+
+    assert check(gw)["result"] == "holds"
+
+
+def test_1107_a_marker_pasted_by_another_author_on_a_closed_issue_is_ignored():
+    gw = FakeGateway()
+    gw.failure(7, 2, stop=True, login="someone-else")
+    gw.failure(8, 3, stop=True)
+    gw.unblock(8, 1)
+    gw.close(7)
+    gw.close(8)
+
+    assert check(gw)["result"] == "clear"
+    gw.failure(9, 2, stop=True)
+    gw.close(9)
+    assert check(gw)["result"] == "holds" and check(gw)["stop_issue"] == 9
+
+
+def test_1107_a_failing_closed_read_with_a_closed_stop_is_unreadable():
+    gw = FakeGateway()
+    gw.failure(7, 30, stop=True)
+    gw.close(7, hours_ago=29)
+    assert check(gw)["result"] == "holds"
+    gw.fail_closed = True
+
+    result = failure_stop.check(gw, settings=settings(), env=env(), now=NOW)  # type: ignore[arg-type]
+
+    assert result.result == "unreadable" and result.exit_code == 3 and result.fields["action"] == "fail"
+
+
+def test_1107_failing_comments_of_a_closed_stop_issue_are_unreadable():
+    gw = FakeGateway()
+    gw.failure(7, 30, stop=True)
+    gw.close(7, hours_ago=29)
+    assert check(gw)["result"] == "holds"
+    gw.fail_comments.add(7)
+
+    assert check(gw)["result"] == "unreadable"
+
+
+@pytest.mark.parametrize("comment_hours_ago", [None, 24])
+def test_1107_an_issue_closed_more_than_seven_days_ago_holds_nothing(comment_hours_ago):
+    # None: the list leaves it out; 24: a later comment brings it into the list, but it closed before the lookback.
+    gw = FakeGateway()
+    gw.failure(7, 9 * 24, stop=True)
+    gw.close(7, hours_ago=8 * 24)
+    if comment_hours_ago is not None:
+        gw.comment(7, "a late note", comment_hours_ago, login="someone-else")
+
+    assert check(gw)["result"] == "clear"
 
 
 def test_a_recently_closed_issue_that_cannot_be_read_fails_closed():
@@ -325,7 +437,7 @@ def test_a_standalone_unblock_line_inside_a_longer_po_reply_lifts():
     assert check(gw)["result"] == "clear"
 
 
-def test_a_closed_stop_issue_drops_out_of_the_read():
+def test_a_stop_issue_in_neither_list_drops_out_of_the_read():
     gw = FakeGateway()
     gw.failure(7, 2, stop=True)
     del gw.issues[7]

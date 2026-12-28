@@ -45,7 +45,7 @@
 # Resolved (record dropped, even if never delivered):
 #   decision_blocker,     the issue is closed, or the PO ($DECISION_BLOCKER_PO_LOGIN)
 #   po_blocker,           posted a standalone "/unblock" line after <since>
-#   failure_stop          (issue #503; <since> is the failure-stop comment's created_at)
+#   failure_stop          only that "/unblock", also on a closed issue (#503, #1107; <since>: the stop comment)
 #   closure events        the Feature or Epic issue is closed
 #   catch_all_wait        (issue #1014) the issue is closed, or one read per run of
 #                         `hpw dispatcher catch-all-age --json` is listed/none and
@@ -339,7 +339,7 @@ resolved() {
         return
     fi
     state=$(gh api "repos/$REPO/issues/$issue" --jq '.state' 2>/dev/null) || state=""
-    [[ "$state" == closed ]] && return 0
+    [[ "$state" == closed && "$event" != failure_stop ]] && return 0  # a closed issue never ends a stop (#1107)
     if [[ "$event" == catch_all_wait ]]; then
         [[ -n "${AGE+x}" ]] || AGE=$("$HPW_BIN" dispatcher catch-all-age --repo "$REPO" --json 2>/dev/null) || AGE=""
         jq -e --argjson i "$issue" --arg s "$since" '(.result == "listed" or .result == "none")
