@@ -73,9 +73,6 @@ def linked_pr(prs: list[Mapping[str, Any]], number: int, *, merged: bool = False
             return pr
     return None
 
-# The "Unblocked" comment of the Blocked Status Protocol; dispatcher/status.py reads the same line for the other types.
-_UNBLOCKED_COMMENT = re.compile(r"^\s*Unblocked\b(?!\s+when\b)", re.M | re.I)
-
 
 def parse_sections(body: str) -> dict[str, str]:
     """Map each ``## `` heading to its text; headings inside code fences are ignored."""
@@ -374,14 +371,16 @@ class _Facts:
         or the first one after the blocker when none lies in that window. ``state`` is unchanged.
         """
 
-        found = self._blocker(comments, "decision")
+        from .session_blocker import read_declaration
+
+        found = self._decided(comments, self._blocker(comments, "decision"), "decision")
         if found["state"] != "unblocked":
             return found
         since = str(found["created_at"] or "")
         later = [
             str(c.get("created_at") or "") for c in comments
             if self.trusted(c) and str(c.get("created_at") or "") > since
-            and "## Blocked Declaration" in str(c.get("body") or "")
+            and read_declaration(str(c.get("body") or "")) is not None
         ]  # fmt: skip
         if not later:
             return found
@@ -398,17 +397,11 @@ class _Facts:
         reported as before.
         """
 
-        from .session_blocker import decide_open_blocker
-
         summary_at = str(refinement.get("created_at") or "") if refinement.get("refine_check") == "pass" else ""
         found = self._unblocked_comment(comments, self._blocker(comments, "dependency"))
         if found["state"] == "open" and summary_at > str(found["created_at"] or ""):
             found = {**found, "state": "unblocked", "unblocked_at": summary_at}
-        if found["state"] == "none":
-            return found
-        if decide_open_blocker(self, comments, types=("dependency",), refine_pass_at=summary_at) is not None:
-            return {**found, "state": "open", "unblocked_at": None}
-        return found if found["state"] == "unblocked" else {**found, "state": "unblocked"}
+        return self._decided(comments, found, "dependency", refine_pass_at=summary_at)
 
     def other_blocker(self, comments: list[dict[str, Any]]) -> dict[str, Any]:
         """An open ``Type: external``, ``resource`` or ``conflict`` declaration (#561), the rule of ``status.other_blocker_open``.
@@ -416,15 +409,29 @@ class _Facts:
         The PO's ``/unblock`` line or a trusted ``Unblocked`` comment lifts it; a passing refine summary does not.
         """
 
-        return self._unblocked_comment(comments, self._blocker(comments, "external", "resource", "conflict"))
+        kinds = ("external", "resource", "conflict")
+        return self._decided(comments, self._unblocked_comment(comments, self._blocker(comments, *kinds)), *kinds)
+
+    def _decided(self, comments: list[dict[str, Any]], found: dict[str, Any], *kinds: str,
+                 refine_pass_at: str = "") -> dict[str, Any]:
+        """``found`` with its ``state`` from the one open-blocker rule, ``session_blocker.decide_open_blocker`` (#649, #1122)."""
+
+        from .session_blocker import decide_open_blocker
+
+        if found["state"] == "none":
+            return found
+        if decide_open_blocker(self, comments, types=kinds, refine_pass_at=refine_pass_at) is not None:
+            return {**found, "state": "open", "unblocked_at": None}
+        return found if found["state"] == "unblocked" else {**found, "state": "unblocked"}
 
     def _unblocked_comment(self, comments: list[dict[str, Any]], found: dict[str, Any]) -> dict[str, Any]:
+        from .session_blocker import _lifts
+
         if found["state"] == "open":
             lifted = [
                 str(c.get("created_at") or "") for c in comments
                 if self.trusted(c) and str(c.get("created_at") or "") > str(found["created_at"] or "")
-                and "## Blocked Declaration" not in str(c.get("body") or "")
-                and _UNBLOCKED_COMMENT.search(str(c.get("body") or ""))
+                and _lifts(str(c.get("body") or ""))
             ]  # fmt: skip
             if lifted:
                 found = {**found, "state": "unblocked", "unblocked_at": max(lifted)}
@@ -436,10 +443,14 @@ class _Facts:
         return [str(c.get("created_at") or "") for c in po_unblocks(comments, self.po_login, since)]
 
     def _blocker(self, comments: list[dict[str, Any]], *kinds: str) -> dict[str, Any]:
+        """The newest trusted declaration of one of ``kinds``, read by ``session_blocker.read_declaration`` (#1122)."""
+
+        from .session_blocker import read_declaration
+
         blocker = None
         for comment in comments:
-            body = str(comment.get("body") or "")
-            if self.trusted(comment) and "## Blocked Declaration" in body and any(f"Type: {kind}" in body for kind in kinds):
+            declared = read_declaration(str(comment.get("body") or ""))
+            if self.trusted(comment) and declared is not None and declared["type"] in kinds:
                 if blocker is None or str(comment.get("created_at") or "") >= str(blocker.get("created_at") or ""):
                     blocker = comment
         if blocker is None:

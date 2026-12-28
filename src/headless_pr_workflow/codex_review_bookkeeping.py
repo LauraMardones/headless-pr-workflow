@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol
 
-from .dispatcher.write import Settings, po_unblocks
+from .dispatcher.write import Settings, po_unblocks  # noqa: F401  # the rule reads it through decide_open_blocker
 from .ci_summary import CiSummary, summarize_ci
 from .github import (
     GHCommandError,
@@ -172,28 +172,36 @@ def _trusted_declarer(comment: Mapping[str, Any]) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class _DeclarerTrust:
+    """The facts ``decide_open_blocker`` asks: this job's PO login and its own trust (``_trusted_declarer``)."""
+
+    po_login: str
+    items: list[Mapping[str, Any]]
+
+    def trusted(self, comment: Mapping[str, Any]) -> bool:
+        return _trusted_declarer(self.items[comment["index"]])
+
+
 def open_decision_blocker(comments: Iterable[Mapping[str, Any]]) -> Mapping[str, Any] | None:
-    """The latest `Type: decision` Blocked Declaration that no later PO `/unblock` line lifts.
+    """The newest open `Type: decision` Blocked Declaration, or `None`.
 
     Each comment carries `body`, `author`, `author_type`, `association`, `created_at` (ISO 8601, so strings of one
-    format compare in time order) and `url`. The rule is the one of
-    `docs/PROJECT-STATUS.md` (Decision blockers): the PO account, a comment strictly
-    after the declaration, a line that trims to exactly `/unblock`.
+    format compare in time order) and `url`. Whether a comment is a declaration, of which type and whether it is
+    open is the one open-blocker rule, `session_blocker.decide_open_blocker` (#1122), with this job's trust
+    (`_trusted_declarer`): no later PO `/unblock` line (`write.po_unblocks`) lifts it.
     """
 
+    from .dispatcher.session_blocker import decide_open_blocker  # the one open-blocker rule (#1122)
+
     items = list(comments)
-    declared = [
-        c
-        for c in items
-        if "## Blocked Declaration" in (c.get("body") or "")
-        and "Type: decision" in (c.get("body") or "")
-        and _trusted_declarer(c)
-    ]
-    if not declared:
+    read = [{"user": {"login": c.get("author")}, "created_at": c.get("created_at"), "body": c.get("body"),
+             "html_url": c.get("url"), "index": i} for i, c in enumerate(items)]  # fmt: skip
+    found = decide_open_blocker(_DeclarerTrust(_po_login(), items), read, types=("decision",))
+    if found is None:
         return None
-    latest = declared[-1]
-    read = [{"user": {"login": c.get("author")}, "created_at": c.get("created_at"), "body": c.get("body")} for c in items]
-    return None if po_unblocks(read, _po_login(), str(latest.get("created_at") or "")) else latest
+    return next(items[c["index"]] for c in reversed(read)
+                if c["created_at"] == found["created_at"] and c["html_url"] == found["url"])
 
 
 def decide(
