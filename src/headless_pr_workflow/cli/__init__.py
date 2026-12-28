@@ -78,6 +78,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return dispatcher_main(arguments[1:])
 
+    if arguments[:1] == ["blocker"]:
+        from ..blocker_facts import main as blocker_main
+
+        return blocker_main(arguments[1:])
+
     parser = build_parser()
     args = parser.parse_args(argv)
 

@@ -7,6 +7,7 @@ Detailed map of the PR automation: [PR automation map](../../docs/PR-AUTOMATION-
 - [`approval_check.py`](approval_check.py) — Approval evaluation helpers for PR review state. (19 lines)
 - [`atlas.py`](atlas.py) — Atlas check and map generator: file descriptions and folder maps (stdlib-only). (448 lines)
 - [`atlas_reading.py`](atlas_reading.py) — Counts the read calls before the first code edit of each /implement session (Epic #735 E4). (221 lines)
+- [`blocker_facts.py`](blocker_facts.py) — The Feature, Epic, Found under and Effect on Epic of a blocked issue, and the check of a Blocked Declaration for them (issue #1109, Feature #1104). (130 lines)
 - [`bookkeeping_failure_notice.py`](bookkeeping_failure_notice.py) — Tell the PO when a Codex review bookkeeping run fails (issue #330). (130 lines)
 - [`branch_cleanup.py`](branch_cleanup.py) — Conservative branch cleanup: identify and optionally delete stale merged branches. (564 lines)
 - [`catalog.py`](catalog.py) — Command catalog for the headless PR workflow CLI. (56 lines)
