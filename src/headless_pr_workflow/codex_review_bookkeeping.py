@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol
 
-from .dispatcher.write import _UNBLOCK_LINE, Settings
+from .dispatcher.write import Settings, po_unblocks
 from .ci_summary import CiSummary, summarize_ci
 from .github import (
     GHCommandError,
@@ -192,15 +192,8 @@ def open_decision_blocker(comments: Iterable[Mapping[str, Any]]) -> Mapping[str,
     if not declared:
         return None
     latest = declared[-1]
-    po_login = _po_login()
-    for c in items:
-        if (
-            c.get("author") == po_login
-            and (c.get("created_at") or "") > (latest.get("created_at") or "")
-            and any(_UNBLOCK_LINE.match(line) for line in (c.get("body") or "").split("\n"))
-        ):
-            return None
-    return latest
+    read = [{"user": {"login": c.get("author")}, "created_at": c.get("created_at"), "body": c.get("body")} for c in items]
+    return None if po_unblocks(read, _po_login(), str(latest.get("created_at") or "")) else latest
 
 
 def decide(

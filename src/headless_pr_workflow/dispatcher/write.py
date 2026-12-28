@@ -22,7 +22,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from ..next_step import GITHUB_REPLY, LABEL as NEXT_STEP_LABEL, NextStepError, render as render_next_step
 from .gateway import BoardItem, Gateway, GatewayError, mask_tokens
@@ -443,13 +443,22 @@ def write_label(
 # ── retry-pending ─────────────────────────────────────────────────────────────
 
 
+def po_unblocks(comments: Iterable[Mapping[str, Any]], po_login: str, since: str) -> list[Mapping[str, Any]]:
+    """The PO's ``/unblock`` comments strictly after ``since``, in time order: the one reading of the rule (#1119).
+
+    A comment counts when its ``user.login`` is ``po_login`` (an empty login matches none), its ``created_at`` is
+    after ``since`` (ISO 8601 text of one format, so text order is time order) and one of its lines trims to exactly
+    ``/unblock`` (``docs/PROJECT-STATUS.md``). Each caller keeps only its own question: yes or no, first, latest, every.
+    """
+
+    found = [c for c in comments
+             if po_login and _author(c) == po_login and str(c.get("created_at") or "") > since
+             and any(_UNBLOCK_LINE.match(line) for line in str(c.get("body") or "").split("\n"))]  # fmt: skip
+    return sorted(found, key=lambda c: str(c.get("created_at") or ""))
+
+
 def _po_unblocked_after(comments: list[dict[str, Any]], po_login: str, since: str) -> bool:
-    return any(
-        _author(c) == po_login
-        and str(c.get("created_at") or "") > since
-        and any(_UNBLOCK_LINE.match(line) for line in str(c.get("body") or "").split("\n"))
-        for c in comments
-    )
+    return bool(po_unblocks(comments, po_login, since))
 
 
 def _gave_up(comments: list[dict[str, Any]], login: str, marker: str, po_login: str) -> bool:

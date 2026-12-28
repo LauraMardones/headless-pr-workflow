@@ -273,11 +273,15 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_session_blocker.py test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py "
           "test_dispatcher_facts_block.py test_dispatcher_status.py test_dispatcher_conflict_round.py "
           "test_dispatcher_in_flight.py"),
+    # Callers of ``po_unblocks`` (#1119), each keeping only its own question: ``_po_unblocked_after`` (write.py;
+    # marker.py, in_flight.py, session_blocker.py), notify.py ``_po_unblock_after``, failure_stop.py
+    # ``_first_unblock``, facts.py ``_unblock_times``, implement_answer.py ``candidate_answer`` and
+    # codex_review_bookkeeping.py ``open_decision_blocker``.
     _rule("po_unblock", "Whether a standalone PO `/unblock` line after a time lifts a blocker or marker.", WRITE,
-          [(WRITE, "_po_unblocked_after")],
+          [(WRITE, "po_unblocks"), (WRITE, "_po_unblocked_after")],
           "poll invoke resume codex-worker",
-          "test_dispatcher_po_login_env.py test_dispatcher_marker_block.py test_dispatcher_in_flight.py "
-          "test_dispatcher_invoke_resume.sh",
+          "test_dispatcher_po_unblock_rule.py test_dispatcher_po_login_env.py test_dispatcher_marker_block.py "
+          "test_dispatcher_in_flight.py test_dispatcher_invoke_resume.sh",
           ""),
     _rule("stale_spec_gate", "No session for a story whose spec record is stale.", SCHEDULER,
           [(SCHEDULER, "choose_next"), (SCHEDULER, "spec_record_gate")],
