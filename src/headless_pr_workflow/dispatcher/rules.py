@@ -267,16 +267,21 @@ RULES: tuple[Rule, ...] = (
           "poll invoke resume codex-worker",
           "test_dispatcher_in_flight.py test_dispatcher_status.py test_codex_reserve.py "
           "test_dispatcher_parity_in_flight.py"),
+    # Callers (#1122): ``decide_open_blocker`` in session_blocker.py ``open_session_blocker``, status.py
+    # ``other_blocker_open``, facts.py ``decision_blocker``, ``dependency_blocker`` and ``other_blocker``, notify.py
+    # ``latest_decision_blocker`` and codex_review_bookkeeping.py ``open_decision_blocker``; ``read_declaration`` alone
+    # in notify.py (``scan``), in_flight.py ``failed_session_unblocked`` and implement_answer.py.
     _rule("open_blocker", "Whether a story has an open Blocked Declaration.", SESSION_BLOCKER,
-          [(SESSION_BLOCKER, "decide_open_blocker")],
+          [(SESSION_BLOCKER, "decide_open_blocker"), (SESSION_BLOCKER, "read_declaration")],
           "poll invoke resume codex-worker",
           "test_dispatcher_session_blocker.py test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py "
           "test_dispatcher_facts_block.py test_dispatcher_status.py test_dispatcher_conflict_round.py "
-          "test_dispatcher_in_flight.py"),
+          "test_dispatcher_in_flight.py test_dispatcher_open_blocker_entries.py"),
     # Callers of ``po_unblocks`` (#1119), each keeping only its own question: ``_po_unblocked_after`` (write.py;
     # marker.py, in_flight.py, session_blocker.py), notify.py ``_po_unblock_after``, failure_stop.py
     # ``_first_unblock``, facts.py ``_unblock_times``, implement_answer.py ``candidate_answer``,
-    # codex_review_bookkeeping.py ``open_decision_blocker`` and marker.py ``decide_po_unblock`` (#1121).
+    # codex_review_bookkeeping.py ``open_decision_blocker`` (through ``decide_open_blocker``, #1122) and marker.py
+    # ``decide_po_unblock`` (#1121).
     _rule("po_unblock", "Whether a standalone PO `/unblock` line after a time lifts a blocker or marker.", WRITE,
           [(WRITE, "po_unblocks"), (WRITE, "_po_unblocked_after")],
           "poll invoke resume codex-worker",

@@ -1,10 +1,8 @@
 """Every place reads a Blocked Declaration as the open-blocker rule does (issue #1122, Feature #525 → F1.2, F1.4).
 
-``session_blocker.read_declaration`` is the one reading of whether a comment is a declaration and of which type, and
-``session_blocker.decide_open_blocker`` the one rule for whether it is open. The same story comments go through the
-owner, the facts (``decision_blocker``, ``other_blocker``), the board status (``status read``), the bookkeeping job
-(``open_decision_blocker``), the Slack notice (``scan`` and ``open``), the scheduler and the Codex worker. The rows of
-the story's table are ``ROWS``; ``docs/DISPATCHER-DECISIONS.md`` lists each as a divergence row resolved by #1122.
+The same comments go through the owner (``session_blocker.read_declaration``, ``decide_open_blocker``), the facts,
+the board status, the bookkeeping job, the Slack notice, the scheduler and the Codex worker; ``ROWS`` is the story's
+table, listed as divergence rows resolved by #1122 in ``docs/DISPATCHER-DECISIONS.md``.
 """
 
 from __future__ import annotations
