@@ -37,7 +37,10 @@ A lens uses the tag `lens-<lens file stem>`, added to the `Topic tags:` line by 
 ## Index
 
 - [`local-tests-focused-files.md`](local-tests-focused-files.md) — Name the focused test files; CI `pytest` on the PR head is their evidence — Tags: workflow, implement
+- [`reread-state-before-takeover.md`](reread-state-before-takeover.md) — Read ownership again right before work starts or is taken over — Tags: product, implement, dispatcher
+- [`run-the-real-chain-early.md`](run-the-real-chain-early.md) — Run the whole chain for real before building the rest on it — Tags: workflow, spec, lens-pre-mortem
 - [`status-from-live-source.md`](status-from-live-source.md) — Report a status only from a live read — Tags: workflow, refine, implement, review, merge, verify-closure
+- [`test-fakes-match-live-facts.md`](test-fakes-match-live-facts.md) — A test fake uses the values the real system produces — Tags: workflow, implement, review
 
 ## Promoted
 
