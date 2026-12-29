@@ -87,6 +87,8 @@ Every refined Task carries a `## Epic and Feature Requirements Mapping` section,
 
 Questions for the PO are not written here for the PO to answer in the session. A product question becomes a `Type: decision` Blocked Declaration posted on the issue (`.claude/commands/refine.md` → Tech Lead rules → Decision blockers), after the search for an existing answer in `docs/PROJECT-STATUS.md`, `docs/decisions/ADR-*.md`, `docs/HEADLESS-PR-WORKFLOW.md`, other relevant `docs/*.md`, and the parent Epic's and Feature's `## Decisions` sections. If an existing answer is found, record and follow it instead of escalating. The affected acceptance criterion stays unchanged while the blocker is open.
 
+Its next steps follow `docs/PROJECT-STATUS.md` → Declaration format: one `Next step <letter>:` line per option, in the order of `Options`, each made with `hpw next-step render --command <command> --number <n> --where <where> --then <outcome>`, never by hand; it names the command with its number, where to run it and what happens afterwards. An option that changes scope or an acceptance criterion names `/spec <epic number>` in `Claude Code or Codex`; any other option names the `/unblock` reply (a reply on GitHub), then the command the flow resumes with.
+
 The `## Open Questions` section of the issue body lists the link to each blocker comment while the issue is blocked, and reads `None.` before it moves to `Ready for implementation` (`scripts/refine-check` fails `open_questions` otherwise).
 
 ## Decisions Format

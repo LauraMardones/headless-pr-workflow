@@ -9,7 +9,9 @@ to act is registered in ``docs/NEXT-STEP-KINDS.md`` and names its next step."""
 # step without a number (issue #890), when a listed producer of a ``converted``
 # kind does not show its next step with the command, the number, the place and
 # what happens afterwards (issue #1093), and when the pending kinds below and
-# the inventory's ``pending`` rows differ.
+# the inventory's ``pending`` rows differ. A command-file producer names the
+# part of the file that describes its comment, and only that part is read for
+# the kind (issue #1095).
 #
 
 from __future__ import annotations
@@ -59,6 +61,11 @@ class Kind:
     concerns: str
     status: str
     example: str
+    # The part named after each producer's path (issue #1095), "" when none is named.
+    parts: tuple[str, ...] = ()
+
+    def part(self, path: str) -> str:
+        return dict(zip(self.producers, self.parts)).get(path, "")
 
 
 def _files(root: Path, top: str):
@@ -114,12 +121,23 @@ def _paths(cell: str) -> tuple[str, ...]:
     return tuple(re.findall(r"`([^`]+)`", cell))
 
 
+def _named_parts(cell: str) -> tuple[str, ...]:
+    """The part after each backticked path: `` `<path>` → <part> ``, read to the next path or the cell's end."""
+    parts = []
+    for match in re.finditer(r"`[^`]+`([^`]*)", cell):
+        rest = match.group(1).strip()
+        if rest.endswith(","):
+            rest = rest[:-1].rstrip()
+        parts.append(rest[1:].strip() if rest.startswith("→") else "")
+    return tuple(parts)
+
+
 def parse_inventory(text: str) -> tuple[list[Kind], set[tuple[str, str]]]:
     kinds = []
     for cells in _section_rows(text, "Kinds"):
         assert len(cells) == 7, f"a Kinds row needs seven cells: {cells}"
         name, marker, producers, feature, concerns, status, example = cells
-        kinds.append(Kind(name, marker, _paths(producers), feature, concerns, status, example))
+        kinds.append(Kind(name, marker, _paths(producers), feature, concerns, status, example, _named_parts(producers)))
     excluded = set()
     for cells in _section_rows(text, "Not in scope"):
         assert len(cells) == 3, f"a Not in scope row needs three cells: {cells}"
@@ -196,7 +214,9 @@ def _is_place(value: str, places: set[str]) -> bool:
 
 
 def missing_parts(path: str, text: str, kind: Kind) -> list[str]:
-    """The parts of the next step a producer file of a converted kind does not show."""
+    """The parts of the next step a producer text of a converted kind does not show.
+
+    For a command file the text is the named part of the file, not the whole file."""
     if path in FORWARDING:
         return [] if FORWARDING[path] in text else list(_PARTS)
     if not path.endswith(".md"):
@@ -215,8 +235,76 @@ def missing_parts(path: str, text: str, kind: Kind) -> list[str]:
     return [part for part in _PARTS if not shown[part]]
 
 
+# Issue #1095: the part of a command file that describes one comment.
+_FENCE = re.compile(r"^\s*(```|~~~)")
+_HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+_ITEM = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$")
+
+
+def _label(item: str) -> str:
+    """A list item's leading label: its bold opening text without the colon, else the text before ` (` or `:`."""
+    bold = re.match(r"\*\*(.+?)\*\*", item)
+    if bold:
+        return bold.group(1).strip().rstrip(":").strip()
+    cuts = [i for i in (item.find(" ("), item.find(":")) if i != -1]
+    return item[: min(cuts)].strip() if cuts else item.strip()
+
+
+def find_parts(text: str, name: str) -> list[str]:
+    """Every part of a command file named `name`: a heading by its title, or a list item by its leading label.
+
+    A heading part ends at the next heading of the same or a higher level; a list-item
+    part at the next item at the same or a lower indentation, or at the next heading.
+    Lines inside a fenced code block are never a part and never end one."""
+    lines = text.splitlines()
+    marks = []  # (line index, "heading" or "item", level or indentation, name)
+    fenced = False
+    for index, line in enumerate(lines):
+        if _FENCE.match(line):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        heading = _HEADING.match(line)
+        if heading:
+            marks.append((index, "heading", len(heading.group(1)), heading.group(2)))
+            continue
+        item = _ITEM.match(line)
+        if item:
+            marks.append((index, "item", len(item.group(1).expandtabs(4)), _label(item.group(2))))
+    parts = []
+    for position, (index, form, depth, title) in enumerate(marks):
+        if title != name:
+            continue
+        end = len(lines)
+        for later, later_form, later_depth, _ in marks[position + 1 :]:
+            if later_form == "heading" and (form == "item" or later_depth <= depth):
+                end = later
+                break
+            if form == "item" and later_form == "item" and later_depth <= depth:
+                end = later
+                break
+        parts.append("\n".join(lines[index:end]))
+    return parts
+
+
+def producer_failures(path: str, text: str, kind: Kind) -> list[str]:
+    """The failures of one producer file of a converted kind; a command file is read by its named part."""
+    if not (path.endswith(".md") and path.startswith(".claude/commands/")):
+        return [f"producer {path} of kind {kind.name} lacks {part}" for part in missing_parts(path, text, kind)]
+    name = kind.part(path)
+    if not name:
+        return [f"producer {path} of kind {kind.name} names no part"]
+    found = find_parts(text, name)
+    if not found:
+        return [f"producer {path} → {name} of kind {kind.name} matches no part of the file"]
+    if len(found) > 1:
+        return [f"producer {path} → {name} of kind {kind.name} matches {len(found)} parts of the file"]
+    return [f"producer {path} → {name} of kind {kind.name} lacks {part}" for part in missing_parts(path, found[0], kind)]
+
+
 def check_producers(root: Path, kinds: list[Kind]) -> list[str]:
-    """One failure per producer file, converted kind and missing part; each file is read once."""
+    """One failure per producer, converted kind and missing part; each file is read once."""
     texts: dict[str, str] = {}
     failures = []
     for kind in kinds:
@@ -230,7 +318,7 @@ def check_producers(root: Path, kinds: list[Kind]) -> list[str]:
             if path not in texts:
                 file = root / path
                 texts[path] = file.read_text(encoding="utf-8") if file.is_file() else ""
-            failures.extend(f"producer {path} of kind {kind.name} lacks {part}" for part in missing_parts(path, texts[path], kind))
+            failures.extend(producer_failures(path, texts[path], kind))
     return failures
 
 
@@ -278,12 +366,17 @@ _COMPLETE_PRODUCER = "hpw next-step render --command <command> --number <n> --wh
 
 
 def _synthetic_root(tmp_path: Path) -> Path:
-    for path in {path for _, path in parse_inventory(_inventory())[1]} | {
-        path for kind in parse_inventory(_inventory())[0] for path in kind.producers
-    }:
+    kinds, excluded = parse_inventory(_inventory())
+    named: dict[str, set[str]] = {path: set() for _, path in excluded}
+    for kind in kinds:
+        for path in kind.producers:
+            named.setdefault(path, set()).add(kind.part(path))
+    for path, parts in named.items():
         target = tmp_path / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(_COMPLETE_PRODUCER, encoding="utf-8")
+        # A command file gets each part its kinds name, as a heading that holds a complete call (issue #1095).
+        body = "".join(f"## {part}\n{_COMPLETE_PRODUCER}" for part in sorted(parts) if part)
+        target.write_text(body or _COMPLETE_PRODUCER, encoding="utf-8")
     return tmp_path
 
 
@@ -473,23 +566,30 @@ def test_the_refine_decision_blocker_example_shows_the_quoted_working_title() ->
 
 
 # Issue #1093: the per-producer check.
-_KIND_ROW = "| synthetic-kind | next-action | `.claude/commands/synthetic.md` | #590 | {concerns} | converted | {example} |\n"
-_COMPLETE_CALL = "Next action: made by `hpw next-step render --command /unblock --number <n> --where \"a reply on GitHub\" --then \"it resumes\"`\n"
+_SYNTHETIC_PRODUCER = "`.claude/commands/synthetic.md` → Synthetic comment"
+_KIND_ROW = "| {name} | next-action | {producer} | #590 | {concerns} | converted | {example} |\n"
+_COMPLETE_CALL = "## Synthetic comment\nNext action: made by `hpw next-step render --command /unblock --number <n> --where \"a reply on GitHub\" --then \"it resumes\"`\n"
 _UNBLOCK_STEP = render("/unblock", 605, "a reply on GitHub", "the dispatcher resumes")
 
 
-def _producer_failures(tmp_path: Path, body: str, concerns: str = "yes", example: str = _UNBLOCK_STEP) -> list[str]:
+def _producer_failures(
+    tmp_path: Path,
+    body: str,
+    concerns: str = "yes",
+    example: str = _UNBLOCK_STEP,
+    kinds: tuple[tuple[str, str], ...] = (("synthetic-kind", _SYNTHETIC_PRODUCER),),
+) -> list[str]:
     root = _synthetic_root(tmp_path)
     (root / ".claude/commands").mkdir(parents=True, exist_ok=True)
     (root / ".claude/commands/synthetic.md").write_text(body, encoding="utf-8")
     text = _inventory()
     anchor = text.index("\n## Not in scope")
-    row = _KIND_ROW.format(concerns=concerns, example=example)
-    return check_inventory(root, text[:anchor].rstrip("\n") + "\n" + row + text[anchor:], PENDING_KINDS)
+    rows = "".join(_KIND_ROW.format(name=name, producer=producer, concerns=concerns, example=example) for name, producer in kinds)
+    return check_inventory(root, text[:anchor].rstrip("\n") + "\n" + rows + text[anchor:], PENDING_KINDS)
 
 
 def _lacks(part: str) -> str:
-    return f"producer .claude/commands/synthetic.md of kind synthetic-kind lacks {part}"
+    return f"producer .claude/commands/synthetic.md → Synthetic comment of kind synthetic-kind lacks {part}"
 
 
 def test_a_command_file_with_a_complete_call_passes(tmp_path: Path) -> None:
@@ -531,7 +631,7 @@ def test_a_command_file_with_a_different_place_fails(tmp_path: Path) -> None:
 
 
 def test_a_command_file_that_points_to_refine_holds_no_call(tmp_path: Path) -> None:
-    body = "Next action: made as in `.claude/commands/refine.md`, with `hpw next-step render`.\n"
+    body = "## Synthetic comment\nNext action: made as in `.claude/commands/refine.md`, with `hpw next-step render`.\n"
 
     assert _producer_failures(tmp_path, body) == [_lacks(part) for part in _PARTS]
 
@@ -540,8 +640,11 @@ def test_the_catch_all_sort_text_before_the_1063_fix_fails() -> None:
     kinds, _ = parse_inventory(_inventory())
     kind = next(k for k in kinds if k.name == "refine-decision-summary")
     old = (ROOT / "tests/fixtures/catch-all-sort-7f2bd16.md").read_text(encoding="utf-8")
+    path = ".claude/commands/catch-all-sort.md"
 
-    assert missing_parts(".claude/commands/catch-all-sort.md", old, kind) == list(_PARTS)
+    # Issue #1095: the fixture is read by its Session Summary part, as the inventory names it.
+    assert kind.part(path) == "Session Summary"
+    assert producer_failures(path, old, kind) == [f"producer {path} → Session Summary of kind {kind.name} lacks {part}" for part in _PARTS]
 
 
 def test_a_script_producer_without_the_shared_call_fails(tmp_path: Path) -> None:
@@ -575,3 +678,137 @@ def test_the_document_describes_the_per_producer_check() -> None:
         assert part in text
     for file_type in ("command file", "script or module", "forwarding producer"):
         assert file_type in text
+
+
+# --- Issue #1095: each comment a command file describes is read by its part ---
+
+_CALL_LINE = _COMPLETE_CALL.split("\n", 1)[1]
+_SYNTHETIC = ".claude/commands/synthetic.md"
+
+
+@pytest.mark.parametrize(
+    ("producer", "body", "failure"),
+    [
+        (f"`{_SYNTHETIC}`", _COMPLETE_CALL, f"producer {_SYNTHETIC} of kind synthetic-kind names no part"),
+        (_SYNTHETIC_PRODUCER, "## Another comment\n" + _CALL_LINE,
+         f"producer {_SYNTHETIC} → Synthetic comment of kind synthetic-kind matches no part of the file"),
+        (_SYNTHETIC_PRODUCER, _COMPLETE_CALL + "- **Synthetic comment:** the same name again\n",
+         f"producer {_SYNTHETIC} → Synthetic comment of kind synthetic-kind matches 2 parts of the file"),
+    ],
+    ids=["no-part-named", "no-match", "more-than-one-match"],
+)
+def test_a_command_file_producer_that_names_no_single_part_fails(tmp_path: Path, producer: str, body: str, failure: str) -> None:
+    assert _producer_failures(tmp_path, body, kinds=(("synthetic-kind", producer),)) == [failure]
+
+
+def test_a_fenced_line_is_never_a_part_and_never_ends_one(tmp_path: Path) -> None:
+    # As in catch-all-sort.md, whose Session Summary template holds a second `## Session Summary` line.
+    body = "## Synthetic comment\n```\n## Synthetic comment\n- Synthetic comment: a template line\n```\n" + _CALL_LINE
+
+    assert _producer_failures(tmp_path, body) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "inside"),
+    [
+        ("## Synthetic comment\n### Sub\nCALL\n", True),
+        ("## Synthetic comment\n## Next\nCALL\n", False),
+        ("### Synthetic comment\n# Top\nCALL\n", False),
+        ("- **Synthetic comment:** text\n  - nested item\n  CALL\n", True),
+        ("- Synthetic comment: text\n- next item\nCALL\n", False),
+        ("  - Synthetic comment (a note): text\n- outer item\nCALL\n", False),
+        ("- Synthetic comment: text\n## Heading\nCALL\n", False),
+        ("1. Synthetic comment: text\n   plain continuation\nCALL\n", True),
+    ],
+    ids=["lower-heading", "same-heading", "higher-heading", "nested-item", "same-item", "lower-indent-item", "item-then-heading", "numbered-item"],
+)
+def test_a_part_ends_at_the_next_heading_or_item_of_its_level(text: str, inside: bool) -> None:
+    parts = find_parts(text, "Synthetic comment")
+
+    assert len(parts) == 1
+    assert ("CALL" in parts[0]) is inside
+
+
+def test_two_comments_in_one_file_fail_only_for_the_part_without_a_call(tmp_path: Path) -> None:
+    kinds = (
+        ("synthetic-first", f"`{_SYNTHETIC}` → First comment"),
+        ("synthetic-second", f"`{_SYNTHETIC}` → Second comment"),
+    )
+    failing = "## First comment\n" + _CALL_LINE + "## Second comment\nNext action: written by hand.\n"
+    passing = "## First comment\n" + _CALL_LINE + "## Second comment\n" + _CALL_LINE
+
+    assert _producer_failures(tmp_path, failing, kinds=kinds) == [
+        f"producer {_SYNTHETIC} → Second comment of kind synthetic-second lacks {part}" for part in _PARTS
+    ]
+    assert _producer_failures(tmp_path, passing, kinds=kinds) == []
+
+
+@pytest.mark.parametrize(
+    ("flag", "failure"),
+    [
+        ("--command /unblock ", "producer .claude/commands/synthetic.md → Synthetic comment of kind synthetic-kind lacks the command"),
+        ("--number <n> ", "producer .claude/commands/synthetic.md → Synthetic comment of kind synthetic-kind lacks the number"),
+        ('--where "a reply on GitHub" ', "producer .claude/commands/synthetic.md → Synthetic comment of kind synthetic-kind lacks the place"),
+        ('--then "it resumes"', "producer .claude/commands/synthetic.md → Synthetic comment of kind synthetic-kind lacks what happens afterwards"),
+    ],
+)
+def test_each_missing_part_is_one_line_with_the_exact_text(tmp_path: Path, flag: str, failure: str) -> None:
+    assert _producer_failures(tmp_path, _COMPLETE_CALL.replace(flag, "")) == [failure]
+
+
+def test_catch_all_sort_without_its_session_summary_call_fails_for_that_part() -> None:
+    path = ".claude/commands/catch-all-sort.md"
+    kinds = {kind.name: kind for kind in parse_inventory(_inventory())[0]}
+    summary, blocker = kinds["refine-decision-summary"], kinds["refine-decision-blocker"]
+    text = (ROOT / path).read_text(encoding="utf-8")
+    [part] = find_parts(text, "Session Summary")
+    start = part.index("`hpw next-step render")
+    end = part.index("` without its leading", start) + 1
+    changed = text.replace(part, part[:start] + "the shared renderer" + part[end:])
+
+    assert producer_failures(path, text, summary) == []
+    assert producer_failures(path, changed, summary) == [
+        f"producer {path} → Session Summary of kind refine-decision-summary lacks {part}" for part in _PARTS
+    ]
+    # The call for the decision options is still in the text, and its kind still passes.
+    [options] = find_parts(changed, "Catch-all sort")
+    assert "hpw next-step render" in options
+    assert producer_failures(path, changed, blocker) == []
+
+
+_OWN_CALL_GAPS = [
+    *((f".claude/commands/refine-{name}.md", "refine-decision-blocker") for name in ("epic", "feature", "story", "task", "bug")),
+    (".claude/commands/implement.md", "implement-waiver-blocker"),
+    (".claude/commands/review.md", "review-waiver-blocker"),
+]
+
+
+@pytest.mark.parametrize(("path", "name"), _OWN_CALL_GAPS)
+def test_the_fixed_producers_hold_their_own_call_in_the_named_part(path: str, name: str) -> None:
+    kind = next(k for k in parse_inventory(_inventory())[0] if k.name == name)
+    [part] = find_parts((ROOT / path).read_text(encoding="utf-8"), kind.part(path))
+
+    assert "hpw next-step render --command" in part
+    assert missing_parts(path, part, kind) == []
+
+
+def test_every_command_file_producer_names_a_part() -> None:
+    for kind in parse_inventory(_inventory())[0]:
+        for path in kind.producers:
+            if path.startswith(".claude/commands/"):
+                assert kind.part(path), f"{kind.name}: {path} names no part"
+
+
+def test_the_document_describes_the_per_comment_rule() -> None:
+    check = _inventory().split("## Per-producer check", 1)[1].split("\n## ", 1)[0]
+
+    assert "producer <path> → <part> of kind <name> lacks <missing>" in _inventory()
+    for phrase in (
+        "`` `<path>` → <part> ``",
+        "a heading, by its title, or a list item, by its leading label",
+        "ends at the next heading of the same or a higher level",
+        "at the next item at the same or a lower indentation, or at the next heading",
+        "fenced code block",
+    ):
+        assert phrase in check, phrase
+    assert "A part is present when some call in the file carries it" not in _inventory()
