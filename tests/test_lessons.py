@@ -175,7 +175,14 @@ def test_real_folder_checks_and_matches():
         "docs/lessons/test-fakes-match-live-facts.md",
         "docs/lessons/timeout-stops-the-process-tree.md",
     ]
-    assert run("match", "--tag", "refine").stdout.split() == ["docs/lessons/status-from-live-source.md"]
+    assert run("match", "--tag", "refine").stdout.split() == [
+        "docs/lessons/decision-states-across-the-workflow.md",
+        "docs/lessons/status-from-live-source.md",
+    ]
+    assert run("match", "--tag", "verify-closure").stdout.split() == [
+        "docs/lessons/check-parent-before-counting.md",
+        "docs/lessons/status-from-live-source.md",
+    ]
     for tag in ("spec", "lens-pre-mortem"):
         assert run("match", "--tag", tag).stdout.split() == ["docs/lessons/run-the-real-chain-early.md"]
 
