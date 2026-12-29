@@ -167,6 +167,32 @@ def test_ac5_failures_before_the_unblock_do_not_count_toward_the_next_stop(d):
     assert len(stop_events(d)) == 1
 
 
+# ── Issue #1145: the stop on an issue closed long ago ───────────────────────
+
+
+def test_1145_ac8_a_labelled_stop_on_an_old_closed_issue_holds_until_the_unblock(d):
+    fail_twice(d)
+    issue = d._read("issue_12.json")
+    assert "dispatcher:failure-stop" in [label["name"] for label in issue["labels"]]  # written when the stop was recorded
+    d.close_issue(12)
+    d._write("issue_12.json", {**d._read("issue_12.json"), "closed_at": "2026-10-13T11:00:00Z"})
+    sessions = list(d.sessions)
+    later = env(FAILURE_STOP_NOW="2026-10-23T12:00:00Z")  # ten days after the close
+
+    proc = d.run_issue(13, env=later)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "[FAILURE STOP] holds" in proc.stdout and "#12" in proc.stdout
+    assert d.sessions == sessions
+
+    d.add_comment(12, "/unblock", login=PO, at="2026-10-23T11:00:00Z")
+    proc = d.run_issue(13, env=later)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "[FAILURE STOP] holds" not in proc.stdout
+    assert "implement 13" in d.sessions
+
+
 # ── AC 6: the setting is read on every run ──────────────────────────────────
 
 
