@@ -47,6 +47,36 @@ _PY_STARTS = re.compile(
 _SH_READERS = {"grep", "egrep", "cat", "echo", "head", "tail", "wc", "test", "[", "[[", "ls", "diff"}
 
 
+_SEARCHERS = {"search", "match", "fullmatch", "findall", "finditer", "count", "find", "startswith", "endswith"}
+
+
+def _searched(node: ast.AST) -> list[ast.expr]:
+    """Operands of a comparison, or the arguments of a call that only searches a text."""
+    if isinstance(node, ast.Compare):
+        return [node.left, *node.comparators]
+    func = node.func  # type: ignore[attr-defined]
+    return [*node.args] if isinstance(func, ast.Attribute) and func.attr in _SEARCHERS else []  # type: ignore[attr-defined]
+
+
+def _without_compared_text(text: str) -> str:
+    """`text` with each string literal that is only searched or compared blanked: an operand of a comparison
+    (`assert "bash x" in script`) or an argument of `re.search(...)` or `.startswith(...)`. It has words to look for, so
+    `sh`, `bash` and `python -m` in it start nothing. A string that is any other argument is kept."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return text
+    lines = text.encode().split(b"\n")
+    spans = sorted({(s.lineno, s.col_offset, s.end_lineno, s.end_col_offset)
+                    for n in ast.walk(tree) if isinstance(n, (ast.Compare, ast.Call))
+                    for s in (_searched(n))
+                    if isinstance(s, ast.Constant) and isinstance(s.value, str) and s.end_lineno is not None},
+                   reverse=True)
+    for l1, c1, l2, c2 in spans:
+        lines[l1 - 1:l2] = [lines[l1 - 1][:c1] + b" " + lines[l2 - 1][c2:]]
+    return b"\n".join(lines).decode()
+
+
 def _runnable(path: str) -> bool:
     return not path.startswith("tests/") and (path.startswith("scripts/") or path.endswith((".py", ".sh")))
 
@@ -90,7 +120,7 @@ def _named(text: str, names: list[str]) -> bool:
 def _runs(path: str, text: str, changed: set[str]) -> set[str]:
     """Changed files that a test source names while it starts a program or loads a file."""
     if path.endswith(".py"):
-        body, starts = text, bool(_PY_STARTS.search(text))
+        body, starts = text, bool(_PY_STARTS.search(_without_compared_text(text)))
     else:
         lines = [ln for ln in text.splitlines() if ln.split(None, 1)[:1] and ln.split(None, 1)[0] not in _SH_READERS
                  and not ln.lstrip().startswith("#")]
