@@ -55,24 +55,101 @@ Out:
 
 ## Acceptance Criteria
 
-The proof Epic is the first Epic whose spec merges after this Epic's work is in place. "Closure evidence" is the evidence comment that `/verify-closure` posts for #306. It also gives the PO step-by-step instructions for the three checks the PO performs by hand (E3, E5, E7).
+Give each criterion its own result, even when several use the same run. For E1 and E9, follow one real Epic from its initial spec merge through Feature breakdown to ready stories. This is the integration Epic. Other checks may use different real cases.
 
-- **E1:** After a spec PR merges, the Epic's Features exist and 3–5 stories are ready to implement with no PO action, when no decision blocker arises. Nothing is refined under an Epic with no merged spec.
-  - **Verified by:** closure evidence showing that the proof Epic's issue timelines contain no PO comment or command between the spec merge and the stories being ready, and that an Epic without a merged spec had no refinement activity in the same period, with the scheduler naming the missing spec as the reason.
-- **E2:** Every Feature criterion and every story criterion names the parent criterion it serves, and every Epic criterion is covered. A Story, Task or Bug opened without a `Parent epic:` or a `Feature group:` line gets a comment within two minutes that names the missing line and how to fix it.
-  - **Verified by:** closure evidence with the coverage check's output for the proof Epic, showing no uncovered Epic criterion and no criterion without a parent. The PO follows one chain from a story criterion up to an Epic criterion. The evidence also shows one real issue opened without one of those lines, with the time it was opened and the time of the comment, within two minutes; when no such issue was opened, the tests for the comment are the evidence.
-- **E3:** Refinement makes no product decision. What the spec does not settle, including a merged spec that fails the Definition of Ready, reaches the PO as a decision blocker, and refinement resumes after the PO's answer. This also holds for a story with an open PR: the scheduler refines it again after the PO's `/unblock`, and once more when a spec change its refinement waits for has merged. No fix round, conflict round, review or merge starts for it between the PO's `/unblock` and the re-refinement. The one exception is an answer that `/implement` records itself under spec #519 (E5).
-  - **Verified by:** the PO posts a usage finding that contradicts a criterion of a story not yet refined. The next refinement raises a decision blocker and leaves the criterion unchanged, and it continues after the PO's `/unblock` comment. Closure evidence also shows the spec check's tests for a spec that fails the Definition of Ready. For a story with an open PR, it shows passing tests for three cases: such a story is chosen for refinement with the reason `unblocked`; no fix round, conflict round, review or merge starts for it before that; and it is chosen again after the spec change its refinement waits for, in another Epic, has merged. It also shows `docs/commands/dispatcher-scheduler.md` on `main` stating the rule.
-- **E4:** A story becomes ready to implement only when it is refined and every hard dependency is closed. The ready buffer holds 3–5 stories while unrefined work remains. A refined story that waits for a hard dependency counts toward the buffer, and an unrefined hard dependency of such a story is refined even when the buffer is full; only those dependencies take the buffer above five. A Feature is broken into stories only when the buffer needs refilling and no story from an earlier breakdown is left to refine.
-  - **Verified by:** closure evidence from the proof Epic showing a refined story becoming ready on the next scheduler run after its last hard dependency closed, and a buffer that was refilled when it dropped below three and exceeded five only through hard dependencies of waiting stories. The evidence also shows a scheduler run that skipped an unrefined Feature while a story from an earlier breakdown was left to refine, and the run that broke that Feature down once none was left. It also shows a scheduler run that refined an unrefined hard dependency of a waiting story while the buffer was full; when the proof Epic has no such case, the scheduler's tests for it are the evidence.
-- **E5:** Moving a board card starts no work, and the board is corrected. The pause switch stops new refinement.
-  - **Verified by:** the PO drags an unrefined item to the ready status; no session starts and the next scheduler run restores the status. Closure evidence shows a scheduler run with `DISPATCHER_ENABLED=false` that started no refinement session.
-- **E6:** The board and the Epic issue show the current state: the stage of each implementation issue, and how much of each Feature and Epic remains. The board follows a PR or issue event within two minutes, also when the event happens in the middle of a session. A stage that lasts longer than two minutes is shown, even when it begins and ends inside one session.
-  - **Verified by:** closure evidence comparing the board status of the proof Epic's issues with the GitHub facts, with no difference. The proof Epic's issue links to its spec and shows progress. The evidence also lists, for one story of the proof Epic, the time of each PR event (opened as draft, marked ready for review, merged) next to the time its board status changed, each within two minutes, and shows "In implementation" and "In review" on the board while the PR was in that state.
-- **E7:** After a scope-change spec PR merges, the affected Features and stories are re-refined before any of them is implemented further.
-  - **Verified by:** the PO merges one scope-change spec PR on the proof Epic. The affected issues then show a refinement record naming the new spec commit, and none of them started implementation in between.
-- **E8:** Epic closure is checked against the spec's Epic criteria.
-  - **Verified by:** closure evidence for #306 that lists every criterion of this spec with its evidence.
+Use repeatable tests for scheduler decisions. Cite the tested revision and the result for each case. Use timestamped GitHub records for integration effects. Missing evidence leaves the result unproven. The checks for E17–E19 apply unless E20 applies. The event and comment checks assume an enabled dispatcher. For E17–E19 cite the corresponding rule in `docs/commands/dispatcher-scheduler.md`.
+
+Historical runs qualify when the evidence links the events, timestamps and running revision, shows the relevant behavior was already deployed, and explains why subsequent changes do not invalidate the observation. If the behavior changed, use evidence from the changed version. A missing timestamp cannot prove a deadline. At closure, give the PO steps for any hands-on judgment still needed.
+
+- **E1:** A merged spec starts the Epic-to-Feature breakdown without a PO command.
+  - **Verified by:** On the integration Epic, link the merge, the first refinement and the resulting Features. Check the timeline for any manual start.
+- **E2:** Every Feature criterion names a valid Epic criterion.
+  - **Verified by:** Run `scripts/criteria-check` on the integration Epic and check each Feature reference against its spec.
+- **E3:** Refinement escalates a product choice the spec does not settle without deciding it.
+  - **Verified by:** The PO compares a usage finding that contradicts an unrefined story criterion with the resulting decision blocker and the criterion history. The blocker must leave the choice open and the criterion unchanged. Use a recorded case or have the PO post the finding.
+- **E4:** An unrefined story cannot become ready for implementation.
+  - **Verified by:** Check that an unrefined story with no dependencies is excluded from the ready set.
+- **E5:** Moving a board card cannot start work.
+  - **Verified by:** Replay the same GitHub facts with two different card positions. Neither a refinement nor an implementation may start solely because of the move.
+- **E6:** The board shows each implementation issue's current stage.
+  - **Verified by:** Compare the integration Epic's cards with the stage derived from issue and PR facts at the same time. List any mismatch.
+- **E7:** After a scope change, affected Features are refined against the new spec before work on their stories continues.
+  - **Verified by:** For a merged scope change, show that each affected Feature's refinement record names the new spec commit and precedes the first subsequent implementation action on its stories.
+- **E8:** Epic closure evaluates the criteria in the merged spec.
+  - **Verified by:** Compare this spec's criterion ids and wording with the verification matrix for #306. Each must have exactly one row with its own result and evidence.
+- **E9:** Without a decision blocker, the breakdown produces 3–5 stories ready for implementation without further PO action.
+  - **Verified by:** For the same integration Epic as E1, list the ready stories, their readiness times and the intervening issue timelines. Check for any PO command or comment from merge to readiness.
+- **E10:** An Epic without a merged spec gets no new refinement.
+  - **Verified by:** In the scheduler test with a missing spec, check the skip reason and absence of refinement for the Epic and its descendants. Previously refined work remains eligible for implementation.
+- **E11:** Every story criterion names a valid Feature criterion.
+  - **Verified by:** Check the story references in the integration Epic's coverage output. As a cross-check, follow one actual story criterion through its Feature to the spec.
+- **E12:** Every Epic criterion has delivery coverage.
+  - **Verified by:** For the integration Epic, show a covering Feature criterion or a permitted coverage-table trace for each id. Report gaps and skipped issues separately.
+- **E13:** A Story, Task or Bug missing placement metadata gets a comment identifying the missing line and how to supply it.
+  - **Verified by:** Check the comment text for missing `Parent epic:`, missing `Feature group:` and both missing. If a real case exists, link its comment. Otherwise cite the comment tests.
+- **E14:** The placement comment arrives within two minutes of opening the issue.
+  - **Verified by:** Compare issue creation and comment timestamps on a real affected issue. If there was none, cite the opening-event tests and state that no live timing was observed.
+- **E15:** A merged spec that fails the Definition of Ready reaches the PO as a decision blocker.
+  - **Verified by:** Use a failing `spec-check` case such as unresolved Open Questions and trace the failure to the decision blocker before breakdown.
+- **E16:** Refinement resumes after the PO answers a decision blocker.
+  - **Verified by:** Replay an answered blocker with an older refinement record. Check that the next refinement starts automatically after `/unblock` and uses the answer.
+- **E17:** A story with an open PR is selected for re-refinement after `/unblock`, including a waiver.
+  - **Verified by:** Check both in-flight lists for reason `unblocked`, including with a full buffer.
+- **E18:** An open PR cannot advance while required re-refinement is outstanding.
+  - **Verified by:** Test each prohibited action separately after `/unblock` and before successful re-refinement (fix round, conflict round, review, merge). Any start fails this rule. Check the rule in `docs/commands/dispatcher-scheduler.md`.
+- **E19:** A story in flight is selected again when the spec its refinement awaits merges.
+  - **Verified by:** Check the waiting state before merge and `spec-merged` afterwards, including a spec in another Epic.
+- **E20:** An answer recorded by `/implement` under #519 E5 is exempt from the extra refinement.
+  - **Verified by:** Compare a recorded answer with an otherwise identical unrecorded answer. Only the recorded case may bypass the gate.
+- **E21:** An open hard dependency prevents a refined story from becoming ready.
+  - **Verified by:** Use a story with two hard dependencies and check readiness while both are open and after only one closes.
+- **E22:** An otherwise eligible refined story becomes ready on the first scheduler run after its last hard dependency closes.
+  - **Verified by:** Compare the last dependency's closure time with the next run's readiness decision.
+- **E23:** The scheduler refills the buffer when fewer than three stories are ready and eligible work remains within capacity.
+  - **Verified by:** With eligible work and room in the buffer, check that two ready stories trigger refill and three stop it.
+- **E24:** A refined story waiting on a hard dependency counts towards the buffer.
+  - **Verified by:** Compare the buffer count with and without one waiting story. It must increase by one.
+- **E25:** An unrefined hard dependency of a waiting story remains eligible for refinement even with a full buffer.
+  - **Verified by:** At capacity, check that the scheduler selects the dependency and identifies the waiting story.
+- **E26:** Only hard dependencies of waiting stories may take the buffer above five.
+  - **Verified by:** With five counted stories, offer an unrelated candidate and a needed dependency. Check the reason for every admission above five.
+- **E27:** Unless needed to refine a waiting story’s hard dependency, a new Feature breakdown waits until the buffer needs refilling.
+  - **Verified by:** With no earlier story left to refine, check that a full buffer holds the next Feature back and an open buffer permits breakdown.
+- **E28:** Unless needed to refine a waiting story’s hard dependency, a new Feature breakdown waits for eligible stories from earlier breakdowns to be refined.
+  - **Verified by:** With an open buffer, compare the next action before and after the last eligible earlier story is refined. A blocked or failed refinement alone must not hold up the Feature.
+- **E29:** The next scheduler run corrects a manually moved card.
+  - **Verified by:** For an unrefined card manually moved to Ready, compare its move history with the next enabled run's write. The card must return to the stage derived from unchanged GitHub facts.
+- **E30:** Pausing the dispatcher prevents new refinement sessions.
+  - **Verified by:** In a dispatcher run or repeatable test with `DISPATCHER_ENABLED=false` and eligible work, check the session-start log for zero new refinements.
+- **E31:** The Epic issue links to its current spec.
+  - **Verified by:** Follow the integration Epic's spec link and compare its revision with the latest merged spec revision.
+- **E32:** Feature progress shows how much work remains.
+  - **Verified by:** Compare each displayed Feature count with its open and total child issues at the same observation time.
+- **E33:** Epic progress shows how much work remains.
+  - **Verified by:** Compare the Epic index and board with the actual outstanding work at the same observation time.
+- **E34:** The board follows PR events within two minutes, even during a session.
+  - **Verified by:** For one real story, pair each draft-open, ready-for-review and merge timestamp with the corresponding board write. Report each delay. Any delay over 120 seconds fails.
+- **E35:** The board follows issue events within two minutes, even during a session.
+  - **Verified by:** Pair a real issue event during a session with the resulting board change. Check the elapsed time against 120 seconds.
+- **E36:** A stage lasting longer than two minutes appears while it is active, even within a single session.
+  - **Verified by:** Compare the board history with the PR intervals for In implementation and In review. A qualifying stage first shown after it ended fails.
+- **E37:** After a scope change, affected stories are re-refined before further implementation.
+  - **Verified by:** For each affected story, compare the refinement record naming the new spec commit with the first subsequent implementation action. An earlier start fails.
+
+### Trace from the earlier criteria
+
+The table identifies which outcomes to review when updating a parent reference. Link only outcomes the child actually serves. Historical summaries retain their original meaning at their recorded spec revision.
+
+| Earlier criterion | Current criteria |
+|---|---|
+| E1 | E1, E9, E10 |
+| E2 | E2, E11, E12, E13, E14 |
+| E3 | E3, E15, E16, E17, E18, E19, E20 |
+| E4 | E4, E21, E22, E23, E24, E25, E26, E27, E28 |
+| E5 | E5, E29, E30 |
+| E6 | E6, E31, E32, E33, E34, E35, E36 |
+| E7 | E7, E37 |
+| E8 | E8 |
 
 ## Decisions
 
@@ -271,7 +348,21 @@ The proof Epic is the first Epic whose spec merges after this Epic's work is in 
 **Chosen:** A scheduler test and the scheduler document, as the PO chose in spec #530 on 2026-12-09, and also a test for the stop before a fix round, conflict round, review or merge. That stop is not built for this case today.
 **Rejected:** Only the scheduler test and the document — E3 would promise the stop with no evidence for it. A run log of a real re-refinement (rejected in spec #530 on 2026-12-09) — the case is rare and cannot be produced on demand.
 
+### Evidence from real runs and repeatable tests — 2026-12-29
+
+**Chosen:** Replace “The proof Epic is not named in advance” (2026-10-08). A documented earlier run can prove a behavior that was already in place. Keep one real end-to-end timeline for E1 and E9. Test deterministic decisions separately, including the dependency exception. This replaces the requirement in “Evidence for the dependency exception” to look for that case on the proof Epic first. The evidence rules for each outcome above govern where earlier checks required a fresh manual action.
+
+**Rejected:** Wait for the next new Epic for every check, or retain all the earlier live scenarios as prerequisites. An unrelated later delivery or a rare event would delay verification of behavior for which suitable evidence already exists.
+
+### One result per outcome — 2026-12-29
+
+**Chosen:** Replace the grouping in “Eight Epic criteria, three of them checked by hand” (2026-10-08) and the later decisions grouping timing under E6, the dependency exception under E4, the comment under E2 and re-refinement under E3. Keep one outcome at each of E1–E8 and assign E9–E37 to the others. The trace table maps the earlier ids. At re-refinement, check each Feature link against the specific outcome it serves. The product rules, exceptions and thresholds stay in force.
+
+**Rejected:** Decimal Epic ids are outside the current checker format. Eight combined verdicts would still hide which outcomes failed.
+
 ## Checked Against
+
+- 2026-12-29 — ADR-008 through ADR-011, `specs/README.md`, `docs/commands/dispatcher-scheduler.md`, `scripts/criteria-check` and `.claude/commands/verify-closure.md`. Integer Epic ids preserve the existing verification format. The split changes the meaning of references in #306 and its Features, so their coverage must be checked again after merge. The spec leaves the board and approval rules unchanged.
 
 - ADR-001 (runner integration) — no conflict; superseded by ADR-002.
 - ADR-002 (GitHub Actions runner) — no conflict for the runner. Its dispatch trigger (the poll acts on board status) is amended by ADR-010, and this Epic implements that amendment.
@@ -372,7 +463,7 @@ Not delegated: if a status cannot be derived from GitHub facts without stored st
 - The `/spec` command (#302 under Epic #173) — delivered.
 - Feature #876 and bug #824 move from Epic #530 to this Epic when this scope change merges. Spec #530 already released them (2026-12-13), so it needs no change.
 - Epic #519, Feature #878 (`/implement` records the PO's answer to its own blocker) — soft. Until it is delivered, those answers are refined first like any other.
-- The proof needs one further Epic spec, written by the PO with `/spec` after this Epic's work is in place.
+- The integration check needs a traceable spec-to-ready timeline. An existing Epic can supply it under the evidence rules above.
 - External: the GitHub Projects v2 API and a token that can write the board (`PROJECT_TOKEN`).
 
 ## Pre-mortem
@@ -388,7 +479,14 @@ Scope change of 2026-12-20 (re-refinement after `/unblock` of a story in flight)
 - **Risk:** This Epic closes later, because it now also waits for #876 and #824, and the proof Epic comes after them.
   **Mitigation:** Accepted. Both are small, and the rule belongs to this Epic's scheduler.
 
-Lessons read: none matched
+Scope change of 2026-12-29 (separate outcomes and historical evidence).
+
+- **Risk:** An older run exercised a different scheduler or board writer.
+  **Mitigation:** Check the deployed revision and later changes before relying on the run. Identify missing observations early by tracing E1 and E9 together. If the chain cannot be reconstructed, collect a real run.
+- **Risk:** A retained id appears covered by a Feature that delivered a different part of the old criterion.
+  **Mitigation:** Review the five Features against the trace table, including the retained ids. Update the Epic coverage table and relevant parent references during re-refinement, then run `scripts/criteria-check` before closure. Keep historical evidence tied to its original revision.
+
+Lessons read: `docs/lessons/run-the-real-chain-early.md` (2026-12-29). None matched on 2026-12-20.
 
 ## Open Questions
 
