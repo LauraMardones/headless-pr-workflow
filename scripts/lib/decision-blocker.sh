@@ -6,7 +6,7 @@
 #
 # decision_blocker_context <body> <story_title> <issue_url>
 #   Prints {story_title, issue_url, blocker_type, unblocked_when, question,
-#   options, recommendation, next_steps}. A field runs from its label at the start of a
+#   options, recommendation, next_steps, feature, epic, found_under, effect_on_epic} (#1112). A field runs from its label at the start of a
 #   line to the next known declaration label, so Options keeps its lines and a
 #   label name inside option text does not end the field. "Next step" also
 #   matches the per-option "Next step <letter>:" lines of Type: decision
@@ -21,7 +21,7 @@ decision_blocker_context() {
     jq -nc --arg body "$body" --arg st "$title" --arg iu "$url" '
         ["Type","Checked","Question","Options","Recommendation","Declared by",
          "Blocks","Unblocked when","Owner","State of in-progress work",
-         "Resume instruction","Next step"] as $labels
+         "Resume instruction","Next step","Feature","Epic","Found under","Effect on Epic"] as $labels
         | ($body | gsub("\r"; "") | split("\n")) as $lines
         | reduce $lines[] as $line ({cur: null, f: {}};
             ([$labels[] | . as $x | select($line | startswith($x + ":"))] | first) as $l0
@@ -39,7 +39,7 @@ decision_blocker_context() {
            unblocked_when: (field("Unblocked when")
                | if . == "" then "condition to be determined by PO" else . end),
            question: field("Question"),
-           options: field("Options"),
-           recommendation: field("Recommendation"),
-           next_steps: field("Next step")}'
+           options: field("Options"), recommendation: field("Recommendation"),
+           next_steps: field("Next step"), feature: field("Feature"), epic: field("Epic"),
+           found_under: field("Found under"), effect_on_epic: field("Effect on Epic")}'
 }

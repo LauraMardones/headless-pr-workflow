@@ -251,6 +251,37 @@ test_new_blocker_after_resolved_one_notifies_once() {
     check "first blocker + new blocker = two deliveries" $(( $(slack_count) == 2 ? 0 : 1 ))
 }
 
+test_po_blocker_is_delivered_with_the_facts_of_its_declaration_comment() {
+    setup
+    local since=2026-10-14T10:00:00Z decl
+    decl=$'## Blocked Declaration\nType: external\nFeature: #10 Feature F\nEpic: #5 Epic E\nFound under: none'
+    jq -n --arg b "$decl" --arg s "$since" '[{"user":{"login":"dispatcher-bot"},"created_at":$s,"body":$b}]' > "$T/gh/comments_7.json"
+    retry register --repo o/r --event po_blocker --issue 7 --since "$since" --context '{"story_title":"S","next_step":"n"}'
+    retry run --repo o/r
+    check "po_blocker context carries the facts of the posted declaration" \
+        $(grep '^po_blocker ' "$T/slack.log" | cut -d' ' -f2- | jq -e '.feature == "#10 Feature F" and .epic == "#5 Epic E" and .found_under == "none" and .story_title == "S"' >/dev/null; echo $?)
+}
+
+test_po_blocker_with_an_unreadable_comment_list_is_still_delivered() {
+    setup
+    touch "$T/gh/comments_fail_7"
+    retry register --repo o/r --event po_blocker --issue 7 --since 2026-10-14T10:00:00Z --context '{"story_title":"S"}'
+    retry run --repo o/r
+    check "delivered once with empty facts" \
+        $(( $(slack_count) == 1 ? 0 : 1 ))
+    check "the facts are empty strings" \
+        $(grep '^po_blocker ' "$T/slack.log" | cut -d' ' -f2- | jq -e '(.feature // "") == "" and (.epic // "") == "" and (.found_under // "") == ""' >/dev/null; echo $?)
+}
+
+test_po_blocker_without_a_matching_declaration_gets_empty_facts() {
+    setup
+    echo '[{"user":{"login":"dispatcher-bot"},"created_at":"2026-10-14T09:00:00Z","body":"## Blocked Declaration\nFeature: #1 Old"}]' > "$T/gh/comments_7.json"
+    retry register --repo o/r --event po_blocker --issue 7 --since 2026-10-14T10:00:00Z --context '{"story_title":"S"}'
+    retry run --repo o/r
+    check "a declaration at another time is not used" \
+        $(grep '^po_blocker ' "$T/slack.log" | cut -d' ' -f2- | jq -e '(.feature // "") == ""' >/dev/null; echo $?)
+}
+
 test_persistent_failure_is_red_and_comments_once() {
     setup
     reg_decision 7 2026-10-14T10:00:00Z
@@ -577,6 +608,9 @@ test_unblock_by_someone_else_or_before_blocker_does_not_resolve
 test_closed_issue_stops_retry
 test_failure_stop_on_a_closed_issue_is_sent_once_and_kept_until_the_po_unblock
 test_new_blocker_after_resolved_one_notifies_once
+test_po_blocker_is_delivered_with_the_facts_of_its_declaration_comment
+test_po_blocker_with_an_unreadable_comment_list_is_still_delivered
+test_po_blocker_without_a_matching_declaration_gets_empty_facts
 test_persistent_failure_is_red_and_comments_once
 test_drain_delivers_without_counting_failures
 test_invoke_drains_before_every_chained_exec
