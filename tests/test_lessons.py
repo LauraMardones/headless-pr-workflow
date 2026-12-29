@@ -165,6 +165,7 @@ def test_match_errors_exit_2(tmp_path):
 def test_real_folder_checks_and_matches():
     assert run("check").returncode == 0
     assert run("match", "--tag", "implement").stdout.split() == [
+        "docs/lessons/credential-switch-covers-inheriting-scripts.md",
         "docs/lessons/local-tests-focused-files.md",
         "docs/lessons/next-step-names-an-accepted-command.md",
         "docs/lessons/partial-read-is-not-empty.md",
@@ -172,6 +173,7 @@ def test_real_folder_checks_and_matches():
         "docs/lessons/shell-size-ceiling-before-push.md",
         "docs/lessons/status-from-live-source.md",
         "docs/lessons/test-fakes-match-live-facts.md",
+        "docs/lessons/timeout-stops-the-process-tree.md",
     ]
     assert run("match", "--tag", "refine").stdout.split() == ["docs/lessons/status-from-live-source.md"]
     for tag in ("spec", "lens-pre-mortem"):
