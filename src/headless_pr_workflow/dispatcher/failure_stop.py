@@ -11,10 +11,13 @@
 #   comment the dispatcher posts on the story.
 # - The failure that brings the count to the threshold also leaves
 #   ``action=failure-stop`` in that comment.
-# - A stop holds while a ``failure-stop`` marker on an open issue, or on an issue
-#   closed within ``STOP_HOLD_DAYS``, has no later standalone PO ``/unblock`` line on
-#   the same issue (the ``marker holds`` rule, issue #1107): closing the issue never
-#   ends the stop.
+# - A stop holds while a ``failure-stop`` marker has no later standalone PO
+#   ``/unblock`` line on the same issue (the ``marker holds`` rule), however long ago
+#   that issue was closed (issues #1107, #1145).
+# - The label ``STOP_LABEL`` on the issue finds a stop on an old closed issue. It is only
+#   an index: the marker and the ``/unblock`` decide. ``record`` adds it, every ``check``
+#   repairs it and removes it when it is no longer needed; a failed label write changes
+#   no decision. Unlabelled closed issues are read for ``STOP_HOLD_DAYS`` only.
 # - Failures recorded before the ``/unblock`` that lifted a stop do not count
 #   toward the next stop.
 #
@@ -35,14 +38,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
 
 from ..next_step import NextStepError, render
-from .gateway import Gateway, GatewayError
+from .gateway import Gateway, GatewayError, mask_tokens
 from .marker import Unreadable, dispatcher_marker, marker_text, resolve_logins
-from .write import EXIT_INVALID, EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _by, po_unblocks
+from .write import EXIT_INVALID, EXIT_NO, EXIT_OK, EXIT_UNREADABLE, Result, Settings, _by, po_unblocks, write_label
 
 BLOCK = "failure-stop"
 THRESHOLD_VARIABLE = "FAILED_SESSIONS_STOP_THRESHOLD"
 WINDOW_HOURS = 24
-STOP_HOLD_DAYS = 7  # how long a ``failure-stop`` marker on a closed issue still holds the stop (issue #1107)
+STOP_HOLD_DAYS = 7  # how far back closed issues without ``STOP_LABEL`` are read; no limit on how long a stop holds
+STOP_LABEL = "dispatcher:failure-stop"
 FAILED_ACTION = "session-failed"
 STOP_ACTION = "failure-stop"
 STEPS = ("implement", "review", "refine", "catch-all-sort")
@@ -133,81 +137,98 @@ class _State:
     threshold: int
     failures: list[dict[str, Any]]
     holding: list[dict[str, Any]]
-    reset: datetime | None
+    lifted: dict[int, datetime]  # issue -> its newest lifting ``/unblock``
     titles: dict[int, str]
+    labelled: set[int]  # the issues that carry ``STOP_LABEL``
+
+    @property
+    def reset(self) -> datetime | None:
+        return max(self.lifted.values(), default=None)
 
 
 def _read(gateway: Gateway, threshold: int, settings: Settings, env: Mapping[str, str] | None,
           moment: datetime) -> _State:
-    """Every marker of the dispatcher's own account on the open issues; raises ``Unreadable``.
+    """Every marker of the dispatcher's own account that can count; raises ``Unreadable``.
 
-    Issues closed within ``STOP_HOLD_DAYS`` add their ``failure-stop`` markers only (issue #1107):
-    a marker with no later PO ``/unblock`` holds the stop as on an open issue, and the PO's
-    ``/unblock`` after one still moves the cutoff of the count. Their failures do not count."""
+    Read are the open issues, the issues with ``STOP_LABEL`` whatever their age (issue #1145), and, for a
+    stop whose label is not written yet, the issues closed within ``STOP_HOLD_DAYS``. A closed issue adds its
+    ``failure-stop`` markers only: a marker with no later PO ``/unblock`` holds the stop as on an open issue, and
+    the PO's ``/unblock`` after one still moves the cutoff of the count. Its failures do not count."""
 
     login = resolve_logins(gateway, "dispatcher", env)
+    lookback = moment - timedelta(days=STOP_HOLD_DAYS)
     try:
-        issues = gateway.list_open_issues()
+        open_issues = gateway.list_open_issues()
+        with_label = gateway.issues_with_label(STOP_LABEL)
+        recently_closed = gateway.list_issues_closed_since(_iso(lookback))
     except GatewayError as exc:
         raise Unreadable(str(exc)) from None
-    failures: list[dict[str, Any]] = []
-    holding: list[dict[str, Any]] = []
-    resets: list[datetime] = []
-    titles: dict[int, str] = {}
-    for issue in issues:
+    labelled = {issue["number"] for issue in with_label if isinstance(issue.get("number"), int)}
+    state = _State(threshold, [], [], {}, {}, labelled)
+    seen: set[int] = set()
+    for issue, is_open in [(i, True) for i in open_issues] + [(i, False) for i in [*with_label, *recently_closed]]:
         number = issue.get("number")
-        if not isinstance(number, int):
+        if not isinstance(number, int) or number in seen:
             continue
-        titles[number] = str(issue.get("title") or "")
+        closed_at = _time(issue.get("closed_at") or "")
+        if not is_open and number not in labelled and closed_at is not None and closed_at < lookback:
+            continue  # updated recently but closed before the lookback, and no label names a stop on it
+        seen.add(number)
+        if is_open:
+            state.titles[number] = str(issue.get("title") or "")
         if issue.get("comments") == 0:
             continue  # the list says the issue has no comment: nothing to read
         try:
             comments = gateway.list_comments(number)
         except GatewayError as exc:
             raise Unreadable(str(exc)) from None
-        for c in comments:
-            if not _by(c, login):
-                continue  # a marker counts only from the dispatcher's own account
-            at = _time(c.get("created_at") or "")
-            if at is None:
+        _add_markers(state, number, comments, login, settings.po_login, count_failures=is_open)
+    return state
+
+
+def _add_markers(state: _State, number: int, comments: list[dict[str, Any]], login: str, po_login: str, *,
+                 count_failures: bool) -> None:
+    for c in comments:
+        at = _time(c.get("created_at") or "")
+        if not _by(c, login) or at is None:
+            continue  # a marker counts only from the dispatcher's own account
+        for action, rest in _MARKER.findall(str(c.get("body") or "")):
+            if action == FAILED_ACTION:
+                if count_failures:
+                    values = _fields_of(rest)
+                    state.failures.append({"issue": number, "step": values.get("step", ""),
+                                           "run_url": values.get("run_url", ""), "at": at})  # fmt: skip
                 continue
-            for action, rest in _MARKER.findall(str(c.get("body") or "")):
-                values = _fields_of(rest)
-                if action == FAILED_ACTION:
-                    failures.append({"issue": number, "step": values.get("step", ""),
-                                     "run_url": values.get("run_url", ""), "at": at})  # fmt: skip
-                    continue
-                lifted = _first_unblock(comments, settings.po_login, str(c.get("created_at") or ""))
-                if lifted is None:
-                    holding.append({"issue": number, "at": at, "url": c.get("html_url") or c.get("url")})
-                else:
-                    resets.append(lifted)
-    try:
-        recently_closed = gateway.list_issues_closed_since(_iso(moment - timedelta(days=STOP_HOLD_DAYS)))
-    except GatewayError as exc:
-        raise Unreadable(str(exc)) from None
-    for issue in recently_closed:
-        number = issue.get("number")
-        if not isinstance(number, int) or number in titles or issue.get("comments") == 0:
-            continue
-        closed_at = _time(issue.get("closed_at") or "")
-        if closed_at is not None and closed_at < moment - timedelta(days=STOP_HOLD_DAYS):
-            continue  # updated recently but closed before the lookback: its stop has lapsed
-        try:
-            comments = gateway.list_comments(number)
-        except GatewayError as exc:
-            raise Unreadable(str(exc)) from None
-        for c in comments:
-            at = _time(c.get("created_at") or "")
-            if not _by(c, login) or at is None:
-                continue
-            if any(action == STOP_ACTION for action, _rest in _MARKER.findall(str(c.get("body") or ""))):
-                lifted = _first_unblock(comments, settings.po_login, str(c.get("created_at") or ""))
-                if lifted is None:
-                    holding.append({"issue": number, "at": at, "url": c.get("html_url") or c.get("url")})
-                else:
-                    resets.append(lifted)
-    return _State(threshold, failures, holding, max(resets) if resets else None, titles)
+            lifted = _first_unblock(comments, po_login, str(c.get("created_at") or ""))
+            if lifted is None:
+                state.holding.append({"issue": number, "at": at, "url": c.get("html_url") or c.get("url")})
+            else:
+                state.lifted[number] = max(lifted, state.lifted.get(number, lifted))
+
+
+def _write_stop_label(gateway: Gateway, number: int, settings: Settings, *, add: bool) -> str:
+    """Add or remove ``STOP_LABEL``; the text for the ``message`` when the write failed, else empty."""
+
+    result = write_label(gateway, number, STOP_LABEL, add=add, settings=settings)
+    if result.exit_code == EXIT_OK:
+        return ""
+    cause = " ".join(mask_tokens(result.error or "unknown cause").split())
+    change = "added to" if add else "removed from"
+    return f"; the label {STOP_LABEL} could not be {change} #{number} ({cause}); the next check tries again"
+
+
+def _sync_labels(gateway: Gateway, state: _State, settings: Settings, moment: datetime) -> str:
+    """Label every issue whose stop holds, and clean up where no stop needs the label any more.
+
+    After the ``/unblock`` the label stays for ``WINDOW_HOURS``: until then that ``/unblock`` still sets the
+    cutoff of the failure count, so an old closed issue must still be found."""
+
+    holding = {stop["issue"] for stop in state.holding}
+    unneeded = {n for n in state.labelled - holding
+                if n not in state.lifted or state.lifted[n] < moment - timedelta(hours=WINDOW_HOURS)}
+    failed = [_write_stop_label(gateway, n, settings, add=True) for n in sorted(holding - state.labelled)]
+    failed += [_write_stop_label(gateway, n, settings, add=False) for n in sorted(unneeded)]
+    return "".join(failed)
 
 
 def _counted(state: _State, now: datetime) -> list[dict[str, Any]]:
@@ -242,7 +263,7 @@ def check(
     gateway: Gateway, *, dry_run: bool = False, settings: Settings | None = None,
     env: Mapping[str, str] | None = None, now: datetime | None = None,
 ) -> StopResult:
-    """``holds`` while a stop is recorded and not lifted; ``clear`` otherwise."""
+    """``holds`` while a stop is recorded and not lifted; ``clear`` otherwise. Keeps ``STOP_LABEL`` up to date."""
 
     try:
         threshold = parse_threshold(env)
@@ -257,16 +278,22 @@ def check(
     except Unreadable as exc:
         return _decide_check(StopResult("check", "unreadable", error=f"read failure markers: {exc}",
                                         fields=_base(threshold, [], {})))  # fmt: skip
+    result = _decide_check(_check_result(state, moment))
+    result.fields["message"] += _sync_labels(gateway, state, settings, moment)
+    return result
+
+
+def _check_result(state: _State, moment: datetime) -> StopResult:
     if state.holding:
         stop = max(state.holding, key=lambda s: s["at"])
         rows = [f for f in state.failures
                 if stop["at"] - timedelta(hours=WINDOW_HOURS) < f["at"] <= stop["at"]
                 and (state.reset is None or f["at"] > state.reset)]  # fmt: skip
         rows.sort(key=lambda f: f["at"])
-        return _decide_check(StopResult("check", "holds", fields={
-            **_base(threshold, rows, state.titles), "stop_issue": stop["issue"], "stop_url": stop["url"],
-            "stop_at": _iso(stop["at"])}))  # fmt: skip
-    return _decide_check(StopResult("check", "clear", fields=_base(threshold, _counted(state, moment), state.titles)))
+        return StopResult("check", "holds", fields={
+            **_base(state.threshold, rows, state.titles), "stop_issue": stop["issue"], "stop_url": stop["url"],
+            "stop_at": _iso(stop["at"])})  # fmt: skip
+    return StopResult("check", "clear", fields=_base(state.threshold, _counted(state, moment), state.titles))
 
 
 class InvalidRecord(ValueError):
@@ -333,8 +360,9 @@ def record(
 ) -> StopResult:
     """The marker text for the failure comment, and whether this failure reaches the threshold.
 
-    The command writes nothing: the caller adds ``marker`` to the failure blocker
-    comment it posts. ``reached`` is true when the count, this failure included,
+    The command writes no comment: the caller adds ``marker`` to the failure blocker
+    comment it posts. When the stop is reached it adds ``STOP_LABEL`` to the issue; a
+    failed label write is only named in ``message``. ``reached`` is true when the count, this failure included,
     is at or above the threshold and no stop holds yet, so a failure recorded
     while the comments could not be read is caught by the next one.
     """
@@ -359,6 +387,9 @@ def record(
     rows = _counted(state, moment) + [{"issue": issue, "step": step, "run_url": run_url, "at": moment}]
     reached = not state.holding and len(rows) >= threshold
     marker = f"{failed}\n{stop_marker(issue, threshold)}" if reached else failed
-    return _decide_record(issue, step, repo, StopResult("record", "recorded", fields={
+    label_error = _write_stop_label(gateway, issue, settings, add=True) if reached else ""
+    result = _decide_record(issue, step, repo, StopResult("record", "recorded", fields={
         **_base(threshold, rows, state.titles), "marker": marker, "reached": reached,
         "holds": bool(state.holding)}))  # fmt: skip
+    result.fields["message"] += label_error
+    return result
