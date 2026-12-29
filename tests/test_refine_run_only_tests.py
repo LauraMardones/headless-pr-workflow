@@ -236,6 +236,47 @@ def test_known_real_test_files_that_import_or_run_a_changed_file_are_found(chang
     assert status == "fail" and f"{test} runs {changed}" in detail
 
 
+@pytest.mark.parametrize("words", ["bash scripts/made_up_tool", "sh scripts/made_up_tool", "python -m pytest scripts/made_up_tool"])
+@pytest.mark.parametrize("form", ["assert {q} in text", "assert text.startswith({q})", "assert re.search({q}, text)", "assert text == {q}"])
+def test_a_test_that_only_compares_or_searches_a_command_text_is_not_a_run(words, form):
+    body = form.format(q=repr(words))
+    text = f"import re\n\ndef test_x(text):\n    {body}\n"
+    assert evaluate(["scripts/made_up_tool"], {"tests/test_a.py": text}) == ("pass", "0 run-only test files listed")
+
+
+@pytest.mark.parametrize("text", [
+    'import subprocess\n\ndef test_x():\n    subprocess.run(["scripts/made_up_tool"])\n',
+    'def test_x(h):\n    h.run("made_up_tool")\n',
+    'def test_x(run):\n    run(["bash", "scripts/made_up_tool"])\n',
+    'def test_x(run):\n    run(["sh", "scripts/made_up_tool"])\n',
+    'def test_x(run):\n    run(["python", "-m", "scripts/made_up_tool"])\n',
+    'def test_x(run, text):\n    assert "bash scripts/made_up_tool" in text\n    run("bash scripts/made_up_tool")\n',
+])
+def test_a_real_run_beside_or_without_a_compared_text_is_still_found(text):
+    assert evaluate(["scripts/made_up_tool"], {"tests/test_a.py": text})[0] == "fail"
+
+
+def test_a_real_run_through_an_imported_helper_is_still_found_when_the_test_only_compares_text():
+    sources = {"tests/helper.py": 'import subprocess\n\ndef go():\n    subprocess.run(["bash", "scripts/made_up_tool"])\n',
+               "tests/test_a.py": 'from tests.helper import go\n\ndef test_x(t):\n    assert "bash scripts/made_up_tool" in t\n'}
+    assert "tests/test_a.py runs scripts/made_up_tool" in evaluate(["scripts/made_up_tool"], sources)[1]
+
+
+@pytest.mark.parametrize("changed, test", [
+    ("scripts/hpw", "tests/test_codex_review_bookkeeping_workflow.py"),
+    ("scripts/hpw", "tests/test_issue_parent_note_workflow.py"),
+    *[("scripts/dispatcher-workflow-step.sh", f"tests/{n}.py") for n in (
+        "test_board_writer_docs", "test_issue_parent_note_workflow", "test_dispatcher_workflow_checkout",
+        "test_dispatcher_workflow_allowance")],
+    *[(c, "tests/test_token_saving_command_docs.py") for c in (
+        "scripts/refine-check", "scripts/merge-gate-summary", "scripts/ac-summary.sh", "scripts/session-summary.sh",
+        "scripts/dispatcher-change-check.sh")],
+])
+def test_real_test_files_that_only_hold_a_command_as_text_are_not_required(changed, test):
+    sources = real_sources()
+    assert test in sources and test not in rule["run_only_tests"]([changed], sources)
+
+
 # --- wiring and counting through run_checks ----------------------------------------
 
 def run(mod, files, sources, labels=("type:story", "prio:P2", "executor:claude-code-sonnet"), **kw):
