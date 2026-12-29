@@ -35,7 +35,7 @@ In:
 - #258 and #283 are re-refined against ADR-010.
 - The "ready for refinement" Slack notification is retired.
 - Refinement sessions respect the usage limit, the reserve and the pause switch from #160.
-- An end-to-end proof from a spec merge to ready stories.
+- An end-to-end proof from the initial spec merge to the first story ready for implementation.
 
 Out:
 
@@ -55,7 +55,7 @@ Out:
 
 ## Acceptance Criteria
 
-Give each criterion its own result, even when several use the same run. For E1 and E9, follow one real Epic from its initial spec merge through Feature breakdown to ready stories. This is the integration Epic. Other checks may use different real cases.
+Give each criterion its own result, even when several use the same run. For E1 and E9, follow one real Epic from its initial spec merge through Feature breakdown to its first story ready for implementation. This is the integration Epic. Other checks may use different real cases.
 
 Use repeatable tests for scheduler decisions. Cite the tested revision and the result for each case. Use timestamped GitHub records for integration effects. Missing evidence leaves the result unproven. The checks for E17–E19 apply unless E20 applies. The event and comment checks assume an enabled dispatcher. For E17–E19 cite the corresponding rule in `docs/commands/dispatcher-scheduler.md`.
 
@@ -77,8 +77,8 @@ Historical runs qualify when the evidence links the events, timestamps and runni
   - **Verified by:** For a merged scope change, show that each affected Feature's refinement record names the new spec commit and precedes the first subsequent implementation action on its stories.
 - **E8:** Epic closure evaluates the criteria in the merged spec.
   - **Verified by:** Compare this spec's criterion ids and wording with the verification matrix for #306. Each must have exactly one row with its own result and evidence.
-- **E9:** Without a decision blocker, the breakdown produces 3–5 stories ready for implementation without further PO action.
-  - **Verified by:** For the same integration Epic as E1, list the ready stories, their readiness times and the intervening issue timelines. Check for any PO command or comment from merge to readiness.
+- **E9:** When no decision blocker arises, the first story under the Epic becomes ready for implementation automatically after the initial spec merge, without further PO action.
+  - **Verified by:** On the same Epic as E1, link the spec merge, the parent Feature and the first story to become ready. Record the merge and readiness times. Show from the scheduler or issue history that refinement had passed and all hard dependencies were satisfied at readiness. Check the intervening timelines for decision blockers and PO commands or comments. The example qualifies only if none occurred.
 - **E10:** An Epic without a merged spec gets no new refinement.
   - **Verified by:** In the scheduler test with a missing spec, check the skip reason and absence of refinement for the Epic and its descendants. Previously refined work remains eligible for implementation.
 - **E11:** Every story criterion names a valid Feature criterion.
@@ -360,7 +360,15 @@ The table identifies which outcomes to review when updating a parent reference. 
 
 **Rejected:** Decimal Epic ids are outside the current checker format. Eight combined verdicts would still hide which outcomes failed.
 
+### E9 ends at the first ready story — 2026-12-29
+
+**Chosen:** For the real timeline in “Evidence from real runs and repeatable tests”, stop at the first story ready for implementation. This replaces the 3–5 story count in E9 from PR #1149. E23–E28 still check refill, capacity, dependencies and Feature breakdown. The buffer settings stay at 3–5.
+
+**Rejected:** Require three ready stories at once. Implementation can take a story out of the ready queue before the next one becomes ready. A snapshot of the queue would then hide a successful automatic handoff.
+
 ## Checked Against
+
+- E9, 2026-12-29 — ADR-009 item 6, `docs/REFINEMENT-PIPELINE.md` and `docs/commands/dispatcher-scheduler.md` retain the existing buffer rules. E1 and E9 still share one real timeline. E16 still covers resumption after a decision blocker.
 
 - 2026-12-29 — ADR-008 through ADR-011, `specs/README.md`, `docs/commands/dispatcher-scheduler.md`, `scripts/criteria-check` and `.claude/commands/verify-closure.md`. Integer Epic ids preserve the existing verification format. The split changes the meaning of references in #306 and its Features, so their coverage must be checked again after merge. The spec leaves the board and approval rules unchanged.
 
@@ -485,6 +493,11 @@ Scope change of 2026-12-29 (separate outcomes and historical evidence).
   **Mitigation:** Check the deployed revision and later changes before relying on the run. Identify missing observations early by tracing E1 and E9 together. If the chain cannot be reconstructed, collect a real run.
 - **Risk:** A retained id appears covered by a Feature that delivered a different part of the old criterion.
   **Mitigation:** Review the five Features against the trace table, including the retained ids. Update the Epic coverage table and relevant parent references during re-refinement, then run `scripts/criteria-check` before closure. Keep historical evidence tied to its original revision.
+
+Scope change of 2026-12-29 (E9, first ready story).
+
+- **Risk:** A story starts implementation before anyone captures the Ready card, so a later board snapshot misses the transition.
+  **Mitigation:** Trace the first story through its Feature as soon as the chain runs. Retain the timestamped readiness decision or equivalent issue history. An open PR alone cannot prove when the story became ready.
 
 Lessons read: `docs/lessons/run-the-real-chain-early.md` (2026-12-29). None matched on 2026-12-20.
 
