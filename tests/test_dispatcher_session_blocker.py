@@ -14,6 +14,7 @@ import pytest
 from headless_pr_workflow.dispatcher.cli import main as dispatcher_main
 from headless_pr_workflow.dispatcher.gateway import GatewayError
 from headless_pr_workflow.dispatcher.session_blocker import (blocker_declaration, blocker_declaration_result, open_session_blocker,
+                                                              read_declaration,
                                                               read_session_blocker)
 from tests.dispatcher_fakes import HAVE_TOOLS, Dispatcher
 
@@ -861,3 +862,92 @@ def test_880_a_caller_named_next_step_or_another_step_keeps_its_text() -> None:
     assert own["next_step"].startswith("Next step: run `/implement 7` in Claude Code or Codex; then the conflict is resolved")
     review = blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="review", draft_pr="9", executor="claude-code-opus")
     assert "`/review 7`" in review["next_step"]
+
+
+# ── Feature, Epic and Found under on the declaration (issue #1110) ──────────────────────
+
+FACTS = ("#20 Feature twenty", "#10 Epic ten", "#11 Other epic")
+FACT_LINES = ["Feature: #20 Feature twenty", "Epic: #10 Epic ten", "Found under: #11 Other epic"]
+DECLARE_CASES = [("conflict", {"unblocked_when": "a slot is free"}), ("mid-cycle", {"step": "review"}),
+                 ("once", {"type_": "resource", "unblocked_when": "x", "state": "y"})]  # fmt: skip
+
+
+def _fact_lines(body: str) -> list[str]:
+    lines = body.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("Blocks:"))
+    return lines[start + 1:start + 4]
+
+
+@pytest.mark.parametrize(("kind", "parts"), DECLARE_CASES)
+def test_1110_each_kind_writes_the_three_fact_lines_right_after_blocks(kind, parts):
+    body = blocker_declaration(kind, 7, "T", "dispatcher", facts=FACTS, **parts)["body"]
+
+    assert _fact_lines(body) == FACT_LINES
+    assert body.splitlines()[4:7] == FACT_LINES and body.splitlines()[7].startswith("Unblocked when:")
+    assert read_declaration(body)["declared_by"] == "dispatcher"
+
+
+@pytest.mark.parametrize(("kind", "parts"), DECLARE_CASES)
+def test_1110_a_part_not_read_is_unknown_and_none_is_kept(kind, parts):
+    unknown = blocker_declaration(kind, 7, "T", "dispatcher", **parts)["body"]
+    none = blocker_declaration(kind, 7, "T", "dispatcher", facts=("none", "#10 E", "none"), **parts)["body"]
+
+    assert _fact_lines(unknown) == ["Feature: unknown", "Epic: unknown", "Found under: unknown"]
+    assert _fact_lines(none) == ["Feature: none", "Epic: #10 E", "Found under: none"]
+
+
+class _Issues:
+    """A fake gateway for the facts reader: issue 7 is a story under Feature 20 and Epic 10, found under Epic 11."""
+
+    ISSUES = {7: ("Parent epic: #10\nFeature group: #20\nFound under: #11\n", ["type:story"], "S"),
+              10: ("", ["type:epic"], "Epic ten"), 11: ("", ["type:epic"], "Other epic"),
+              20: ("Parent epic: #10\n", ["type:feature"], "Feature twenty")}  # fmt: skip
+
+    def __init__(self, unreadable: bool = False) -> None:
+        self.unreadable = unreadable
+
+    def _issue(self, number: int) -> tuple[str, list[str], str]:
+        if self.unreadable or number not in self.ISSUES:
+            raise GatewayError("read", "unreadable")
+        return self.ISSUES[number]
+
+    def issue_body(self, number: int) -> str:
+        return self._issue(number)[0]
+
+    def issue_labels(self, number: int) -> list[str]:
+        return self._issue(number)[1]
+
+    def issue_native_type(self, number: int) -> str:
+        return ""
+
+    def issue_title(self, number: int) -> str:
+        return self._issue(number)[2]
+
+
+def _declare(capsys, *extra: str, gateway: Any = None) -> str:
+    code = dispatcher_main(["session-blocker", "declare", "--kind", "mid-cycle", "--issue", "7", "--title", "T",
+                            "--declared-by", "dispatcher", "--step", "review", *extra],
+                           gateway_factory=lambda repo: gateway)  # type: ignore[arg-type,return-value]
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["ok"] is True
+    return out["body"]
+
+
+def test_1110_declare_with_repo_reads_the_facts_through_the_reader(capsys):
+    body = _declare(capsys, "--repo", "o/r", gateway=_Issues())
+
+    assert _fact_lines(body) == ["Feature: #20 Feature twenty", "Epic: #10 Epic ten", "Found under: #11 Other epic"]
+
+
+def test_1110_declare_without_repo_or_with_a_failed_read_still_posts_with_unknown(capsys):
+    unknown = ["Feature: unknown", "Epic: unknown", "Found under: unknown"]
+
+    assert _fact_lines(_declare(capsys, gateway=_Issues())) == unknown
+    assert _fact_lines(_declare(capsys, "--repo", "o/r", gateway=_Issues(unreadable=True))) == unknown
+
+    def broken(repo: str) -> Any:
+        raise RuntimeError("no gh")
+
+    code = dispatcher_main(["session-blocker", "declare", "--kind", "mid-cycle", "--issue", "7", "--title", "T",
+                            "--declared-by", "dispatcher", "--step", "review", "--repo", "o/r"], gateway_factory=broken)
+    assert code == 0 and _fact_lines(json.loads(capsys.readouterr().out)["body"]) == unknown

@@ -142,6 +142,7 @@ class FakeGitHub:
         self.context = context
         self.status = status
         self.story_comments: list[str] = []
+        self.blocker_facts = ("#7 Feature F", "#6 Epic E", "none")
         self.story_thread: list[dict] = []  # story comments with author and time, for the decision blocker
         self.pr_comments: list[str] = []
         self.posted_at = "2026-10-11T12:00:00Z"
@@ -181,6 +182,9 @@ class FakeGitHub:
     def fetch_open_decision_blocker(self, number: int) -> str | None:
         blocker = open_decision_blocker(self.story_thread)
         return blocker["url"] if blocker else None
+
+    def fetch_blocker_facts(self, number: int) -> tuple[str, str, str]:
+        return self.blocker_facts
 
     def post_comment(self, number: int, body: str) -> str:
         if number == PR:
@@ -437,12 +441,13 @@ def test_second_run_posts_no_second_blocker(events, action, blocker_type):
     assert lines[:2] == ["## Blocked Declaration", f"Type: {blocker_type}"]
     assert lines[2].startswith("Declared by: codex-review-bookkeeping")
     assert lines[3] == "Blocks: #290 — Story: scenario"
-    assert lines[4].startswith("Unblocked when: ")
-    assert lines[5] == "Owner: PO (@LauraMardones)"
-    assert lines[6].startswith("State of in-progress work: PR #123 at head ")
-    assert lines[7].startswith("Next step: ")
+    assert lines[4:7] == ["Feature: #7 Feature F", "Epic: #6 Epic E", "Found under: none"]
+    assert lines[7].startswith("Unblocked when: ")
+    assert lines[8] == "Owner: PO (@LauraMardones)"
+    assert lines[9].startswith("State of in-progress work: PR #123 at head ")
+    assert lines[10].startswith("Next step: ")
     assert "Resume instruction" not in github.story_comments[0]
-    assert lines[8] == first.decision.marker
+    assert lines[11] == first.decision.marker
     if action == ACTION_BLOCKER_EXTERNAL:
         assert UNKNOWN_URL in github.story_comments[0]
 

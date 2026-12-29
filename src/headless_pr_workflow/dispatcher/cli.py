@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
+from ..blocker_facts import read_facts as read_blocker_facts
 from .admission import check_start, classify_executable_type, executable_stories, executor_labels, review_path
 from . import board as board_check
 from .board_sync import sync_board
@@ -84,6 +85,19 @@ def main(argv: Sequence[str], *, gateway_factory: GatewayFactory | None = None, 
         return 1
 
 
+def _declare_facts(args: Any, gateway_factory: GatewayFactory | None) -> tuple[str, str, str]:
+    """The Feature, Epic and Found under a declared blocker shows; ``unknown`` without ``--repo`` or when the read fails (#1110)."""
+
+    unknown = ("unknown",) * 3
+    if not args.repo:
+        return unknown
+    try:
+        facts = read_blocker_facts((gateway_factory or (lambda repo: GhGateway(repo)))(args.repo), args.issue)
+    except Exception:  # noqa: BLE001 - a failed read never stops the comment
+        return unknown
+    return facts.feature, facts.epic, facts.found_under
+
+
 def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, settings: Settings | None = None) -> int:
     try:
         args = build_parser().parse_args(argv)
@@ -122,7 +136,7 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
             args.kind, args.issue, args.title, args.declared_by, type_=args.type, step=args.step, marker=args.marker,
             reason=args.reason, unblocked_when=args.unblocked_when, state=args.state,
             next_step=(args.ns_command, args.ns_number, args.ns_where, args.ns_then), draft_pr=args.draft_pr,
-            executor=args.executor))
+            executor=args.executor, facts=_declare_facts(args, gateway_factory)))
     if args.block == "session-blocker" and args.operation == "outcome":
         try:
             facts = json.loads(sys.stdin.read())

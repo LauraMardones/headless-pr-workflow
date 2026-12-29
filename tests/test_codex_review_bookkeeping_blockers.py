@@ -284,3 +284,40 @@ def test_a_blocker_without_a_part_of_the_next_step_fails_the_parser():
     for broken in (line.replace("`/unblock`", ""), line.replace("#290", "#"), line.split("; then")[0] + "."):
         with pytest.raises(NextStepError):
             parse(broken)
+
+
+# ── Feature, Epic and Found under on the job's blockers (issue #1110) ───────────────────
+
+
+@pytest.mark.parametrize("name", ["resource", "unknown-reply", "threads"])
+def test_1110_each_blocker_kind_writes_the_three_fact_lines_right_after_blocks(name):
+    from headless_pr_workflow.codex_review_bookkeeping import Decision
+    from headless_pr_workflow.dispatcher.session_blocker import read_declaration
+
+    action = ACTION_BLOCKER_RESOURCE if name == "resource" else ACTION_BLOCKER_EXTERNAL
+    decision = Decision(pr=123, head_sha="a" * 40, story=290, story_status="In review", codex_result="unknown", codex_url=None,
+                        action=action, reason="reason", requests_posted=3, max_requests=3, marker="<!-- m -->",
+                        blocker_unblocked_when="x")  # fmt: skip
+    story = StoryBoard(number=290, title="Story: scenario", status="In review")
+    for facts, expected in ((("#20 F", "#10 E", "none"), ["Feature: #20 F", "Epic: #10 E", "Found under: none"]),
+                            (None, ["Feature: unknown", "Epic: unknown", "Found under: unknown"])):
+        body = (bookkeeping.blocker_body(decision, story, facts=facts) if facts
+                else bookkeeping.blocker_body(decision, story))
+        lines = body.splitlines()
+        assert lines[3].startswith("Blocks: #290") and lines[4:7] == expected
+        assert read_declaration(body)["declared_by"].startswith("codex-review-bookkeeping")
+
+
+def test_1110_the_gh_gateway_reads_the_facts_through_the_shared_reader_and_unknown_on_a_failed_read(monkeypatch):
+    from headless_pr_workflow.dispatcher.gateway import GatewayError
+
+    class Issues:
+        def __init__(self, repo):
+            assert repo == "o/r"
+
+        def issue_body(self, number):
+            raise GatewayError("read issue", "HTTP 502")
+
+    monkeypatch.setattr(bookkeeping, "GhGateway", Issues)
+
+    assert GhCliGateway("o/r").fetch_blocker_facts(290) == ("unknown", "unknown", "unknown")

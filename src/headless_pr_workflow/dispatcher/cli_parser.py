@@ -101,14 +101,14 @@ def build_parser() -> argparse.ArgumentParser:
     sb_open.add_argument("--issue", type=_positive, required=True)
     # The outcome after /implement (#709): reads the facts hand_off_to_codex_review_loop collected (one JSON object) from stdin.
     session_blocker_ops.add_parser("outcome", add_help=False)
-    # The blocker after a failed step (#684): the Blocked Declaration to post, from the facts the caller passes (no repository).
+    # The blocker after a failed step (#684): the Blocked Declaration to post, from the facts the caller passes (no repository; an optional --repo reads the issue's Feature, Epic and Found under, #1110).
     sb_declare = session_blocker_ops.add_parser("declare", add_help=False)
     sb_declare.add_argument("--kind", required=True)
     sb_declare.add_argument("--issue", type=_positive, required=True)
     sb_declare.add_argument("--title", required=True)
     sb_declare.add_argument("--declared-by", required=True)
     for part in ("type", "step", "marker", "reason", "unblocked-when", "state", "ns-command", "ns-number", "ns-where",
-                 "ns-then", "draft-pr", "executor"):  # draft-pr, executor: a stopped dispatcher draft (#880)
+                 "ns-then", "draft-pr", "executor", "repo"):  # draft-pr, executor: a stopped dispatcher draft (#880)
         sb_declare.add_argument(f"--{part}", default="")
     for sb_rule in (sb_decide, sb_open):
         sb_rule.add_argument("--type", action="append", dest="types", default=None)  # repeatable; none: all five

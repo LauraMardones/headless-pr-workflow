@@ -20,6 +20,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol
 
+from .blocker_facts import read_facts
+from .dispatcher.gateway import GhGateway
 from .dispatcher.write import Settings, po_unblocks  # noqa: F401  # the rule reads it through decide_open_blocker
 from .ci_summary import CiSummary, summarize_ci
 from .github import (
@@ -485,10 +487,12 @@ def _apply(
     if dry_run:
         return Outcome(decision, DRY_RUN)
     confirm()
-    return Outcome(decision, APPLIED, (github.post_comment(story.number, blocker_body(decision, story, run_url=run_url)),))
+    facts = github.fetch_blocker_facts(story.number)
+    return Outcome(decision, APPLIED, (github.post_comment(story.number, blocker_body(decision, story, run_url=run_url, facts=facts)),))
 
 
-def blocker_body(decision: Decision, story: StoryBoard, *, run_url: str | None = None) -> str:
+def blocker_body(decision: Decision, story: StoryBoard, *, run_url: str | None = None,
+                 facts: tuple[str, str, str] = ("unknown",) * 3) -> str:
     """A Blocked Declaration in the format of `docs/PROJECT-STATUS.md`, posted on the story."""
 
     blocker_type = "resource" if decision.action == ACTION_BLOCKER_RESOURCE else "external"
@@ -503,6 +507,7 @@ def blocker_body(decision: Decision, story: StoryBoard, *, run_url: str | None =
         f"Type: {blocker_type}\n"
         f"Declared by: {DECLARED_BY}\n"
         f"Blocks: #{story.number} — {story.title}\n"
+        f"Feature: {facts[0]}\nEpic: {facts[1]}\nFound under: {facts[2]}\n"
         f"Unblocked when: {decision.blocker_unblocked_when}\n"
         f"Owner: {BLOCKER_OWNER}\n"
         f"State of in-progress work: PR #{decision.pr} at head {decision.head_sha}; "
@@ -724,6 +729,12 @@ class GhCliGateway:
         thread = ((payload.get("data") or {}).get("resolveReviewThread") or {}).get("thread") or {}
         if payload.get("errors") or thread.get("id") != thread_id or thread.get("isResolved") is not True:
             raise BookkeepingError(step, f"GitHub did not confirm that review thread {thread_id} is resolved")
+
+    def fetch_blocker_facts(self, number: int) -> tuple[str, str, str]:
+        """The Feature, Epic and Found under of the story, read now; the reader gives ``unknown`` for what it cannot read."""
+
+        facts = read_facts(GhGateway(self.repo), number)
+        return facts.feature, facts.epic, facts.found_under
 
     def post_comment(self, number: int, body: str) -> str:
         step = f"post comment on #{number}"
