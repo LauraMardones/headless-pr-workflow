@@ -133,12 +133,12 @@ def test_blocker_resolves_nothing_names_only_the_remaining_threads_and_follows_t
     assert github.resolve_calls == [] and github.status == "In review"
     lines = blocker_of(github).splitlines()
     assert lines[:2] == ["## Blocked Declaration", "Type: external"]
-    assert lines[4] == f"Unblocked when: the listed threads are resolved on GitHub, or a new head is pushed to PR #{PR}"
-    assert lines[5] == "Owner: PO (@LauraMardones)"
-    assert lines[8] == action_marker(ACTION_BLOCKER_EXTERNAL, HEAD_SHA, source="review-threads")
-    assert f"{THREAD_BASE}2 - opened by an account other than the Codex bot" in lines[6]
-    assert f"{THREAD_BASE}4 - opened by Codex in a review of the current head" in lines[6]
-    assert f"{THREAD_BASE}1" not in lines[6] and f"{THREAD_BASE}3" not in lines[6]
+    assert lines[7] == f"Unblocked when: the listed threads are resolved on GitHub, or a new head is pushed to PR #{PR}"
+    assert lines[8] == "Owner: PO (@LauraMardones)"
+    assert lines[11] == action_marker(ACTION_BLOCKER_EXTERNAL, HEAD_SHA, source="review-threads")
+    assert f"{THREAD_BASE}2 - opened by an account other than the Codex bot" in lines[9]
+    assert f"{THREAD_BASE}4 - opened by Codex in a review of the current head" in lines[9]
+    assert f"{THREAD_BASE}1" not in lines[9] and f"{THREAD_BASE}3" not in lines[9]
     assert "threads_remaining=3" in outcome.to_line()  # the outdated human thread is reported, not blocking
 
 
