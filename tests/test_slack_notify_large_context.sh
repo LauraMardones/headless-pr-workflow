@@ -75,6 +75,20 @@ check "po_blocker: the next step is not cut by the length caps" next_step_surviv
 run_notify dispatch_trigger_stopped "$TMP/big.json"
 check "dispatch_trigger_stopped: the next step is not cut by the length caps" next_step_survives
 
+# Effect on Epic (issue #1112): longer than one section, split by pack, no text cut.
+jq -nc '{story_title:"S", issue_url:"https://example.com/i/1", blocker_type:"decision",
+         effect_on_epic: ([range(0;120) | "Option line \(.) — " + ("x" * 60)] | join("\n"))}' > "$TMP/effect.json"
+effect_split() {
+    jq -e '(.blocks | length) <= 50 and ([.blocks[].text.text | length] | max) <= 3000
+        and ([.blocks[].text.text | select(startswith("*Effect on Epic:*"))] | length) == 1
+        and (([.blocks[].text.text] | map(select(contains("Option line "))) | length) >= 2)
+        and ([.blocks[].text.text | select(contains("Option line "))
+              | sub("^\\*Effect on Epic:\\*\n"; "")] | join("\n")
+             == ([range(0;120) | "Option line \(.) — " + ("x" * 60)] | join("\n")))' "$CURL_BODY_FILE" >/dev/null
+}
+run_notify decision_blocker "$TMP/effect.json"
+check "decision_blocker: a long Effect on Epic is split into sections, no text cut" effect_split
+
 echo '{not json' > "$TMP/bad.json"
 rejects_invalid() {
     if run_notify "$1" "$TMP/bad.json"; then return 1; fi

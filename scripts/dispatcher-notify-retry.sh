@@ -324,6 +324,25 @@ evidence_resolved() {
                  else false end))' <<< "$target_comments" >/dev/null 2>&1
 }
 
+# po_blocker_facts <issue> <since> <context-json>: the context with the Feature,
+# Epic and Found under lines of the declaration comment posted at <since>
+# (issue #1112; the comment the message is about, so both agree). The newest
+# comment created at <since> whose body starts a Blocked Declaration counts; a
+# comment that cannot be read or found, or a body without the lines, gives
+# empty values (shown as "unknown"), and the context is never held back.
+po_blocker_facts() {
+    local issue="$1" since="$2" ctx="$3" comments facts
+    comments=$(gh api --paginate "repos/$REPO/issues/$issue/comments?per_page=100" 2>/dev/null | jq -s 'add // []' 2>/dev/null) \
+        && jq -e 'type == "array"' <<< "$comments" >/dev/null 2>&1 || comments='[]'
+    facts=$(jq -c --arg s "$since" '
+        def fact($k): (.body // "" | gsub("\r"; "") | split("\n") | map(select(startswith($k + ": "))) | first // "" | sub("^[^:]*: *"; ""));
+        [.[] | select(.created_at == $s and ((.body // "") | startswith("## Blocked Declaration")))] | last // {}
+        | {feature: fact("Feature"), epic: fact("Epic"), found_under: fact("Found under")}' <<< "$comments" 2>/dev/null) \
+        && jq -e 'type == "object"' <<< "$facts" >/dev/null 2>&1 \
+        || facts='{"feature":"","epic":"","found_under":""}'
+    jq -c --argjson f "$facts" '. + $f' <<< "$ctx" 2>/dev/null || printf '%s' "$ctx"
+}
+
 resolved() {
     local event="$1" issue="$2" since="$3" ctx="${4:-}" state comments newest
     if [[ "$event" == dispatch_trigger_stopped ]]; then
@@ -384,6 +403,9 @@ while IFS= read -r rec; do
     fi
 
     context=$(jq -r '.context' <<< "$rec")
+    if [[ "$event" == po_blocker && "$since" != "" ]] && ! $DRY_RUN; then
+        context=$(po_blocker_facts "$issue" "$since" "$context")
+    fi
     if $DRY_RUN; then
         echo "[DRY RUN] Would notify Slack: $event $context" >&2
         echo "$rec" >> "$NEXT"

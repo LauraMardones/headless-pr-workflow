@@ -12,12 +12,15 @@
 #   decision_blocker          fields: story_title, issue_url, blocker_type, unblocked_when,
 #                                     question, options, recommendation, next_steps (the last four
 #                                     optional; missing ones are named in the message; next_steps
-#                                     is one "Next step <letter>:" line per option, issue #608)
+#                                     is one "Next step <letter>:" line per option, issue #608;
+#                                     feature, epic, found_under and effect_on_epic, issue #1112:
+#                                     "unknown" when absent, effect_on_epic split, never cut)
 #   po_blocker                fields: story_title, issue_url, blocker_type, unblocked_when,
 #                                     state, cause, next_step (cause optional; a blocker only the PO
 #                                     resolves, resumed by a standalone "/unblock" line, issue #359;
 #                                     next_step is the declaration's "Next step:" text, issue #606;
-#                                     "(unknown)" is shown when it is absent, e.g. a queued event)
+#                                     "(unknown)" is shown when it is absent, e.g. a queued event;
+#                                     feature, epic, found_under: "unknown" when absent, issue #1112)
 #   evidence_unwritable       fields: story_title, story_number, issue_url, item, target_number,
 #                                     target_url, minutes, has_pending_text (merge or cleanup evidence
 #                                     missing and the story cannot be written, issue #372;
@@ -112,6 +115,10 @@ build_payload() {
                 | ($c.options | clean) as $o
                 | ($c.recommendation | clean) as $r
                 | ($c.next_steps | clean) as $ns
+                | ($c.feature | clean) as $feature
+                | ($c.epic | clean) as $epic
+                | ($c.found_under | clean) as $found
+                | ($c.effect_on_epic | clean) as $eff
                 | ([if $q == "" then "Question" else empty end,
                     if $o == "" then "Options" else empty end,
                     if $r == "" then "Recommendation" else empty end,
@@ -122,8 +129,14 @@ build_payload() {
                         "*Story:* " + (if $title == "" then "(unknown)" else $title | cut(500) end)
                         + "\n*Blocker type:* " + (if $type == "" then "(unknown)" else $type | cut(100) end))}}
                   ]
+                  + [{type: "section", text: {type: "mrkdwn", text: (
+                        "*Feature:* " + (if $feature == "" then "unknown" else $feature | cut(500) end)
+                        + "\n*Epic:* " + (if $epic == "" then "unknown" else $epic | cut(500) end)
+                        + "\n*Found under:* " + (if $found == "" then "unknown" else $found | cut(500) end))}}]
                   + (if $q != "" then [{type: "section", text: {type: "mrkdwn", text: ("*Question:* " + ($q | cut(1000)))}}] else [] end)
                   + (if $o != "" then [{type: "section", text: {type: "mrkdwn", text: ("*Options:*\n" + ($o | cut_options(2500)))}}] else [] end)
+                  + (if $eff != "" then ([$eff | pack(2900)] | .[0] | to_entries | map({type: "section", text: {type: "mrkdwn", text: ((if .key == 0 then "*Effect on Epic:*\n" else "" end) + .value)}}))
+                     else [{type: "section", text: {type: "mrkdwn", text: "*Effect on Epic:* unknown"}}] end)
                   + (if $ns != "" then ([$ns | pack(2900)] | .[0] | to_entries | map({type: "section", text: {type: "mrkdwn", text: ((if .key == 0 then "*Next steps:*\n" else "" end) + .value)}})) else [] end)
                   + (if $r != "" then [{type: "section", text: {type: "mrkdwn", text: ("*Recommendation:* " + ($r | cut(1000)))}}] else [] end)
                   + (if ($missing | length) > 0 then [{type: "section", text: {type: "mrkdwn", text: ("_Declaration is missing: " + ($missing | join(", ")) + "_")}}] else [] end)
@@ -150,11 +163,18 @@ build_payload() {
                 | ($c.state | clean) as $state
                 | ($c.cause | clean) as $cause
                 | ($c.next_step | clean) as $next
+                | ($c.feature | clean) as $feature
+                | ($c.epic | clean) as $epic
+                | ($c.found_under | clean) as $found
                 | {blocks: ([
                     {type: "section", text: {type: "mrkdwn", text: ":octagonal_sign: *Story stopped — waiting for the PO*"}},
                     {type: "section", text: {type: "mrkdwn", text: (
                         "*Story:* " + ($title | or_unknown(500))
                         + "\n*Blocker type:* " + ($type | or_unknown(100)))}},
+                    {type: "section", text: {type: "mrkdwn", text: (
+                        "*Feature:* " + (if $feature == "" then "unknown" else $feature | cut(500) end)
+                        + "\n*Epic:* " + (if $epic == "" then "unknown" else $epic | cut(500) end)
+                        + "\n*Found under:* " + (if $found == "" then "unknown" else $found | cut(500) end))}},
                     {type: "section", text: {type: "mrkdwn", text: ("*Unblocked when:* " + ($uw | or_unknown(1000)))}},
                     {type: "section", text: {type: "mrkdwn", text: ("*State of in-progress work:* " + ($state | or_unknown(1000)))}}
                   ]
