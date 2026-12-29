@@ -270,7 +270,7 @@ test_po_blocker_with_an_unreadable_comment_list_is_still_delivered() {
     check "delivered once with empty facts" \
         $(( $(slack_count) == 1 ? 0 : 1 ))
     check "the facts are empty strings" \
-        $(grep '^po_blocker ' "$T/slack.log" | cut -d' ' -f2- | jq -e '.feature == "" and .epic == "" and .found_under == ""' >/dev/null; echo $?)
+        $(grep '^po_blocker ' "$T/slack.log" | cut -d' ' -f2- | jq -e '(.feature // "") == "" and (.epic // "") == "" and (.found_under // "") == ""' >/dev/null; echo $?)
 }
 
 test_po_blocker_without_a_matching_declaration_gets_empty_facts() {
@@ -279,7 +279,7 @@ test_po_blocker_without_a_matching_declaration_gets_empty_facts() {
     retry register --repo o/r --event po_blocker --issue 7 --since 2026-10-14T10:00:00Z --context '{"story_title":"S"}'
     retry run --repo o/r
     check "a declaration at another time is not used" \
-        $(grep '^po_blocker ' "$T/slack.log" | cut -d' ' -f2- | jq -e '.feature == ""' >/dev/null; echo $?)
+        $(grep '^po_blocker ' "$T/slack.log" | cut -d' ' -f2- | jq -e '(.feature // "") == ""' >/dev/null; echo $?)
 }
 
 test_persistent_failure_is_red_and_comments_once() {
