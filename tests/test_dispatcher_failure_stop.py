@@ -17,6 +17,7 @@ BOT = "dispatcher-bot"
 PO = "LauraMardones"
 NOW = datetime(2026, 11, 22, 12, 0, 0, tzinfo=timezone.utc)
 RUN = "https://github.com/o/r/actions/runs/{}"
+LABEL = "dispatcher:failure-stop"
 
 
 def at(hours_ago: float) -> str:
@@ -34,6 +35,12 @@ class FakeGateway:
         self.closed: dict[int, str] = {}  # number -> closed_at
         self.closed_since: list[str] = []
         self.reads: list[int] = []
+        self.labels: dict[int, set[str]] = {}
+        self.repo_labels: set[str] = set()  # the label does not exist in the repository until it is created
+        self.label_lists: list[str] = []
+        self.label_writes: list[tuple[str, int]] = []
+        self.fail_label_list = False
+        self.fail_label_writes = False
 
     def viewer_login(self) -> str:
         if isinstance(self.login, Exception):
@@ -56,6 +63,39 @@ class FakeGateway:
                 for n, issue in self.issues.items() if (closed_at := self.closed.get(n)) is not None
                 and max([closed_at] + [c["created_at"] for c in self.comments.get(n, [])]) >= since]
 
+    def issues_with_label(self, label: str) -> list[dict[str, Any]]:
+        self.label_lists.append(label)
+        if self.fail_label_list:
+            raise GatewayError(f"read the issues labelled {label}", "HTTP 502")
+        return [{**issue, "state": "closed" if n in self.closed else "open", "closed_at": self.closed.get(n),
+                 "comments": len(self.comments.get(n, []))}
+                for n, issue in self.issues.items() if label in self.labels.get(n, set())]
+
+    def issue_labels(self, number: int) -> list[str]:
+        return sorted(self.labels.get(number, set()))
+
+    def add_label(self, number: int, name: str) -> None:
+        self.label_writes.append(("add", number))
+        if self.fail_label_writes:
+            raise GatewayError(f"add label to #{number}", "HTTP 502")
+        if name not in self.repo_labels:
+            raise GatewayError(f"add label to #{number}", "HTTP 404: Not Found", not_found=True)
+        self.labels.setdefault(number, set()).add(name)
+
+    def remove_label(self, number: int, name: str) -> None:
+        self.label_writes.append(("remove", number))
+        if self.fail_label_writes:
+            raise GatewayError(f"remove label from #{number}", "HTTP 502")
+        self.labels.setdefault(number, set()).discard(name)
+
+    def create_label(self, name: str, color: str, description: str) -> None:
+        self.repo_labels.add(name)
+
+    def label(self, number: int) -> None:
+        """The issue already carries the label, as an earlier run left it."""
+        self.repo_labels.add(LABEL)
+        self.labels.setdefault(number, set()).add(LABEL)
+
     def close(self, number: int, hours_ago: float = 0.5) -> None:
         self.closed[number] = at(hours_ago)
 
@@ -66,7 +106,7 @@ class FakeGateway:
         return list(self.comments.get(number, []))
 
     def post_comment(self, number: int, body: str) -> dict[str, Any]:  # pragma: no cover - never called
-        raise AssertionError("the failure-stop block writes nothing")
+        raise AssertionError("the failure-stop block posts no comment")
 
     def comment(self, number: int, body: str, hours_ago: float, login: str = BOT) -> None:
         self.issues.setdefault(number, {"number": number, "title": f"Story {number}"})
@@ -379,6 +419,7 @@ def test_1107_failing_comments_of_a_closed_stop_issue_are_unreadable():
 
 @pytest.mark.parametrize("comment_hours_ago", [None, 24])
 def test_1107_an_issue_closed_more_than_seven_days_ago_holds_nothing(comment_hours_ago):
+    # Since #1145 only without the label (with it: test_1145_ac1).
     # None: the list leaves it out; 24: a later comment brings it into the list, but it closed before the lookback.
     gw = FakeGateway()
     gw.failure(7, 9 * 24, stop=True)
@@ -387,6 +428,180 @@ def test_1107_an_issue_closed_more_than_seven_days_ago_holds_nothing(comment_hou
         gw.comment(7, "a late note", comment_hours_ago, login="someone-else")
 
     assert check(gw)["result"] == "clear"
+
+
+# ── Issue #1145: a labelled stop holds however long ago its issue closed ─────
+
+
+def old_stop(days: int = 8) -> FakeGateway:
+    """A stop on #7, closed ``days`` days ago, that carries the label and has no ``/unblock``."""
+    gw = FakeGateway()
+    gw.failure(7, days * 24 + 1, stop=True)
+    gw.close(7, hours_ago=days * 24)
+    gw.label(7)
+    return gw
+
+
+@pytest.mark.parametrize("days", [8, 60])
+def test_1145_ac1_a_labelled_stop_on_an_issue_closed_long_ago_holds(days):
+    result = failure_stop.check(old_stop(days), settings=settings(), env=env(), now=NOW)  # type: ignore[arg-type]
+
+    assert result.result == "holds" and result.exit_code == 1 and result.fields["action"] == "stop"
+    assert result.fields["stop_issue"] == 7 and result.fields["stop_url"] == "https://github.com/o/r/issues/7#c0"
+    assert "on #7 (https://github.com/o/r/issues/7#c0)" in result.fields["message"]
+
+
+def test_1145_ac2_the_pos_unblock_on_the_old_issue_clears_and_resets_the_count():
+    gw = old_stop()
+    gw.failure(5, 4)
+    gw.failure(6, 3)
+    gw.unblock(7, 2)
+
+    out = check(gw)
+
+    assert out["result"] == "clear" and out["count"] == 0
+    assert record(gw, 8)["reached"] is False
+
+
+@pytest.mark.parametrize("login,body,hours_ago", [
+    ("someone-else", "/unblock", 1),   # not the PO
+    (PO, "please /unblock", 1),         # not a line of its own
+    (PO, "/unblock", 9 * 24),           # before the marker
+])
+def test_1145_ac2_another_unblock_does_not_lift_a_labelled_stop(login, body, hours_ago):
+    gw = old_stop()
+    gw.unblock(7, hours_ago, body=body, login=login)
+
+    assert check(gw)["result"] == "holds"
+
+
+def test_1145_ac2_a_marker_pasted_by_another_author_on_a_labelled_issue_holds_nothing():
+    gw = FakeGateway()
+    gw.failure(7, 9 * 24, stop=True, login="someone-else")
+    gw.close(7, hours_ago=8 * 24)
+    gw.label(7)
+
+    assert check(gw)["result"] == "clear"
+
+
+def test_1145_ac3_record_adds_the_label_only_when_the_stop_is_reached():
+    gw = FakeGateway()
+    gw.failure(5, 2)
+    assert record(gw, 7)["reached"] is False and gw.label_writes == []
+    gw.failure(6, 1)
+
+    assert record(gw, 7)["reached"] is True
+
+    assert gw.issue_labels(7) == [LABEL]  # created in the repository first, then added
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_1145_ac3_check_labels_a_holding_stop_that_has_no_label(closed):
+    gw = FakeGateway()
+    gw.failure(7, 3, stop=True)
+    if closed:
+        gw.close(7)
+
+    assert check(gw)["result"] == "holds" and gw.issue_labels(7) == [LABEL]
+    gw.label_writes.clear()
+    assert check(gw)["result"] == "holds" and gw.label_writes == []  # already there: nothing to write
+
+
+def test_1145_ac3_a_dry_run_reads_and_writes_no_label():
+    gw = FakeGateway()
+    gw.failure(7, 3, stop=True)
+    options: dict[str, Any] = {"dry_run": True, "settings": settings(), "env": env("1"), "now": NOW}
+
+    failure_stop.check(gw, **options)  # type: ignore[arg-type]
+    failure_stop.record(gw, 8, "implement", RUN.format(1), **options)  # type: ignore[arg-type]
+
+    assert gw.label_writes == [] and gw.label_lists == []
+
+
+def test_1145_ac4_a_failed_label_write_changes_no_decision_and_is_tried_again():
+    gw = FakeGateway()
+    gw.fail_label_writes = True
+
+    out = record(gw, 7, threshold="1")
+
+    assert out["result"] == "recorded" and out["reached"] is True and "action=failure-stop" in out["marker"]
+    assert f"the label {LABEL} could not be added to #7" in out["message"] and "HTTP 502" in out["message"]
+
+    gw.failure(7, 1, stop=True)
+    out = check(gw)
+    assert out["result"] == "holds" and f"the label {LABEL} could not be added to #7" in out["message"]
+
+    gw.fail_label_writes = False
+    out = check(gw)
+    assert out["result"] == "holds" and "could not be" not in out["message"] and gw.issue_labels(7) == [LABEL]
+
+
+@pytest.mark.parametrize("unblock_hours_ago,kept", [(1, True), (24, True), (25, False)])
+def test_1145_ac5_the_label_goes_24_hours_after_the_unblock(unblock_hours_ago, kept):
+    gw = old_stop()
+    gw.unblock(7, unblock_hours_ago)
+
+    assert check(gw)["result"] == "clear"
+
+    assert gw.issue_labels(7) == ([LABEL] if kept else [])
+
+
+def test_1145_ac5_a_second_stop_after_a_lifted_one_keeps_the_label():
+    gw = old_stop(60)
+    gw.unblock(7, 50 * 24)
+    gw.failure(7, 40 * 24, stop=True)
+
+    assert check(gw)["result"] == "holds" and gw.issue_labels(7) == [LABEL]
+
+
+@pytest.mark.parametrize("comment", ["none", "a note", "another author's marker"])
+def test_1145_ac5_a_label_without_a_marker_of_the_dispatcher_is_removed(comment):
+    gw = FakeGateway()
+    gw.issues[7] = {"number": 7, "title": "Story 7"}
+    if comment == "a note":
+        gw.comment(7, "a note", 1)
+    elif comment != "none":
+        gw.failure(7, 1, stop=True, login="someone-else")
+    gw.label(7)
+
+    assert check(gw)["result"] == "clear" and gw.issue_labels(7) == []
+
+
+def test_1145_ac5_a_failed_removal_is_only_named():
+    gw = old_stop()
+    gw.unblock(7, 25)
+    gw.fail_label_writes = True
+
+    result = failure_stop.check(gw, settings=settings(), env=env(), now=NOW)  # type: ignore[arg-type]
+
+    assert result.result == "clear" and result.exit_code == 0 and result.fields["action"] == "continue"
+    assert f"the label {LABEL} could not be removed from #7" in result.fields["message"]
+
+
+@pytest.mark.parametrize("break_it", ["listing", "comments"])
+def test_1145_ac6_an_unreadable_label_listing_or_labelled_issue_fails_closed(break_it):
+    gw = old_stop()
+    if break_it == "listing":
+        gw.fail_label_list = True
+    else:
+        gw.fail_comments.add(7)
+
+    result = failure_stop.check(gw, settings=settings(), env=env(), now=NOW)  # type: ignore[arg-type]
+
+    assert result.result == "unreadable" and result.exit_code == 3 and result.fields["action"] == "fail"
+    assert gw.label_writes == []
+
+
+def test_1145_ac7_old_closed_issues_without_the_label_are_not_read():
+    gw = old_stop()
+    for number in range(20, 40):
+        gw.failure(number, 30 * 24, stop=True)
+        gw.close(number, hours_ago=29 * 24)
+    gw.failure(5, 1)
+
+    assert check(gw)["result"] == "holds"
+
+    assert sorted(gw.reads) == [5, 7] and gw.label_lists == [LABEL]
 
 
 def test_a_recently_closed_issue_that_cannot_be_read_fails_closed():

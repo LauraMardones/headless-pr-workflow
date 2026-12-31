@@ -686,7 +686,7 @@ notify_closure_if_complete() {
 post_blocker() {
     local out
     out=$("$HPW_BIN" dispatcher session-blocker declare --kind="$1" --issue="$2" --title="$3" --declared-by="$DECLARED_BY" \
-          "${@:4}" 2>/dev/null) && [[ "$(jq -r '.ok' <<< "$out")" == true ]] \
+          --repo "$REPO" "${@:4}" 2>/dev/null) && [[ "$(jq -r '.ok' <<< "$out")" == true ]] \
         || { echo "Error: hpw could not compose the $1 blocker for #$2; it is not posted." >&2; return 1; }
     jq -r '.log' <<< "$out"
     post_comment "$2" "$(jq -r '.body' <<< "$out")" || return 1

@@ -48,6 +48,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
+from ..blocker_facts import read_facts as read_blocker_facts
 from ..next_step import GITHUB_REPLY, render as render_next_step
 from ..review_policy import CODEX_BOT_LOGIN, CODEX_EXECUTOR_LABEL
 from .admission import classify_executable_type, executable_stories, executor_labels
@@ -168,7 +169,17 @@ def fix_round_for(gateway: Gateway, pr: int | None, head: str | None, config: Co
     return FixRound(heads.index(head.lower()) + 1, config.fix_round_max, pr, head.lower())
 
 
-def fix_round_blocker(issue: int, pr: int, head: str, maximum: int) -> str:
+def _blocker_facts(gateway: Gateway, issue: int) -> tuple[str, str, str]:
+    """The issue's Feature, Epic and Found under; a read that fails gives ``unknown`` and never stops the blocker (#1110)."""
+
+    try:
+        facts = read_blocker_facts(gateway, issue)
+    except Exception:  # noqa: BLE001 - the blocker is posted with `unknown`
+        return ("unknown",) * 3
+    return facts.feature, facts.epic, facts.found_under
+
+
+def fix_round_blocker(issue: int, pr: int, head: str, maximum: int, facts: tuple[str, str, str] = ("unknown",) * 3) -> str:
     """The ``Type: resource`` Blocked Declaration in the format of ``docs/PROJECT-STATUS.md``."""
 
     next_step = render_next_step(
@@ -179,6 +190,7 @@ def fix_round_blocker(issue: int, pr: int, head: str, maximum: int) -> str:
             "Type: resource\n"
             "Declared by: codex-worker\n"
             f"Blocks: #{issue}\n"
+            f"Feature: {facts[0]}\nEpic: {facts[1]}\nFound under: {facts[2]}\n"
             f"Unblocked when: the findings on PR #{pr} are fixed on the PR branch, or CODEX_FIX_ROUND_MAX is raised, "
             "and the PO posts /unblock\n"
             f"{next_step}\n"
@@ -611,8 +623,10 @@ def _claim(
         if fix is not None and fix.round > fix.maximum:
             # Above the bound nothing starts and the item waits for the PO; it is not moved to Claude.
             assert resume.pr is not None
+            facts = _blocker_facts(gateway, issue)
             posted = write_marker(gateway, issue, "fix-round-max", [("pr", str(resume.pr))],
-                                  body=fix_round_blocker(issue, resume.pr, fix.reviewed_head, fix.maximum),
+                                  body=fix_round_blocker(issue, resume.pr, fix.reviewed_head, fix.maximum,
+                                                         facts),
                                   once=True, dry_run=dry_run, settings=settings, env=env)  # fmt: skip
             if posted.result not in ("written", "already", "dry-run"):
                 log(f"[CODEX WORKER] #{issue}: fix-round blocker not written: {posted.error}")

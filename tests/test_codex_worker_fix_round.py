@@ -354,3 +354,55 @@ def test_fix_round_blocker_names_the_unblock_command_and_not_a_bare_hand_fix():
     for broken in (line.replace("`/unblock`", ""), line.replace("#5", "#"), line.split("; then")[0] + "."):
         with pytest.raises(NextStepError):
             parse(broken)
+
+
+# ── Feature, Epic and Found under on the fix-round blocker (issue #1110) ─────────────────
+
+
+def _fix_round_blocker_after_max(gh, settings, monkeypatch, issues):
+    handed_off(gh, H4, fix=H3)
+    for head in (H1, H2, H3, H4):
+        gh.review(12, head)
+    if issues is not None:
+        monkeypatch.setattr(gh, "issue_body", lambda n: issues[n][0], raising=False)
+        monkeypatch.setattr(gh, "issue_labels", lambda n: issues[n][1], raising=False)
+        monkeypatch.setattr(gh, "issue_native_type", lambda n: "", raising=False)
+        monkeypatch.setattr(gh, "issue_title", lambda n: issues[n][2], raising=False)
+    do_claim(gh, settings, run="r2", gate=Gate())
+    [blocker] = blockers(gh)
+    return blocker["body"]
+
+
+def _lines_after_blocks(body):
+    lines = body.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("Blocks:"))
+    return lines[start + 1:start + 4]
+
+
+def test_1110_the_fix_round_blocker_writes_feature_epic_and_found_under_after_blocks():
+    body = codex_worker.fix_round_blocker(5, 12, "a" * 40, 3, ("#20 F", "#10 E", "none"))
+
+    assert body.splitlines()[3:7] == ["Blocks: #5", "Feature: #20 F", "Epic: #10 E", "Found under: none"]
+    assert _lines_after_blocks(codex_worker.fix_round_blocker(5, 12, "a" * 40, 3)) == [
+        "Feature: unknown", "Epic: unknown", "Found under: unknown"]
+
+
+def test_1110_the_posted_blocker_shows_the_facts_read_and_is_still_a_declaration(gh, settings, monkeypatch):
+    from headless_pr_workflow.dispatcher.session_blocker import read_declaration
+
+    issues = {5: ("Parent epic: #10\nFeature group: #20\n", ["type:story"], "S"), 10: ("", ["type:epic"], "Epic ten"),
+              20: ("Parent epic: #10\n", ["type:feature"], "Feature twenty")}  # fmt: skip
+    body = _fix_round_blocker_after_max(gh, settings, monkeypatch, issues)
+
+    assert _lines_after_blocks(body) == ["Feature: #20 Feature twenty", "Epic: #10 Epic ten", "Found under: none"]
+    assert read_declaration(body) == {"type": "resource", "declared_by": "codex-worker"}
+
+
+def test_1110_a_failed_fact_read_still_posts_the_blocker_with_unknown(gh, settings, monkeypatch):
+    def fail(_n):
+        raise GatewayError("read issue", "HTTP 502")
+
+    monkeypatch.setattr(gh, "issue_body", fail, raising=False)
+    body = _fix_round_blocker_after_max(gh, settings, monkeypatch, None)
+
+    assert _lines_after_blocks(body) == ["Feature: unknown", "Epic: unknown", "Found under: unknown"]

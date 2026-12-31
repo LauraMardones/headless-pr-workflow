@@ -324,6 +324,14 @@ evidence_resolved() {
                  else false end))' <<< "$target_comments" >/dev/null 2>&1
 }
 
+# po_blocker_facts <issue> <since> <context>: adds the Feature, Epic and Found under lines of the declaration posted at <since> (#1112)
+po_blocker_facts() {
+    local c; c=$(gh api --paginate "repos/$REPO/issues/$1/comments?per_page=100" 2>/dev/null | jq -s 'add // []' 2>/dev/null) || c='[]'
+    jq -c --arg s "$2" --argjson c "${c:-[]}" '
+        def f($k): (.body // "" | gsub("\r"; "") | split("\n") | map(select(startswith($k + ": "))) | first // "" | sub("^[^:]*: *"; ""));
+        ([$c[] | select(.created_at == $s and ((.body // "") | startswith("## Blocked Declaration")))] | last // {}) as $d
+        | . + {feature: ($d | f("Feature")), epic: ($d | f("Epic")), found_under: ($d | f("Found under"))}' <<< "$3" 2>/dev/null || printf '%s' "$3"
+}
 resolved() {
     local event="$1" issue="$2" since="$3" ctx="${4:-}" state comments newest
     if [[ "$event" == dispatch_trigger_stopped ]]; then
@@ -384,6 +392,7 @@ while IFS= read -r rec; do
     fi
 
     context=$(jq -r '.context' <<< "$rec")
+    [[ "$event" == po_blocker && -n "$since" ]] && context=$(po_blocker_facts "$issue" "$since" "$context")
     if $DRY_RUN; then
         echo "[DRY RUN] Would notify Slack: $event $context" >&2
         echo "$rec" >> "$NEXT"

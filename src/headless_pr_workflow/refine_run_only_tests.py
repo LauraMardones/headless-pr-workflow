@@ -44,7 +44,37 @@ _PY_STARTS = re.compile(
     r"|\.run\(|\.run_script\(|\.call\(|check_output|(?<![\w.])(?:ba)?sh(?![\w.])|\bpython3?\s+-m\b|[\"']-m[\"']"
 )
 # Shell: a line that only prints or reads a file does not run it.
-_SH_READERS = {"grep", "egrep", "cat", "echo", "printf", "head", "tail", "wc", "test", "[", "[[", "ls", "diff"}
+_SH_READERS = {"grep", "egrep", "cat", "echo", "head", "tail", "wc", "test", "[", "[[", "ls", "diff"}
+
+
+_SEARCHERS = {"search", "match", "fullmatch", "findall", "finditer", "count", "find", "startswith", "endswith"}
+
+
+def _searched(node: ast.AST) -> list[ast.expr]:
+    """Operands of a comparison, or the arguments of a call that only searches a text."""
+    if isinstance(node, ast.Compare):
+        return [node.left, *node.comparators]
+    func = node.func  # type: ignore[attr-defined]
+    return [*node.args] if isinstance(func, ast.Attribute) and func.attr in _SEARCHERS else []  # type: ignore[attr-defined]
+
+
+def _without_compared_text(text: str) -> str:
+    """`text` with each string literal that is only searched or compared blanked: an operand of a comparison
+    (`assert "bash x" in script`) or an argument of `re.search(...)` or `.startswith(...)`. It has words to look for, so
+    `sh`, `bash` and `python -m` in it start nothing. A string that is any other argument is kept."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return text
+    lines = text.encode().split(b"\n")
+    spans = sorted({(s.lineno, s.col_offset, s.end_lineno, s.end_col_offset)
+                    for n in ast.walk(tree) if isinstance(n, (ast.Compare, ast.Call))
+                    for s in (_searched(n))
+                    if isinstance(s, ast.Constant) and isinstance(s.value, str) and s.end_lineno is not None},
+                   reverse=True)
+    for l1, c1, l2, c2 in spans:
+        lines[l1 - 1:l2] = [lines[l1 - 1][:c1] + b" " + lines[l2 - 1][c2:]]
+    return b"\n".join(lines).decode()
 
 
 def _runnable(path: str) -> bool:
@@ -59,7 +89,18 @@ def _names(path: str) -> list[str]:
     if path.startswith("src/") and path.endswith(".py"):
         dotted = path[len("src/"):-len(".py")].removesuffix("/__init__").replace("/", ".")
         names.append(dotted)
+    folder = posixpath.basename(posixpath.dirname(path))
+    if folder.endswith("-bin"):  # a test puts the folder on `PATH` through its variable, e.g. `$APP_TOKEN_BIN`
+        names.append(folder.replace("-", "_").upper())
     return names
+
+
+def _package_run(path: str) -> str:
+    """Pattern of `-m <package>` for the `__main__.py` at `path` under `src/`, else empty; `-m pkg.module` is no match."""
+    if not (path.startswith("src/") and path.endswith("/__main__.py")):
+        return ""
+    package = re.escape(path[len("src/"):-len("/__main__.py")].replace("/", "."))
+    return rf"(?<![\w-])-m[\"']?[\s,]+[\"']?{package}(?![\w.])"
 
 
 def _named(text: str, names: list[str]) -> bool:
@@ -79,12 +120,13 @@ def _named(text: str, names: list[str]) -> bool:
 def _runs(path: str, text: str, changed: set[str]) -> set[str]:
     """Changed files that a test source names while it starts a program or loads a file."""
     if path.endswith(".py"):
-        if not _PY_STARTS.search(text):
-            return set()
-        return {c for c in changed if _named(text, _names(c))}
-    lines = [ln for ln in text.splitlines() if ln.split(None, 1)[:1] and ln.split(None, 1)[0] not in _SH_READERS
-             and not ln.lstrip().startswith("#")]
-    return {c for c in changed if _named("\n".join(lines), _names(c))}
+        body, starts = text, bool(_PY_STARTS.search(_without_compared_text(text)))
+    else:
+        lines = [ln for ln in text.splitlines() if ln.split(None, 1)[:1] and ln.split(None, 1)[0] not in _SH_READERS
+                 and not ln.lstrip().startswith("#")]
+        body, starts = "\n".join(lines), True
+    return {c for c in changed
+            if (starts and _named(body, _names(c))) or (_package_run(c) and re.search(_package_run(c), body))}
 
 
 def run_only_tests(paths: list[str], sources: dict[str, str]) -> dict[str, str]:

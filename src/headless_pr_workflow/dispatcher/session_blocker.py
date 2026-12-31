@@ -591,10 +591,13 @@ def _next_step_line(command: str, number: str, where: str, then: str) -> str:
         return ""
 
 
+UNKNOWN_FACT = "unknown"
+
+
 def blocker_declaration(kind: str, issue: int, title: str, declared_by: str, *, type_: str = "", step: str = "",
                         marker: str = "", reason: str = "", unblocked_when: str = "", state: str = "",
                         next_step: tuple[str, str, str, str] = ("", "", "", ""), draft_pr: str = "",
-                        executor: str = "") -> dict[str, Any]:
+                        executor: str = "", facts: tuple[str, str, str] = (UNKNOWN_FACT,) * 3) -> dict[str, Any]:
     """The Blocked Declaration the dispatcher posts after a failed step, as ``{body, type, unblocked_when, state, ...}``.
 
     One rule for the three paths that post one (issue #684): ``conflict`` (a WIP limit or file overlap: type
@@ -603,7 +606,8 @@ def blocker_declaration(kind: str, issue: int, title: str, declared_by: str, *, 
     is ``(command, number, where, then)``. ``register`` says whether the caller queues the ``po_blocker`` event.
     ``draft_pr`` (a failed ``/implement`` session whose linked open PR, read when the blocker is posted, is a draft) with
     a ``claude-code-`` ``executor`` gives a mid-cycle ``/implement`` blocker with no caller-named next step (the
-    conflict round names its own) the ``/unblock`` condition and next step (issue #880).
+    conflict round names its own) the ``/unblock`` condition and next step (issue #880). ``facts`` is the issue's
+    ``(Feature, Epic, Found under)`` from the shared reader (issue #1110); the caller reads them, a part not read is ``unknown``.
     """
 
     n = str(issue)
@@ -629,6 +633,7 @@ def blocker_declaration(kind: str, issue: int, title: str, declared_by: str, *, 
         raise ValueError(f"kind must be one of {', '.join(BLOCKER_KINDS)}: {kind}")
     line = _next_step_line(*next_step)
     body = (f"## Blocked Declaration\nType: {type_}\nDeclared by: {declared_by}\nBlocks: #{n} — {title}\n"
+            f"Feature: {facts[0]}\nEpic: {facts[1]}\nFound under: {facts[2]}\n"
             f"Unblocked when: {unblocked_when}\nOwner: PO (@LauraMardones)\nState of in-progress work: {state}")
     if line:
         body += "\n" + line

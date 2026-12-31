@@ -23,6 +23,7 @@ evaluate = rule["evaluate"]
 IMPORTER = "from headless_pr_workflow.dispatcher import facts\n\ndef test_x():\n    assert facts\n"
 PKG = "src/headless_pr_workflow"
 FACTS, WORKER, SCRIPT = f"{PKG}/dispatcher/facts.py", f"{PKG}/dispatcher/codex_worker.py", "scripts/refine-check"
+DISPATCHER_MAIN, CLI_MAIN = f"{PKG}/dispatcher/__main__.py", f"{PKG}/cli/__main__.py"
 THREE_712 = ("test_codex_reserve", "test_codex_review_fix_cycle", "test_dispatcher_parity_in_flight")
 
 
@@ -153,6 +154,55 @@ def test_the_import_half_ignores_a_changed_test_or_doc_path():
     assert evaluate(["docs/x.md", "tests/test_b.py"], {"tests/test_a.py": runs})[0] == "pass"
 
 
+# --- other ways to run a changed file (#1127) --------------------------------------
+
+MADE_UP = "src/made_up_pkg/sub/__main__.py"
+
+
+@pytest.mark.parametrize("text", [
+    'import subprocess\n\ndef test_x():\n    subprocess.run(["python", "-m", "made_up_pkg.sub"])\n',
+    'import subprocess\n\ndef test_x():\n    subprocess.run(\n        ["python", "-m",\n         "made_up_pkg.sub"])\n',
+    'CMD = "python3 -m made_up_pkg.sub --flag"\n',
+    "def test_x():\n    run(f'{PY} -m made_up_pkg.sub')\n",
+])
+def test_python_dash_m_package_runs_its_main_for_any_package(text):
+    status, detail = evaluate([MADE_UP], {"tests/test_a.py": text})
+    assert status == "fail" and f"tests/test_a.py runs {MADE_UP}" in detail
+
+
+def test_a_shell_test_that_runs_dash_m_package_must_list_it_and_a_run_through_a_fake_counts():
+    sh = "python3 -m made_up_pkg.sub\n"
+    assert evaluate([MADE_UP], {"tests/test_a.sh": sh})[0] == "fail"
+    sources = {"tests/fakes.py": 'import subprocess\nsubprocess.run(["python", "-m", "made_up_pkg.sub"])\n',
+               "tests/test_b.py": "from tests.fakes import x\n"}
+    assert "tests/test_b.py" in rule["run_only_tests"]([MADE_UP], sources)
+
+
+@pytest.mark.parametrize("text", [
+    'import subprocess\nsubprocess.run(["python", "-m", "made_up_pkg.sub.module"])\n',
+    'import subprocess\nsubprocess.run(["python", "-m", "made_up_pkg.sub_other"])\n',
+    'from made_up_pkg.sub import facts\n\ndef test_x():\n    assert facts\n',
+    'import subprocess\nsubprocess.run(["python", "-m", "made_up_pkg"])\n',
+])
+def test_only_the_package_itself_counts_as_a_run_of_its_main(text):
+    assert evaluate([MADE_UP], {"tests/test_a.py": text})[0] == "pass"
+
+
+def test_a_printf_line_that_writes_a_script_path_is_a_run_but_grep_cat_and_comments_are_not():
+    printf = "printf 'BIN=%q\\n' \"$DIR/scripts/hpw\" > runner.sh\nbash runner.sh\n"
+    assert evaluate(["scripts/hpw"], {"tests/test_a.sh": printf})[0] == "fail"
+    for line in ('grep -q x scripts/hpw', 'cat scripts/hpw', '# scripts/hpw runs here'):
+        assert evaluate(["scripts/hpw"], {"tests/test_a.sh": line + "\n"})[0] == "pass"
+
+
+def test_the_app_token_folder_variable_counts_as_running_the_gh_wrapper_but_a_own_fake_does_not():
+    gh = "scripts/lib/app-token-bin/gh"
+    uses = 'import subprocess\nsubprocess.run(["bash", "-c", "PATH=$APP_TOKEN_BIN:$PATH gh api x"])\n'
+    assert evaluate([gh], {"tests/test_a.py": uses})[0] == "fail"
+    own = 'import subprocess\nsubprocess.run(["bash", "-c", "gh api x"])\nFAKE = "#!/bin/sh\\necho gh\\n"\n'
+    assert evaluate([gh], {"tests/test_a.py": own})[0] == "pass"
+
+
 # --- the repository's real test files (AC 6) ---------------------------------------
 
 def real_sources():
@@ -167,6 +217,15 @@ def real_sources():
     (SHIM, "tests/test_refine_run_only_tests.py"),  # runpy.run_path
     (WORKER, "tests/test_codex_worker.py"),  # an import
     (WORKER, "tests/test_codex_review_fix_cycle.py"),  # the #712 case, through a fake
+    (DISPATCHER_MAIN, "tests/test_dispatcher_admission.py"),  # "-m", "headless_pr_workflow.dispatcher"
+    (DISPATCHER_MAIN, "tests/test_dispatcher_conflict_round_rule.py"),
+    (DISPATCHER_MAIN, "tests/test_dispatcher_poll_pagination.sh"),  # a shell test
+    (DISPATCHER_MAIN, "tests/test_catch_all.py"),  # only through tests/dispatcher_fakes.py
+    (CLI_MAIN, "tests/test_dispatcher_in_flight_facts.py"),
+    (CLI_MAIN, "tests/test_next_action.py"),  # an accepted false alarm: it fakes subprocess.run
+    (CLI_MAIN, "tests/test_catch_all.py"),  # only through tests/dispatcher_fakes.py
+    ("scripts/hpw", "tests/test_dispatcher_invoke_resume.sh"),  # printf writes the path into a runner script
+    ("scripts/lib/app-token-bin/gh", "tests/test_dispatcher_app_token.py"),  # $APP_TOKEN_BIN first on PATH
 ])
 def test_known_real_test_files_that_import_or_run_a_changed_file_are_found(changed, test):
     sources = real_sources()
@@ -175,6 +234,47 @@ def test_known_real_test_files_that_import_or_run_a_changed_file_are_found(chang
     assert test in found and found[test] == changed
     status, detail = evaluate([changed], sources)
     assert status == "fail" and f"{test} runs {changed}" in detail
+
+
+@pytest.mark.parametrize("words", ["bash scripts/made_up_tool", "sh scripts/made_up_tool", "python -m pytest scripts/made_up_tool"])
+@pytest.mark.parametrize("form", ["assert {q} in text", "assert text.startswith({q})", "assert re.search({q}, text)", "assert text == {q}"])
+def test_a_test_that_only_compares_or_searches_a_command_text_is_not_a_run(words, form):
+    body = form.format(q=repr(words))
+    text = f"import re\n\ndef test_x(text):\n    {body}\n"
+    assert evaluate(["scripts/made_up_tool"], {"tests/test_a.py": text}) == ("pass", "0 run-only test files listed")
+
+
+@pytest.mark.parametrize("text", [
+    'import subprocess\n\ndef test_x():\n    subprocess.run(["scripts/made_up_tool"])\n',
+    'def test_x(h):\n    h.run("made_up_tool")\n',
+    'def test_x(run):\n    run(["bash", "scripts/made_up_tool"])\n',
+    'def test_x(run):\n    run(["sh", "scripts/made_up_tool"])\n',
+    'def test_x(run):\n    run(["python", "-m", "scripts/made_up_tool"])\n',
+    'def test_x(run, text):\n    assert "bash scripts/made_up_tool" in text\n    run("bash scripts/made_up_tool")\n',
+])
+def test_a_real_run_beside_or_without_a_compared_text_is_still_found(text):
+    assert evaluate(["scripts/made_up_tool"], {"tests/test_a.py": text})[0] == "fail"
+
+
+def test_a_real_run_through_an_imported_helper_is_still_found_when_the_test_only_compares_text():
+    sources = {"tests/helper.py": 'import subprocess\n\ndef go():\n    subprocess.run(["bash", "scripts/made_up_tool"])\n',
+               "tests/test_a.py": 'from tests.helper import go\n\ndef test_x(t):\n    assert "bash scripts/made_up_tool" in t\n'}
+    assert "tests/test_a.py runs scripts/made_up_tool" in evaluate(["scripts/made_up_tool"], sources)[1]
+
+
+@pytest.mark.parametrize("changed, test", [
+    ("scripts/hpw", "tests/test_codex_review_bookkeeping_workflow.py"),
+    ("scripts/hpw", "tests/test_issue_parent_note_workflow.py"),
+    *[("scripts/dispatcher-workflow-step.sh", f"tests/{n}.py") for n in (
+        "test_board_writer_docs", "test_issue_parent_note_workflow", "test_dispatcher_workflow_checkout",
+        "test_dispatcher_workflow_allowance")],
+    *[(c, "tests/test_token_saving_command_docs.py") for c in (
+        "scripts/refine-check", "scripts/merge-gate-summary", "scripts/ac-summary.sh", "scripts/session-summary.sh",
+        "scripts/dispatcher-change-check.sh")],
+])
+def test_real_test_files_that_only_hold_a_command_as_text_are_not_required(changed, test):
+    sources = real_sources()
+    assert test in sources and test not in rule["run_only_tests"]([changed], sources)
 
 
 # --- wiring and counting through run_checks ----------------------------------------

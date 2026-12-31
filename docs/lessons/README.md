@@ -36,6 +36,9 @@ A lens uses the tag `lens-<lens file stem>`, added to the `Topic tags:` line by 
 
 ## Index
 
+- [`check-parent-before-counting.md`](check-parent-before-counting.md) — Verify parentage before counting an Epic's children — Tags: workflow, verify-closure
+- [`credential-switch-covers-inheriting-scripts.md`](credential-switch-covers-inheriting-scripts.md) — A credential switch covers every script that inherits the credential — Tags: workflow, implement, dispatcher
+- [`decision-states-across-the-workflow.md`](decision-states-across-the-workflow.md) — Trace each new decision state through the whole workflow during refinement — Tags: workflow, refine, review, dispatcher
 - [`local-tests-focused-files.md`](local-tests-focused-files.md) — Name the focused test files; CI `pytest` on the PR head is their evidence — Tags: workflow, implement
 - [`next-step-names-an-accepted-command.md`](next-step-names-an-accepted-command.md) — A next step must name a command its target accepts — Tags: workflow, implement, review
 - [`partial-read-is-not-empty.md`](partial-read-is-not-empty.md) — A partial read failure is not an empty result — Tags: workflow, implement, dispatcher
@@ -44,6 +47,7 @@ A lens uses the tag `lens-<lens file stem>`, added to the `Topic tags:` line by 
 - [`shell-size-ceiling-before-push.md`](shell-size-ceiling-before-push.md) — Check the shell size ceiling before pushing a change to dispatcher-invoke.sh — Tags: workflow, implement, dispatcher
 - [`status-from-live-source.md`](status-from-live-source.md) — Report a status only from a live read — Tags: workflow, refine, implement, review, merge, verify-closure
 - [`test-fakes-match-live-facts.md`](test-fakes-match-live-facts.md) — A test fake uses the values the real system produces — Tags: workflow, implement, review
+- [`timeout-stops-the-process-tree.md`](timeout-stops-the-process-tree.md) — A timeout must stop the whole process tree — Tags: product, implement
 
 ## Promoted
 
