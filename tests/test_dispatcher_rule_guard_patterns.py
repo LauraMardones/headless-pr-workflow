@@ -12,7 +12,7 @@ from headless_pr_workflow.dispatcher.rules import RULES, CopyException, Rule
 
 ROOT = Path(__file__).resolve().parents[1]
 BY_NAME = {rule.name: rule for rule in RULES}
-PATTERN_RULES = ("linked_pr_lookup", "po_unblock", "open_blocker")
+PATTERN_RULES = ("linked_pr_lookup", "po_unblock", "open_blocker", "decision_documents")
 
 # AC 1: the copies as they read on `main` at 6a8e788, each inside the function it stood in.
 COPIES_AT_6A8E788 = [
@@ -115,6 +115,8 @@ COPIES_AT_6A8E788 = [
      '            return None\n'),
     ("open_blocker", "src/headless_pr_workflow/dispatcher/in_flight.py",
      '_TYPE_EXTERNAL = re.compile(r"^[ \\t]*Type:\\s*external\\b", re.M | re.I)\n'),
+    ("decision_documents", "scripts/dispatcher-merge.sh",  # line 88, removed by #1125
+     'decision_files=$(grep -E \'^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\\.md$|docs/lessons/)\' <<< "$files" || true)\n'),
 ]
 
 # AC 2: the same copies under another function name, and copies without a name in a jq filter.
@@ -164,6 +166,7 @@ MENTIONS = [
      'A reply ``"## Blocked Declaration" in body`` is the old copy; ``re.compile(r"^\\s*/unblock\\s*$")`` too.\n'
      '"""\n'
      'HELP = "Write Closes #5 in the PR body, then reply /unblock."\n'
+     'PO_MERGES = "A PR that changes specs/<n>-<slug>/, docs/decisions/ADR-*.md or docs/lessons/ waits for the PO."\n'
      'def declaration(kind: str) -> str:\n'
      '    # "## Blocked Declaration" in body is how a copy read it.\n'
      '    lines = ["## Blocked Declaration", f"Type: {kind}", "Next step: /unblock"]\n'
@@ -262,3 +265,26 @@ def test_ac4_an_exception_allows_its_function_only(tmp_path: Path) -> None:
 def test_ac5_a_comment_a_help_text_or_a_message_does_not_fail_the_guard(tmp_path: Path, rel: str, text: str) -> None:
     write(tmp_path, rel, text)
     assert rule_guard.find_pattern_copies(tmp_path, without_exceptions(*PATTERN_RULES)) == []
+
+
+@pytest.mark.parametrize("line", [
+    COPIES_AT_6A8E788[-1][2],
+    "documents=$(grep -E '^docs/lessons/' <<< \"$files\")\n",
+    "documents=$(grep -E 'docs/decisions/ADR-.*' <<< \"$files\")\n",
+    "jq -r '.[] | select(test(\"^specs/[0-9]+-[^/]+/\"))'\n",
+])
+def test_1125_ac5_the_guard_fails_when_the_merge_script_gets_a_decision_document_pattern_again(tmp_path: Path,
+                                                                                              line: str) -> None:
+    script = (ROOT / "scripts" / "dispatcher-merge.sh").read_text(encoding="utf-8")
+    write(tmp_path, "scripts/dispatcher-merge.sh", script)
+    assert copies(tmp_path, "decision_documents", "scripts/dispatcher-merge.sh") == []  # the script today
+    write(tmp_path, "scripts/dispatcher-merge.sh", script.replace("if [[ -n \"$decision_files\" ]]; then\n",
+                                                                  line + "if [[ -n \"$decision_files\" ]]; then\n"))
+    (problem,) = copies(tmp_path, "decision_documents", "scripts/dispatcher-merge.sh")
+    assert f"(owner {BY_NAME['decision_documents'].owner})" in problem
+
+
+def test_1125_refine_check_is_the_one_listed_exception_and_leaves_out_lessons() -> None:
+    (exception,) = BY_NAME["decision_documents"].copy_exceptions
+    assert (exception.path, exception.function) == ("scripts/refine-check", "DECISION_DOCUMENT")
+    assert "docs/lessons/" not in (ROOT / exception.path).read_text(encoding="utf-8").split("DECISION_DOCUMENT = ")[1][:80]
