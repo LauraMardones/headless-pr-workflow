@@ -288,6 +288,11 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 **Chosen:** For each criterion, state the setup, observable pass condition and evidence source in advance. If a required event might never happen, state what to do in that case. Only equivalent evidence specified in advance can substitute for the event. Without evidence the criterion remains unverified.
 **Rejected:** Always waiting for the event even when an agreed substitute proves the same outcome, or treating the absence of an event as proof of success.
 
+### A mechanical check for an evidence line — 2026-12-31 (PO)
+
+**Chosen:** For new or changed criteria, `scripts/spec-check` and `scripts/refine-check` reject a missing or blank verification line at their respective levels. The author and reviewer judge whether the evidence is adequate and the outcomes independent.
+**Rejected:** Relying on manual inspection for missing lines or asking a text check to judge meaning.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
