@@ -59,6 +59,7 @@ from .cli_common import (_block_of, _BLOCKS, _BRANCH, _emit, _FULL_SHA, GatewayF
                          _positive, _REPO, _SHA, _SHA_OR_DASH)
 from .cli_parser import build_parser
 from .cli_run import (_merge_gates_result, _open_blocker_env, _open_blocker_inputs, _run_admission, _run_catch_all_age, _run_catch_all_numbers, _run_conflict_round,
+                      _run_decision_documents,
                       _run_in_flight, _run_limit_stop, _run_marker, _run_marker_decide, _run_po_unblock, _run_merge_gates, _run_merge_owner_decide,
                       _run_missing_parent_note, _run_no_feature_note,
                       _run_notify, _run_notify_closure, _run_open_blocker_decide, _run_rate_limit, _run_scheduler, _run_state,
@@ -147,6 +148,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _run_in_flight(args, settings or Settings.from_env())  # no gateway: no repository
     if args.block == "conflict-round":
         return _run_conflict_round(args, settings or Settings.from_env())  # decides over facts it is given
+    if (args.block, args.operation) == ("merge-step", "decision-documents"):
+        return _run_decision_documents(args)  # decides over the paths it is given: no repository
     if args.block == "merge-gates":
         return _run_merge_gates(args)  # evaluates through scripts/merge-gate-summary, not the gateway
 

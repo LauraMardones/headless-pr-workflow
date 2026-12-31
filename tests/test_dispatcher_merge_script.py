@@ -10,12 +10,16 @@ import base64
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from headless_pr_workflow.dispatcher import merge_step
 from tests.phase_script_fakes import REPO_ROOT, PhaseHarness, needs_tools
+
+SRC = (REPO_ROOT / "src").as_posix()
 
 pytestmark = needs_tools
 
@@ -115,12 +119,110 @@ def test_lessons_lookalike_paths_are_not_refused(h, path):
     assert run(h).returncode == 0
 
 
-def test_lessons_rule_is_the_existing_regex_line_changed_in_place():
-    lines = (REPO_ROOT / "scripts" / "dispatcher-merge.sh").read_text(encoding="utf-8").splitlines()
-    rule = [line for line in lines if line.startswith("decision_files=")]
-    assert rule == ["decision_files=$(grep -E '^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\\.md$|docs/lessons/)' "
-                    "<<< \"$files\" || true)"]
-    assert len(lines) == 218  # the line count before #862; the rule grew in place (Epic #519)
+# Issue #1125: the merge script asks the one rule (`hpw dispatcher merge-step decision-documents`) for the decision
+# documents among the changed files; it holds no pattern of its own.
+FILE_SETS = {
+    "spec": ["src/a.py", "specs/160-dispatcher/spec.md"],
+    "adr": ["docs/decisions/ADR-013-x.md"],
+    "lesson": ["AGENTS.md", "docs/lessons/x.md"],
+    "several": ["specs/1-a/spec.md", "src/a.py", "docs/decisions/ADR-1.md", "docs/lessons/sub/y.md"],
+    "none": ["src/a.py", "docs/decisions/README.md", "specs/notes.md", "docs/lessonsX.md"],
+    "empty": [],
+}
+REFUSAL = ("/merge blocked for PR #77: the PR changes decision documents (ADR-011; lessons: spec #617); the PO merges "
+           "such PRs personally in GitHub. Files: ")
+
+
+@pytest.mark.parametrize("name", list(FILE_SETS))
+def test_1125_ac1_exit_code_and_message_are_today_s_for_each_file_set(h, name):
+    h.fixture(f"repos/{REPO}/pulls/{PR}/files", [{"filename": path} for path in FILE_SETS[name]])
+    proc = run(h)
+    expected = [path for path in FILE_SETS[name] if re.match(
+        r"^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$|docs/lessons/)", path)]  # the grep pattern of 6a8e788
+    if expected:
+        assert proc.returncode == 3 and proc.stderr == REFUSAL + " ".join(expected) + "\n"
+        assert_no_mutation(h) and h.log("gate.log") == []
+    else:
+        assert proc.returncode == 0 and "decision documents" not in proc.stderr and len(merge_calls(h)) == 1
+
+
+def test_1125_ac2_the_merge_script_contains_no_decision_document_pattern():
+    text = (REPO_ROOT / "scripts" / "dispatcher-merge.sh").read_text(encoding="utf-8")
+    assert "grep -E" not in text and "docs/lessons/)" not in text and "specs/[0-9]" not in text
+    assert "ADR-[" not in text and "dispatcher merge-step decision-documents --input -" in text
+    assert len(text.splitlines()) == 218  # the counted dispatcher shell files do not grow (Epic #519)
+
+
+def broken_hpw(h, body):
+    """An ``hpw`` whose ``dispatcher merge-step decision-documents`` runs ``body``; every other call is the fake's."""
+    path = h.bin / "hpw-broken"
+    path.write_text('#!/usr/bin/env bash\nif [[ "$1 $2 $3" == "dispatcher merge-step decision-documents" ]]; then\n'
+                    f'    cat > /dev/null; {body}\nfi\nexec "{(h.bin / "hpw").as_posix()}" "$@"\n',
+                    encoding="utf-8", newline="\n")
+    path.chmod(0o755)
+    return {"HPW_BIN": path.as_posix()}
+
+
+@pytest.mark.parametrize("body", [
+    'echo \'{"ok": false, "result": "unreadable", "files": null}\'; exit 3',  # the command reports unreadable input
+    "echo 'Traceback (most recent call last)' >&2; exit 1",                  # the command crashed
+    "exit 0",                                                                # an empty answer is no "none"
+    "echo 'not json'; exit 0",
+    'echo \'{"ok": true, "files": "docs/lessons/x.md"}\'; exit 0',           # files is not a list
+    'echo \'{"ok": true, "files": [1]}\'; exit 0',
+    'echo \'{"ok": true}\'; exit 0',
+    'echo \'{"ok": true, "files": []}{"ok": true, "files": []}\'; exit 0',  # two answers
+    'echo \'{"ok": false, "files": []}\'; exit 0',
+])
+def test_1125_ac3_a_failed_or_unreadable_answer_stops_the_script_without_a_merge(h, body):
+    h.fixture(f"repos/{REPO}/pulls/{PR}/files", [{"filename": "docs/lessons/x.md"}])
+    proc = h.run("dispatcher-merge.sh", "--pr", str(PR), "--repo", REPO, env_overrides=broken_hpw(h, body))
+    assert proc.returncode == 1
+    assert proc.stderr.startswith(f"/merge blocked for PR #{PR}: the decision documents among the changed files could "
+                                  "not be read from hpw, so the decision-document rule cannot be checked")
+    assert_no_mutation(h) and h.log("gate.log") == []
+    assert not [line for line in h.log("hpw.log") if line.startswith("hpw merge-owner")]
+
+
+def test_1125_ac3_the_stderr_of_a_failed_command_is_quoted(h):
+    proc = h.run("dispatcher-merge.sh", "--pr", str(PR), "--repo", REPO,
+                 env_overrides=broken_hpw(h, "echo 'ModuleNotFoundError: headless_pr_workflow' >&2; exit 1"))
+    assert proc.returncode == 1 and "ModuleNotFoundError: headless_pr_workflow" in proc.stderr
+
+
+@pytest.mark.parametrize(("raw", "rc", "result"), [(b"\xff\xfe\n", 3, "unreadable"), (b"", 0, "read")])
+def test_1125_the_operation_exits_3_for_input_it_cannot_read(tmp_path, raw, rc, result):
+    proc = subprocess.run([sys.executable, "-m", "headless_pr_workflow.dispatcher", "merge-step", "decision-documents",
+                           "--input", "-"], input=raw, capture_output=True, env={**os.environ, "PYTHONPATH": SRC})
+    out = json.loads(proc.stdout)
+    assert proc.returncode == rc and out["result"] == result and out["files"] == (None if rc else [])
+    missing = subprocess.run([sys.executable, "-m", "headless_pr_workflow.dispatcher", "merge-step",
+                              "decision-documents", "--input", str(tmp_path / "absent")],
+                             capture_output=True, env={**os.environ, "PYTHONPATH": SRC})
+    assert missing.returncode == 3 and json.loads(missing.stdout)["result"] == "unreadable"
+    invalid = subprocess.run([sys.executable, "-m", "headless_pr_workflow.dispatcher", "merge-step",
+                              "decision-documents", "--repo"], capture_output=True, env={**os.environ, "PYTHONPATH": SRC})
+    assert invalid.returncode == 2
+
+
+# AC 4: the same files through the real merge script with the real scripts/hpw, and through the merge step, give one
+# answer. The real hpw starts ``gh`` through Python's subprocess; on Windows that finds only ``gh.exe`` (issue #384).
+@pytest.mark.skipif(os.name == "nt", reason="on Windows the real hpw cannot run the bash gh fake (needs gh.exe)")
+@pytest.mark.parametrize("name", list(FILE_SETS))
+def test_1125_ac4_the_real_merge_script_and_the_merge_step_give_one_answer(h, name, tmp_path):
+    shim = h.bin / "python"  # scripts/hpw runs `python -m headless_pr_workflow.dispatcher`
+    shim.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "$@"\n', encoding="utf-8", newline="\n")
+    shim.chmod(0o755)
+    h.set("gh_fail_stderr", "HTTP 403: stop after the decision-document rule\n")
+    h.fixture(f"repos/{REPO}/pulls/{PR}/files", [{"filename": path} for path in FILE_SETS[name]])
+    proc = h.run("dispatcher-merge.sh", "--pr", str(PR), "--repo", REPO,
+                 env_overrides={"HPW_BIN": (REPO_ROOT / "scripts" / "hpw").as_posix()})
+    (tmp_path / "stderr").write_text(proc.stderr, encoding="utf-8")
+    documents = merge_step.decision_documents(FILE_SETS[name])
+    script_says = merge_step.decide_merge({"merge_rc": proc.returncode})["outcome"] == "decision_documents"
+    assert script_says == bool(documents)
+    assert merge_step.files_line(str(tmp_path / "stderr")) == " ".join(documents)
+    assert h.posts == [] and h.log("gate.log") == []
 
 
 def test_graphql_preflight_failure_makes_no_mutation(h):

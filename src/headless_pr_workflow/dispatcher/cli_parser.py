@@ -144,6 +144,8 @@ def build_parser() -> argparse.ArgumentParser:
     ms_owner.add_argument("--head", required=True)
     ms_owner.add_argument("--cause", default="")
     ms_owner.add_argument("--log-prefix", default="")
+    ms_documents = merge_step_ops.add_parser("decision-documents", add_help=False)  # the one rule (#1125)
+    ms_documents.add_argument("--input", default="-")  # the changed paths, one per line; "-" reads stdin
 
     # The cleanup outcome and the cleanup retry (#754).
     cleanup_block = blocks.add_parser("cleanup-retry", add_help=False)

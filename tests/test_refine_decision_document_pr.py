@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
 import re
 import subprocess
 import sys
@@ -29,9 +31,8 @@ def _refine_check():
     return module
 
 
-def _shell_pattern() -> str:
-    text = (ROOT / "scripts" / "dispatcher-merge.sh").read_text(encoding="utf-8")
-    return re.search(r"decision_files=\$\(grep -E '([^']+)'", text).group(1)
+def _shell_has_no_pattern() -> bool:
+    return "grep -E" not in (ROOT / "scripts" / "dispatcher-merge.sh").read_text(encoding="utf-8")
 
 
 def _alternatives(pattern: str) -> set[str]:
@@ -43,9 +44,11 @@ def _alternatives(pattern: str) -> set[str]:
 
 
 def _shell_matches(path: str) -> bool:
-    pattern = _shell_pattern()
-    result = subprocess.run(["grep", "-E", pattern], input=path + "\n", capture_output=True, text=True)
-    return result.returncode == 0
+    """The merge script's answer: it asks `hpw dispatcher merge-step decision-documents` (#1125)."""
+    result = subprocess.run([sys.executable, "-m", "headless_pr_workflow.dispatcher", "merge-step", "decision-documents",
+                             "--input", "-"], input=path + "\n", capture_output=True, text=True,
+                            env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
+    return result.returncode == 0 and json.loads(result.stdout)["files"] == [path]
 
 
 @pytest.mark.parametrize("kind", ["story", "task", "bug"])
@@ -80,7 +83,7 @@ def test_lessons_is_the_only_difference_between_the_refine_check_and_merge_rules
     refine = _alternatives(_refine_check().DECISION_DOCUMENT.pattern)
     assert len(refine) >= 2
     assert _alternatives(merge_step.DECISION_DOCUMENT.pattern) == refine | {LESSONS}
-    assert _alternatives(_shell_pattern()) == refine | {LESSONS}
+    assert _shell_has_no_pattern()
     assert LESSONS not in refine
 
 

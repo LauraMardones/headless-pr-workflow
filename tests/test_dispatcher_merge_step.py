@@ -9,8 +9,6 @@
 from __future__ import annotations
 
 import json
-import re
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -458,11 +456,11 @@ def test_862_a_lessons_pr_gets_the_decision_documents_blocker_naming_its_files(s
     ("docs/lessonsX.md", False), ("docs/other/lessons/x.md", False), ("docs/lessons", False),
     ("specs/9-x/spec.md", True), ("docs/decisions/ADR-1.md", True), ("AGENTS.md", False),
 ])
-def test_862_decision_document_rule_matches_the_shell_rule(path, expected):
-    text = (Path(__file__).resolve().parents[1] / "scripts" / "dispatcher-merge.sh").read_text(encoding="utf-8")
-    pattern = re.search(r"grep -E '([^']+)'", text).group(1)
-    shell = subprocess.run(["grep", "-E", pattern], input=path + "\n", capture_output=True, text=True).returncode == 0
-    assert bool(merge_step.DECISION_DOCUMENT.search(path)) == expected == shell
+def test_862_the_decision_documents_operation_answers_the_one_rule(path, expected, settings, capsys, tmp_path):
+    (tmp_path / "paths").write_text(f"AGENTS.md\n{path}\n\n", encoding="utf-8")  # the merge script's input (#1125)
+    rc, out = run(Gateway(), settings, capsys, "decision-documents", "--input", str(tmp_path / "paths"))
+    assert rc == 0 and out["ok"] is True and out["files"] == ([path] if expected else [])
+    assert bool(merge_step.DECISION_DOCUMENT.search(path)) == expected
 
 
 def test_778_a_merge_owner_record_that_cannot_be_written_posts_the_resource_blocker(settings, capsys):
