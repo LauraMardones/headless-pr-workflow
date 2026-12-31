@@ -263,6 +263,11 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 **Chosen:** A `scripts/refine-check` test runs the check against the repository's real test files, besides the made-up examples. This is the mitigation the PO confirmed in the pre-mortem.
 **Rejected:** Made-up examples only — in PR #1068 they passed while real test files were missed, such as `tests/test_dispatcher_merge_script.py`.
 
+### One Feature for separate verdicts and evidence — 2026-12-31 (PO)
+
+**Chosen:** Put #1146 and #1147 in one new Feature under #418. A reviewer needs a separate verdict for each outcome that can pass or fail independently and a way to know in advance what proves it. This confirms [the answer on #1146](https://github.com/LauraMardones/headless-pr-workflow/issues/1146#issuecomment-8259692834).
+**Rejected:** A separate Epic for #1146 or putting #1147 in the learning loop (#617). Both rules apply when the same criterion is written. The review of open issues (#1148) stays separate.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
