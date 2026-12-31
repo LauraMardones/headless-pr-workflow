@@ -315,6 +315,11 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 **Chosen:** Verify E10–E15 with fixed examples and repeatable tests across the five levels. Use the historical version of #306 E4 because the current spec already separates those outcomes.
 **Rejected:** Making closure wait for new issues or a rare live event to demonstrate how criteria are written.
 
+### Exercise the checks early — 2026-12-31 (PO)
+
+**Chosen:** Try a mix of changed and untouched criteria through the real checks early and have a reviewer assess a non-empty but uninformative line.
+**Rejected:** Relying on isolated examples of well-formed criteria alone.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
@@ -431,6 +436,13 @@ Assume #1097 is built, but it fails anyway.
 - **Risk:** The review argues about when a path is only text. **Mitigation:** The case covers only a test file that starts no program and loads no file (Decisions → "'Only text' means a test file that runs nothing").
 - **Risk:** The check passes its made-up examples but misses a real test file. **Mitigation:** A test runs the check against the repository's real test files (Decisions → "E9 is also verified against the real test files").
 - **Risk:** False alarms make a story look too large. **Accepted:** The story can be kept together with a written reason and at least `executor:claude-code-sonnet` (`Split decision: keep together because …`).
+
+Lessons read: `docs/lessons/run-the-real-chain-early.md`
+
+### Separate verdicts and evidence — 2026-12-31
+
+- **Risk:** A small edit blocks an entire spec or issue because older criteria lack evidence lines. **Mitigation:** Early on, run the mixed example from E15 through both real checks. Edit one criterion and leave its neighbour untouched. This uses the existing runtime and account.
+- **Risk:** A line saying “tested” passes the text check and a reviewer accepts it as proof. **Mitigation:** Have the reviewer explain which setup, expected result and source are missing in that example. The mechanical check cannot make that judgment.
 
 Lessons read: `docs/lessons/run-the-real-chain-early.md`
 
