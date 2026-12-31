@@ -5,6 +5,8 @@
 
 ## Goal
 
+Reduce interruptions for the PO while keeping new scope under the PO's control. From 24 to 31 December 2026 the PO counted 25 stops. Of 16 decision stops, 15 asked where a finding belonged. The PO answered ten decision stops and followed the recommendation nine times. Agreement in past cases gives no authority to decide new scope.
+
 Work found outside an Epic's scope needs a home that outlives every Epic. Epic #504 delivers the mechanism that files such work as catch-all issues; this Epic is where they land. It holds the catch-all Feature, lists the maintenance the Tech Lead refines there without asking the PO, and never closes. Until it exists, #504's F1 (#513) and F2 (#514) cannot start: every catch-all issue needs this Epic's and its catch-all Feature's numbers, and the sort needs the maintenance list. For the PO, technical debt that is maintenance is paid as it is found, ahead of other Epic work, and only a finding that needs a new criterion reaches the PO.
 
 Spec #504 calls the catch-all "slask"; the two words name the same thing.
@@ -13,13 +15,13 @@ The scope change of 2026-12-05 answers four catch-all findings that waited for t
 
 A second scope change of 2026-12-05 answers two more. When a dispatcher draft stops, the PO is told to reply `/unblock` and let the dispatcher continue it, not to start a manual `/implement` that leaves a head the dispatcher cannot merge (#724). The dispatcher workflow sets one commit identity before any session starts, so no session spends turns on it (#732).
 
-The scope change of 2026-12-06 adds a fourth outcome to the catch-all sort: the PO one-off (#787). Sometimes a merged Epic spec already decides the content of a catch-all finding, but no Feature criterion covers it. The PO can approve such a finding with a reply on the issue, and it is refined under the catch-all Feature without another spec change. #787 is the first: an ADR-012 amendment whose content spec #518 decides.
+Since 2026-12-31, the Tech Lead can place a finding under #538 when a merged spec already determines the entire outcome. The issue shows the evidence so the PO can inspect the choice later.
 
 The scope change of 2026-12-09 answers two decision blockers about what happens after the PO's `/unblock`. The blocker that a failed or stopped dispatcher `/implement` session posts on a draft PR tells the PO to reply `/unblock`, not to run a manual `/implement` (#793, E9 widened). A story with an open PR whose refinement is older than the PO's `/unblock` is re-refined by the scheduler, so it never waits without a blocker (#824, E11).
 
 The scope change of 2026-12-13 makes this Epic a container again, as it was always meant to be. It holds the catch-all Feature, the closure exception, the maintenance list M1–M11 and the catch-all sort rules, and nothing else. Since 2026-11-21, PO answers to catch-all decision blockers have become product criteria of this Epic (E4–E11). Their Features are never checked at the closure of the Epic that owns their area. From now on, a fixed list in code names the Epic criteria this spec may have, and a test fails a spec PR that adds another one. An answer that changes scope goes into the spec of the Epic it belongs to, or into a new Epic's spec.
 
-The same change makes the sort fast and useful to the PO. Today a catch-all issue is sorted only when the refinement queue reaches it, with no time bound. The sort can only move it to a refined Feature, and anything else becomes an open question to the PO. Now a separate scheduler step sorts each new catch-all issue first. A decision blocker names a concrete home for the finding, so the PO answers a, b or c. A finding can also move to a Feature that is not refined yet. The PO sees catch-all issues that wait too long in the dispatcher's run log and in Slack.
+The scheduler still sorts each new issue first. The PO receives routine placement questions together each week and urgent questions immediately. The dispatcher shows how long each finding has waited.
 
 ## Scope
 
@@ -38,16 +40,16 @@ In:
 - Continue the draft, not a manual `/implement` (second scope change, 2026-12-05, issue #724): the Merge Takeover text in `docs/TAKEOVER-RULES.md` and `docs/MERGE-POLICY.md`, and the dispatcher's merge-owner-missing blocker, tell the PO to reply `/unblock` and let the dispatcher continue the draft, where that flow applies (#578: a failed dispatcher `/implement` session; a silent stop after `CONTINUE_DRAFT_AFTER_MINUTES`), instead of starting a manual `/implement`. The Merge Takeover stays the path for a head the dispatcher does not own. A Feature under this Epic delivers it and closes as usual.
 - The mid-cycle blocker names `/unblock` (scope change, 2026-12-09, #793): the mid-cycle blocker (`dispatcher-mid-cycle-blocker`) that a failed or stopped dispatcher `/implement` session posts on a draft PR (the cases `continue_reason` continues as `failed`) names the PO's `/unblock` reply and the dispatcher continuing the draft, not a manual `/implement`. The merge-owner-missing blocker keeps the Merge Takeover for its ownerless head and also says that a stopped draft is continued with `/unblock`. It widens E9; the Feature that delivers E9 delivers it.
 - One commit identity for dispatcher sessions (second scope change, 2026-12-05, issue #732): the dispatcher workflow sets git's user name and email to `hpw-automation[bot]` and `359569321+hpw-automation[bot]@users.noreply.github.com` once, before any session it starts, with a test. A Feature under this Epic delivers it and closes as usual.
-- The PO one-off (scope change, 2026-12-06, issue #787): a fourth outcome of the catch-all sort, next to Moved, Maintenance and Decision. A catch-all finding that is not allowed maintenance is refined under the catch-all Feature, with no spec change, when a merged Epic spec already decides its content and the PO approves it with a `Decision` reply on the issue. The sort entry names that spec and its decisions, and links the PO's reply. `scripts/refine-check` reads the linked comment. It passes the entry only when the comment is on the same issue, the PO's account wrote it, and it starts with `Decision`. It fails when the comment cannot be read. E2 covers the one-off.
+- After checking Moved and Maintenance, the Tech Lead may refine a finding under #538 without a PO reply only if a current criterion or decision in a merged Epic spec determines every part. The sort entry on the issue links to the spec at an immutable commit on main, identifies the exact criterion or decision and explains how it requires each part. Recheck against the current merged spec before refinement. Any doubt goes to the PO. `scripts/refine-check` must fail `catch_all_sort` for missing, unreadable or stale evidence. The Tech Lead judges whether the cited text entails the finding.
 - Re-refinement after `/unblock` for a story in flight (scope change, 2026-12-09, #824): moved to Epic #306 by the scope change of 2026-12-13, together with E11 and Feature #876. It is no longer in this Epic's scope. A scope change of spec #306 takes it over (see Dependencies).
 - Container only (scope change, 2026-12-13): this Epic holds the catch-all Feature #538, the closure-exception Feature #539, the maintenance list M1–M11, the catch-all sort rules and the Features that deliver those rules, and nothing else. A container criterion is about how a catch-all finding arrives, is sorted, waits or leaves. This Epic gains no other criterion and no other Feature. The Epic criteria this spec may have are a fixed list in `src/headless_pr_workflow/catch_all.py`. A test in the required `pytest` check fails when this spec names an Epic criterion that is not on the list. Adding one needs a code PR that changes the list.
 - Answers go to the owning Epic (scope change, 2026-12-13): a PO answer to a catch-all decision blocker that changes scope goes into the spec of the chosen open Epic, or of a new Epic. It never goes into this spec. The catch-all issue then moves to that Epic when its spec PR has merged.
 - The product criteria already here (scope change, 2026-12-13): E4 and E6–E10 stay, as a closed list. As a one-time exception, their Features are finished and closed under this Epic, and each criterion is verified at its own Feature's closure: #633 (E4), #697 (E6), #784 (E7), #785 (E8), #793 (E9) and #794 (E10). E5 is already verified (#693, closed). E11 is retired here and moves to Epic #306.
 - The sort rules live here (scope change, 2026-12-13): from now on this spec owns the catch-all sort: when it runs, its outcomes, and what each outcome records. Spec #504's decisions of 2026-11-08 and 2026-12-08 stand. Where this spec changes the sort, this spec applies (see Checked Against).
-- The eager sort (scope change, 2026-12-13): a catch-all issue is unsorted while it has no sort entry and no decision blocker from a sort. The scheduler sorts each unsorted catch-all issue in a step of its own, ahead of all refinement and implementation steps, outside the ready buffer and outside Epic priority. A sort-only session writes the sort outcome and nothing else. It sorts every issue type, `type:task` included. The refinement of a Maintenance or PO one-off issue still waits in the normal refinement queue.
-- A decision blocker names a home (scope change, 2026-12-13): when the sort outcome is Decision, the blocker offers concrete options. (a) An existing open Epic with a merged spec, with a proposed new Feature title and draft Feature criteria. (b) A new Epic, with a working title and a goal paragraph. (c) Close the issue as not planned. When a merged spec already decides the content, the PO one-off is also an option. The blocker recommends one option. Each option names its next step: `/spec <epic>`, `/spec "<working title>"`, a `Decision` reply for a one-off, or closing the issue. The PO runs `/spec`; no automation writes a spec.
+- The scheduler sorts each unsorted catch-all issue of any type in its own step ahead of refinement and implementation, outside the ready buffer and Epic priority. A recorded placement question awaiting delivery counts as sorted. Sorting does no refinement. Maintenance and findings covered by a merged decision wait in the normal refinement queue.
+- Send the PO one weekly list when placement questions are pending. Ask immediately for an active security risk, risk of data loss, an outage or work in progress that cannot safely continue without the PO's decision. Escalate a waiting question immediately if it becomes urgent. A waiting finding cannot enter refinement. Each row links the issue and recommends a choice. Show alternatives and next steps for every question. Propose an open Epic with a merged spec, Feature title and draft criteria (`/spec <epic>`), a new Epic with a working title and goal (`/spec "<working title>"`), or closing as not planned. Only the PO runs `/spec` and merges the resulting spec PR. One reply can name multiple issue numbers with an explicit choice for each. Each affected GitHub issue must link back to the verifiable PO answer.
 - Moved to a Feature that is not refined yet (scope change, 2026-12-13): the outcome Moved may also target an open Feature that is not refined, under an open Epic, when that Epic's merged spec covers the finding. The sort entry names the spec section that covers it. The issue then waits under that Feature, and the Feature is broken down when the ready buffer needs it, as any other Feature.
-- The age signal (scope change, 2026-12-13): every dispatcher run log lists, oldest first: each catch-all issue unsorted for more than 2 days; each open decision blocker on a catch-all issue unanswered for more than 5 days; and each catch-all issue whose PO answer has waited more than 5 days for a spec PR to merge. When an item first passes 5 days, the dispatcher sends one Slack event for it. Ages come from GitHub timestamps: the issue's creation, the blocker comment and the PO's answer.
+- Every dispatcher run logs unsent questions with their age since sorting. Warn if delivery takes more than seven days. The five-day response clock starts at first delivery. Group overdue reminders for unanswered rows. Keep the two-day unsorted threshold and the five-day threshold from the PO's answer to a merged spec PR.
 
 Out:
 
@@ -70,9 +72,9 @@ Out:
 - A merge-owner marker written from the PO's account for a head a manual session pushed (#724, the PO's decision of 2026-12-04): the rule in `docs/MERGE-POLICY.md` "A head pushed by a human or a manual session gets no marker" stays.
 - New ways for the dispatcher to continue a draft: E9 changes only what the PO is told, not when the dispatcher continues (second scope change, 2026-12-05).
 - The commit identity of the PO's own sessions and of sessions the dispatcher workflow does not start (second scope change, 2026-12-05).
-- A PO one-off for a finding whose content no merged spec decides (scope change, 2026-12-06): it still reaches the PO as a decision blocker, and new scope still enters only through a spec PR (ADR-008 item 5).
-- Changing M9, or a maintenance class for an ADR change that a merged spec names (#787's first blocker, option c; scope change, 2026-12-06): the PO approves each one-off on its own issue.
-- A one-off approved by anything other than the PO's own reply on the issue, such as a line in the issue body or a comment by another account (scope change, 2026-12-06).
+- Inferring scope from a related topic, a draft PR, a partial match or a past PO answer.
+- Changing M9, or a maintenance class for an ADR change that a merged spec names (#787's first blocker, option c).
+- Treating a placement as permission to change scope or to bypass E7.
 - The review loop or the board handling a story whose refinement is older than the PO's `/unblock` (#824 option b, scope change, 2026-12-09): such a story keeps showing Not refined until it is re-refined (Feature #785's out-of-scope case "a Session Summary before `/unblock`"), and `codex-review-bookkeeping` does not act on it.
 - Keeping today's behaviour and relying on a manual `/refine` (#824 option c, scope change, 2026-12-09).
 - Any product criterion or product Feature under this Epic, beyond E4 and E6–E10 (scope change, 2026-12-13).
@@ -88,8 +90,8 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
 
 - **E1:** A catch-all issue filed with the lines spec #504 decides is scheduled like any other issue. It is never skipped as `no-feature` or `no-parent`.
   - **Verified by:** #504's closure evidence: a catch-all issue under this Epic's catch-all Feature refined and implemented by the scheduler, and the scheduler log for it with no `no-feature` or `no-parent` skip.
-- **E2:** A catch-all finding is refined without the PO only when it is allowed maintenance (M1–M11 under Decisions; M11 added 2026-12-05). Every other finding reaches the PO. A finding whose content a merged Epic spec decides is refined under the catch-all Feature only after the PO approves it as a one-off with a reply on the issue (added 2026-12-06).
-  - **Verified by:** #504's closure evidence (its E2 proof): one allowed finding refined with no PO action; one finding that is not allowed, such as a refactoring on its own, raised as a decision blocker; and one PO one-off, such as #787, whose `scripts/refine-check` run passes `catch_all_sort` with the PO's reply linked, together with a passing test in which a one-off entry whose linked comment the PO did not write fails the check.
+- **E2:** Apart from allowed maintenance (M1–M11), a finding can be refined under #538 without a PO reply only when the entire outcome follows from a current merged spec. The PO can trace every part to its authority on the issue. Uncertain cases wait for the PO.
+  - **Verified by:** At the delivering Feature's closure, show an allowed maintenance case and a case like #1107 or #1145 traced to #160 E8 with a pinned link and reasons. Show that a partial match, an unmerged change (as before #1114 merged for #1115) and a decision superseded before refinement cannot proceed on that basis. Show passing tests for `catch_all_sort` accepting current, complete evidence without a reply and refusing missing, unreadable or stale evidence.
 - **E3:** The PO never gets a closure request or a closure verification for this Epic or its catch-all Feature, even when the catch-all is empty.
   - **Verified by:** the closure evidence of Feature #539, recorded at one `main` SHA that contains the fix of #1045 (changed 2026-12-26):
     1. The required `pytest` check on that SHA is green. Its regression tests show that the catch-all Feature never gets `feature_closure_confirmation` and this Epic never gets `epic_closure_approval`, also when every catch-all story is Done, and that the log names each skip.
@@ -116,14 +118,69 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** the closure evidence of the Feature that delivers the guard: a passing test that fails for a copy of this spec with an extra `**E<n>:**` criterion and passes for the spec on `main`, and the list in `catch_all.py` on `main` naming exactly E1–E10 and E12–E16.
 - **E13:** Every new catch-all issue, of every type, is sorted ahead of all refinement and implementation, whatever the ready buffer and the Epic priorities hold. (Added 2026-12-13.)
   - **Verified by:** the closure evidence of the Feature that delivers the step: a passing scheduler test in which an unsorted catch-all issue gets the sort step while the ready buffer is full and a P0 Epic has refinement work; a dispatcher run log in which a catch-all issue is sorted in the first run that starts a session after the issue was created; and a `type:task` catch-all issue whose `scripts/refine-check` run passes `catch_all_sort`.
-- **E14:** When a catch-all finding needs the PO, the PO chooses its home from concrete options, and an answer that changes scope goes into the spec of the chosen Epic, never into this spec. (Added 2026-12-13.)
-  - **Verified by:** the closure evidence of the Feature that delivers it: a decision blocker posted by the sort that offers (a) an existing open Epic with a proposed Feature and draft criteria, (b) a new Epic with a working title and a goal, and (c) closing, with a recommendation and the next step of each option; and a catch-all issue moved to the chosen Epic after the PO's answer and that Epic's spec PR merged.
+- **E14:** The PO receives routine placement questions together once a week and urgent ones immediately. Each has concrete options, a recommendation and next steps. One answer can decide several findings individually. New scope waits for the PO to merge the owning Epic's spec PR.
+  - **Verified by:** At the delivering Feature's closure, show #1146–#1148 or equivalent findings in one list with distinct recommendations. Answer two by number in one reply. Verify the PO's identity and trace each choice from the right GitHub issue to the reply. Show that the third still waits and that no scope change takes effect before the PO merge. Show all four urgent conditions bypassing the list, including a finding that becomes urgent while waiting, and an empty week sending nothing. Include the early channel trial described under Pre-mortem.
+  - **Verified by:** Replay the same 15 placement stops of 24–31 December 2026 in order, using only the facts available at each event. Link the 15 source cases and show the delivery timeline. Require at most seven interruptions. Count each delivered list, immediate request and combined reminder once. After four weeks in use, report interruptions by kind and the number of findings sorted. In both checks, show zero cases of new scope entering without the PO merging a spec PR.
 - **E15:** A catch-all finding that the merged spec of an open Epic covers moves to that Epic's Feature, also while the Feature is not refined, instead of waiting in the catch-all. (Added 2026-12-13.)
   - **Verified by:** At Feature #911 closure, show a passing `scripts/refine-check` test for a target Feature with no criteria. A Moved entry that names the covering section of the Epic's merged spec passes. The same entry without that section fails. If a real catch-all finding moves to an unrefined Feature before closure, also link the first such finding and its sort entry. Otherwise the test suffices.
-- **E16:** The PO sees every catch-all issue that waits too long: unsorted for more than 2 days, with a decision blocker unanswered for more than 5 days, or with an answer that has waited more than 5 days for a spec PR. (Added 2026-12-13.)
-  - **Verified by:** the closure evidence of the Feature that delivers it: a passing test of the run-log list, with one issue of each kind listed oldest first and a younger one left out; and a passing test that one Slack event is queued when an item passes 5 days and none on a later run.
+- **E16:** The PO sees overdue findings, including missed lists, without a separate reminder for each unanswered row. Every run logs ages oldest first. Flag unsorted findings after two days, missed delivery after seven days from sorting, unanswered questions after five days from first delivery and missing spec merges after five days from the PO answer.
+  - **Verified by:** At the delivering Feature's closure, show log and Slack tests on both sides of each threshold. A missed list triggers a warning. Two overdue rows trigger one combined reminder, with no individual alerts or repeat on the next run. A later list does not reset their clocks. Keep the existing one-time five-day Slack signals for unsorted findings, immediate blockers and pending spec merges.
 
 ## Decisions
+
+### Test partial replies and changing urgency (E14) — 2026-12-31
+
+**Chosen:** Try two findings and a partial reply through the actual channel early. Leave ambiguous choices pending. Escalate a queued question immediately when it becomes urgent.
+
+**Rejected:** Simulations alone can miss delivery and identity failures. Assessing urgency only at intake leaves a new hazard waiting.
+
+### Where the PO answers (E14) — 2026-12-31
+
+**Chosen:** The Tech Lead chooses the channel, weekday and format. The PO's identity and choice must be verifiable from each affected GitHub issue.
+
+**Rejected:** Mandating a thread on #538 or #530 would tie the workflow to one channel when the requirement is a verifiable record.
+
+### Measuring interruptions (E14) — 2026-12-31
+
+**Chosen:** Compare the same 15 placement cases with a target of at most seven interruptions, including reminders. Report actual interruptions and findings after four weeks. No new scope may enter without the PO merge.
+
+**Rejected:** A live comparison alone depends on the volume and mix of new findings. Counts without a target would leave success undefined.
+
+### One reply with a choice per issue (E14, E16) — 2026-12-31
+
+**Chosen:** Keep the options, recommendation and next steps per finding from the 2026-12-13 E14 decision. Replace separate routine requests with one list. Apply only the choices the PO explicitly pairs with issue numbers. Unanswered rows wait. Group their five-day warnings instead of sending the individual events in the 2026-12-13 E16 decision.
+
+**Rejected:** Blanket approval risks accepting an unintended recommendation. Separate replies and reminders preserve much of the interruption cost.
+
+### Weekly placement questions (E13, E14, E16) — 2026-12-31
+
+**Chosen:** Keep “The sort runs as a step of its own” (2026-12-13). Sort immediately and record each pending question. Change delivery under “A decision blocker names a home for the finding” and “An age signal replaces \"No periodic maintenance round\"” (both 2026-12-13). Send a weekly list only when something is waiting. Log time waiting for delivery, warn after seven days without delivery and count five days for a PO reply from first delivery.
+
+**Rejected:** A finding count gives no predictable review time. Waiting for the originating Epic to end risks indefinite delay. Counting from sorting could warn the PO before the first list arrives.
+
+### Urgent placement questions (E14) — 2026-12-31
+
+**Chosen:** Ask immediately when there is an active security risk, risk of data loss, an outage or ongoing work cannot safely continue without the PO's decision. The weekly list covers other placement questions. ADR-009 refinement blockers remain immediate.
+
+**Rejected:** Waiting for blocked work alone misses active hazards. Interrupting for every bug treats routine defects as emergencies.
+
+### What the sort check can establish (E2) — 2026-12-31
+
+**Chosen:** Replace the reply check for new cases with a check of the evidence named above. Missing, unreadable or stale evidence blocks refinement. The Tech Lead owns the interpretation. Past PO approvals remain as history.
+
+**Rejected:** A second reviewer for every interpretation adds a handoff even for an explicit requirement. A link alone cannot establish that the finding follows from it.
+
+### Evidence for a finding already decided by a merged spec (E2) — 2026-12-31
+
+**Chosen:** This replaces the per-issue PO approval and linked reply requirement in “A PO one-off for a finding whose content a merged spec decides (E2) — 2026-12-06”. For any issue type the Tech Lead must show on the issue why the whole finding follows from a current merged criterion or decision. Pin the spec version, name the exact provision and justify each part. Recheck before refinement. If any part remains uncertain, the PO decides. The #538 → E2 trace, maintenance boundary and E7 still apply.
+
+**Rejected:** Requiring a separate reply for settled work repeats the product decision. Limiting evidence to Decisions would exclude explicit criteria such as E8. Limiting this to bugs would exclude tasks such as #1115 after #1114 merged.
+
+### Fewer interruptions for catch-all findings — 2026-12-31
+
+**Chosen:** The Tech Lead follows decisions already made in merged specs. The PO gets the remaining placement questions together, except for urgent cases. Only the PO's merge of a spec PR can add scope.
+
+**Rejected:** Batching alone would still ask the PO to repeat decisions. Delegating settled cases alone would still interrupt the PO separately for related findings such as #1146, #1147 and #1148.
 
 ### Evidence that the catch-all is skipped, without an empty catch-all (E3) — 2026-12-26
 
@@ -545,6 +602,14 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 
 ## Checked Against
 
+### Fewer interruptions — 2026-12-31
+
+- Epic #530 and its 2026-12-06 and 2026-12-13 decisions — the new entries above supersede the individual approval, delivery and reminder rules. E13 keeps its separate step. E15 and M1–M11 still take precedence. E12 permits changes to the existing sort criteria.
+- Spec #504 E2 and its “Anything else” rule would require a blocker even for settled work. Under #530's 2026-12-13 container decision, #530 owns later sorting changes. The exception applies only to fully decided findings. #504 stays unchanged.
+- ADR-008 item 5, ADR-009 items 3–5 and 7, ADR-011 items 1 and 5 — placement grants no scope. Criteria still trace through #538 to E2. Refinement still blocks on gaps or conflicts and records clarifications on the issue. Re-refine affected work after a spec change. The PO personally merges decision documents. No ADR change.
+- ADR-010 and `docs/ROLES.md` — only the scheduler derives board status. The Tech Lead applies existing decisions.
+- `docs/REFINEMENT-PIPELINE.md`, `.claude/commands/catch-all-sort.md` and `scripts/refine-check` currently require a PO reply for a one-off. Implementation must align those contracts with E2 and the delivery of decision blockers with E14 and E16. This spec changes no running checks.
+
 - 2026-12-26 (E3 evidence) — the decision "The standing exception is the constants in the catch-all module" (2026-11-13): no conflict; only the evidence changes. ADR-008 item 5: the change comes as a spec PR. The container rule and the fixed criteria list (E12): no conflict; no criterion or Feature is added.
 - 2026-12-26 (E3 evidence) — Feature #539, F2.1: conflict in its **Verified by**, which requires "the dispatcher log at this Feature's closure". Not changed here. Resolved by a re-refinement of #539 after this spec PR merges (Dependencies).
 - 2026-12-26 (E3 evidence) — `closure_decision` in `src/headless_pr_workflow/dispatcher/notify.py`, `notify_closure_if_complete` in `scripts/dispatcher-invoke.sh`, `tests/test_dispatcher_notify.py`, `tests/test_verify_closure_command_catch_all.py` and `docs/DISPATCHER-DECISIONS.md` (`closure_notify`), read on `main` at `2bcdc15`: no conflict. No code change is needed for the new evidence.
@@ -677,7 +742,7 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - The board status under a stale refinement (2026-12-05): slicing it into a Feature (it closes, so E8 can be verified) and its stories, with #698 as one of them; whether E7 and E8 get one Feature each or share one; and the wording of `docs/PROJECT-STATUS.md`.
 - The continue-the-draft text (second scope change, 2026-12-05): slicing it into a Feature (it closes, so E9 can be verified) and its stories, with #724 as one of them; in which cases of the merge-owner-missing blocker the continue flow applies; and the wording of the docs and the blocker.
 - The commit identity (second scope change, 2026-12-05): slicing it into a Feature (it closes, so E10 can be verified) and its stories, with #732 as one of them; whether E9 and E10 get one Feature each or share one; where the workflow sets the identity (a `git config` step or environment variables) and the form of the test.
-- The PO one-off (2026-12-06): the F1 criterion of the catch-all Feature that a one-off's criteria serve, and the re-refinement of #538; which issue and Feature deliver the check and the command changes (a story under the catch-all Feature cannot pass the sort it changes); the wording of the sort entry and of the Session Summary line; how `scripts/refine-check` finds and reads the linked reply and knows the PO's account; and whether the same change also adds M11 to the classes `scripts/refine-check` accepts.
+- E2 and E14 (2026-12-31) — the Tech Lead chooses the delivery channel, weekday and format, the evidence format and the mechanics of verification. The Tech Lead retains responsibility for interpreting the merged text, tracing work through #538 to E2 and re-refining affected work.
 - The widened E9 (2026-12-09): the wording of the mid-cycle blocker's and the merge-owner-missing blocker's next steps and of `docs/NEXT-STEP-KINDS.md`, and the slicing of Feature #793 into stories, with #724 as one of them.
 - The re-refinement after `/unblock` (2026-12-09): which Feature delivers E11 (Feature #785, with its Out of Scope changed, or a new Feature under this Epic) and its stories, with #824 as one of them; how the scheduler reads the blocker's `unblocked_at` for a story in flight; and the wording of `docs/commands/dispatcher-scheduler.md`. (Moved to Epic #306 on 2026-12-13; spec #306 delegates it from its scope change.)
 - The container rules of 2026-12-13: slicing them into Features under this Epic and their stories; which Feature delivers each of E12–E16, and whether some share one; and the re-refinement of #538.
@@ -689,6 +754,8 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - Re-refining the Features of E4 and E6–E10 in place after this spec merges.
 
 ## Dependencies
+
+- The E14 replay needs the 15 original placement questions, their timestamps and the spec versions in force at each point. The four-week follow-up needs actual delivery and sort counts.
 
 - #1045 — the fix of the closure rule must be on the `main` SHA that #539 is verified on. Merged 2026-12-26 with PR #1046 (`2bcdc15`). The new E3 evidence does not replace it: the skip lines it requires are missing without the fix (2026-12-26).
 - #539 — re-refined after this spec PR merges and before `/verify-closure 539`. F2.1 requires "the dispatcher log at this Feature's closure"; the re-refinement aligns that evidence with E3 (2026-12-26).
@@ -725,6 +792,14 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - The PO creates the GitHub App and stores its credential as a repository secret. An agent never holds or prints it.
 
 ## Pre-mortem
+
+### Fewer interruptions — 2026-12-31
+
+- **Risk** — A valid link hides a new product choice. **Mitigation** — Explain every part against the pinned text, recheck the current spec before refinement and send any uncertainty to the PO.
+- **Risk** — A message arrives but a choice is attributed to the wrong issue. **Mitigation** — Early in delivery, use the actual channel and accounts to send two findings and answer only one. Trace the verified reply back from that issue and confirm the other remains pending. Leave ambiguous answers pending too.
+- **Risk** — A delayed list conceals an outage. **Mitigation** — Log the age of unsent questions, warn on missed delivery and escalate immediately when urgency changes.
+
+Lessons read: `docs/lessons/run-the-real-chain-early.md`
 
 ### E15 closure evidence — 2026-12-21
 
