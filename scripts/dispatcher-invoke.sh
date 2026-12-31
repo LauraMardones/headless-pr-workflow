@@ -785,26 +785,24 @@ post_failed_session_blocker() {
     notify_failure_stop "$issue"
 }
 
-# pr_conflicts_with_main <pr> — 0 only when GitHub reports the PR as conflicting
-# (mergeable == false or mergeable_state == "dirty"). A clean PR, an unknown
-# mergeability (null, still being computed) and a failed read all return 1, so
-# the caller keeps the generic blocker; none of them is read as a conflict
-# (issue #381). The PR list has no mergeable fields, so the PR is read alone.
+# pr_conflicts_with_main <pr> — 0 only when `hpw dispatcher conflict-round mergeability`
+# (#1124) gives "conflicting" for the PR. A clean PR, an unknown mergeability
+# (null, still being computed) and a failed read all return 1, so the caller
+# keeps the generic blocker; none of them is read as a conflict (issue #381).
+# The PR list has no mergeable fields, so the PR is read alone.
 pr_conflicts_with_main() {
-    local pr_number="$1" detail
-    detail=$(gh api "repos/$REPO/pulls/$pr_number" 2>/dev/null) || return 1
-    jq -e '(.mergeable == false) or (.mergeable_state == "dirty")' <<< "$detail" >/dev/null 2>&1
+    local detail
+    detail=$(gh api "repos/$REPO/pulls/$1" 2>/dev/null) || return 1
+    "$HPW_BIN" dispatcher conflict-round mergeability --input - <<< "$detail" 2>/dev/null | jq -e '.word == "conflicting"' >/dev/null 2>&1
 }
 
-# pr_mergeability <pr> — prints "conflicting" (the pr_conflicts_with_main test),
-# "unknown" (mergeable == null: GitHub has not computed it yet) or "clean".
+# pr_mergeability <pr> — prints the word of `hpw dispatcher conflict-round mergeability`
+# (#1124): "conflicting", "unknown" (GitHub has not computed it yet) or "clean".
 # Returns 1 and prints nothing when the PR cannot be read (issue #409).
 pr_mergeability() {
-    local pr_number="$1" detail
-    detail=$(gh api "repos/$REPO/pulls/$pr_number" 2>/dev/null) || return 1
-    jq -er 'if (.mergeable == false) or (.mergeable_state == "dirty") then "conflicting"
-            elif .mergeable == null then "unknown"
-            else "clean" end' <<< "$detail" 2>/dev/null
+    local detail
+    detail=$(gh api "repos/$REPO/pulls/$1" 2>/dev/null) || return 1
+    "$HPW_BIN" dispatcher conflict-round mergeability --input - <<< "$detail" 2>/dev/null | jq -er '.word // empty' 2>/dev/null
 }
 
 # ─── Utility: "posted once" markers for the resume entries (issue #293) ──────
@@ -845,15 +843,14 @@ DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}"
 # written before the dispatch job moved to the App still counts.
 DISPATCHER_MARKER_LOGINS="${DISPATCHER_MARKER_LOGINS:-}"
 resolve_dispatcher_login() {
-    if [[ -z "$DISPATCHER_LOGIN" ]]; then
+    # The list comes from `write.trusted_logins` through whoami (#1124); a login set by the workflow
+    # makes no `gh api user` call, and the App's login and the bookkeeping account count too.
+    if [[ -z "$DISPATCHER_LOGIN" || -z "${DISPATCHER_MARKER_LOGINS:-}" ]]; then
         marker_block whoami || return 1
         DISPATCHER_LOGIN=$(jq -r '.dispatcher // empty' <<< "$MARKER_JSON" 2>/dev/null || true)
         DISPATCHER_MARKER_LOGINS=$(jq -r '.trusted // .dispatcher // empty' <<< "$MARKER_JSON" 2>/dev/null || true)
     fi
-    [[ -n "$DISPATCHER_LOGIN" ]] || return 1
-    # A login set by the workflow: no whoami call; the App's login and the bookkeeping account count too.
-    [[ -n "${DISPATCHER_MARKER_LOGINS:-}" ]] || DISPATCHER_MARKER_LOGINS=$(jq -rn --arg d "$DISPATCHER_LOGIN" --arg b "${CODEX_BOOKKEEPING_LOGIN:-}"         '[$d, "hpw-automation[bot]", $b] | map(select(. != "")) | unique_by(.) | join(",")' 2>/dev/null) || return 1
-    [[ -n "${DISPATCHER_MARKER_LOGINS:-}" ]]
+    [[ -n "$DISPATCHER_LOGIN" && -n "${DISPATCHER_MARKER_LOGINS:-}" ]]
 }
 
 # build_attempt_marker <merge|review> <pr> <head> — the per-head attempt marker text,

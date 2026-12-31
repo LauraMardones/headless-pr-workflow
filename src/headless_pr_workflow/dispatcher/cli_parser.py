@@ -220,7 +220,8 @@ def build_parser() -> argparse.ArgumentParser:
     c_pytest.add_argument("--head", required=True)
     c_max = conflict_ops.add_parser("fix-round-max", add_help=False)
     c_max.add_argument("--max", default="")  # CODEX_FIX_ROUND_MAX; empty: the default
-    for c_rule in (c_decide, c_outcome, c_pytest, c_max):
+    c_merge = conflict_ops.add_parser("mergeability", add_help=False)  # conflicting, unknown or clean (#1124)
+    for c_rule in (c_decide, c_outcome, c_pytest, c_max, c_merge):
         c_rule.add_argument("--input", default="-")  # the facts as JSON; "-" reads stdin
 
     board_block = blocks.add_parser("board", add_help=False)  # the start-of-run board check (#779)

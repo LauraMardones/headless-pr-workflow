@@ -332,14 +332,13 @@ PENDING_STATUSES = ("queued", "in_progress")
 
 
 def _pytest_pending(check_runs: Any) -> bool:
-    """The newest ``pytest`` check run (by ``started_at``) of the head's check-runs document is queued or in progress;
-    red, absent and an unreadable document (``None``) are not pending (issue #841)."""
+    """The newest ``pytest`` check run (``conflict_round.newest_run``, #1124) of the head's check-runs document is
+    queued or in progress; red, absent and an unreadable document (``None``) are not pending (issue #841)."""
 
-    runs = check_runs.get("check_runs") if isinstance(check_runs, Mapping) else None
-    pytest_runs = [r for r in runs or [] if isinstance(r, Mapping) and r.get("name") == "pytest"]
-    if not pytest_runs:
-        return False
-    return max(pytest_runs, key=lambda r: str(r.get("started_at") or "")).get("status") in PENDING_STATUSES
+    from .conflict_round import newest_run  # the one newest-run selection (#1124); conflict_round imports this module
+
+    newest = newest_run(check_runs) if isinstance(check_runs, Mapping) else None
+    return newest is not None and newest.get("status") in PENDING_STATUSES
 
 
 def _review_request_after(comments: list[Any] | None, since: str) -> bool:

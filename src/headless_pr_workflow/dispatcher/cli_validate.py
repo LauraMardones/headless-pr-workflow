@@ -38,7 +38,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher merge-step merge|confirmation|owner|decision-documents ... "
             "| hpw dispatcher cleanup-retry outcome|list|retry ... "
             "| hpw dispatcher usage-gate allowance|usage-limit|pause ... "
-            "| hpw dispatcher conflict-round decide|outcome|pytest|fix-round-max ... "
+            "| hpw dispatcher conflict-round decide|outcome|pytest|fix-round-max|mergeability ... "
             "| hpw dispatcher codex-worker claim|progress|finish|status ... "
             "| hpw dispatcher catch-all numbers "
             "| hpw dispatcher failure-stop check|record ... "

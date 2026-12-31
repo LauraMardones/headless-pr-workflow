@@ -267,6 +267,80 @@ def test_ac5_a_comment_a_help_text_or_a_message_does_not_fail_the_guard(tmp_path
     assert rule_guard.find_pattern_copies(tmp_path, without_exceptions(*PATTERN_RULES)) == []
 
 
+# Issue #1124 AC 4: the three copies as they read before #1124, under their old names and under others.
+SHARED_READ_RULES = ("pytest_check_green", "conflict_round_owed", "trusted_marker_logins")
+SHARED_READ_COPIES = [
+    ("pytest_check_green", "src/headless_pr_workflow/dispatcher/in_flight.py",
+     'def green_completed_at(check_runs):\n'
+     '    pytest_runs = [r for r in runs or [] if isinstance(r, Mapping) and r.get("name") == "pytest"]\n'
+     '    newest = max(pytest_runs, key=lambda r: str(r.get("started_at") or ""))\n'),
+    ("pytest_check_green", "src/headless_pr_workflow/dispatcher/session_blocker.py",
+     'def _pytest_pending(check_runs):\n'
+     '    return max(pytest_runs, key=lambda r: str(r.get("started_at") or "")).get("status") in PENDING_STATUSES\n'),
+    ("pytest_check_green", "src/headless_pr_workflow/dispatcher/notify.py",
+     'def latest_check(runs):\n'
+     '    return sorted(runs, key=lambda run: run["started_at"])[-1]\n'),
+    ("pytest_check_green", "scripts/dispatcher-merge.sh",
+     'newest_check() {\n'
+     '    jq -c \'.check_runs | map(select(.name == "pytest")) | max_by(.started_at)\' <<< "$1"\n'
+     '}\n'),
+    ("conflict_round_owed", "scripts/dispatcher-invoke.sh",
+     'pr_conflicts_with_main() {\n'
+     '    detail=$(gh api "repos/$REPO/pulls/$pr_number" 2>/dev/null) || return 1\n'
+     '    jq -e \'(.mergeable == false) or (.mergeable_state == "dirty")\' <<< "$detail" >/dev/null 2>&1\n'
+     '}\n'),
+    ("conflict_round_owed", "scripts/dispatcher-invoke.sh",
+     'pr_mergeability() {\n'
+     '    jq -er \'if (.mergeable == false) or (.mergeable_state == "dirty") then "conflicting"\n'
+     '            elif .mergeable == null then "unknown"\n'
+     '            else "clean" end\' <<< "$detail" 2>/dev/null\n'
+     '}\n'),
+    ("conflict_round_owed", "src/headless_pr_workflow/dispatcher/merge_step.py",
+     'def pr_is_stuck(pr):\n'
+     '    return pr.get("mergeable") is False or pr.get("mergeable_state") == "dirty"\n'),
+    ("trusted_marker_logins", "scripts/dispatcher-invoke.sh",
+     'resolve_dispatcher_login() {\n'
+     '    [[ -n "${DISPATCHER_MARKER_LOGINS:-}" ]] || DISPATCHER_MARKER_LOGINS=$(jq -rn --arg d "$DISPATCHER_LOGIN" '
+     '--arg b "${CODEX_BOOKKEEPING_LOGIN:-}" \'[$d, "hpw-automation[bot]", $b] | map(select(. != "")) | '
+     'unique_by(.) | join(",")\' 2>/dev/null) || return 1\n'
+     '}\n'),
+    ("trusted_marker_logins", "src/headless_pr_workflow/dispatcher/notify.py",
+     'def own_accounts(login, env):\n'
+     '    return [login, "hpw-automation[bot]", env.get("CODEX_BOOKKEEPING_LOGIN", "")]\n'),
+    ("trusted_marker_logins", "src/headless_pr_workflow/dispatcher/facts.py",
+     'from .write import APP_LOGIN\n'
+     'def accounts(login):\n'
+     '    return {login, APP_LOGIN}\n'),
+]
+
+
+@pytest.mark.parametrize(("rule", "rel", "text"), SHARED_READ_COPIES,
+                         ids=[f"{r}-{p.rsplit('/', 1)[-1]}-{i}" for i, (r, p, _) in enumerate(SHARED_READ_COPIES)])
+def test_1124_ac4_the_guard_fails_when_a_shared_read_is_copied_back(tmp_path: Path, rule: str, rel: str,
+                                                                    text: str) -> None:  # fmt: skip
+    write(tmp_path, rel, text)
+    problems = copies(tmp_path, rule, rel)
+    assert problems, f"{rule}: no copy found in {rel}"
+    assert all(f"(owner {BY_NAME[rule].owner})" in p for p in problems)
+
+
+def test_1124_ac4_the_three_rules_list_patterns_and_their_owners_may_contain_them(tmp_path: Path) -> None:
+    for name in SHARED_READ_RULES:
+        assert BY_NAME[name].copy_patterns, name
+    write(tmp_path, BY_NAME["conflict_round_owed"].owner,
+          'def _conflicting(pr):\n    return pr.get("mergeable") is False or pr.get("mergeable_state") == "dirty"\n'
+          'def _newest(runs):\n    return sorted(runs, key=lambda r: str(r.get("started_at") or ""))\n')
+    write(tmp_path, BY_NAME["trusted_marker_logins"].owner, 'APP_LOGIN = "hpw-automation[bot]"\n')
+    assert rule_guard.find_pattern_copies(tmp_path, without_exceptions(*SHARED_READ_RULES)) == []
+
+
+@pytest.mark.parametrize(("rel", "text"), MENTIONS, ids=[rel for rel, _ in MENTIONS])
+def test_1124_ac4_a_comment_a_help_text_or_a_message_does_not_fail_the_shared_read_rules(
+        tmp_path: Path, rel: str, text: str) -> None:
+    write(tmp_path, rel, text + '# The newest run by max(started_at); `.mergeable == false` or "hpw-automation[bot]".\n')
+    assert rule_guard.find_pattern_copies(tmp_path, without_exceptions(*SHARED_READ_RULES)) == []
+
+
 @pytest.mark.parametrize("line", [
     COPIES_AT_6A8E788[-1][2],
     "documents=$(grep -E '^docs/lessons/' <<< \"$files\")\n",
