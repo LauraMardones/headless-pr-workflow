@@ -120,12 +120,19 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** the closure evidence of the Feature that delivers the step: a passing scheduler test in which an unsorted catch-all issue gets the sort step while the ready buffer is full and a P0 Epic has refinement work; a dispatcher run log in which a catch-all issue is sorted in the first run that starts a session after the issue was created; and a `type:task` catch-all issue whose `scripts/refine-check` run passes `catch_all_sort`.
 - **E14:** The PO receives routine placement questions together once a week and urgent ones immediately. Each has concrete options, a recommendation and next steps. One answer can decide several findings individually. New scope waits for the PO to merge the owning Epic's spec PR.
   - **Verified by:** At the delivering Feature's closure, show #1146–#1148 or equivalent findings in one list with distinct recommendations. Answer two by number in one reply. Show each choice on the right issue, the third still waiting and no scope change taking effect before the PO merge. Show all four urgent conditions bypassing the list and an empty week sending nothing.
+  - **Verified by:** Replay the same 15 placement stops of 24–31 December 2026 in order, using only the facts available at each event. Link the 15 source cases and show the delivery timeline. Require at most seven interruptions. Count each delivered list, immediate request and combined reminder once. After four weeks in use, report interruptions by kind and the number of findings sorted. In both checks, show zero cases of new scope entering without the PO merging a spec PR.
 - **E15:** A catch-all finding that the merged spec of an open Epic covers moves to that Epic's Feature, also while the Feature is not refined, instead of waiting in the catch-all. (Added 2026-12-13.)
   - **Verified by:** At Feature #911 closure, show a passing `scripts/refine-check` test for a target Feature with no criteria. A Moved entry that names the covering section of the Epic's merged spec passes. The same entry without that section fails. If a real catch-all finding moves to an unrefined Feature before closure, also link the first such finding and its sort entry. Otherwise the test suffices.
 - **E16:** The PO sees overdue findings, including missed lists, without a separate reminder for each unanswered row. Every run logs ages oldest first. Flag unsorted findings after two days, missed delivery after seven days from sorting, unanswered questions after five days from first delivery and missing spec merges after five days from the PO answer.
   - **Verified by:** At the delivering Feature's closure, show log and Slack tests on both sides of each threshold. A missed list triggers a warning. Two overdue rows trigger one combined reminder, with no individual alerts or repeat on the next run. A later list does not reset their clocks. Keep the existing one-time five-day Slack signals for unsorted findings, immediate blockers and pending spec merges.
 
 ## Decisions
+
+### Measuring interruptions (E14) — 2026-12-31
+
+**Chosen:** Compare the same 15 placement cases with a target of at most seven interruptions, including reminders. Report actual interruptions and findings after four weeks. No new scope may enter without the PO merge.
+
+**Rejected:** A live comparison alone depends on the volume and mix of new findings. Counts without a target would leave success undefined.
 
 ### One reply with a choice per issue (E14, E16) — 2026-12-31
 
