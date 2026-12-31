@@ -21,7 +21,7 @@ The scope change of 2026-12-09 answers two decision blockers about what happens 
 
 The scope change of 2026-12-13 makes this Epic a container again, as it was always meant to be. It holds the catch-all Feature, the closure exception, the maintenance list M1–M11 and the catch-all sort rules, and nothing else. Since 2026-11-21, PO answers to catch-all decision blockers have become product criteria of this Epic (E4–E11). Their Features are never checked at the closure of the Epic that owns their area. From now on, a fixed list in code names the Epic criteria this spec may have, and a test fails a spec PR that adds another one. An answer that changes scope goes into the spec of the Epic it belongs to, or into a new Epic's spec.
 
-The same change makes the sort fast and useful to the PO. Today a catch-all issue is sorted only when the refinement queue reaches it, with no time bound. The sort can only move it to a refined Feature, and anything else becomes an open question to the PO. Now a separate scheduler step sorts each new catch-all issue first. A decision blocker names a concrete home for the finding, so the PO answers a, b or c. A finding can also move to a Feature that is not refined yet. The PO sees catch-all issues that wait too long in the dispatcher's run log and in Slack.
+The scheduler still sorts each new issue first. The PO receives routine placement questions together each week and urgent questions immediately. The dispatcher shows how long each finding has waited.
 
 ## Scope
 
@@ -46,10 +46,10 @@ In:
 - Answers go to the owning Epic (scope change, 2026-12-13): a PO answer to a catch-all decision blocker that changes scope goes into the spec of the chosen open Epic, or of a new Epic. It never goes into this spec. The catch-all issue then moves to that Epic when its spec PR has merged.
 - The product criteria already here (scope change, 2026-12-13): E4 and E6–E10 stay, as a closed list. As a one-time exception, their Features are finished and closed under this Epic, and each criterion is verified at its own Feature's closure: #633 (E4), #697 (E6), #784 (E7), #785 (E8), #793 (E9) and #794 (E10). E5 is already verified (#693, closed). E11 is retired here and moves to Epic #306.
 - The sort rules live here (scope change, 2026-12-13): from now on this spec owns the catch-all sort: when it runs, its outcomes, and what each outcome records. Spec #504's decisions of 2026-11-08 and 2026-12-08 stand. Where this spec changes the sort, this spec applies (see Checked Against).
-- The eager sort (scope change, 2026-12-13): a catch-all issue is unsorted while it has no sort entry and no decision blocker from a sort. The scheduler sorts each unsorted catch-all issue in a step of its own, ahead of all refinement and implementation steps, outside the ready buffer and outside Epic priority. A sort-only session writes the sort outcome and nothing else. It sorts every issue type, `type:task` included. The refinement of a Maintenance or PO one-off issue still waits in the normal refinement queue.
-- A decision blocker names a home (scope change, 2026-12-13): when the sort outcome is Decision, the blocker offers concrete options. (a) An existing open Epic with a merged spec, with a proposed new Feature title and draft Feature criteria. (b) A new Epic, with a working title and a goal paragraph. (c) Close the issue as not planned. When a merged spec already decides the content, the PO one-off is also an option. The blocker recommends one option. Each option names its next step: `/spec <epic>`, `/spec "<working title>"`, a `Decision` reply for a one-off, or closing the issue. The PO runs `/spec`; no automation writes a spec.
+- The scheduler sorts each unsorted catch-all issue of any type in its own step ahead of refinement and implementation, outside the ready buffer and Epic priority. A recorded placement question awaiting delivery counts as sorted. Sorting does no refinement. Maintenance and findings covered by a merged decision wait in the normal refinement queue.
+- Send the PO one weekly list when placement questions are pending. Ask immediately for an active security risk, risk of data loss, an outage or work in progress that cannot safely continue without the PO's decision. A waiting finding cannot enter refinement. Only the PO runs `/spec` and merges the resulting spec PR.
 - Moved to a Feature that is not refined yet (scope change, 2026-12-13): the outcome Moved may also target an open Feature that is not refined, under an open Epic, when that Epic's merged spec covers the finding. The sort entry names the spec section that covers it. The issue then waits under that Feature, and the Feature is broken down when the ready buffer needs it, as any other Feature.
-- The age signal (scope change, 2026-12-13): every dispatcher run log lists, oldest first: each catch-all issue unsorted for more than 2 days; each open decision blocker on a catch-all issue unanswered for more than 5 days; and each catch-all issue whose PO answer has waited more than 5 days for a spec PR to merge. When an item first passes 5 days, the dispatcher sends one Slack event for it. Ages come from GitHub timestamps: the issue's creation, the blocker comment and the PO's answer.
+- Every dispatcher run logs unsent questions with their age since sorting. Warn if delivery takes more than seven days. The five-day response clock starts at first delivery. Keep the two-day unsorted threshold and the five-day threshold from the PO's answer to a merged spec PR.
 
 Out:
 
@@ -126,6 +126,18 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** the closure evidence of the Feature that delivers it: a passing test of the run-log list, with one issue of each kind listed oldest first and a younger one left out; and a passing test that one Slack event is queued when an item passes 5 days and none on a later run.
 
 ## Decisions
+
+### Weekly placement questions (E13, E14, E16) — 2026-12-31
+
+**Chosen:** Keep “The sort runs as a step of its own” (2026-12-13). Sort immediately and record each pending question. Change delivery under “A decision blocker names a home for the finding” and “An age signal replaces \"No periodic maintenance round\"” (both 2026-12-13). Send a weekly list only when something is waiting. Log time waiting for delivery, warn after seven days without delivery and count five days for a PO reply from first delivery.
+
+**Rejected:** A finding count gives no predictable review time. Waiting for the originating Epic to end risks indefinite delay. Counting from sorting could warn the PO before the first list arrives.
+
+### Urgent placement questions (E14) — 2026-12-31
+
+**Chosen:** Ask immediately when there is an active security risk, risk of data loss, an outage or ongoing work cannot safely continue without the PO's decision. The weekly list covers other placement questions. ADR-009 refinement blockers remain immediate.
+
+**Rejected:** Waiting for blocked work alone misses active hazards. Interrupting for every bug treats routine defects as emergencies.
 
 ### What the sort check can establish (E2) — 2026-12-31
 
