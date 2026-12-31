@@ -47,7 +47,7 @@ In:
 - The product criteria already here (scope change, 2026-12-13): E4 and E6–E10 stay, as a closed list. As a one-time exception, their Features are finished and closed under this Epic, and each criterion is verified at its own Feature's closure: #633 (E4), #697 (E6), #784 (E7), #785 (E8), #793 (E9) and #794 (E10). E5 is already verified (#693, closed). E11 is retired here and moves to Epic #306.
 - The sort rules live here (scope change, 2026-12-13): from now on this spec owns the catch-all sort: when it runs, its outcomes, and what each outcome records. Spec #504's decisions of 2026-11-08 and 2026-12-08 stand. Where this spec changes the sort, this spec applies (see Checked Against).
 - The scheduler sorts each unsorted catch-all issue of any type in its own step ahead of refinement and implementation, outside the ready buffer and Epic priority. A recorded placement question awaiting delivery counts as sorted. Sorting does no refinement. Maintenance and findings covered by a merged decision wait in the normal refinement queue.
-- Send the PO one weekly list when placement questions are pending. Ask immediately for an active security risk, risk of data loss, an outage or work in progress that cannot safely continue without the PO's decision. A waiting finding cannot enter refinement. Each row links the issue and recommends a choice. Keep the existing options and next steps for every question. Propose an open Epic with a merged spec, Feature title and draft criteria (`/spec <epic>`), a new Epic with a working title and goal (`/spec "<working title>"`), or closing as not planned. Only the PO runs `/spec` and merges the resulting spec PR. One reply can name multiple issue numbers with an explicit choice for each. Each affected GitHub issue must link back to the verifiable PO answer.
+- Send the PO one weekly list when placement questions are pending. Ask immediately for an active security risk, risk of data loss, an outage or work in progress that cannot safely continue without the PO's decision. Escalate a waiting question immediately if it becomes urgent. A waiting finding cannot enter refinement. Each row links the issue and recommends a choice. Show alternatives and next steps for every question. Propose an open Epic with a merged spec, Feature title and draft criteria (`/spec <epic>`), a new Epic with a working title and goal (`/spec "<working title>"`), or closing as not planned. Only the PO runs `/spec` and merges the resulting spec PR. One reply can name multiple issue numbers with an explicit choice for each. Each affected GitHub issue must link back to the verifiable PO answer.
 - Moved to a Feature that is not refined yet (scope change, 2026-12-13): the outcome Moved may also target an open Feature that is not refined, under an open Epic, when that Epic's merged spec covers the finding. The sort entry names the spec section that covers it. The issue then waits under that Feature, and the Feature is broken down when the ready buffer needs it, as any other Feature.
 - Every dispatcher run logs unsent questions with their age since sorting. Warn if delivery takes more than seven days. The five-day response clock starts at first delivery. Group overdue reminders for unanswered rows. Keep the two-day unsorted threshold and the five-day threshold from the PO's answer to a merged spec PR.
 
@@ -119,7 +119,7 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
 - **E13:** Every new catch-all issue, of every type, is sorted ahead of all refinement and implementation, whatever the ready buffer and the Epic priorities hold. (Added 2026-12-13.)
   - **Verified by:** the closure evidence of the Feature that delivers the step: a passing scheduler test in which an unsorted catch-all issue gets the sort step while the ready buffer is full and a P0 Epic has refinement work; a dispatcher run log in which a catch-all issue is sorted in the first run that starts a session after the issue was created; and a `type:task` catch-all issue whose `scripts/refine-check` run passes `catch_all_sort`.
 - **E14:** The PO receives routine placement questions together once a week and urgent ones immediately. Each has concrete options, a recommendation and next steps. One answer can decide several findings individually. New scope waits for the PO to merge the owning Epic's spec PR.
-  - **Verified by:** At the delivering Feature's closure, show #1146–#1148 or equivalent findings in one list with distinct recommendations. Answer two by number in one reply. Verify the PO's identity and trace each choice from the right GitHub issue to the reply. Show the outcome on each issue, the third still waiting and no scope change taking effect before the PO merge. Show all four urgent conditions bypassing the list and an empty week sending nothing.
+  - **Verified by:** At the delivering Feature's closure, show #1146–#1148 or equivalent findings in one list with distinct recommendations. Answer two by number in one reply. Verify the PO's identity and trace each choice from the right GitHub issue to the reply. Show that the third still waits and that no scope change takes effect before the PO merge. Show all four urgent conditions bypassing the list, including a finding that becomes urgent while waiting, and an empty week sending nothing. Include the early channel trial described under Pre-mortem.
   - **Verified by:** Replay the same 15 placement stops of 24–31 December 2026 in order, using only the facts available at each event. Link the 15 source cases and show the delivery timeline. Require at most seven interruptions. Count each delivered list, immediate request and combined reminder once. After four weeks in use, report interruptions by kind and the number of findings sorted. In both checks, show zero cases of new scope entering without the PO merging a spec PR.
 - **E15:** A catch-all finding that the merged spec of an open Epic covers moves to that Epic's Feature, also while the Feature is not refined, instead of waiting in the catch-all. (Added 2026-12-13.)
   - **Verified by:** At Feature #911 closure, show a passing `scripts/refine-check` test for a target Feature with no criteria. A Moved entry that names the covering section of the Epic's merged spec passes. The same entry without that section fails. If a real catch-all finding moves to an unrefined Feature before closure, also link the first such finding and its sort entry. Otherwise the test suffices.
@@ -127,6 +127,12 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** At the delivering Feature's closure, show log and Slack tests on both sides of each threshold. A missed list triggers a warning. Two overdue rows trigger one combined reminder, with no individual alerts or repeat on the next run. A later list does not reset their clocks. Keep the existing one-time five-day Slack signals for unsorted findings, immediate blockers and pending spec merges.
 
 ## Decisions
+
+### Test partial replies and changing urgency (E14) — 2026-12-31
+
+**Chosen:** Try two findings and a partial reply through the actual channel early. Leave ambiguous choices pending. Escalate a queued question immediately when it becomes urgent.
+
+**Rejected:** Simulations alone can miss delivery and identity failures. Assessing urgency only at intake leaves a new hazard waiting.
 
 ### Where the PO answers (E14) — 2026-12-31
 
@@ -786,6 +792,14 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - The PO creates the GitHub App and stores its credential as a repository secret. An agent never holds or prints it.
 
 ## Pre-mortem
+
+### Fewer interruptions — 2026-12-31
+
+- **Risk** — A valid link hides a new product choice. **Mitigation** — Explain every part against the pinned text, recheck the current spec before refinement and send any uncertainty to the PO.
+- **Risk** — A message arrives but a choice is attributed to the wrong issue. **Mitigation** — Early in delivery, use the actual channel and accounts to send two findings and answer only one. Trace the verified reply back from that issue and confirm the other remains pending. Leave ambiguous answers pending too.
+- **Risk** — A delayed list conceals an outage. **Mitigation** — Log the age of unsent questions, warn on missed delivery and escalate immediately when urgency changes.
+
+Lessons read: `docs/lessons/run-the-real-chain-early.md`
 
 ### E15 closure evidence — 2026-12-21
 
