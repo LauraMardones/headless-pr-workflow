@@ -435,9 +435,37 @@ def test_1101_docs_describe_the_lessons_check_and_the_retro_rule() -> None:
         "`none — read #<n>[, #<n>...]: <reason>`",
         "exits `1`",
         "prints `lessons: ok` and exits `0`",
-        "Epic closures are checked by #1143",
         "`lessons` exits `1` when the section leaves a bug or deviation child unnamed",
         "holds a proposal",
         "is no proposal",
     ):
+        assert part in text, part
+
+
+def test_1143_epic_branch_and_section_9_state_the_features_first_rule() -> None:
+    text = " ".join(COMMAND_TEXT.split())
+    for part in (
+        "Read each Feature's `### Lesson proposals` section first (section 9).",
+        "read the `### Lesson proposals` section of each direct child Feature's latest closure summary first",
+        "look for causes that two or more Features share",
+        "such a proposal names each Feature's fact row on `Source:`",
+        "only for a Feature whose section is a bare `none`, or missing, while its facts include a bug or a deviation",
+        "Features read: lessons section of <#f, ... | none>; bugs and P1 findings again of <#f, ... | none>",
+        "every Feature under the Epic appears on it exactly once",
+        "When the section is a reason line, it names the Features with a bug or a deviation",
+        "A Feature with no closure summary makes it exit `2`",
+    ):
+        assert part in text, part
+    assert "checked by #1143" not in text
+
+
+def test_1143_template_shows_the_features_read_line_first_in_the_section() -> None:
+    template = COMMAND_TEXT[COMMAND_TEXT.index("### Lesson proposals\n(Epic only") :]
+    first = template.splitlines()[1]
+    assert "Features read: lessons section of <#f, ... | none>; bugs and P1 findings again of <#f, ... | none>" in first
+
+
+def test_1143_docs_describe_the_features_read_line_and_the_group_rule() -> None:
+    text = " ".join(Path("docs/POST-MORTEM.md").read_text(encoding="utf-8").split())
+    for part in ("Features read:", "Group rule", "exactly `none`", "named twice", "exits `2` with a one-line reason"):
         assert part in text, part
