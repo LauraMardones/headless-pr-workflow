@@ -61,6 +61,22 @@ def _conflicting(pr: Mapping[str, Any]) -> bool:
     return pr.get("mergeable") is False or pr.get("mergeable_state") == "dirty"
 
 
+def mergeability_word(pr: Mapping[str, Any]) -> str:
+    """``conflicting`` (``_conflicting``), ``unknown`` (``mergeable`` null: GitHub has not computed it) or ``clean``."""
+
+    return "conflicting" if _conflicting(pr) else "unknown" if pr.get("mergeable") is None else "clean"
+
+
+def mergeability(data: Any) -> Result:
+    """``conflict-round mergeability`` (#1124): ``mergeability_word`` over one PR as GitHub returns it; ``unreadable``
+    (3, no word) when the input is not a JSON object. ``pr_conflicts_with_main`` and ``pr_mergeability`` ask it."""
+
+    if not isinstance(data, dict):
+        return Result("mergeability", "unreadable", error="facts: the PR is not read", fields={"word": None},
+                      block=BLOCK)  # fmt: skip
+    return Result("mergeability", "read", fields={"word": mergeability_word(data)}, block=BLOCK)
+
+
 def _newest_own(comments: Sequence[Mapping[str, Any]], login: str, marker: str) -> str | None:
     times = [str(c.get("created_at") or "") for c in comments
              if str((c.get("user") or {}).get("login") or "") in logins_of(login)
@@ -193,13 +209,29 @@ def checks_value(status_checks: Sequence[CheckSummary], required_checks: Require
     return "fail(missing-required)"
 
 
-def newest_runs(check_runs: Iterable[Mapping[str, Any]]) -> list[CheckSummary]:
-    """One summary per check name: its newest run by ``started_at`` (a re-run replaces the earlier run)."""
-
+def _newest_by_name(check_runs: Iterable[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
     newest: dict[str, Mapping[str, Any]] = {}
     for run in sorted((r for r in check_runs if isinstance(r, Mapping)), key=lambda r: str(r.get("started_at") or "")):
         newest[str(run.get("name") or "")] = run
-    return [CheckSummary.from_raw(dict(run)) for run in newest.values()]
+    return newest
+
+
+def newest_runs(check_runs: Iterable[Mapping[str, Any]]) -> list[CheckSummary]:
+    """One summary per check name: its newest run by ``started_at`` (a re-run replaces the earlier run); of runs
+    that started at the same time, the one listed last."""
+
+    return [CheckSummary.from_raw(dict(run)) for run in _newest_by_name(check_runs).values()]
+
+
+def newest_run(check_runs: Any, name: str = PYTEST_CHECK) -> Mapping[str, Any] | None:
+    """The raw newest run named ``name``, chosen as ``newest_runs`` does, from a check-runs document
+    (``{"check_runs": [...]}``) or a list of runs; ``None`` when there is none or no document (#1124).
+
+    ``in_flight.green_completed_at`` and ``session_blocker._pytest_pending`` take the run from here, each keeping its
+    own question about it."""
+
+    runs = check_runs.get("check_runs") if isinstance(check_runs, Mapping) else check_runs
+    return _newest_by_name(runs).get(name) if isinstance(runs, list) else None
 
 
 def pytest_green(check_runs: Iterable[Mapping[str, Any]]) -> bool:

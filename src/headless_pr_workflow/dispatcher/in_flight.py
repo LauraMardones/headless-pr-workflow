@@ -288,15 +288,13 @@ def paused_at_usage_limit(story_comments: list[dict[str, Any]], number: int, pr:
 
 def green_completed_at(check_runs: Any) -> str | None:
     """The one green-time selection (issue #745): the ``completed_at`` of the newest ``pytest`` check run on a
-    head, by ``started_at``, when that run completed with success; else ``None`` (red, pending, absent or no
-    document). ``check_runs`` is the commit's check-runs document (``{"check_runs": [...]}``)."""
+    head (``conflict_round.newest_run``, #1124), when that run completed with success; else ``None`` (red, pending,
+    absent or no document). ``check_runs`` is the commit's check-runs document (``{"check_runs": [...]}``)."""
 
-    runs = check_runs.get("check_runs") if isinstance(check_runs, Mapping) else None
-    pytest_runs = [r for r in runs or [] if isinstance(r, Mapping) and r.get("name") == "pytest"]
-    if not pytest_runs:
-        return None
-    newest = max(pytest_runs, key=lambda r: str(r.get("started_at") or ""))
-    if newest.get("status") == "completed" and newest.get("conclusion") == "success":
+    from .conflict_round import newest_run  # the one newest-run selection (#1124); conflict_round imports this module
+
+    newest = newest_run(check_runs) if isinstance(check_runs, Mapping) else None
+    if newest and newest.get("status") == "completed" and newest.get("conclusion") == "success":
         return newest.get("completed_at") or None
     return None
 

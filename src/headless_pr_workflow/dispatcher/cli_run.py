@@ -387,6 +387,8 @@ def _run_conflict_round(args: argparse.Namespace, settings: Settings) -> int:
         return _emit(conflict_round.outcome(data, args.session_rc))
     if args.operation == "pytest":
         return _emit(conflict_round.pytest(data, args.head))
+    if args.operation == "mergeability":
+        return _emit(conflict_round.mergeability(data))
     return _emit(conflict_round.limit(data, args.max))
 
 
