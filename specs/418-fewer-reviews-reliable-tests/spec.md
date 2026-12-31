@@ -14,6 +14,8 @@ A story costs less to deliver. Today the PO's subscription allowance and time go
 - a test result that cannot be trusted: local Windows runs fail for reasons unrelated to the change, and the shell tests in `tests/*.sh` never run in CI, so a broken test merged green after #390;
 - process text that asks for a local test run that agents no longer make: `/implement` and `AGENTS.md` → Running Tests require focused tests before the push and a `--deviation` when they are skipped, so every implementation handoff carries a deviation line that only says the text is out of date (#799).
 
+A reviewer can miss a failed outcome when it shares a verdict with one that passed. In [the original E4 of #306](https://github.com/LauraMardones/headless-pr-workflow/blob/d6c65adc2719928f4cad4050dc3255c10b9e2493/specs/306-spec-merge-to-ready-stories/spec.md#acceptance-criteria), the scheduler could refill the buffer correctly and still admit an unrefined story. Reviewers need to know what proves each result before work starts (#1146, #1147).
+
 For whom: the PO, whose allowance is the binding resource. Why now: Epic #160 closes on its proof, and this work left it on 2026-11-01. It is not pulled until it has an Epic.
 
 ## Scope
@@ -30,11 +32,14 @@ In:
 - A size rule in `/refine-story`, `/refine-bug` and `/refine-task`, enforced by `scripts/refine-check`: an issue that is too large for one session is split, or keeps a recorded reason and at least `executor:claude-code-sonnet`; `executor:claude-code-haiku` only for small changes that no test reads word for word (#545).
 - `/implement` and `AGENTS.md` → Running Tests take the focused test evidence from the required CI `pytest` run on the exact PR head. A local focused run is allowed but never required, and a skipped local run is no `--deviation`. Every local-test step of `/implement` changes: before the final push, in a conflict round and after a red CI run (#799).
 - The size rule counts the test files that import or run a file the story changes. `## Files affected` lists them, `scripts/refine-check` finds a missing one, and they count toward the 10-file, 5-test-file and 3-file Haiku limits (#738 for test files that import a changed module, #1097 for test files that run a changed file).
+- One new Feature for #1146 and #1147. During specification and refinement, apply the rules to new or changed Epic, Feature, Story, Task and Bug criteria, including scope changes. Keep the Definition of Ready, templates and command guidance consistent with these rules.
 
 Out:
 
+- Reviewing the backlog (#1148) or applying the rules to unchanged criteria.
+
 - WSJF ordering and allowance cost per issue (#400, #399): Epic #306.
-- The refinement and `/implement` contract changes from the same analysis (#364, #365, #366, #416): Epic #272. The size rule (#545) is the one refinement change in this Epic (Decisions → "The size rule belongs to this Epic").
+- The refinement and `/implement` contract changes from the same analysis (#364, #365, #366, #416): Epic #272. The exceptions are the size rule (#545) and the rules for writing criteria (#1146, #1147).
 - Re-checking issues refined before the size rule merges, such as #479. A wrong label on such an issue is corrected as its own issue. The same holds for the run-only test count (#738).
 - Changing the dispatcher's file overlap check. Run-only test files in `## Files affected` count as overlap like any other file.
 - Requiring a test file that only names a changed file or reads its text, except the false alarms E9 allows. The Haiku limit's word-for-word check stays as it is.
@@ -273,6 +278,11 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 **Chosen:** Leave #1083 for a separate Epic later. The turn-count message in #1059 remains the only exception for new dispatcher behaviour.
 **Rejected:** Adding a Tech Lead session and another fix round here. That would change what the dispatcher does at the limit and make this Epic wait for that change.
 
+### When to split a criterion — 2026-12-31 (PO)
+
+**Chosen:** Extend the exception in “The size rule belongs to this Epic” only to writing new or changed criteria at all five levels. Split outcomes that can pass or fail independently. Keep preconditions and genuine exceptions with their rule. Several inputs can test one rule. Preserve existing IDs and valid parent links.
+**Rejected:** Applying the rule at only some levels leaves the same ambiguity elsewhere. Splitting every input would duplicate a single verdict.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
@@ -333,6 +343,10 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 - 2026-12-28 (run detection) — `docs/REFINEMENT-PIPELINE.md` → Size gate and executor by size: no conflict. It does not describe the run-only check yet; #1018 adds that text.
 - 2026-12-28 (run detection) — `AGENTS.md` → Review Guidelines: no conflict. A finding is a `Blocker` when it breaks the acceptance criteria. An allowed false alarm does not break E9.
 - 2026-12-28 (run detection) — ADR-008 item 5: the change comes as a spec PR.
+
+- 2026-12-31 — #418, “The size rule belongs to this Epic” conflicted with changing refinement. “When to split a criterion” adds the narrow exception above. The existing delegation on Feature grouping is subject to the one Feature chosen for #1146 and #1147.
+- 2026-12-31 — ADR-008 through ADR-011, `docs/ROLES.md`, `docs/REFINEMENT-PIPELINE.md` and `specs/README.md`. The PO decides scope by merging the spec. Refinement still maps child criteria to their parents. Board, approval and closure rules stay in force.
+- 2026-12-31 — `docs/DISPATCHER-CONFIG.md` and `scripts/dispatcher-invoke.sh`. The extra session in #1083 conflicts with Scope → Out and stays outside this Epic. E3 and #488 F4.3 keep the same measure and window, from 2026-12-27 15:08 UTC to 2027-01-24 15:08 UTC. No session is excluded. Epic verification also needs the new Feature to pass.
 
 ## Delegated to the Tech Lead
 
