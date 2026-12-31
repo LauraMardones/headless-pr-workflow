@@ -77,6 +77,32 @@ Source: `main` at `daca186`.
 
 Limits of the match: it is by name, so a renamed copy, an inline copy with no named definition (for example a jq filter written in a pipeline) and a call to a marker (including a zero-argument Python call such as `<marker>()`) are not found; a generic marker can match an unrelated definition, so a rule needs a distinctive marker (`decide` was dropped from `codex_eligibility_reserve` for this reason); tests and docs are not scanned. When a consolidation story removes a copy, it removes the entry from `rules.py` and the inventory row in the same PR.
 
+### Copies found by what the code does
+
+The name check cannot find a copy with another name or with no name. The pattern check (`rule_guard.find_pattern_copies`, tests: `tests/test_dispatcher_rule_guard_patterns.py`, issue #1123) finds them by their text. A rule in `rules.py` lists `copy_patterns`: regular expressions for code that only its owner may contain. The guard matches every line of every other file under `scripts/` and `src/` (Python, Bash and the jq inside them) and fails with the rule, the file, the line, the enclosing function and the owner.
+
+| Rule | A line matches when it | Owner |
+|---|---|---|
+| `linked_pr_lookup` | puts a closing keyword (`close`, `fix`, `resolve` and their forms) next to an issue number through a regular-expression space (`\s`, `[[:space:]]`, ` +`) and `#`, joins two closing keywords in one alternation, or names `CLOSING_KEYWORDS` | `facts.py` |
+| `po_unblock` | anchors a regular expression on the `/unblock` line (`/unblock\s*$`, `^\s*/unblock`, also with `[[:space:]]`), compares a line with `"/unblock"`, or names `_UNBLOCK_LINE` | `write.py` |
+| `open_blocker` | reads the `## Blocked Declaration` heading or a `Type: <blocker type>` line: a membership (`in`) or equality (`==`) test, a match call (`startswith`, `test`, `search`, `compile`, `grep`, …), an anchored expression (`^## Blocked Declaration`, `^[ \t]*Type:`, `Type:\s`), the anchored `Unblocked` comment, or names `_DECLARATION` or `_TYPE_LINE` | `session_blocker.py` |
+
+A pattern needs a reading form, so text that only names or writes the line does not match. The guard also skips comment lines, Python docstrings and lines that only write text (`echo`, `printf`, `print(`, `raise`, a message to `fail` or `die`): building a comment is not reading one.
+
+**Exceptions.** A place outside the owner that matches for another reason is listed in `copy_exceptions` with its file, its function and the reason. A listed place that no longer matches fails the guard, so the list cannot grow old. None of them decides a next step of the dispatcher:
+
+| Rule | File | Function | Reason |
+|---|---|---|---|
+| `linked_pr_lookup` | `scripts/pr-context` | `linked_issue` | The issue a PR names, printed in the review context of `/review` |
+| `linked_pr_lookup` | `src/headless_pr_workflow/post_mortem.py` | `_CLOSES` | GitHub's closing syntax with `owner/repo#n`, to count the PRs of a closed issue in its post-mortem report |
+| `linked_pr_lookup` | `src/headless_pr_workflow/review_rounds.py` | `_CLOSING` | The same syntax, for the review-round report of merged PRs |
+| `open_blocker` | `scripts/dispatcher-notify-retry.sh` | `scan_job_blockers` | Reads the fields of the declarations the `codex-review-bookkeeping` job posts under the PO account, for the Slack notice; whether the PO lifted one is `hpw dispatcher marker po-unblock` (#1121) |
+| `open_blocker` | `scripts/dispatcher-notify-retry.sh` | `po_blocker_facts` | Reads the Feature, Epic and Found under lines of the declaration posted at a known time, for the Slack notice (#1112) |
+| `open_blocker` | `src/headless_pr_workflow/blocker_facts.py` | `_DECISION` | Tells whether a declaration body being written is a decision, so the check asks for its `Effect on Epic:` line (#1109) |
+| `open_blocker` | `src/headless_pr_workflow/post_mortem.py` | `_decision_blockers` | Counts every decision blocker of a closed issue, open or lifted, for its post-mortem report |
+
+**What it still cannot find.** The guard is no parser. A copy written with quite different text passes: a closing keyword built from a variable, a `/unblock` test without an anchor or an equality (for example `"/unblock" in line.split()`), a declaration read through a helper with another name, or a pattern split over two lines. It reads line by line, so the function it names for a line is the nearest `def` above it in Python and the enclosing shell function in Bash (a jq `def` inside a shell function counts as that shell function); a line outside any function is `<module>` or `<top>`. A trailing comment on a code line is scanned with the code. Only `linked_pr_lookup`, `po_unblock` and `open_blocker` have patterns; the rules of Feature #526 (#1124, #1125) do not yet.
+
 ## Parity baseline
 
 `tests/test_dispatcher_parity_in_flight.py` (issue #571) records, for the in-flight PR-fact rules below, what each copy decides for the same GitHub facts: open and closed PRs, the story and its comments, and the merge-gate line. Shell copies run in bash against a fake `gh` that returns only the first 100 items of a list read without `--paginate`; Python copies get a fake gateway whose failing reads raise. The cases include unreadable facts, a failed comment (marker) read, unknown mergeability and more than 100 open PRs. The test fails when a copy's decision changes, or when a case is listed below and its copies agree, or the other way round. The new-work admission rules and the Codex and usage rules (#583) have their own files, below.

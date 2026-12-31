@@ -67,10 +67,22 @@ class Rule:
     entry_points: tuple[str, ...] = ()
     tests: tuple[str, ...] = ()
     divergence: str = ""
+    copy_patterns: tuple[str, ...] = ()
+    copy_exceptions: tuple[CopyException, ...] = ()
+
+
+@dataclass(frozen=True)
+class CopyException:
+    """A place outside the owner that matches a copy pattern of the rule for another reason (#1123)."""
+
+    path: str
+    function: str
+    reason: str
 
 
 def _rule(name: str, decides: str, owner: str, impls: list[tuple[str, str]], entry_points: str,
-          tests: str, divergence: str = "") -> Rule:
+          tests: str, divergence: str = "", patterns: tuple[str, ...] = (),
+          exceptions: tuple[CopyException, ...] = ()) -> Rule:
     implementations = tuple(Implementation(path, marker) for path, marker in impls)
     return Rule(
         name=name,
@@ -81,7 +93,76 @@ def _rule(name: str, decides: str, owner: str, impls: list[tuple[str, str]], ent
         entry_points=tuple(entry_points.split()),
         tests=tuple("tests/" + test for test in tests.split()),
         divergence=divergence,
+        copy_patterns=patterns,
+        copy_exceptions=exceptions,
     )
+
+
+# Copy patterns (#1123): code that only the rule's owner may contain, one regular expression per form, matched
+# line by line in Python, Bash and jq. A pattern needs a reading form (a regular expression over the text, an
+# equality or membership test, a match call), so a comment, a help text or a message that only names the text
+# does not match. ``rule_guard.find_pattern_copies`` applies them.
+_READ_CALL = r"\b(?:startswith|endswith|contains|test|match|search|compile|fullmatch|findall|finditer|index|find|grep)\b"
+# A closing keyword starts a word, or follows a regular-expression ``\b`` (as in ``\bcloses``).
+_KEYWORD_START = r"(?i)(?:(?<![a-z])|(?<=\\b))"
+LINKED_PR_PATTERNS = (
+    # A closing keyword next to an issue number: the keyword, a regular-expression space and then ``#``.
+    _KEYWORD_START + r"(?:close|fix|resolve)[\w\[\]()?:|]*(?:(?:\\s|\[\[:space:\]\])[*+?{]?|\x20[*+])\S*#",
+    # Two closing keywords in one alternation, the keyword list of the rule written again.
+    _KEYWORD_START + r"(?:close|fix|resolve)[\w\[\]()?:]*\|(?:\(\?:)?(?:close|fix|resolve)",
+    r"\bCLOSING_KEYWORDS\b",
+)
+PO_UNBLOCK_PATTERNS = (
+    # A regular expression anchored on the ``/unblock`` line.
+    r"/unblock(?:\\{1,2}s\*|\[\[:space:\]\]\*)?\$",
+    r"\^(?:\\{1,2}s\*|\[\[:space:\]\]\*)?/unblock",
+    r"""[=!]=\s*["']/unblock["']|["']/unblock["']\s*[=!]=""",
+    r"\b_UNBLOCK_LINE\b",
+)
+OPEN_BLOCKER_PATTERNS = (
+    # The declaration heading read: a membership or equality test, a match call, an anchored expression.
+    r"""["']## Blocked Declaration["']\s*(?:not\s+)?in\b""",
+    r"""[=!]=\s*["']## Blocked Declaration|## Blocked Declaration["']\s*[=!]=""",
+    _READ_CALL + r"[^\n]*## Blocked Declaration",
+    r"""\^[^"'\n]{0,12}## Blocked Declaration""",
+    # Its ``Type:`` line read the same ways with a blocker type, or by an expression over the line.
+    r"""(?<![\w-])Type: ?(?:decision|dependency|external|resource|conflict|\{\w+\})["']\s*(?:not\s+)?in\b""",
+    r"""[=!]=\s*["']Type: ?\w|(?<![\w-])Type: ?(?:decision|dependency|external|resource|conflict)["']\s*[=!]=""",
+    _READ_CALL + r"[^\n]*(?<![\w-])Type: ?(?:decision|dependency|external|resource|conflict)",
+    r"""startswith\(\s*["']Type:""",
+    r"(?<![\w-])Type:(?:\\{1,2}s|\[\[:space:\]\])",
+    r"\^(?:\[ \\t\]\*|\\{1,2}s\*|\[\[:space:\]\]\*)?Type:",
+    # The "Unblocked" comment that lifts a declaration, read by an anchored expression.
+    r"\^(?:\[ \\t\]\*|\\{1,2}s\*|\[\[:space:\]\]\*)?Unblocked\b",
+    r"\b_DECLARATION\b|\b_TYPE_LINE\b",
+)
+
+# The places outside the owner that match a copy pattern for another reason (#1123). Each names its file, its
+# function and why it is no copy of the dispatcher rule; one that no longer matches fails the guard. None decides a
+# next step of the dispatcher.
+LINKED_PR_EXCEPTIONS = (
+    CopyException("scripts/pr-context", "linked_issue",
+                  "the issue a PR names, printed in the review context of /review; it decides no dispatcher step"),
+    CopyException("src/headless_pr_workflow/post_mortem.py", "_CLOSES",
+                  "GitHub's closing syntax with `owner/repo#n`, to count the PRs of a closed issue in its post-mortem "
+                  "report; it decides no dispatcher step"),
+    CopyException("src/headless_pr_workflow/review_rounds.py", "_CLOSING",
+                  "the same syntax, for the review-round report of merged PRs; it decides no dispatcher step"),
+)
+OPEN_BLOCKER_EXCEPTIONS = (
+    CopyException(NOTIFY_RETRY, "scan_job_blockers",
+                  "reads the fields of the declarations the codex-review-bookkeeping job posts under the PO account, "
+                  "for the Slack notice; whether the PO lifted one is `hpw dispatcher marker po-unblock` (#1121)"),
+    CopyException(NOTIFY_RETRY, "po_blocker_facts",
+                  "reads the Feature, Epic and Found under lines of the declaration posted at a known time, for the "
+                  "Slack notice (#1112); it decides no dispatcher step"),
+    CopyException("src/headless_pr_workflow/blocker_facts.py", "_DECISION",
+                  "tells whether a declaration body being written is a decision, so the check asks for its "
+                  "`Effect on Epic:` line (#1109); it decides no dispatcher step"),
+    CopyException("src/headless_pr_workflow/post_mortem.py", "_decision_blockers",
+                  "counts every decision blocker of a closed issue, open or lifted, for its post-mortem report; it "
+                  "decides no dispatcher step"),
+)
 
 
 RULES: tuple[Rule, ...] = (
@@ -91,7 +172,8 @@ RULES: tuple[Rule, ...] = (
           [(FACTS, "closes_issue"), (FACTS, "linked_pr")],
           "poll invoke resume codex-worker",
           "test_dispatcher_poll_pagination.sh test_dispatcher_status.py test_codex_worker.py "
-          "test_dispatcher_review_loop.py test_dispatcher_parity_in_flight.py test_dispatcher_closing_pr_rule.py"),
+          "test_dispatcher_review_loop.py test_dispatcher_parity_in_flight.py test_dispatcher_closing_pr_rule.py",
+          patterns=LINKED_PR_PATTERNS, exceptions=LINKED_PR_EXCEPTIONS),
     _rule("merged_pr_finish", "A story with no open linked PR and a merged one goes to the finish step.", IN_FLIGHT,
           [(IN_FLIGHT, "plan_in_flight")],
           "poll resume",
@@ -276,7 +358,8 @@ RULES: tuple[Rule, ...] = (
           "poll invoke resume codex-worker",
           "test_dispatcher_session_blocker.py test_dispatcher_parity_in_flight.py test_dispatcher_rule_guard.py "
           "test_dispatcher_facts_block.py test_dispatcher_status.py test_dispatcher_conflict_round.py "
-          "test_dispatcher_in_flight.py test_dispatcher_open_blocker_entries.py"),
+          "test_dispatcher_in_flight.py test_dispatcher_open_blocker_entries.py",
+          patterns=OPEN_BLOCKER_PATTERNS, exceptions=OPEN_BLOCKER_EXCEPTIONS),
     # Callers of ``po_unblocks`` (#1119), each keeping only its own question: ``_po_unblocked_after`` (write.py;
     # marker.py, in_flight.py, session_blocker.py), notify.py ``_po_unblock_after``, failure_stop.py
     # ``_first_unblock``, facts.py ``_unblock_times``, implement_answer.py ``candidate_answer``,
@@ -287,7 +370,7 @@ RULES: tuple[Rule, ...] = (
           "poll invoke resume codex-worker",
           "test_dispatcher_po_unblock_rule.py test_dispatcher_notify_unblock_entry.py test_dispatcher_po_login_env.py "
           "test_dispatcher_marker_block.py test_dispatcher_in_flight.py test_dispatcher_invoke_resume.sh",
-          ""),
+          "", patterns=PO_UNBLOCK_PATTERNS),
     _rule("stale_spec_gate", "No session for a story whose spec record is stale.", SCHEDULER,
           [(SCHEDULER, "choose_next"), (SCHEDULER, "spec_record_gate")],
           "poll invoke resume codex-worker",

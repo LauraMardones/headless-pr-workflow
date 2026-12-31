@@ -268,7 +268,7 @@ for form in "${marker_forms[@]}"; do
     run_check "$TMP/out" "$TMP/err" --files "$shim"
     assert_has "own-marker PASS inside a shim: $form" "$TMP/out" "PASS $shim own-marker -"
     allowed_fn="$TMP/dispatcher-marker-allowed-$i.sh"
-    write_form "$allowed_fn" latest_decision_blocker_json "$form"
+    write_form "$allowed_fn" scan_job_blockers "$form"
     run_check "$TMP/out" "$TMP/err" --files "$allowed_fn"
     assert_has "own-marker PASS in an allowlisted function: $form" "$TMP/out" "PASS $allowed_fn own-marker -"
 done
@@ -301,6 +301,27 @@ if grep -q ' own-marker - ' "$TMP/out" && ! grep -q '^FAIL .* own-marker - ' "$T
 else
     fail 'current dispatcher scripts pass own-marker'
 fi
+
+# ADR-014 -> Decision -> 7 and OWN_MARKER_ALLOW agree (issue #1123): the ADR names the
+# same "`own-marker` allowlist entry" functions, and each entry is still needed, so the
+# current scripts fail own-marker in that function without it.
+ADR="$REPO_ROOT/docs/decisions/ADR-014-dispatcher-building-blocks.md"
+allow=$(sed -n '/^OWN_MARKER_ALLOW=(/,/^)/p' "$CHECKER" | grep -o '^ *"[^ ]* own-marker"' | tr -d ' "' | sed 's/own-marker$//' | sort)
+adr=$(grep -o '`own-marker` allowlist entry `[^`]*`' "$ADR" | sed 's/.*entry `//; s/`$//' | sort -u)
+if [[ -n "$allow" && "$allow" == "$adr" ]]; then
+    pass 'ADR-014 section 7 names the own-marker allowlist entries'
+else
+    fail "ADR-014 section 7 names the own-marker allowlist entries (script: $(echo $allow), ADR: $(echo $adr))"
+fi
+for fn in $allow; do
+    sed "/^    \"$fn own-marker\"/d" "$CHECKER" > "$TMP/check-without-$fn.sh"
+    (cd "$REPO_ROOT" && bash "$TMP/check-without-$fn.sh" --files "$REPO_ROOT"/scripts/dispatcher-*.sh "$REPO_ROOT"/scripts/lib/*.sh) >"$TMP/out" 2>"$TMP/err" || true
+    if grep -q "^FAIL .* own-marker - .*function [^)]*$fn" "$TMP/out"; then
+        pass "the own-marker allowlist entry $fn is needed"
+    else
+        fail "the own-marker allowlist entry $fn is needed"
+    fi
+done
 
 # saved-state (issue #434, ADR-014 -> Decision -> 5): each hand-rolled read or
 # write of saved state fails; the same line inside a shim of Block 3, or through

@@ -11,7 +11,7 @@ Detailed maps: [PR automation map](../docs/PR-AUTOMATION-MAP.md) and [dispatcher
 - [`codex-worker.sh`](codex-worker.sh) — Entry point of the local Codex worker: claim, progress and finish calls. (36 lines)
 - [`criteria-check`](criteria-check) — Check that every criterion in one Epic is covered and names a valid parent. (640 lines)
 - [`dispatcher-allowance.sh`](dispatcher-allowance.sh) — Checks the subscription allowance before the dispatcher starts a model session. (294 lines)
-- [`dispatcher-change-check.sh`](dispatcher-change-check.sh) — Deterministic, read-only checks for dispatcher and Slack shell changes. (461 lines)
+- [`dispatcher-change-check.sh`](dispatcher-change-check.sh) — Deterministic, read-only checks for dispatcher and Slack shell changes. (458 lines)
 - [`dispatcher-cleanup.sh`](dispatcher-cleanup.sh) — scripts/dispatcher-cleanup.sh — /cleanup as a deterministic script (issue #264). (146 lines)
 - [`dispatcher-invoke.sh`](dispatcher-invoke.sh) — Runs the dispatcher: the checks before a story starts, and the loop that runs one story after another. (2875 lines)
 - [`dispatcher-merge.sh`](dispatcher-merge.sh) — scripts/dispatcher-merge.sh — /merge as a deterministic script (issue #264). (218 lines)
