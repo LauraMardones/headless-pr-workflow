@@ -283,6 +283,11 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 **Chosen:** Extend the exception in “The size rule belongs to this Epic” only to writing new or changed criteria at all five levels. Split outcomes that can pass or fail independently. Keep preconditions and genuine exceptions with their rule. Several inputs can test one rule. Preserve existing IDs and valid parent links.
 **Rejected:** Applying the rule at only some levels leaves the same ambiguity elsewhere. Splitting every input would duplicate a single verdict.
 
+### Evidence before work starts — 2026-12-31 (PO)
+
+**Chosen:** For each criterion, state the setup, observable pass condition and evidence source in advance. If a required event might never happen, state what to do in that case. Only equivalent evidence specified in advance can substitute for the event. Without evidence the criterion remains unverified.
+**Rejected:** Always waiting for the event even when an agreed substitute proves the same outcome, or treating the absence of an event as proof of success.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
