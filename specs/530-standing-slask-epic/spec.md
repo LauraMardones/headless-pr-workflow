@@ -5,6 +5,8 @@
 
 ## Goal
 
+Reduce interruptions for the PO while keeping new scope under the PO's control. From 24 to 31 December 2026 the PO counted 25 stops. Of 16 decision stops, 15 asked where a finding belonged. The PO answered ten decision stops and followed the recommendation nine times. Agreement in past cases gives no authority to decide new scope.
+
 Work found outside an Epic's scope needs a home that outlives every Epic. Epic #504 delivers the mechanism that files such work as catch-all issues; this Epic is where they land. It holds the catch-all Feature, lists the maintenance the Tech Lead refines there without asking the PO, and never closes. Until it exists, #504's F1 (#513) and F2 (#514) cannot start: every catch-all issue needs this Epic's and its catch-all Feature's numbers, and the sort needs the maintenance list. For the PO, technical debt that is maintenance is paid as it is found, ahead of other Epic work, and only a finding that needs a new criterion reaches the PO.
 
 Spec #504 calls the catch-all "slask"; the two words name the same thing.
@@ -124,6 +126,12 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** the closure evidence of the Feature that delivers it: a passing test of the run-log list, with one issue of each kind listed oldest first and a younger one left out; and a passing test that one Slack event is queued when an item passes 5 days and none on a later run.
 
 ## Decisions
+
+### Fewer interruptions for catch-all findings — 2026-12-31
+
+**Chosen:** The Tech Lead follows decisions already made in merged specs. The PO gets the remaining placement questions together, except for urgent cases. Only the PO's merge of a spec PR can add scope.
+
+**Rejected:** Batching alone would still ask the PO to repeat decisions. Delegating settled cases alone would still interrupt the PO separately for related findings such as #1146, #1147 and #1148.
 
 ### Evidence that the catch-all is skipped, without an empty catch-all (E3) — 2026-12-26
 
