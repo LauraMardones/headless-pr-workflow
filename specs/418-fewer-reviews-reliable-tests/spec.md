@@ -268,6 +268,11 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 **Chosen:** Put #1146 and #1147 in one new Feature under #418. A reviewer needs a separate verdict for each outcome that can pass or fail independently and a way to know in advance what proves it. This confirms [the answer on #1146](https://github.com/LauraMardones/headless-pr-workflow/issues/1146#issuecomment-8259692834).
 **Rejected:** A separate Epic for #1146 or putting #1147 in the learning loop (#617). Both rules apply when the same criterion is written. The review of open issues (#1148) stays separate.
 
+### The fix-round stop stays outside this Epic — 2026-12-31 (PO)
+
+**Chosen:** Leave #1083 for a separate Epic later. The turn-count message in #1059 remains the only exception for new dispatcher behaviour.
+**Rejected:** Adding a Tech Lead session and another fix round here. That would change what the dispatcher does at the limit and make this Epic wait for that change.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
