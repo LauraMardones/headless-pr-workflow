@@ -106,6 +106,7 @@ Use fresh GitHub data, not assistant memory or local notes.
 - Include every direct child Feature from both discovery surfaces.
 - Require each child to have exactly the `type:feature` label and to be closed.
   Any open child Feature blocks a ready-for-PO result.
+- Read each Feature's `### Lesson proposals` section first (section 9).
 - Use each closed Feature's GitHub delivery evidence and merged PR inventory to
   map delivery to the Epic goal and every Epic criterion.
 - Do not treat a closed label or narrative summary by itself as proof that an
@@ -325,6 +326,7 @@ names, reported as closed.)
 <exact stdout of scripts/hpw post-mortem closure>
 
 ### Lesson proposals
+(Epic only: first the line `Features read: lessons section of <#f, ... | none>; bugs and P1 findings again of <#f, ... | none>`.)
 none, or `none — read #<n>[, #<n>...]: <reason>`, or one block per proposal:
 
 #### <lesson title>
@@ -397,9 +399,22 @@ It makes GET reads only and takes the facts from GitHub, never from the table
 in the draft. Exit `0` is `PASS` and goes into `### Checks`. On exit `1`
 (`lessons: #<n> not named`), rewrite `### Lesson proposals` as the output says
 and run the check again, without asking the PO; post only after exit `0`. Exit
-`2` is `BLOCKED` like every other required check (section 7). A Feature target
-needs the check; for an Epic target it prints that Epic closures are checked by
-#1143 and exits `0`.
+`2` is `BLOCKED` like every other required check (section 7). Every
+target needs the check.
+
+For an Epic target, read the `### Lesson proposals` section of each direct child
+Feature's latest closure summary first, and look for causes that two or more
+Features share; such a proposal names each Feature's fact row on `Source:`. Read
+bugs and P1 findings again (as the list above says) only for a Feature whose
+section is a bare `none`, or missing, while its facts include a bug or a
+deviation. The Epic's section opens with the line
+`Features read: lessons section of <#f, ... | none>; bugs and P1 findings again of <#f, ... | none>`,
+and every Feature under the Epic appears on it exactly once. When the section is
+a reason line, it names the Features with a bug or a deviation. The lessons check
+recomputes both groups from GitHub and refuses a missing line, a missing or
+doubled Feature, and a Feature in the wrong group (`lessons: #<n>` lines): fix
+the line and run the check again. A Feature with no closure summary makes it
+exit `2`.
 
 When a row is `PO CHECK`, the next action reads instead: "Do the PO checks
 below; reply `yes` only if every check gave the expected result, otherwise

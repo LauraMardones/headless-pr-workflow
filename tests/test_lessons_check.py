@@ -4,7 +4,7 @@ import pytest
 
 from headless_pr_workflow import cli
 from headless_pr_workflow.closure_verification import LESSON_PROPOSALS_HEADING, lesson_proposals_section, parse_technical_summary
-from headless_pr_workflow.lessons_check import NOT_CHECKED_EPIC, check_lessons
+from headless_pr_workflow.lessons_check import check_lessons
 from tests.test_post_mortem import REPO, Gh, feature_gh
 from tests.test_verify_closure_command_post_mortem import PROPOSAL as LESSON, SUMMARY_TIME, _summary_body
 
@@ -78,13 +78,6 @@ def test_a_pasted_facts_table_is_ignored():
     assert run(clean_feature(), "none", facts=pasted) == (0, ["lessons: ok"])
     code, lines = run(feature_gh(), "none", facts=NO_BUG)
     assert code == 1 and lines[0] == "lessons: #2 not named — type:bug"
-
-
-def test_epic_target_is_not_checked_and_reads_no_closure():
-    gh = Gh()
-    gh.add_issue(200, label="type:epic")
-    assert check_lessons(REPO, 200, "no section at all", fetch=gh) == (0, [NOT_CHECKED_EPIC])
-    assert [c[-1] for c in gh.calls] == [f"repos/{REPO}/issues/200"]
 
 
 def test_a_draft_without_the_section_is_unreadable():
