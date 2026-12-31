@@ -81,11 +81,11 @@ if ! gh api graphql -f query='{ viewer { login } }' >/dev/null 2>&1; then
     block "merging requires GraphQL-capable gh (2.50 or later) to run the merge gate; the GraphQL call failed (for example HTTP 403). GitHub Actions or a local session provides it. No GitHub mutation was made."
 fi
 
-# Decision documents (ADR-011) and lessons (spec #617): the PO merges these personally.
-if ! files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename' 2>/dev/null); then
-    block "the changed files of the PR could not be read, so the decision-document rule cannot be checked."
-fi
-decision_files=$(grep -E '^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$|docs/lessons/)' <<< "$files" || true)
+# Decision documents (ADR-011) and lessons (spec #617), which the PO merges: the one rule is `hpw dispatcher merge-step decision-documents` (#1125).
+files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename' 2>/dev/null) \
+    || block "the changed files of the PR could not be read, so the decision-document rule cannot be checked."
+decision_files=$("$HPW_BIN" dispatcher merge-step decision-documents --input - <<< "$files" 2>"$hpw_err" | jq -rs 'if length == 1 and (.[0] | type == "object" and .ok == true and (.files | type == "array" and all(type == "string"))) then .[0].files[] else error("unreadable") end' 2>/dev/null) \
+    || block "the decision documents among the changed files could not be read from hpw, so the decision-document rule cannot be checked: $(bounded < "$hpw_err")"
 if [[ -n "$decision_files" ]]; then
     echo "/merge blocked for PR #$PR: the PR changes decision documents (ADR-011; lessons: spec #617); the PO merges such PRs personally in GitHub. Files: $(tr '\n' ' ' <<< "$decision_files" | sed 's/ *$//')" >&2
     exit 3

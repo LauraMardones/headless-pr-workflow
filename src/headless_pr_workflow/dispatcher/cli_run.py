@@ -22,7 +22,7 @@ from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
 from . import catch_all_age, missing_parent_note, no_feature_note, notify
-from . import conflict_round, usage_gate
+from . import conflict_round, merge_step, usage_gate
 from .marker import decide_marker, decide_po_unblock, decide_merge_owner_result, list_markers, marker_holds, merge_owner_evidence, whoami, write_marker
 from .rate_limit import report as report_rate_limit
 from .scheduler import InvalidLimits, load_limits, next_action
@@ -160,6 +160,15 @@ def _run_po_unblock(args: argparse.Namespace, settings: Settings) -> int:
                             fields={"unblocked_at": None}, block="marker"))  # fmt: skip
     po_login = settings.po_login if args.po_login is None else args.po_login.strip()
     return _emit(decide_po_unblock(comments, po_login=po_login, since=args.since))
+
+
+def _run_decision_documents(args: argparse.Namespace) -> int:
+    try:
+        raw = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
+    except OSError as exc:
+        return _emit(Result("decision-documents", "unreadable", error=f"read input: {exc}", fields={"files": None},
+                            block="merge-step"))  # fmt: skip
+    return _emit(merge_step.read_decision_documents(raw))
 
 
 def _run_merge_owner_decide(args: argparse.Namespace) -> int:

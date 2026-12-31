@@ -31,6 +31,7 @@ from .merge_owner import summarize_merge_owner
 from .merge_pr import MERGE_METHODS, PostMergeVerification, run_github_merge, summarize_merge_pr
 from .next_step import NextStepError, build as build_next_step, parse as parse_next_step
 from .post_merge_sync import fetch_post_merge_pr_state, fetch_pr_changed_paths, summarize_post_merge_sync
+from .lessons_check import check_lessons
 from .post_mortem import PostMortemError, collect_closure, collect_story, format_closure, format_story, render_retro
 from .pre_merge import summarize_pre_merge
 from .pr_takeover import summarize_pr_takeover
@@ -82,8 +83,8 @@ def _print_review_rounds(args: argparse.Namespace) -> int:
 
 def _print_post_mortem(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     action = args.target
-    if action not in ("story", "closure", "retro"):
-        parser.error("post-mortem: the action must be `story`, `closure` or `retro`")
+    if action not in ("story", "closure", "retro", "lessons"):
+        parser.error("post-mortem: the action must be `story`, `closure`, `retro` or `lessons`")
     if action == "retro" and args.epic is None:
         print("post-mortem: --epic is required", file=sys.stderr)
         return 2
@@ -99,10 +100,16 @@ def _print_post_mortem(args: argparse.Namespace, parser: argparse.ArgumentParser
             print(json.dumps(facts, indent=2) if args.json else format_story(facts))
         elif action == "retro":
             print(render_retro(repo, args.epic))
+        elif action == "lessons":
+            if not args.summary:
+                raise PostMortemError("lessons: --summary is required")
+            code, lines = check_lessons(repo, args.issue, Path(args.summary).read_text(encoding="utf-8"))
+            print("\n".join(lines))
+            return code
         else:
             report = collect_closure(repo, args.issue)
             print(json.dumps(report, indent=2) if args.json else format_closure(report))
-    except (PostMortemError, GHCommandError) as error:
+    except (PostMortemError, GHCommandError, OSError) as error:
         print(f"post-mortem: {' '.join(str(error).split())}", file=sys.stderr)
         return 2
     return 0

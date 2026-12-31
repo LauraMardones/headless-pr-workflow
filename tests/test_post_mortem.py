@@ -7,7 +7,8 @@ import pytest
 
 from headless_pr_workflow import cli
 from headless_pr_workflow.github import GHCommandError
-from headless_pr_workflow.post_mortem import DEVIATION_REASONS, collect_closure, collect_story, format_closure, format_story
+from headless_pr_workflow.lessons_check import LINE_SHAPE, check_lessons
+from headless_pr_workflow.post_mortem import DEVIATION_REASONS, PostMortemError, collect_closure, collect_story, format_closure, format_story
 from headless_pr_workflow.review_policy import CODEX_BOT_LOGIN
 
 REPO = "o/r"
@@ -480,3 +481,137 @@ def test_doc_states_the_retro_rule():
         "`/verify-closure` writes neither file",
     ):
         assert phrase in section, phrase
+
+
+# Issue #1143: an Epic's closure reads its Features' lessons sections first and names the Features it read again.
+
+def epic_gh(section_100="none", section_101="none", *, bug_in_100=False, summary_101=True):
+    """Epic #200 with clean Feature #100 (story #1) and Feature #101 (bug #2 without a merged PR)."""
+    gh = Gh()
+    gh.add_issue(200, label="type:epic", state="open")
+    gh.add_issue(100, label="type:feature")
+    gh.add_issue(101, label="type:feature")
+    gh.add_issue(1, prs=[10])
+    gh.add_issue(2, label="type:bug", prs=[])
+    gh.add_pr(10, 1)
+    if bug_in_100:
+        gh.reviews[10] = [{"id": 5, "user": {"login": "human"}, "submitted_at": "2026-01-01T02:00:00Z", "state": "CHANGES_REQUESTED"}]
+    gh.issue_comments[100] = [closure_summary(100, proposals=section_100)]
+    gh.issue_comments[101] = [closure_summary(101, proposals=section_101)] if summary_101 else []
+    gh.search_items["Parent%20epic"] = [item(100, "type:feature", body="Parent epic: #200"), item(101, "type:feature", body="Parent epic: #200")]
+    gh.search_items["Feature%20group"] = [item(1, body="Feature group: #100"), item(2, "type:bug", body="Feature group: #101")]
+    return gh
+
+
+def read_line(section_of="#100", again="#101"):
+    return f"Features read: lessons section of {section_of}; bugs and P1 findings again of {again}"
+
+
+def epic_run(gh, section):
+    return check_lessons(REPO, 200, f"### Lesson proposals\n{section}\n\n### Checks\n", fetch=gh)
+
+
+def test_epic_accepts_each_feature_once_in_its_group_with_a_reason_line():
+    section = f"{read_line()}\nnone — read #101: bug #2 was a typo with no workflow cause"
+    assert epic_run(epic_gh(), section) == (0, ["lessons: ok"])
+
+
+def test_epic_accepts_all_features_section_used_with_a_proposal():
+    gh = epic_gh(section_101="#### A lesson\n\nTags: workflow\n\n##### Lesson\n\nDo it.")
+    assert epic_run(gh, f"{read_line('#100, #101', 'none')}\nnone — read #101: because") == (0, ["lessons: ok"])
+
+
+def test_epic_accepts_the_line_alone_when_no_feature_has_a_bug_or_deviation():
+    gh = epic_gh()
+    gh.issues.pop(2), gh.search_items["Feature%20group"].pop()
+    assert epic_run(gh, read_line("#100, #101", "none")) == (0, ["lessons: ok"])
+
+
+@pytest.mark.parametrize(
+    ("section", "expected"),
+    [
+        ("none — read #101: a reason", f"lessons: the section must open with `{LINE_SHAPE}`"),
+        (f"{read_line('#100', 'none')}\nnone — read #101: r", "lessons: #101 not named in the Features read line"),
+        (f"{read_line('#100', '#101, #101')}\nnone — read #101: r", "lessons: #101 named twice in the Features read line"),
+        (f"{read_line('#100, #101', '#101')}\nnone — read #101: r", "lessons: #101 named twice in the Features read line"),
+        (f"{read_line('#100, #101', 'none')}\nnone — read #101: r", "lessons: #101 is read again, not lessons section of"),
+        (f"{read_line('#100', '#100, #101')}\nnone — read #101: r", "lessons: #100 is lessons section of, not read again"),
+        (f"{read_line('#100, #300', '#101')}\nnone — read #101: r", "lessons: #300 is not a Feature under the Epic"),
+    ],
+)
+def test_epic_refuses_a_wrong_features_read_line(section, expected):
+    code, lines = epic_run(epic_gh(), section)
+    assert code == 1 and expected in lines
+
+
+def test_bare_none_without_bug_or_deviation_is_lessons_section_of():
+    gh = epic_gh()
+    assert epic_run(gh, f"{read_line()}\nnone — read #101: r")[0] == 0
+    code, lines = epic_run(gh, f"{read_line('#100, #101', 'none')}\nnone — read #101: r")
+    assert code == 1 and "lessons: #101 is read again, not lessons section of" in lines
+
+
+def test_a_missing_section_with_a_bug_is_read_again_and_without_one_is_not():
+    gh = epic_gh()
+    gh.issue_comments[101] = [{"body": closure_summary(101)["body"].replace("### Lesson proposals\nnone\n\n", ""), "created_at": "2026-12-01T00:00:00Z"}]
+    gh.issue_comments[100] = [{"body": closure_summary(100)["body"].replace("### Lesson proposals\nnone\n\n", ""), "created_at": "2026-12-01T00:00:00Z"}]
+    assert epic_run(gh, f"{read_line()}\nnone — read #101: r") == (0, ["lessons: ok"])
+
+
+def test_a_none_with_a_reason_is_not_bare():
+    gh = epic_gh(section_101="none — read #2: no cause")
+    assert epic_run(gh, f"{read_line('#100, #101', 'none')}\nnone — read #101: r") == (0, ["lessons: ok"])
+
+
+def test_a_deviation_without_a_bug_puts_a_bare_none_feature_in_the_read_again_group():
+    gh = epic_gh(bug_in_100=True)
+    assert epic_run(gh, f"{read_line('none', '#100, #101')}\nnone — read #100, #101: r") == (0, ["lessons: ok"])
+    code, lines = epic_run(gh, f"{read_line('#100', '#101')}\nnone — read #100, #101: r")
+    assert code == 1 and "lessons: #100 is read again, not lessons section of" in lines
+
+
+@pytest.mark.parametrize(
+    ("rest", "first"),
+    [("", "lessons: #100 not named"), ("none", "lessons: #100 not named"), ("none — read #100: r", "lessons: #101 not named")],
+)
+def test_reason_line_must_name_every_feature_with_a_bug_or_deviation(rest, first):
+    code, lines = epic_run(epic_gh(bug_in_100=True), f"{read_line('none', '#100, #101')}\n{rest}")
+    assert code == 1 and lines[0].startswith(first)
+    assert lines[-1] == "lessons: write a proposal, or none — read #100, #101: <reason>"
+
+
+def test_epic_summary_not_readable_exits_with_a_reason():
+    with pytest.raises(PostMortemError, match="#101 has no Technical Closure Verification summary"):
+        epic_run(epic_gh(summary_101=False), read_line())
+
+
+def test_epic_read_failure_is_not_a_missing_section():
+    gh = epic_gh()
+
+    def broken(args):
+        if args[-1].endswith("issues/101/comments"):
+            raise GHCommandError(["gh"], 1, "HTTP 500")
+        return gh(args)
+
+    with pytest.raises(PostMortemError, match="cannot read"):
+        epic_run(broken, read_line())
+
+
+def test_epic_check_makes_get_reads_only():
+    gh = epic_gh()
+    epic_run(gh, f"{read_line()}\nnone — read #101: r")
+    assert gh.calls and all(c[0] == "api" for c in gh.calls)
+
+
+def test_doc_describes_the_features_read_line_and_the_epic_refusals():
+    text = " ".join(DOC.split())
+    for part in (
+        "Features read: lessons section of <#f, ... | none>; bugs and P1 findings again of <#f, ... | none>",
+        "bugs and P1 findings again",
+        "exactly `none`",
+        "a section `none — read ...` is not bare",
+        "a Feature is named twice",
+        "lessons: #<n> not named in the Features read line",
+    ):
+        assert part in text, part
+    assert "checked by #1143" not in text

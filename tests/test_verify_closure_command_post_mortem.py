@@ -400,3 +400,72 @@ def test_1080_docs_state_the_lessons_pr_rule_and_the_line() -> None:
     ):
         assert part in text
     assert "- Lessons: docs/lessons/ through a later PR — <k> lesson proposals" in COMMAND_TEXT
+
+
+def test_1101_section_9_states_the_read_rule_and_the_reason_line() -> None:
+    for part in (
+        "child row with type `type:bug` or a",
+        "Deviation other than `none`",
+        "exactly one line\n`none — read #<n>[, #<n>...]: <reason>` that names every such child",
+        "With no bug and no deviation, a bare `none` stays allowed",
+        "A\nproposal still needs a fact row as its `Source:`",
+        "- `type:bug`: the bug's body and its merged PR's description.",
+        "- `review blocker`: the P1/P0 Codex findings and the `CHANGES_REQUESTED` review",
+        "- `CI loop`: the names of the failed test parts and the failing tests of each",
+        "- `rework`: the comments around each `reopened` event",
+        "- `residual risk`: the `residual risk:` items of the latest implement Session",
+    ):
+        assert part in COMMAND_TEXT, part
+
+
+def test_1101_command_runs_the_lessons_check_before_posting_and_rewrites() -> None:
+    check = "scripts/hpw post-mortem lessons --issue <n> --repo LauraMardones/headless-pr-workflow --summary <draft>"
+    assert f"| `{check}` | PASS |" in COMMAND_TEXT
+    assert COMMAND_TEXT.index(check) < COMMAND_TEXT.index("## Continuation after PO confirmation")
+    for part in ("Before posting", "On exit `1`", "rewrite `### Lesson proposals`", "run the check again, without asking the PO", "GET reads only"):
+        assert part in " ".join(COMMAND_TEXT.split()), part
+
+
+def test_1101_docs_describe_the_lessons_check_and_the_retro_rule() -> None:
+    text = " ".join(Path("docs/POST-MORTEM.md").read_text(encoding="utf-8").split())
+    for part in (
+        "hpw post-mortem lessons --issue <n> --repo <owner/repo> --summary <draft file>",
+        "## Lessons check",
+        "lessons: #<n> not named",
+        "`none — read #<n>[, #<n>...]: <reason>`",
+        "exits `1`",
+        "prints `lessons: ok` and exits `0`",
+        "`lessons` exits `1` when the section leaves a bug or deviation child unnamed",
+        "holds a proposal",
+        "is no proposal",
+    ):
+        assert part in text, part
+
+
+def test_1143_epic_branch_and_section_9_state_the_features_first_rule() -> None:
+    text = " ".join(COMMAND_TEXT.split())
+    for part in (
+        "Read each Feature's `### Lesson proposals` section first (section 9).",
+        "read the `### Lesson proposals` section of each direct child Feature's latest closure summary first",
+        "look for causes that two or more Features share",
+        "such a proposal names each Feature's fact row on `Source:`",
+        "only for a Feature whose section is a bare `none`, or missing, while its facts include a bug or a deviation",
+        "Features read: lessons section of <#f, ... | none>; bugs and P1 findings again of <#f, ... | none>",
+        "every Feature under the Epic appears on it exactly once",
+        "When the section is a reason line, it names the Features with a bug or a deviation",
+        "A Feature with no closure summary makes it exit `2`",
+    ):
+        assert part in text, part
+    assert "checked by #1143" not in text
+
+
+def test_1143_template_shows_the_features_read_line_first_in_the_section() -> None:
+    template = COMMAND_TEXT[COMMAND_TEXT.index("### Lesson proposals\n(Epic only") :]
+    first = template.splitlines()[1]
+    assert "Features read: lessons section of <#f, ... | none>; bugs and P1 findings again of <#f, ... | none>" in first
+
+
+def test_1143_docs_describe_the_features_read_line_and_the_group_rule() -> None:
+    text = " ".join(Path("docs/POST-MORTEM.md").read_text(encoding="utf-8").split())
+    for part in ("Features read:", "Group rule", "exactly `none`", "named twice", "exits `2` with a one-line reason"):
+        assert part in text, part

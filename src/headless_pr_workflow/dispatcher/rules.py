@@ -152,6 +152,13 @@ TRUSTED_LOGINS_PATTERNS = (
     r"""\[[^\]\n]*["']hpw-automation\[bot\]["']""",
     r"\bAPP_LOGIN\b",
 )
+DECISION_DOCUMENT_PATTERNS = (
+    # Any spec folder (not one file in it), an ADR file written as a regular expression, or the lessons folder anchored
+    # or as an alternative.
+    r"specs/(?:\[0-9\]|\\d)\+-\[\^/\]\+/(?:\||\)|\$|['\"])",
+    r"docs/decisions/ADR-(?:\[|\.\*|\\d)",
+    r"(?:\^\(?|\|)docs/lessons/",
+)
 
 # The places outside the owner that match a copy pattern for another reason (#1123). Each names its file, its
 # function and why it is no copy of the dispatcher rule; one that no longer matches fails the guard. None decides a
@@ -183,6 +190,11 @@ NEWEST_RUN_EXCEPTIONS = (
     CopyException("src/headless_pr_workflow/post_mortem.py", "_latest",
                   "the newest run of each check on a closed issue's merged head, for its post-mortem report; it "
                   "decides no dispatcher step"),
+)
+DECISION_DOCUMENT_EXCEPTIONS = (
+    CopyException("scripts/refine-check", "DECISION_DOCUMENT",
+                  "the spec and ADR paths without `docs/lessons/` on purpose (docs/REFINEMENT-PIPELINE.md), for the "
+                  "`decision_document_pr` check of a story's Files affected; it decides no dispatcher step"),
 )
 
 
@@ -343,6 +355,13 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_merge_step.py test_dispatcher_invoke_merge_cleanup_scripts.py "
           "test_dispatcher_in_merge_owner_missing.py test_dispatcher_orchestration_matrix.py "
           "test_dispatcher_rule_guard.py"),
+    _rule("decision_documents", "Which changed files of a PR are decision documents (ADR-011) or lessons (spec #617), "
+          "so the PO merges the PR personally.", MERGE_STEP,
+          [(MERGE_STEP, "decision_documents")],
+          "invoke resume",
+          "test_dispatcher_merge_script.py test_dispatcher_merge_step.py test_dispatcher_rule_guard_patterns.py "
+          "test_refine_decision_document_pr.py",
+          patterns=DECISION_DOCUMENT_PATTERNS, exceptions=DECISION_DOCUMENT_EXCEPTIONS),
     _rule("cleanup_outcome", "What follows a failed cleanup (the closing summary is on the story, only its pending copy "
           "is and the label leads a later run back, or nothing is and the failure is counted), and which labelled "
           "stories' pending summaries are retried and when the label comes off.", CLEANUP_RETRY,

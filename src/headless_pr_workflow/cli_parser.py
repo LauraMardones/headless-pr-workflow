@@ -142,6 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
             command_parser.add_argument("--issue", type=int, help="Issue number of the story, task, bug, feature or epic.")
             command_parser.add_argument("--epic", type=int, help="Closed Epic whose retro.md to print (retro).")
             command_parser.add_argument("--pr", type=int, help="Merged PR to read instead of the PR that closed the issue (story).")
+            command_parser.add_argument("--summary", help="Drafted closure summary file to check (lessons).")
             command_parser.add_argument("--when-required", action="store_true", help="Print nothing when no post-mortem is required (story).")
         if command.name == "workflow-status":
             command_parser.add_argument(

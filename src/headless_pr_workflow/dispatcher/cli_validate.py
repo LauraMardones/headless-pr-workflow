@@ -35,7 +35,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher in-flight plan|linked|fix-round|hand-off|gate ... "
             "| hpw dispatcher session-blocker read|decide|open|outcome|declare ... "
             "| hpw dispatcher merge-gates decide|read ... "
-            "| hpw dispatcher merge-step merge|confirmation|owner ... "
+            "| hpw dispatcher merge-step merge|confirmation|owner|decision-documents ... "
             "| hpw dispatcher cleanup-retry outcome|list|retry ... "
             "| hpw dispatcher usage-gate allowance|usage-limit|pause ... "
             "| hpw dispatcher conflict-round decide|outcome|pytest|fix-round-max|mergeability ... "
@@ -55,7 +55,8 @@ def _validate(args: argparse.Namespace) -> None:
             raise InvalidArguments("--step must not be empty")
         return  # reads the error text on stdin and GET /rate_limit: no repository
     if args.block in ("catch-all", "admission", "conflict-round") or (args.block, args.operation) in (
-            ("session-blocker", "outcome"), ("session-blocker", "declare"), ("usage-gate", "limit-stop")) or (
+            ("session-blocker", "outcome"), ("session-blocker", "declare"), ("usage-gate", "limit-stop"),
+            ("merge-step", "decision-documents")) or (
             args.block == "notify" and args.operation != "closure"):
         return  # reads a constant or its input: no repository
     if args.block == "session-blocker" and args.operation in ("decide", "open"):

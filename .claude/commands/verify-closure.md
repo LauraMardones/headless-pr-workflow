@@ -106,6 +106,7 @@ Use fresh GitHub data, not assistant memory or local notes.
 - Include every direct child Feature from both discovery surfaces.
 - Require each child to have exactly the `type:feature` label and to be closed.
   Any open child Feature blocks a ready-for-PO result.
+- Read each Feature's `### Lesson proposals` section first (section 9).
 - Use each closed Feature's GitHub delivery evidence and merged PR inventory to
   map delivery to the Epic goal and every Epic criterion.
 - Do not treat a closed label or narrative summary by itself as proof that an
@@ -319,12 +320,14 @@ names, reported as closed.)
 | `scripts/criteria-check --epic <n> --repo LauraMardones/headless-pr-workflow --ref <FULL_MAIN_SHA>` (Epic with a merged spec only) | PASS |
 | CI `pytest` on `<full SHA>` — `<run URL>` | PASS |
 | `scripts/hpw post-mortem closure --issue <n> --repo LauraMardones/headless-pr-workflow` | PASS |
+| `scripts/hpw post-mortem lessons --issue <n> --repo LauraMardones/headless-pr-workflow --summary <draft>` | PASS |
 
 ### Post-mortem facts
 <exact stdout of scripts/hpw post-mortem closure>
 
 ### Lesson proposals
-none, or one block per proposal:
+(Epic only: first the line `Features read: lessons section of <#f, ... | none>; bugs and P1 findings again of <#f, ... | none>`.)
+none, or `none — read #<n>[, #<n>...]: <reason>`, or one block per proposal:
 
 #### <lesson title>
 
@@ -371,6 +374,47 @@ that fact row and its child issue on `Source:`; `Seen in:` names the Epic (a
 Feature's parent Epic). A proposal is not a lesson until a lessons PR merges.
 Phase 1 writes no file: no `retro.md`, no lesson file and no other repository
 change; both sections live only in this one comment.
+
+When `### Post-mortem facts` holds a child row with type `type:bug` or a
+Deviation other than `none`, read what is behind each such row before writing
+the section, then write at least one proposal, or exactly one line
+`none — read #<n>[, #<n>...]: <reason>` that names every such child and gives a
+non-empty reason. With no bug and no deviation, a bare `none` stays allowed. A
+proposal still needs a fact row as its `Source:`. What to read behind a row:
+
+- `type:bug`: the bug's body and its merged PR's description.
+- `review blocker`: the P1/P0 Codex findings and the `CHANGES_REQUESTED` review
+  bodies on the merged PR.
+- `CI loop`: the names of the failed test parts and the failing tests of each
+  failed head.
+- `rework`: the comments around each `reopened` event, and the description and
+  last comment of each PR closed without merge.
+- `residual risk`: the `residual risk:` items of the latest implement Session
+  Summary.
+
+Before posting, write the drafted summary to a local file outside the
+repository and run
+`scripts/hpw post-mortem lessons --issue <n> --repo LauraMardones/headless-pr-workflow --summary <draft>`.
+It makes GET reads only and takes the facts from GitHub, never from the table
+in the draft. Exit `0` is `PASS` and goes into `### Checks`. On exit `1`
+(`lessons: #<n> not named`), rewrite `### Lesson proposals` as the output says
+and run the check again, without asking the PO; post only after exit `0`. Exit
+`2` is `BLOCKED` like every other required check (section 7). Every
+target needs the check.
+
+For an Epic target, read the `### Lesson proposals` section of each direct child
+Feature's latest closure summary first, and look for causes that two or more
+Features share; such a proposal names each Feature's fact row on `Source:`. Read
+bugs and P1 findings again (as the list above says) only for a Feature whose
+section is a bare `none`, or missing, while its facts include a bug or a
+deviation. The Epic's section opens with the line
+`Features read: lessons section of <#f, ... | none>; bugs and P1 findings again of <#f, ... | none>`,
+and every Feature under the Epic appears on it exactly once. When the section is
+a reason line, it names the Features with a bug or a deviation. The lessons check
+recomputes both groups from GitHub and refuses a missing line, a missing or
+doubled Feature, and a Feature in the wrong group (`lessons: #<n>` lines): fix
+the line and run the check again. A Feature with no closure summary makes it
+exit `2`.
 
 When a row is `PO CHECK`, the next action reads instead: "Do the PO checks
 below; reply `yes` only if every check gave the expected result, otherwise
