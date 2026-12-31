@@ -10,6 +10,8 @@
 #   document the PO merged by hand (#505, ``po_merged_decision``), a gap the PO waived with ``/unblock``, the
 #   give-up blocker standing, or a missing confirmation that is counted.
 # * ``owner``: what is posted when neither the merge-owner marker nor its pending copy could be written (#540).
+# * ``decision-documents``: which changed paths are decision documents (``decision_documents``, #1125), the one rule
+#   the merge script asks before it merges and ``po_merged_decision`` reads.
 #
 # Each answer also carries ``post`` (#778): what the dispatcher posts and logs for the outcome (``merge_post``,
 # ``confirmation_post``, ``owner_unwritten_post``). The shims in ``scripts/dispatcher-invoke.sh`` print its lines, post
@@ -23,7 +25,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from .conflict_round import merge_owner_missing_marker
 from .facts import closes_issue
@@ -38,7 +40,8 @@ CONFIRMATION_OUTCOMES = ("retry", "confirmed", "po_merged", "waived", "gave_up",
 
 # The merge script's exit code for a PR that changes decision documents (ADR-011, #502).
 DECISION_DOCUMENTS_RC = 3
-# Source of the rule: scripts/dispatcher-merge.sh (decision documents, ADR-011; lessons, spec #617); keep the two in step.
+# Decision documents (ADR-011) and lessons (spec #617): the PO merges a PR that changes one. The one rule (#1125):
+# scripts/dispatcher-merge.sh asks ``hpw dispatcher merge-step decision-documents`` instead of holding a copy.
 DECISION_DOCUMENT = re.compile(r"^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$|docs/lessons/)")
 CONFIRMATION_PENDING = "action=evidence-pending item=merge-confirmation "
 _EVIDENCE_PENDING = "action=evidence-pending"
@@ -85,6 +88,26 @@ def decide_merge(facts: Mapping[str, Any]) -> dict[str, Any]:
     if rc == DECISION_DOCUMENTS_RC:
         return {"outcome": "decision_documents"}
     return {"outcome": "merge_blocker"}
+
+
+def decision_documents(paths: Iterable[str]) -> list[str]:
+    """The paths among ``paths`` that are decision documents or lessons (``DECISION_DOCUMENT``), in their order."""
+
+    return [path for path in paths if DECISION_DOCUMENT.search(path)]
+
+
+def read_decision_documents(raw: bytes) -> Result:
+    """``merge-step decision-documents``: the decision documents among the changed paths, one per line (#1125).
+
+    Input that is not UTF-8 cannot be read (``unreadable``, exit 3), so the merge script blocks the merge.
+    """
+
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return Result("decision-documents", "unreadable", error=f"read input: {exc}", fields={"files": None},
+                      block=BLOCK)  # fmt: skip
+    return Result("decision-documents", "read", fields={"files": decision_documents(text.split("\n"))}, block=BLOCK)
 
 
 def read_merge(
@@ -276,7 +299,7 @@ def po_merged_decision(pr: Any, files: Any, issue: int, po_login: str) -> tuple[
         return False, reason
     if not isinstance(files, list):
         return False, "the changed files of PR #{pr} could not be read; handled as an unconfirmed merge"
-    return any(DECISION_DOCUMENT.search(str(name)) for name in files), ""
+    return bool(decision_documents(str(name) for name in files)), ""
 
 
 def decide_confirmation(facts: Mapping[str, Any]) -> dict[str, Any]:
