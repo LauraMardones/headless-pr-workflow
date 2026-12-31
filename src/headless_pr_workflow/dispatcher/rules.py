@@ -136,6 +136,22 @@ OPEN_BLOCKER_PATTERNS = (
     r"\^(?:\[ \\t\]\*|\\{1,2}s\*|\[\[:space:\]\]\*)?Unblocked\b",
     r"\b_DECLARATION\b|\b_TYPE_LINE\b",
 )
+NEWEST_RUN_PATTERNS = (
+    # The newest check run chosen again (#1124): a sort or a max over ``started_at``, in Python or jq.
+    r"\b(?:max|min|sorted)\([^\n]*\bstarted_at\b",
+    r"\b(?:sort_by|max_by|min_by)\(\s*\.started_at\b",
+)
+MERGEABILITY_PATTERNS = (
+    # The PR's mergeability read again (#1124): ``mergeable`` against false or null, ``mergeable_state`` against dirty.
+    r"""\bmergeable_state["']?\)?\s*[=!]=\s*\\?["']dirty""",
+    r"\.mergeable\s*[=!]=\s*(?:false|null)\b",
+    r"""["']mergeable["']\)\s*is\s+(?:not\s+)?(?:False|None)\b""",
+)
+TRUSTED_LOGINS_PATTERNS = (
+    # The list of accounts whose markers count written again (#1124): a list that holds the App's login, or its constant.
+    r"""\[[^\]\n]*["']hpw-automation\[bot\]["']""",
+    r"\bAPP_LOGIN\b",
+)
 
 # The places outside the owner that match a copy pattern for another reason (#1123). Each names its file, its
 # function and why it is no copy of the dispatcher rule; one that no longer matches fails the guard. None decides a
@@ -161,6 +177,11 @@ OPEN_BLOCKER_EXCEPTIONS = (
                   "`Effect on Epic:` line (#1109); it decides no dispatcher step"),
     CopyException("src/headless_pr_workflow/post_mortem.py", "_decision_blockers",
                   "counts every decision blocker of a closed issue, open or lifted, for its post-mortem report; it "
+                  "decides no dispatcher step"),
+)
+NEWEST_RUN_EXCEPTIONS = (
+    CopyException("src/headless_pr_workflow/post_mortem.py", "_latest",
+                  "the newest run of each check on a closed issue's merged head, for its post-mortem report; it "
                   "decides no dispatcher step"),
 )
 
@@ -293,12 +314,15 @@ RULES: tuple[Rule, ...] = (
           "invoke resume",
           "test_dispatcher_notify.py test_dispatcher_invoke_notifications.sh test_dispatcher_orchestration_matrix.py "
           "test_dispatcher_rule_guard.py"),
+    # Callers of ``mergeability_word`` (#1124): ``pr_conflicts_with_main`` and ``pr_mergeability`` (INVOKE), through
+    # ``hpw dispatcher conflict-round mergeability``.
     _rule("conflict_round_owed", "A conflict round, or tried, blocked, unknown or ownerless, for a review-loop PR.",
           CONFLICT_ROUND,
           [(CONFLICT_ROUND, "decide_conflict_round"), (CONFLICT_ROUND, "decide_outcome")],
           "poll resume",
           "test_dispatcher_conflict_round.py test_dispatcher_review_loop.py test_dispatcher_parity_review_loop.py "
-          "test_dispatcher_rule_guard.py"),
+          "test_dispatcher_rule_guard.py test_dispatcher_shared_reads.py test_dispatcher_rule_guard_patterns.py",
+          patterns=MERGEABILITY_PATTERNS),
     _rule("merge_owner_evidence", "Whether the head carries the dispatcher's merge-owner marker.", MARKER,
           [(MARKER, "decide_merge_owner")],
           "poll resume",
@@ -338,11 +362,14 @@ RULES: tuple[Rule, ...] = (
           "poll invoke resume",
           "test_dispatcher_marker_block.py test_dispatcher_marker_shims.sh test_dispatcher_parity_review_loop.py "
           "test_dispatcher_conflict_round.py test_dispatcher_rule_guard.py"),
+    # Callers of ``newest_run`` (#1124), each keeping its own question about the run: in_flight.py
+    # ``green_completed_at`` and session_blocker.py ``_pytest_pending``.
     _rule("pytest_check_green", "Hand off only when the `pytest` check passed on the head.", CONFLICT_ROUND,
           [(CONFLICT_ROUND, "checks_value"), (CONFLICT_ROUND, "pytest_green")],
           "resume",
           "test_dispatcher_conflict_round.py test_merge_gate_summary.py test_dispatcher_parity_review_loop.py "
-          "test_dispatcher_rule_guard.py"),
+          "test_dispatcher_rule_guard.py test_dispatcher_shared_reads.py test_dispatcher_rule_guard_patterns.py",
+          patterns=NEWEST_RUN_PATTERNS, exceptions=NEWEST_RUN_EXCEPTIONS),
     _rule("draft_ready_signal", "A draft PR means implementing; a ready PR means review, merge or the review queue. A draft PR is continued after a failed session or a silent stop and holds no WIP place while no session works on it (#578).",
           IN_FLIGHT,
           [(IN_FLIGHT, "plan_in_flight")],
@@ -371,6 +398,15 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_po_unblock_rule.py test_dispatcher_notify_unblock_entry.py test_dispatcher_po_login_env.py "
           "test_dispatcher_marker_block.py test_dispatcher_in_flight.py test_dispatcher_invoke_resume.sh",
           "", patterns=PO_UNBLOCK_PATTERNS),
+    # Callers of ``trusted_logins`` (#1124): marker.py ``resolve_logins`` and ``whoami`` (``resolve_dispatcher_login``
+    # in INVOKE takes the list from whoami), codex_worker.py and codex_worker_queue.py.
+    _rule("trusted_marker_logins", "Which accounts' dispatcher markers count: the dispatcher's own, the App's and the "
+          "`PROJECT_TOKEN` account's.", WRITE,
+          [(WRITE, "trusted_logins")],
+          "poll invoke resume codex-worker",
+          "test_dispatcher_shared_reads.py test_dispatcher_marker_block.py test_dispatcher_marker_shims.sh "
+          "test_dispatcher_rule_guard_patterns.py",
+          "", patterns=TRUSTED_LOGINS_PATTERNS),
     _rule("stale_spec_gate", "No session for a story whose spec record is stale.", SCHEDULER,
           [(SCHEDULER, "choose_next"), (SCHEDULER, "spec_record_gate")],
           "poll invoke resume codex-worker",
