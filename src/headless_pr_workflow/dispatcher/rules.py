@@ -153,6 +153,12 @@ OPEN_BLOCKER_EXCEPTIONS = (
     CopyException(NOTIFY_RETRY, "scan_job_blockers",
                   "reads the fields of the declarations the codex-review-bookkeeping job posts under the PO account, "
                   "for the Slack notice; whether the PO lifted one is `hpw dispatcher marker po-unblock` (#1121)"),
+    CopyException(NOTIFY_RETRY, "po_blocker_facts",
+                  "reads the Feature, Epic and Found under lines of the declaration posted at a known time, for the "
+                  "Slack notice (#1112); it decides no dispatcher step"),
+    CopyException("src/headless_pr_workflow/blocker_facts.py", "_DECISION",
+                  "tells whether a declaration body being written is a decision, so the check asks for its "
+                  "`Effect on Epic:` line (#1109); it decides no dispatcher step"),
     CopyException("src/headless_pr_workflow/post_mortem.py", "_decision_blockers",
                   "counts every decision blocker of a closed issue, open or lifted, for its post-mortem report; it "
                   "decides no dispatcher step"),
