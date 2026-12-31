@@ -183,11 +183,13 @@ PLACES = (notify, failure_stop, facts_module, implement_answer, bookkeeping)
 
 def test_ac1_no_other_module_under_src_matches_the_unblock_line():
     owner = REPO_ROOT / "src/headless_pr_workflow/dispatcher/write.py"
+    # The guard's copy patterns name ``_UNBLOCK_LINE`` to find copies of the rule (#1123); they do not apply it.
+    copy_patterns = REPO_ROOT / "src/headless_pr_workflow/dispatcher/rules.py"
     for path in sorted((REPO_ROOT / "src").rglob("*.py")):
         if path == owner:
             continue
         text = path.read_text(encoding="utf-8")
-        assert "_UNBLOCK_LINE" not in text, path
+        assert path == copy_patterns or "_UNBLOCK_LINE" not in text, path
         assert not re.search(r"/unblock\\s|\^\\s\*/unblock", text), path
 
 
