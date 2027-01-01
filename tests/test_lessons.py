@@ -165,6 +165,7 @@ def test_match_errors_exit_2(tmp_path):
 def test_real_folder_checks_and_matches():
     assert run("check").returncode == 0
     assert run("match", "--tag", "implement").stdout.split() == [
+        "docs/lessons/combined-check-hides-the-cause.md",
         "docs/lessons/credential-switch-covers-inheriting-scripts.md",
         "docs/lessons/local-tests-focused-files.md",
         "docs/lessons/next-step-names-an-accepted-command.md",

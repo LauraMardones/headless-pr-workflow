@@ -37,6 +37,7 @@ A lens uses the tag `lens-<lens file stem>`, added to the `Topic tags:` line by 
 ## Index
 
 - [`check-parent-before-counting.md`](check-parent-before-counting.md) — Verify parentage before counting an Epic's children — Tags: workflow, verify-closure
+- [`combined-check-hides-the-cause.md`](combined-check-hides-the-cause.md) — Read the parts behind a combined check before naming a cause — Tags: product, implement
 - [`credential-switch-covers-inheriting-scripts.md`](credential-switch-covers-inheriting-scripts.md) — A credential switch covers every script that inherits the credential — Tags: workflow, implement, dispatcher
 - [`decision-states-across-the-workflow.md`](decision-states-across-the-workflow.md) — Trace each new decision state through the whole workflow during refinement — Tags: workflow, refine, review, dispatcher
 - [`local-tests-focused-files.md`](local-tests-focused-files.md) — Name the focused test files; CI `pytest` on the PR head is their evidence — Tags: workflow, implement
