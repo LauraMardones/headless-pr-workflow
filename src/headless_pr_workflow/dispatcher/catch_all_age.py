@@ -156,7 +156,7 @@ def read_outcome(gateway: Gateway, repo: str, *, now: datetime | None = None) ->
         items.append({"issue": entry["number"], "kind": kind, "since": wait[1], "days": elapsed.days, "detail": detail,
                       "url": issue.get("html_url"), "title": str(entry.get("title") or ""),
                       "spec": refinement_spec(entry)})  # fmt: skip
-    return sorted(items, key=lambda i: (_parse(i["since"]), i["issue"])), sorted(unreadable)
+    return sorted(items, key=lambda i: (_parse(i["since"]), i["issue"])), sorted(set(unreadable))
 
 
 def run(gateway: Gateway, repo: str, *, now: datetime | None = None) -> dict[str, Any]:
