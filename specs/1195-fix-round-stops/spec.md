@@ -16,11 +16,24 @@ Why now: from 2026-12-25 to 2027-01-01, 6 of 29 stops came from the limit: 4 lim
 
 In:
 
-- <…>
+- When a Claude-implemented story passes the fix-round limit, the dispatcher starts one Tech Lead session instead of stopping the PO at once.
+- The session reads the story, its Feature and spec criteria, the PR diff and all findings. It changes no code.
+- It picks one way forward and records it with its reason on the story:
+  - **Continue:** the findings are unrelated and running out.
+  - **Split:** the finished part is delivered and the rest becomes a new story.
+  - **Set a boundary:** the same kind of finding keeps coming back, and the requirement is clarified without lowering it.
+- After the choice, the PR gets up to as many new fix rounds as `CODEX_FIX_ROUND_MAX`.
+- The PO gets a short message about each choice and does not have to answer it.
+- The PO gets a question with a recommendation when the spec or the meaning of a criterion would change, something promised would be dropped, a review, merge or safety gate would be weakened, or none of the three ways forward fits.
+- When the session itself fails, the dispatcher stops for the PO as today. A PR never goes on without a recorded choice.
 
 Out:
 
-- <…>
+- Waiving a Blocker finding, approving or merging.
+- Changing the default of `CODEX_FIX_ROUND_MAX`.
+- `executor:codex` stories.
+- A missing merge owner with other causes.
+- Having the reviewer mark findings of the same kind.
 
 ## Acceptance Criteria
 
@@ -77,6 +90,16 @@ A Blocker finding is never waived.
 
 **Rejected:** Stops per week — that number also depends on how much is being built.
 **Rejected:** A higher target — 5 of the 10 earlier PRs continued with no visible PO decision, and a higher target could push the session to guess when it should ask.
+
+### When the PO is still asked — 2027-01-01 (PO)
+
+**Chosen:** The Tech Lead session asks the PO, with a recommendation, when the spec or the meaning of a criterion would change, something promised would be dropped, a review, merge or safety gate would be weakened, or none of the three ways forward fits. When the session itself fails, the dispatcher stops for the PO as today.
+**Rejected:** Let the PR go on without a recorded choice when the session fails — nobody would then have decided the way forward.
+
+### The reviewer does not mark findings of the same kind — 2027-01-01 (PO)
+
+**Chosen:** Leave it out, to keep the Epic small. The Tech Lead session reads all findings itself.
+**Rejected:** Include the optional marking from #1083 — it changes the reviewer's work as well.
 
 ## Checked Against
 
