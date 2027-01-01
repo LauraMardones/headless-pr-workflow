@@ -33,7 +33,7 @@
 #   catch_all_wait            fields: issue, issue_title, issue_url, kind, since, days, next_step (issue #1014:
 #                                     a catch-all issue waited more than 5 days; "(unknown)" when next_step is absent)
 #   placement_list            fields: week, count, url, rows (each issue, title), instructions, next_step (issue
-#                                     #1171: the weekly placement list on #538; "(unknown)" when next_step is absent)
+#                                     #1171: the weekly placement list on the catch-all Feature; "(unknown)" when next_step is absent)
 #   red_flow_health           fields: signal, wip_count, blocked_count, board_url
 #   dispatcher_error          fields: error_description, last_action
 #   usage_limit_reached       fields: sessions_today, limit, settings_url
