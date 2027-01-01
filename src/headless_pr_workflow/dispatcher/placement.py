@@ -161,6 +161,18 @@ def _is_weekly(body: str) -> bool:
     return delivery is None or delivery.group(1).strip().lower().startswith("weekly list")
 
 
+def is_weekly_sort_blocker(body: str) -> bool:
+    """A catch-all sort blocker (``_is_sort_blocker``) whose ``Delivery:`` line says ``weekly list`` (issue #1172, F18.2).
+
+    The notification rule's reading: a sort blocker with no ``Delivery:`` line, or with any other value, is not weekly
+    here, so it stays immediate, while the listing rule (``_is_weekly``) also lists a blocker with no line. Trust is the
+    caller's check.
+    """
+
+    delivery = _DELIVERY.search(body)
+    return delivery is not None and delivery.group(1).strip().lower().startswith("weekly list") and _is_sort_blocker(body)
+
+
 def _escalated(comments: list[dict[str, Any]], trust: _Facts, since: str) -> bool:
     return any(
         trust.trusted(c) and _at(c) > since and re.search(rf"^{re.escape(ESCALATION_HEADING)}\b", str(c.get("body") or ""), re.M)
