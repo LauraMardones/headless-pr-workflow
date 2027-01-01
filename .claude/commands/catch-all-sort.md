@@ -12,6 +12,17 @@ Do not implement code.
 
 Follow the `## Tech Lead rules` in `.claude/commands/refine.md` that the sort needs: spec lookup and check, decision blockers instead of questions to the PO (rendered with `hpw next-step render`), and resume after `/unblock`. Ask the PO nothing in the session.
 
+## Urgency re-check
+
+Choose the mode first. When the issue's newest open Blocked Declaration is a trusted `Type: decision` declaration of this sort with `Delivery: weekly list` and a trusted comment newer than it and newer than the latest urgency record (a `## Placement escalation` with a `Delivery: immediate` line, or a comment with a line `Urgency check: routine — <reason>`) is a counting comment, run the re-check mode instead of the sort (issue #1173). A counting comment is none of: a `## Placement escalation`, `## Placement answer`, placement list (`hpw:placement-list`) or acknowledgement (`hpw:placement-ack`) comment, an `Urgency check: routine` comment, a `## Session Summary`, or a comment whose every non-blank line is `Decision <letter>` or `/unblock`. The rule is `urgency_recheck` in `src/headless_pr_workflow/dispatcher/placement.py`; the scheduler starts this session for it with the reason `urgency-recheck`.
+
+The re-check mode reads the counting comments only for urgency, against the four conditions of Decision delivery (below): `security`, `data-loss`, `outage`, `work-in-progress`. A doubt is routine. It writes exactly one comment on the issue, in one of two forms:
+
+- urgent: a comment that starts with `## Placement escalation` and has the line `Delivery: immediate — <security | data-loss | outage | work-in-progress>: <one-sentence reason>`, the reason naming the condition and the comment that shows it; the `decision_blocker` event for the open blocker is then due at once and the issue leaves the weekly list;
+- routine: a comment with the line `Urgency check: routine — <one-sentence reason>`; the question keeps waiting for the weekly list and no event is sent.
+
+The re-check mode writes nothing else: no body change, no sort entry, no label and no Session Summary (a `Command: catch-all-sort` Session Summary would mark a refined story `sorted-after-refinement`), and it refines nothing.
+
 ## Catch-all sort
 
 Run this sort only when the issue's `Feature group:` number equals `CATCH_ALL_FEATURE` in `src/headless_pr_workflow/catch_all.py` (read the constant from that file, never from a literal here). Otherwise stop and write nothing. It runs after the Tech Lead rules' spec lookup and check for the issue's current Epic. Sort the issue into exactly one outcome, checked in this order:
@@ -67,11 +78,11 @@ Record the outcome where code can read it:
 
 ## Applies to
 
-Any issue of type `type:story`, `type:task` or `type:bug` whose `Feature group:` is the catch-all Feature. For any other issue the session writes nothing and stops.
+Any issue of type `type:story`, `type:task` or `type:bug` whose `Feature group:` is the catch-all Feature. The re-check mode (Urgency re-check, above) applies to such an issue with an open weekly sort blocker and a counting comment newer than it. For any other issue the session writes nothing and stops.
 
 ## Writes
 
-The session writes only:
+In the re-check mode the session writes only its one `## Placement escalation` or `Urgency check: routine` comment (Urgency re-check, above). Otherwise the session writes only:
 
 - the `### Catch-all sort — YYYY-MM-DD` entry under `## Decisions` (Moved, Maintenance, Decided by a merged spec), and for Moved the rewritten `Parent epic:`, `Feature group:` and the spec record lines;
 - for Decision, the `Type: decision` Blocked Declaration, with the `Next step` lines made by `hpw next-step render`;
