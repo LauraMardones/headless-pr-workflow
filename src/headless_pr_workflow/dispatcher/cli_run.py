@@ -22,7 +22,7 @@ from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
 from . import catch_all_age, missing_parent_note, no_feature_note, notify
-from . import conflict_round, merge_step, usage_gate
+from . import conflict_round, merge_step, placement_step, usage_gate
 from .marker import decide_marker, decide_po_unblock, decide_merge_owner_result, list_markers, marker_holds, merge_owner_evidence, whoami, write_marker
 from .rate_limit import report as report_rate_limit
 from .scheduler import InvalidLimits, load_limits, next_action
@@ -296,7 +296,7 @@ def _run_no_feature_note(args: argparse.Namespace, gateway: Gateway, settings: S
 
 
 def _run_catch_all_age(args: argparse.Namespace, gateway: Gateway) -> int:
-    """Print the catch-all age block (#1013); exit 0 also when the facts cannot be read."""
+    """Print the catch-all age block (#1013), with ``--queue`` also the placement step (#1171); exit 0 also when a read fails."""
 
     outcome = catch_all_age.run(gateway, args.repo)
     if args.json:
@@ -306,6 +306,10 @@ def _run_catch_all_age(args: argparse.Namespace, gateway: Gateway) -> int:
             print(mask_tokens(line))
     if args.queue:
         catch_all_age.queue(outcome, args.repo, dry_run=args.dry_run)  # #1014: exit 0 whatever a registration does
+        try:  # #1171: the weekly placement list and the PO's reply; its failure never changes the exit
+            placement_step.run(gateway, args.repo, dry_run=args.dry_run)
+        except Exception as exc:  # noqa: BLE001
+            print(mask_tokens(f"{placement_step.HEADER} Error: {exc}"), file=sys.stderr)
     return 0
 
 
