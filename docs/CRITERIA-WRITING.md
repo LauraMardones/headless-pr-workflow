@@ -110,4 +110,91 @@ A split keeps the traceability from each child to the outcome it serves. Here th
 
 ## Evidence plan for each criterion
 
-To be written by #1147.
+Each new or changed criterion at every level (Epic, Feature, Story, Task, Bug) names, before work starts, its setup, its observable pass condition and its evidence source. The setup is what to prepare. The pass condition is what a reviewer can observe. The evidence source is where that observation is found.
+
+Write the plan on a `**Verified by:**` line under the criterion, as `Setup: … Pass: … Evidence: …`.
+
+### Worked examples
+
+A repeatable scheduler test with an expected ready set:
+
+```criteria-example
+{
+  "name": "evidence-scheduler-test",
+  "criterion": "Only a refined story whose hard dependencies are all closed is ready to implement.",
+  "expected_ready_set": ["S1"],
+  "verified_by": "**Verified by:** Setup: a fixed queue with S1 (refined, no hard dependency), S2 (refined, hard dependency open) and S3 (unrefined). Pass: the ready set is exactly S1. Evidence: a repeatable scheduler test that asserts this ready set, in the CI pytest run on the merge commit."
+}
+```
+
+A board update within two minutes, measured from the source event to the visible change:
+
+```criteria-example
+{
+  "name": "evidence-board-update",
+  "criterion": "A merged pull request shows its story as Done on the board within two minutes.",
+  "limit_seconds": 120,
+  "verified_by": "**Verified by:** Setup: a story on the board with an open pull request that closes it. Pass: the card shows Done at most two minutes after the merge, measured from the source event (the merge) to the visible change (the card's new status). Evidence: the dated event history, with the time of the merge event and the time of the status change."
+}
+```
+
+A product choice with a recorded PO judgment:
+
+```criteria-example
+{
+  "name": "evidence-po-judgment",
+  "criterion": "The PO can answer the weekly question list with one reply.",
+  "verified_by": "**Verified by:** Setup: a sample list with three open questions, shown to the PO. Pass: the PO judges that one reply can answer all three. Evidence: the PO's dated comment on the issue that records the judgment."
+}
+```
+
+### Counterexample: a line that names nothing
+
+This line is not blank, so it passes the text check. It still names none of the three parts. A reviewer cannot tell what to set up, what counts as a pass or where to look. The author and the reviewer judge that; the text check does not.
+
+```criteria-example
+{
+  "name": "evidence-tested-only",
+  "criterion": "Only a refined story whose hard dependencies are all closed is ready to implement.",
+  "verified_by": "**Verified by:** tested",
+  "missing": {
+    "setup": "which stories and dependencies to prepare",
+    "pass condition": "which stories must and must not be ready",
+    "evidence source": "which test run or record shows the result"
+  }
+}
+```
+
+### A required event that never occurs
+
+A criterion whose required event never occurs stays unverified unless its plan named equivalent evidence in advance and that evidence proves the outcome. A substitute proposed after the event was missed never establishes a pass. A missing event is never proof of success.
+
+The replay below uses one missing event three ways. Only the first case passes.
+
+```criteria-example
+{
+  "name": "evidence-missing-event",
+  "criterion": "A weekly catch-all question that becomes urgent reaches the PO at once.",
+  "required_event": "a waiting question becomes urgent",
+  "cases": [
+    {
+      "case": "equivalent evidence named in advance and present",
+      "event_occurred": false,
+      "substitute": {"description": "a repeatable test that replays an urgent comment on a waiting question", "named": "in advance", "present": true, "proves_outcome": true},
+      "verdict": "pass"
+    },
+    {
+      "case": "no equivalent evidence",
+      "event_occurred": false,
+      "substitute": null,
+      "verdict": "unverified"
+    },
+    {
+      "case": "substitute named only after the miss",
+      "event_occurred": false,
+      "substitute": {"description": "the same test, proposed after no question became urgent", "named": "after the miss", "present": true, "proves_outcome": true},
+      "verdict": "unverified"
+    }
+  ]
+}
+```
