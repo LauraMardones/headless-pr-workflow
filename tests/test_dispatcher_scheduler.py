@@ -222,6 +222,24 @@ def test_story_waits_for_a_stale_feature_and_for_a_missing_feature():
     assert skips(d) == {20: "last-refinement-failed", 30: "feature-not-refined #20", 31: "feature-not-refined #99"}
 
 
+def moved(number=30, feature=21):
+    """A story that a sort moved after its passing refinement (#1023)."""
+    return issue(number, feature=feature, refined=False, ready=False, refinement=passed(),
+                 reasons=["sorted-after-refinement"])  # fmt: skip
+
+
+def test_a_moved_story_waits_under_its_unrefined_feature():
+    d = decide([epic()], [feature(20), feature(21, refined=False, blocker=OPEN), moved()])
+    assert d.action is None and skips(d) == {21: "open-decision-blocker", 30: "feature-not-refined #21"}
+    d = decide([epic()], [feature(20), feature(21, refined=False), moved()])
+    assert chosen(d) == ("refine", 21, 4, "not-refined") and skips(d)[30] == "feature-not-refined #21"
+
+
+def test_a_moved_story_is_refined_once_its_feature_is_refined():
+    d = decide([epic()], [feature(20), feature(21), moved()])
+    assert chosen(d) == ("refine", 30, 6, "not-refined")  # step 5 comes first, so the story is no start candidate
+
+
 def test_story_without_feature_group():
     d = decide([epic()], [issue(30, feature=None, refined=False)])
     assert d.action is None and skips(d) == {30: "no-feature"}
@@ -427,6 +445,96 @@ def test_failed_refinement_after_the_spec_commit_is_not_restarted(make):
         assert d.action is None and "last-refinement-failed" in skips(d).values()
     d = decide(*make(failed(BEFORE)), active=[1, 2])  # a newer spec commit: refine again
     assert d.action is not None and d.action["kind"] == "refine"
+
+
+def waits_for(at=AFTER, *, epic=504, pr=None, state="merged", merged_at=LATER, check="fail", spec_epic=None):
+    """A failed refine summary whose ``Next action:`` waits for another Epic's spec or a spec PR (issue #872)."""
+
+    waits = {"epic": None if pr else epic, "pr": pr, "state": state, "merged_at": merged_at if state == "merged" else None,
+             "spec_epic": spec_epic}  # fmt: skip
+    return {"created_at": at, "refine_check": check, "url": None, "waits_for_spec": waits}
+
+
+def catch_all_story(refinement):
+    """A catch-all story (parent Epic #530) whose own Epic spec does not change."""
+
+    return [epic(530, committed=BEFORE)], [feature(538, parent=530), issue(627, parent=530, feature=538, refined=False,
+                                                                               refinement=refinement)]  # fmt: skip
+
+
+def test_catch_all_story_is_refined_again_after_another_epics_spec_merges():
+    # Regression (#872): on main at 172dc5b the merge of Epic 504's spec did not lift the gate.
+    d = decide(*catch_all_story(waits_for(AFTER, epic=504, merged_at=LATER)), active=[1, 2])
+    assert chosen(d) == ("refine", 627, 6, "not-refined") and 627 not in skips(d)
+
+
+def test_merged_spec_pr_lifts_the_gate():
+    d = decide(*catch_all_story(waits_for(AFTER, pr=843, merged_at=LATER)), active=[1, 2])
+    assert chosen(d) == ("refine", 627, 6, "not-refined")
+
+
+@pytest.mark.parametrize("refinement", [
+    waits_for(AFTER, merged_at=BEFORE),  # the spec merged before the summary
+    waits_for(AFTER, pr=843, merged_at=BEFORE),
+    waits_for(AFTER, state="not-merged"),
+    waits_for(AFTER, pr=843, state="not-merged"),
+    waits_for(AFTER, state="unreadable"),
+    waits_for(AFTER, pr=843, state="unreadable"),
+    failed(AFTER),  # names no spec
+    {**failed(AFTER), "waits_for_spec": None},
+    waits_for("2026-11-04T00:00:00Z", merged_at=LATER),  # a second failed run after the merge holds again
+    waits_for("2026-11-04T00:00:00Z", pr=843, merged_at=LATER),
+])  # fmt: skip
+def test_the_gate_holds_until_the_waited_for_spec_merges_after_the_summary(refinement):
+    d = decide(*catch_all_story(refinement), active=[1, 2])
+    assert d.action is None and skips(d) == {627: "last-refinement-failed"}
+
+
+def test_a_lifted_story_counts_as_left_to_refine_and_a_held_one_does_not():
+    def run(refinement):
+        epics, items = catch_all_story(refinement)
+        items.append(feature(539, parent=530, refined=False))
+        return decide(epics, items)
+
+    lifted, held = run(waits_for(AFTER, merged_at=LATER)), run(waits_for("2026-11-04T00:00:00Z", merged_at=LATER))
+    assert chosen(lifted) == ("refine", 627, 6, "not-refined") and skips(lifted)[539] == "stories-left-to-refine #627"
+    assert chosen(held) == ("refine", 539, 4, "not-refined") and skips(held)[627] == "last-refinement-failed"
+
+
+# ── Issue #1010: the hold until the home Epic is refined ─────────────────────
+
+
+@pytest.mark.parametrize("pr", [None, 843])
+def test_catch_all_issue_waits_for_its_home_epics_record_to_be_current(pr):
+    def run(home=None, *, refinement=None, parent=530, feature_number=538, active=(1, 2), **extra):
+        epics, items = catch_all_story(refinement or waits_for(AFTER, pr=pr, merged_at=LATER, spec_epic=504))
+        items[-1].update(epic=parent, feature=feature_number, **({"decision_blocker": extra["blocker"],
+                         "reasons": extra["reasons"]} if extra else {}))  # fmt: skip
+        if feature_number != 538:
+            epics.append(epic(parent))
+            items.append(feature(feature_number, parent=parent))
+        return decide(epics + ([home] if home else []), items, active=active)
+
+    absent, stale = run(), run(epic(504, record="stale"))
+    assert absent.action is None and skips(absent) == {627: "home-epic-not-refined #504"}
+    assert skips(stale)[627] == "home-epic-not-refined #504" and chosen(stale) == ("refine", 504, 2, "scope-change")
+    assert chosen(run(epic(504))) == ("refine", 627, 6, "not-refined")
+    in_flight = run(refinement=waits_for("2026-11-04T00:00:00Z", pr=pr, merged_at="2026-11-05T00:00:00Z", spec_epic=504),
+                    active=(627,), blocker=UNBLOCKED, reasons=["no-passing-summary"])  # answered, in flight (#824)
+    assert in_flight.action is None and skips(in_flight)[627] == "home-epic-not-refined #504"
+    # Outside the catch-all Feature the hold does not apply; a spec that has not merged stays last-refinement-failed.
+    assert chosen(run(parent=10, feature_number=20)) == ("refine", 627, 6, "not-refined")
+    not_merged = run(refinement=waits_for(AFTER, pr=pr, state="not-merged", spec_epic=504))
+    assert skips(not_merged) == {627: "last-refinement-failed"}
+
+
+def test_a_held_issue_does_not_count_as_left_to_refine_and_the_catch_all_epic_is_no_home():
+    epics, items = catch_all_story(waits_for(AFTER, merged_at=LATER, spec_epic=504))
+    items.append(feature(539, parent=530, refined=False))
+    d = decide(epics, items)
+    assert chosen(d) == ("refine", 539, 4, "not-refined") and skips(d)[627] == "home-epic-not-refined #504"
+    d = decide(*catch_all_story(waits_for(AFTER, epic=530, merged_at=LATER, spec_epic=530)), active=[1, 2])
+    assert chosen(d) == ("refine", 627, 6, "not-refined")
 
 
 # ── AC 11: implementation start ───────────────────────────────────────────────
@@ -737,3 +845,128 @@ def test_catch_all_issue_with_an_open_decision_blocker_releases_the_breakdown():
     d = decide(epics, items)
     assert skips(d)[60] == "open-decision-blocker"
     assert chosen(d) == ("refine", 21, 4, "not-refined")
+
+
+# ── Issue #712: a story with more than one executor: label is picked by neither runner ──
+
+
+@pytest.mark.parametrize("labels", ["executor:codex executor:claude-code-opus", "executor:claude-code-opus executor:codex"])
+@pytest.mark.parametrize("refined", [True, False])
+def test_712_two_executor_labels_are_skipped_by_both_runners_and_reported(labels, refined):
+    story = {**issue(30, refined=refined, prio="prio:P0"), "executor": labels}
+    other = issue(31, prio="prio:P2")
+    f = facts([epic()], [feature(), story, other])
+    for executor in ("claude", "codex"):
+        d = choose_next(f, in_implementation=[], limits=LIMITS, executor=executor)
+        assert skips(d)[30] == f"conflicting-executor-labels {labels}"
+        assert (d.action or {}).get("issue") != 30
+    assert chosen(choose_next(f, in_implementation=[], limits=LIMITS))[1] == 31
+
+
+# ── Issue #703: a waiting story's unrefined dependency is refined even when the buffer is full ──
+
+FULL = Limits(wip=2, buffer_min=3, buffer_max=5)  # the repository values of 2026-11-30
+
+
+def deps(*numbers, state="open"):
+    return {"state": "read", "items": [{"number": n, "state": state} for n in numbers]}
+
+
+def waiting(number, *on, **kw):
+    """A refined story that is not ready because it waits for the open hard dependencies ``on``."""
+
+    return {**issue(number, ready=False, reasons=[f"blocked-by #{n}" for n in on], **kw), "dependencies": deps(*on)}
+
+
+def deadlock(x=None, *, first=100):
+    """The 2026-11-30 case: ready 0, five waiting stories (at READY_BUFFER_MAX), story W #100 waits for the
+    unrefined story X #30 under the refined Feature #20; the other four wait for W. #31 is named by nobody."""
+
+    x = issue(30, refined=False) if x is None else x
+    return [feature(20), waiting(first, 30), *[waiting(n, first) for n in range(first + 1, first + 5)], x,
+            issue(31, refined=False)]  # fmt: skip
+
+
+def test_703_regression_waiting_story_dependency_is_refined_with_a_full_buffer():
+    # AC 1, AC 2: on main at 7de67e0 #30 was skipped with buffer-full and the scheduler stayed idle.
+    d = decide([epic()], deadlock(), limits=FULL)
+    assert chosen(d) == ("refine", 30, 6, "dependency-of-waiting #100")
+    assert d.counts == {"ready": 0, "waiting": 5, "in_implementation": 0}
+    assert skips(d)[31] == "buffer-full"  # AC 3: an unrefined story that no waiting story names
+
+
+def test_703_lowest_waiting_story_names_the_dependency_and_stale_keeps_its_group():
+    items = deadlock() + [waiting(99, 30)]
+    d = decide([epic()], items, limits=FULL)
+    assert chosen(d) == ("refine", 30, 6, "dependency-of-waiting #99")
+    d = decide([epic()], deadlock(issue(30, refined=False, stale=True)), limits=FULL)
+    assert chosen(d) == ("refine", 30, 6, "dependency-of-waiting #100")
+
+
+def test_703_open_buffer_keeps_the_usual_reason():
+    d = decide([epic()], [feature(20), waiting(100, 30), issue(30, refined=False)], limits=FULL)
+    assert d.counts["waiting"] == 1 and chosen(d) == ("refine", 30, 6, "not-refined")
+
+
+def test_703_feature_without_such_a_dependency_and_feature_dependency_stay_held_back():
+    # AC 3: an unrefined Feature that holds no dependency of a waiting story is still buffer-full; a waiting
+    # story's hard dependency on a Feature is not refined by the exception.
+    items = deadlock() + [feature(21, refined=False), waiting(105, 21)]
+    d = decide([epic()], items, limits=FULL)
+    assert skips(d)[21] == "buffer-full" and chosen(d) == ("refine", 30, 6, "dependency-of-waiting #100")
+
+
+def test_703_closed_dependency_is_not_an_exception():
+    items = [feature(20), *[waiting(n, 99) for n in range(100, 105)], issue(30, refined=False)]
+    items[1] = {**items[1], "dependencies": {"state": "read", "items": [{"number": 30, "state": "closed"}]}}
+    d = decide([epic()], items, limits=FULL)
+    assert d.action is None and skips(d)[30] == "buffer-full"
+
+
+def test_703_unrefined_feature_of_the_dependency_is_refined_at_step_4():
+    # AC 4: buffer full and story #31 left to refine under the refined Feature #20.
+    items = deadlock(issue(30, refined=False, feature=22)) + [feature(22, refined=False)]
+    d = decide([epic()], items, limits=FULL)
+    assert chosen(d) == ("refine", 22, 4, "dependency-of-waiting #100")
+    assert skips(d)[30] == "feature-not-refined #22" and skips(d)[31] == "buffer-full"
+    # Open buffer but a story left to refine: the Feature is still not held back.
+    d = decide([epic()], [feature(20), waiting(100, 30), issue(30, refined=False, feature=22),
+                          feature(22, refined=False), issue(31, refined=False)], limits=FULL)  # fmt: skip
+    assert chosen(d) == ("refine", 22, 4, "dependency-of-waiting #100")
+
+
+def test_703_rule_repeats_through_a_refined_dependency_that_waits():
+    # AC 5: #100 waits for the refined #101, which waits for the unrefined #30.
+    items = [feature(20), waiting(100, 101), waiting(101, 30), *[waiting(n, 100) for n in (102, 103, 104)],
+             issue(30, refined=False), issue(31, refined=False)]  # fmt: skip
+    d = decide([epic()], items, limits=FULL)
+    assert chosen(d) == ("refine", 30, 6, "dependency-of-waiting #101") and skips(d)[31] == "buffer-full"
+
+
+def test_703_dependency_under_an_epic_with_no_merged_spec_is_not_refined():
+    # AC 6
+    items = deadlock(issue(30, refined=False, parent=11, feature=24)) + [feature(24, parent=11)]
+    d = decide([epic(), epic(11, spec="missing")], items, limits=FULL)
+    assert d.action is None and skips(d)[11].startswith("no-merged-spec: ") and 30 not in skips(d)
+
+
+@pytest.mark.parametrize("x, reason", [
+    (issue(30, refined=False, blocker=OPEN), "open-decision-blocker"),
+    (issue(30, refined=False, refinement=failed()), "last-refinement-failed"),
+])
+def test_703_other_refine_gates_still_hold_the_dependency_back(x, reason):
+    # AC 6
+    d = decide([epic()], deadlock(x), limits=FULL)
+    assert d.action is None and skips(d)[30] == reason
+
+
+def test_703_codex_dependency_is_left_to_the_codex_worker():
+    # AC 6
+    from headless_pr_workflow.dispatcher.scheduler import codex_queue
+
+    f = facts([epic()], deadlock({**issue(30, refined=False), "executor": "executor:codex"}))
+    d = choose_next(f, in_implementation=[], limits=FULL)
+    assert d.action is None and skips(d)[30] == "codex-assigned"
+    queue = codex_queue(f, in_implementation=[], limits=FULL)
+    assert [(a["kind"], a["issue"], a["step"], a["reason"]) for a in queue] == [
+        ("refine", 30, 6, "dependency-of-waiting #100")]

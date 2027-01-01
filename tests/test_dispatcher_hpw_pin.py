@@ -1,11 +1,11 @@
 """The dispatcher runs ``hpw`` from the commit the run started on (issue #497).
-
-A session leaves its story branch checked out, and ``scripts/hpw`` runs the ``src/`` of the
-checkout it sits in. The tests run the real ``scripts/dispatcher-invoke.sh`` from a throwaway
-git copy of the scripts whose ``hpw`` code is a stub that logs a marker and hands the call to
-the fake ``hpw`` of ``tests/dispatcher_fakes.py``. ``HPW_BIN`` is left unset, so the default
-(pinned) ``hpw`` is the one that runs.
 """
+
+# A session leaves its story branch checked out, and ``scripts/hpw`` runs the ``src/`` of the
+# checkout it sits in. The tests run the real ``scripts/dispatcher-invoke.sh`` from a throwaway
+# git copy of the scripts whose ``hpw`` code is a stub that logs a marker and hands the call to
+# the fake ``hpw`` of ``tests/dispatcher_fakes.py``. ``HPW_BIN`` is left unset, so the default
+# (pinned) ``hpw`` is the one that runs.
 
 from __future__ import annotations
 

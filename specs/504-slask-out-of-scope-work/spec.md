@@ -28,12 +28,12 @@ Out:
 
 ## Acceptance Criteria
 
-- **E1:** Work found outside a session's scope lands as a slask issue carrying `Found under:` and `Origin:`. A PR is not held for a finding in code the PR did not change.
-  - **Verified by:** a proof PR whose review finds a defect in code it did not change: the PR merges without a PO waiver, and the slask issue links back to that finding.
+- **E1:** Work found outside a session's scope lands as a slask issue carrying `Found under:` and `Origin:`, and the type the finding needs: `type:bug` for a defect, `type:task` for technical work that needs no user story (for example tests, documentation or dependency updates), otherwise `type:story`. A PR is not held for a finding in code the PR did not change.
+  - **Verified by:** Cite a merged PR, its review finding in unchanged code, the linked catch-all issue and the absence of a waiver for that finding. If no such PR can be documented, cite passing deterministic tests on the verified main commit that exercise the review path with a simulated GitHub thread. They must show that the unchanged-code finding is linked to a catch-all issue, that this finding alone requires no waiver and does not hold the PR, and that a remaining blocker still prevents merge. Also cite a real catch-all task with its `Found under:` and `Origin:` lines and passing tests of `hpw catch-all-issue create` showing the labels and provenance for bug, task and story, including the default type.
 - **E2:** Before each Feature breakdown, every slask issue is sorted. One that fits a Feature criterion is moved to that Feature. Allowed maintenance, and a bug that breaks a criterion of a closed Epic's spec, are refined without the PO. Anything else reaches the PO as a decision blocker.
-  - **Verified by:** closure evidence showing one slask issue of each kind and what happened to it, with no PO action except the decision blocker.
+  - **Verified by:** Cite a passing scheduler test showing that unsorted work takes precedence over Feature breakdown. Give one evidence row for each outcome. Show the destination Feature and criterion for a move, the allowed maintenance class for refinement in place, the closed Epic and its violated criterion for a regression, and the decision blocker for work requiring a new decision. Use linked GitHub records where available. For a missing outcome, cite a passing deterministic scenario on the verified main commit with its inputs and observed result. Show that only the decision case requires PO action. Include a negative case where a proposed change goes beyond the closed Epic's approved behavior and requires a decision.
 - **E3:** An out-of-scope finding no longer stops its Epic from closing, and nothing found is lost: when an Epic closes, the PO gets a list of the open slask issues found under it and chooses a new spec or closing each one.
-  - **Verified by:** the first Epic to close after this mechanism is in place closes while a slask issue found under it is still open, and its closure evidence lists that issue.
+  - **Verified by:** Cite at least one Epic closed after the mechanism was introduced with at least one catch-all issue found under it still open at closure. Link the technical summary, the closure evidence and the listed issues. Verify that the list matches the open catch-all issues at that time, includes their origins and offers both PO choices. An earlier Epic with an empty list neither proves nor disqualifies this case.
 
 ## Decisions
 
@@ -72,6 +72,26 @@ Out:
 **Chosen:** When a review finding is classified as Out of scope because it is in code the PR did not add or change, and its slask issue is created or linked in the thread, automation resolves that thread. This is a second resolution path in `docs/MERGE-POLICY.md`, next to the superseded Codex thread. Every other thread, and every other merge gate, is unchanged.
 **Rejected:** The PO resolves the thread by hand — merge would still wait for the PO, which undoes the decision that such a finding no longer holds the PR. Open no thread for such a finding — Codex opens its own threads, so a Codex finding would still block merge.
 
+### Catch-all issues may also be `type:task` — 2026-12-08
+
+**Chosen:** This replaces the label rule of "The session that finds the work creates the slask issue" (2026-11-08); the rest of that entry stands. The session that finds the work chooses the type: `type:bug` for a defect, `type:task` for technical work that needs no user story (for example tests, documentation or dependency updates), otherwise `type:story`. When the choice is unclear, the type is `type:story`, as before. `hpw catch-all-issue create` accepts `--kind task`. Reason: technical catch-all work was refined with `/refine-story` and had to get a User Story and Business Value, and the helper refused a session that needed a task.
+**Rejected:** The same three types with `type:task` when unclear — it changes the type sessions use today when they are unsure. `type:task` replaces `type:story` (only bug or task) — a finding that changes what a command's user sees still needs the story format. A decision with no change to E1 — `/verify-closure` would not check the type.
+
+### E1 — Evidence for review findings and task creation — 2026-12-31
+
+**Chosen:** Prefer a merged PR with a linked finding in unchanged code. When that record is unavailable, exercise the review path with a simulated thread and a separate blocker. Pair a real catch-all task with tests of the creation command for all three types and the default. This changes the evidence required for E1. The waiver and thread rules of 2026-11-08 and 2026-11-09 still apply.
+**Rejected:** Require a historical example of every step. A task records its origin and type but may leave no record of the command that created it.
+
+### E2 — Evidence for each sorting outcome — 2026-12-31
+
+**Chosen:** Check scheduling order and account for all four outcomes. Use GitHub records where available and deterministic scenarios for missing cases. Distinguish a regression against an approved criterion from a request for new behaviour.
+**Rejected:** Wait for a live example of every outcome. The timing of a regression in a closed Epic is outside the team's control.
+
+### E3 — Evidence from an Epic with open findings — 2026-12-31
+
+**Chosen:** Use a real Epic closure with open catch-all findings after the mechanism was introduced. Compare the list with the issue history at closure.
+**Rejected:** Require the first Epic to have an open finding. [The first closure](https://github.com/LauraMardones/headless-pr-workflow/issues/735#issuecomment-8127742904) had an empty list and could not demonstrate this behaviour.
+
 ## Checked Against
 
 - ADR-008 item 5 (scope changes only by spec PR) — no conflict. A slask finding that needs a new criterion reaches the PO as a decision blocker; the new criterion enters a spec only through a spec PR, never through the answer on the blocker.
@@ -84,6 +104,11 @@ Out:
 - `.claude/commands/verify-closure.md` (an open child blocks closure) — no conflict. A slask issue is a child of the standing slask Epic, not of the Epic it was found under, so it does not block that Epic; the closure check only lists it.
 - Spec #306 (2026-11-07: catch-all work is a separate Epic) — no conflict; this is that Epic.
 - Specs #306 and #418 on #399 and #400 — inconsistent with each other: #418 places them in #306, while #306 leaves them for a later Epic. Outside this Epic; on 2026-11-08 the PO left them for a later Epic of their own.
+- `src/headless_pr_workflow/catch_all_issue.py` (`KINDS = ("story", "bug")`; `link` reports every issue that is not `type:bug` as a story) — conflict. Resolved by the decision of 2026-12-08; the delivering work changes the helper.
+- `.claude/commands/implement.md`, `review.md`, `refine-story.md`, `refine-task.md` and `refine-bug.md` (`--kind bug` for a defect, otherwise the default story) — conflict. Resolved by the decision of 2026-12-08.
+- Spec #530 → Decisions, allowed maintenance M1–M10 — no conflict. The type does not decide whether a finding is allowed maintenance. M9 forbids a catch-all session to change a spec, so this change is a spec PR (ADR-008 item 5).
+- ADR-010 and `docs/DISPATCHER-CONFIG.md` (`type:story`, `type:task` and `type:bug` are executable) — no conflict. A `type:task` catch-all issue is scheduled like a story.
+- Evidence change of 2026-12-31 — no conflict with ADR-008 through ADR-011 or the Epic issue's refinement decisions. The PO approves the evidence change by merging this spec PR. The review gates in `docs/MERGE-POLICY.md`, the sorting order in `docs/DISPATCHER-CONFIG.md` and the evidence checks in `.claude/commands/verify-closure.md` still apply. Report E2's four outcomes together in the evidence for its single criterion.
 
 ## Delegated to the Tech Lead
 
@@ -91,11 +116,23 @@ Out:
 - Which job resolves a thread (`/review`, the Codex bookkeeping job, or both), and how it proves the finding's slask issue exists.
 - How the sort step marks each slask issue's outcome, and where it runs in the scheduler.
 - How `/verify-closure` reads `Found under:` and shows the list.
+- Which Feature carries the `type:task` change, now that F1 #513 is closed, and how `hpw catch-all-issue link` reports a task.
 
 ## Dependencies
 
 - The standing slask Epic, with its spec merged, before E1–E3 can be proven. Its spec is written in its own `/spec` session.
 - #489 (Feature breakdown only when the ready buffer needs refilling): delivered.
+
+## Pre-mortem
+
+- **Risk:** A simulated review passes even though a real blocker would be ignored.
+  **Mitigation:** Exercise the review path with a linked finding and show that a separate blocker still prevents merge. Keep the real task and Epic closure as checks against GitHub.
+- **Risk:** A successful move hides a missing test for a regression in a closed Epic.
+  **Mitigation:** Account for each sorting outcome separately. Compare the regression with a request for new behaviour that needs a decision.
+- **Risk:** A later move or closure changes which findings appear open today.
+  **Mitigation:** Compare the technical summary and closure evidence with the issue histories at the time of closure.
+
+Lessons read: `docs/lessons/run-the-real-chain-early.md`
 
 ## Open Questions
 

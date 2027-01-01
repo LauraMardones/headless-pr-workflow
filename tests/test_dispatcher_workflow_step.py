@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from headless_pr_workflow.dispatcher import board_sync
 from tests.dispatcher_fakes import BASH, needs_tools
 from tests.script_tools import host_env
 from tests.test_dispatcher_workflow_allowance import step, step_if, steps
@@ -32,7 +33,7 @@ POLL = ('#!/usr/bin/env bash\necho "poll $*" >> "$STEP_LOG"\n'
 SLACK = '#!/usr/bin/env bash\necho "slack $*" >> "$STEP_LOG"\n[ -n "${SLACK_FAIL:-}" ] && exit 1\nexit 0\n'
 USAGE = ('#!/usr/bin/env bash\necho "usage-limit $*" >> "$STEP_LOG"\n'
          '[ "$1" = status ] && echo \'{"sessions_today":10,"limit":10}\'\nexit 0\n')
-GH = '#!/usr/bin/env bash\necho "gh $*" >> "$STEP_LOG"\n'
+GH = '#!/usr/bin/env bash\necho "gh $*" >> "$STEP_LOG"\nif [ -n "${GH_FAIL:-}" ]; then echo "boom ${GH_TOKEN:-}" >&2; exit 1; fi\n'
 
 
 class Sandbox:
@@ -50,7 +51,8 @@ class Sandbox:
             "dispatcher-poll.sh": POLL, "dispatcher-invoke.sh": LOGGER.format(name="invoke"),
             "dispatcher-trigger-check.sh": LOGGER.format(name="trigger-check"),
             "hpw": ('#!/usr/bin/env bash\necho "hpw $*" >> "$STEP_LOG"\n'
-                    'echo \'{"result":"synced"}\'\nexit "${HPW_EXIT:-0}"\n'),
+                    'echo "${SYNC_JSON:-{\\"result\\":\\"synced\\"\\}}"\n'
+                    'echo "[SYNC] line" >&2\nexit "${HPW_EXIT:-0}"\n'),
             "dispatcher-notify-retry.sh": LOGGER.format(name="retry"), "slack-notify.sh": SLACK,
             "dispatcher-usage-limit.sh": USAGE,
         }.items():
@@ -199,8 +201,8 @@ def test_invoke_passes_the_exit_code_through(sb):
 def test_trigger_check_and_retry_run_dry_unless_the_state_writer(sb, writer, flag):
     assert sb.run("trigger-check", STATE_WRITER=writer).returncode == 0
     assert sb.run("retry", STATE_WRITER=writer).returncode == 0
-    assert sb.calls() == [f"trigger-check --repo o/r{flag}", f"retry scan-job-blockers --repo o/r{flag}",
-                          f"retry run --repo o/r{flag}"]
+    assert sb.calls() == [f"trigger-check --repo o/r{flag}", f"hpw dispatcher catch-all-age --queue --repo o/r{flag}",
+                          f"retry scan-job-blockers --repo o/r{flag}", f"retry run --repo o/r{flag}"]
 
 
 @pytest.mark.parametrize("failing,code", [("scan", 1), ("run", 3)])
@@ -209,7 +211,14 @@ def test_retry_step_runs_after_a_failed_scan_and_reports_either_failure(sb, fail
         f'#!/usr/bin/env bash\necho "retry $*" >> "$STEP_LOG"\n'
         f'[[ "$1" == {"scan-job-blockers" if failing == "scan" else "run"} ]] && exit {code}\nexit 0\n', newline="\n")
     assert sb.run("retry", STATE_WRITER="true").returncode == code
-    assert [c.split()[1] for c in sb.calls()] == ["scan-job-blockers", "run"]
+    assert [c.split()[1] for c in sb.calls()] == ["dispatcher", "scan-job-blockers", "run"]
+
+
+def test_retry_step_runs_the_catch_all_age_block_first_and_does_not_fail_on_its_exit(sb):
+    """Issue #1013: once per cycle, before the notification retry, and a failing rule never fails the step."""
+    proc = sb.run("retry", STATE_WRITER="true", HPW_EXIT="4")
+    assert proc.returncode == 0
+    assert sb.calls() == ["hpw dispatcher catch-all-age --queue --repo o/r", "retry scan-job-blockers --repo o/r", "retry run --repo o/r"]
 
 
 # ── status sync (issue #478) ─────────────────────────────────────────────────
@@ -225,6 +234,63 @@ def test_status_sync_runs_the_writer_dry_unless_the_state_writer(sb, writer, fla
 @pytest.mark.parametrize("code,expected", [(0, 0), (1, 1), (2, 2), (3, 3), (7, 1)])
 def test_status_sync_maps_the_exit_code_of_the_writer(sb, code, expected):
     assert sb.run("status-sync", STATE_WRITER="true", HPW_EXIT=str(code)).returncode == expected
+
+
+def sync_json(*corrections: tuple[str, str], issue: int = 711, before: str = "In implementation") -> str:
+    """The writer's JSON line, built from its own result type so the fake cannot drift from the real shape."""
+    return json.dumps(board_sync._result(
+        "synced", [{"issue": issue, "before": before, "after": after, "result": result} for after, result in corrections],
+        [], [], False, None).to_dict())
+
+
+BOOKKEEPING = "gh workflow run codex-review-bookkeeping.yml --repo o/r"
+
+
+@pytest.mark.parametrize("code,expected", [(0, 0), (1, 1), (2, 2), (3, 3), (7, 1)])
+def test_status_sync_starts_one_bookkeeping_run_after_a_written_in_review_correction(sb, code, expected):
+    payload = sync_json(("In review", "written"), ("In review", "written"))
+    proc = sb.run("status-sync", STATE_WRITER="true", HPW_EXIT=str(code), SYNC_JSON=payload)
+    assert proc.returncode == expected
+    assert sb.calls() == ["hpw dispatcher status sync --repo o/r", BOOKKEEPING]
+    assert proc.stdout == payload + "\n"
+    assert "[SYNC] line" in proc.stderr
+
+
+@pytest.mark.parametrize("writer,payload", [
+    ("false", sync_json(("In review", "written"))),
+    ("true", sync_json(("Blocked", "written"))),
+    ("true", sync_json(("In review", "failed"))),
+    ("true", sync_json()),
+    ("true", '{"result":"synced"}'),
+])
+@pytest.mark.parametrize("code", [0, 1, 2, 3])
+def test_status_sync_starts_no_bookkeeping_run_without_a_written_in_review_correction(sb, writer, payload, code):
+    proc = sb.run("status-sync", STATE_WRITER=writer, HPW_EXIT=str(code), SYNC_JSON=payload)
+    assert proc.returncode == code
+    assert not any(c.startswith("gh ") for c in sb.calls())
+    assert proc.stdout == payload + "\n"
+
+
+@pytest.mark.parametrize("code", [0, 1, 2, 3])
+def test_status_sync_starts_one_run_for_the_pr_728_board_status_line(sb, code):
+    # Board status run 46817499248: story #712 In implementation -> In review, written.
+    payload = sync_json(("In review", "written"), issue=712)
+    assert '"corrections": [{"issue": 712' in payload and '"fields"' not in payload
+    proc = sb.run("status-sync", STATE_WRITER="true", HPW_EXIT=str(code), SYNC_JSON=payload)
+    assert proc.returncode == code
+    assert sb.calls() == ["hpw dispatcher status sync --repo o/r", BOOKKEEPING]
+    assert proc.stdout == payload + "\n"
+
+
+@pytest.mark.parametrize("code,expected", [(0, 0), (2, 2)])
+def test_a_failed_bookkeeping_start_is_one_warning_and_keeps_the_exit_code(sb, code, expected):
+    payload = sync_json(("In review", "written"))
+    proc = sb.run("status-sync", STATE_WRITER="true", HPW_EXIT=str(code), SYNC_JSON=payload, GH_FAIL="1", GH_TOKEN="s3cret")
+    assert proc.returncode == expected
+    assert proc.stdout == payload + "\n"
+    warnings = [line for line in proc.stderr.splitlines() if line.startswith("::warning::")]
+    assert len(warnings) == 1 and "codex-review-bookkeeping.yml" in warnings[0]
+    assert "s3cret" not in proc.stderr and "boom" not in proc.stderr
 
 
 @pytest.mark.parametrize("step_name", ["poll", "invoke", "status-sync", "trigger-check", "retry", "usage-limit-notify"])
@@ -263,6 +329,25 @@ def test_git_auth_runs_gh_auth_setup_git(sb):
     assert sb.run("git-auth").returncode == 0 and sb.calls() == ["gh auth setup-git"]
 
 
+def test_git_identity_sets_the_global_name_and_email(sb, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    assert sb.run("git-identity", HOME=home.as_posix(), USERPROFILE=home.as_posix()).returncode == 0
+    env = {**host_env(sb.bin.as_posix()), "HOME": home.as_posix(), "USERPROFILE": home.as_posix()}
+
+    def get(key):
+        return subprocess.run(["git", "config", "--global", "--get", key], env=env, capture_output=True, text=True).stdout.strip()
+
+    assert get("user.name") == "hpw-automation[bot]"
+    assert get("user.email") == "359569321+hpw-automation[bot]@users.noreply.github.com"
+
+
+def test_git_identity_fails_when_git_config_fails(sb, tmp_path):
+    (sb.bin / "git").write_text("#!/usr/bin/env bash\nexit 1\n", newline="\n")
+    (sb.bin / "git").chmod(0o755)
+    assert sb.run("git-identity", HOME=tmp_path.as_posix()).returncode != 0
+
+
 @pytest.mark.parametrize("args", [[], ["nonsense"], ["poll", "extra"]])
 def test_invalid_usage_exits_two(sb, args):
     proc = subprocess.run([BASH, (sb.scripts / SCRIPT.name).as_posix(), *args], env=host_env(sb.bin.as_posix()),
@@ -273,7 +358,8 @@ def test_invalid_usage_exits_two(sb, args):
 # ── the workflow file ────────────────────────────────────────────────────────
 
 NPM = re.compile(r"^npm install -g @anthropic-ai/claude-code@\d+\.\d+\.\d+$")
-SCRIPT_CALL = re.compile(r"^bash scripts/[A-Za-z0-9_.-]+\.sh( [A-Za-z0-9_-]+)*$")
+# Issue #1032: the steps after invoke run the start commit's copy of the step script.
+SCRIPT_CALL = re.compile(r'^bash (\"\$\{HPW_START_DIR:\?the start-pin step did not run\}\"/)?scripts/[A-Za-z0-9_.-]+\.sh( [A-Za-z0-9_-]+)*$')
 
 
 def run_lines(body: str) -> list[str]:
@@ -289,7 +375,7 @@ def test_every_run_in_the_workflow_is_one_command():
             assert command and command not in ("|", ">", "|-"), f"{name}: a multi-line run:"
             assert SCRIPT_CALL.match(command) or NPM.match(command), f"{name}: {command}"
             assert not re.search(r"(^|\s)gh\s", command), name
-    assert seen == 15  # + the api-usage step of the two jobs (issue #661) and the App token broker step (issue #666)
+    assert seen == 17  # + the start-pin step (issue #1032), the git-identity step (issue #732), the api-usage step of the two jobs (issue #661) and the App token broker step (issue #666)
     assert "run: |" not in WORKFLOW.read_text()
 
 

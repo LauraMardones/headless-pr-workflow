@@ -12,6 +12,7 @@ import pytest
 
 from headless_pr_workflow.dispatcher import cli
 from headless_pr_workflow.dispatcher.gateway import GatewayError
+from headless_pr_workflow.dispatcher.missing_parent_note import MARKER as PARENT_MARKER
 from headless_pr_workflow.dispatcher.no_feature_note import MARKER, note_text
 from tests.test_dispatcher_write_block import BOT, FakeGateway, gw, settings  # noqa: F401 - fixtures
 
@@ -58,6 +59,15 @@ def test_with_the_marker_nothing_is_posted_also_on_a_repeat(gw, settings, capsys
         assert code == 0
     assert gw.posts() == ["post 7"]
     assert json.loads(out) == {"issue": 7, "result": "already"}
+
+
+def test_the_missing_parent_marker_stops_the_note(gw, settings, capsys, monkeypatch):
+    gw.add(7, "placement note\n\n" + PARENT_MARKER)
+    code, out, _ = run_note(gw, settings, capsys, monkeypatch, decision((7, "no-feature")), "--json")
+    assert code == 0 and json.loads(out) == {"issue": 7, "result": "already"} and gw.posts() == []
+    gw.add(8, PARENT_MARKER, login="someone-else")
+    code, out, _ = run_note(gw, settings, capsys, monkeypatch, decision((8, "no-feature")), "--json")
+    assert code == 0 and json.loads(out)["result"] == "written"
 
 
 def test_a_marker_after_a_po_unblock_still_counts(gw, settings, capsys, monkeypatch):

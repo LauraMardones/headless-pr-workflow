@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/flow-review.sh
+# Generates the weekly flow review report from GitHub Projects v2.
 #
 # Generates the weekly flow review report from GitHub Projects v2.
 # Read-only except when --post is used to post the report as a GitHub comment.

@@ -2,7 +2,9 @@
 
 `status read` derives the statuses; `status sync` (below) writes them. The sections up to "Statuses" describe `read`.
 
-Derives one board status for every open issue with a `type:` label of epic, feature, story, task or bug, and counts each Feature's and Epic's closed and remaining implementation issues, from GitHub facts alone (ADR-010: the board shows state; ADR-014: one building block, one JSON line). `read` writes nothing: no board status, label, comment or issue body, and it never reads the board. [`status sync`](#status-sync) writes what it derives. Code: `src/headless_pr_workflow/dispatcher/status.py`.
+Derives one board status for every open issue with a known type, and counts each Feature's and Epic's closed and remaining implementation issues, from GitHub facts alone (ADR-010: the board shows state; ADR-014: one building block, one JSON line). `read` writes nothing: no board status, label, comment or issue body, and it never reads the board. [`status sync`](#status-sync) writes what it derives. Code: `src/headless_pr_workflow/dispatcher/status.py`.
+
+The type of an issue is its one `type:` label, else its native GitHub issue type in lower case: a story, task or bug as `admission.issue_type` decides on top of `classify_executable_type` ([DISPATCHER-CONFIG.md](../DISPATCHER-CONFIG.md) → Executable Issue Types). An issue that is not a story, task or bug is an Epic or a Feature when its first known `type:` label says so. An issue with more than one `type:` label is no story, task or bug, whatever the label order and the native type; the facts log one line that names it and its labels (issue #1086).
 
 ```
 hpw dispatcher status read --repo <owner/repo> [--epic <n>] [--dry-run]
@@ -31,7 +33,9 @@ One JSON line on stdout: `{"ok", "block": "status", "operation": "read", "result
 - `progress`: `{"epics": {"<n>": {"features_closed", "features_total", "issues_closed", "issues_total"}}, "features": {"<n>": {"closed", "total"}}}`, counted from the `Parent epic: #N` and `Feature group: #N` lines of the open and the closed issues; implementation issues are story, task and bug. A closed issue counts as closed whatever its close reason. `null` when the closed issues could not be read (the statuses are still given).
 - A closed issue with a known type is `Done` from its state alone (`derive_status` with `state: closed`); the reader lists open issues only.
 
-Stderr: one `[STATUS] #<n> <type> <status>: <fact>` line per item. Tokens are masked.
+Stderr: one `[STATUS] #<n> <type> <status>: <fact>` line per item. Tokens are masked. The stdout JSON and the `fact` text are unchanged.
+
+For each non-draft linked PR whose merge gates are read and do not give Mergeable, the run also logs one extra line, once per PR and head, taken from the gate read the run already made (no second read): `[STATUS] merge gates of PR #<n> at <head sha> do not pass: <Merge gate: ... line>`. When the gates could not be read, the line says `unreadable` and the reason instead: `[STATUS] merge gates of PR #<n> at <head sha> unreadable: <step>: <reason>` (a gateway error), or `... unreadable: checks=warn(unavailable); <Merge gate: ... line>` (`checks` or `threads` is `warn(unavailable)`, for example when the REST rate limit is used up). A passing gate and a draft PR log no such line.
 
 ## Statuses
 
@@ -43,8 +47,8 @@ Precedence, first match wins: Done, Blocked, In specification, No spec, Refineme
 | Blocked | all | An open decision blocker (no later `/unblock` from the PO), or a `## Blocked Declaration` of type dependency, external, conflict or resource from a trusted author with no later trusted comment that has a line starting with `Unblocked`. |
 | In specification | Epic; other types by gap rule 1 | An open PR adds or changes `specs/<epic>-*/spec.md`. For a Feature, story, task or bug: its Epic has such a PR, has no merged spec, and the issue is not refined. |
 | No spec | all | Not refined and the Epic has no merged spec and no open spec PR; or the issue has no open parent Epic (gap rule 2). |
-| Refinement failed | all | The scheduler's `last-refinement-failed` fact: the issue's latest refine Session Summary, created after the current spec commit, reports `refine-check` fail or unreadable, and no `/unblock` follows it. `status.py` calls the scheduler's rule (`_refine_gate`); a parity test guards it. |
-| Not refined | all | Not refined with the Epic's spec merged: never refined, or stale after a scope change. Also with an open PR. |
+| Refinement failed | all | The scheduler's `last-refinement-failed` fact: the issue's latest refine Session Summary, created after the current spec commit, reports `refine-check` fail or unreadable, and no `/unblock` follows it, nor the merge of the spec its `Next action:` line waits for (`refinement.waits_for_spec`, any Epic's spec or spec PR, issue #872). `status.py` calls the scheduler's rule (`_refine_gate`); a parity test guards it. |
+| Not refined | all | Not refined with the Epic's spec merged: never refined, or stale after a scope change with no open PR. A stale issue with an open PR shows the PR's status; see [Stale spec record](../DISPATCHER-REVIEW-LOOP.md#work-in-flight-from-pr-facts) for the session gate. |
 | Mergeable | story, task, bug | An open, non-draft linked PR whose merge gates pass on its current head. |
 | In review | story, task, bug | An open, non-draft linked PR whose gates do not all pass, or cannot be read. |
 | In implementation | story, task, bug | An open linked PR in draft. |
@@ -58,7 +62,7 @@ Gap rules (the table of #461 leaves these open):
 
 1. An issue that is not refined whose Epic has an open spec PR and no merged spec is `In specification`.
 2. An issue with no `Parent epic:` line, or whose parent is not an open Epic, is `No spec`, unless a story, task or bug has an open linked PR: then `Mergeable`, `In review` or `In implementation` apply.
-3. A board item that is not an issue with a known `type:` label gets no derived status (`unknown`), so the writer leaves it alone.
+3. A board item that is not an issue with a known type (above) gets no derived status (`unknown`), so the writer leaves it alone.
 
 An Epic is refined when its spec record is current (if the spec is merged), its latest refine Session Summary passes, and no decision blocker is open or newer than that summary.
 
@@ -88,7 +92,7 @@ The command does not read `DISPATCHER_ENABLED`; the dispatcher decides whether t
 ### What it does
 
 1. Reads the statuses with the rule above (`read_status`), the board (every item of the repository's first Projects v2 board, all pages), and the open and closed issues. Each issue list is read once per invocation and reused by the status rule and the row builder (issue #565); a later invocation reads afresh.
-2. For each board item that is an issue with a known `type:` label, compares the derived status with the board's Status. A closed issue is `Done` from its state alone. A difference includes a card moved by hand. Each is written through `write_board_status` (write, read back, up to `--attempts`); an item that already matches is not written. One item that fails does not stop the others.
+2. For each board item that is an issue with a known type (taken from the issue, its labels and its native type, not from the card's labels: a card carries no native type), compares the derived status with the board's Status. A closed issue is `Done` from its state alone. A difference includes a card moved by hand. Each is written through `write_board_status` (write, read back, up to `--attempts`); an item that already matches is not written. One item that fails does not stop the others.
 3. An item whose status is `unknown` is left alone and listed in `skipped` with the reason (`unknown: <reason>`). An open typed issue that is not on the board is listed as `not_on_board` and never added. Items that are not issues, and issues without a known type, are not touched or listed.
 4. For each open Epic, builds the progress section and writes the Epic body only when it differs.
 

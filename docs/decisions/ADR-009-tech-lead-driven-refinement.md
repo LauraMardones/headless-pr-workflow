@@ -1,6 +1,6 @@
 # ADR-009: Refinement Is Tech Lead Work and Makes No Product Decisions
 
-**Status:** Accepted; amended by ADR-015 (milestone assignment removed from refinement)
+**Status:** Accepted; amended by ADR-015 (milestone assignment removed from refinement); amended by ADR-018 (item 3: closed work from before 2026-10-01 is skipped by the criteria check and traced by the Epic's coverage table)
 **Date:** 2026-09-28
 **Related:** ADR-008, ADR-010, Epic #160, `docs/REFINEMENT-PIPELINE.md`
 **Amends:** Epic #160 decision "Refinement execution model" (2026-06-03), its non-goal "Headless automatic Epic or Feature refinement", and the Epic/Feature refinement touchpoint

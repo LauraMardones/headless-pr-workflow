@@ -1,10 +1,10 @@
 """The dispatcher starts new work from the scheduler, not from the board (issue #474, ADR-010).
-
-Drives the real ``scripts/dispatcher-invoke.sh`` in its scheduled form (``--repo`` only) with
-the fakes in ``tests/dispatcher_fakes.py``. The fake ``hpw`` answers ``hpw dispatcher
-scheduler next`` with the decisions a test sets (``schedule``), or runs the real rule of #473
-on fixed facts (``schedule_from_facts``). The scripts and the workflow are also read as text.
 """
+
+# Drives the real ``scripts/dispatcher-invoke.sh`` in its scheduled form (``--repo`` only) with
+# the fakes in ``tests/dispatcher_fakes.py``. The fake ``hpw`` answers ``hpw dispatcher
+# scheduler next`` with the decisions a test sets (``schedule``), or runs the real rule of #473
+# on fixed facts (``schedule_from_facts``). The scripts and the workflow are also read as text.
 
 from __future__ import annotations
 

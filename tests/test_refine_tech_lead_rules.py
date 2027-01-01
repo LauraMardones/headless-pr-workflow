@@ -1,3 +1,5 @@
+"""Content assertions on the refine, refine-epic and refine-feature command files: spec check first, no question to the PO."""
+
 from pathlib import Path
 
 import pytest
@@ -98,6 +100,14 @@ def test_ac7_body_format_carries_the_spec_record(name: str) -> None:
     assert "Spec: [`specs/{EPIC_NUMBER}-{slug}/spec.md`]({blob link at the commit}) at `{commit}`" in body
     assert "``Spec: [`<spec-path>`](<blob link at the commit>) at `<commit>` ``" in rules()
     assert "7–40 hex characters" in rules()
+
+
+def test_every_refinement_moves_the_spec_record() -> None:
+    # Issue #1184: a re-refinement that left the old commit in place was started again and again.
+    text = rules()
+    assert "Every refinement, also a re-refinement that changes no criterion, moves this line to the `main` commit the spec was read and checked at" in text
+    assert "in both the link and the commit field" in text
+    assert "Never leave the body unchanged while its record is older than the newest commit on `main` that changed the spec" in text
 
 
 def test_ac9_feature_criterion_format_and_prefix() -> None:

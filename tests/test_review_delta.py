@@ -1,3 +1,5 @@
+"""Tests of the review delta: the files changed since a stale approval, an unchanged head, and a missing baseline."""
+
 from headless_pr_workflow.review_delta import (
     CommitComparison,
     CommitComparisonFile,

@@ -1,3 +1,5 @@
+"""Tests of the approval check: a current, stale, missing or change-requesting review decides the approval status."""
+
 from headless_pr_workflow.approval_check import summarize_approval_check
 from headless_pr_workflow.github.pr_context import parse_pr_context
 

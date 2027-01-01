@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# scripts/dispatcher-notify-retry.sh
+# Queues and retries the Slack notifications that need PO action until delivered.
 #
 # Delivery of the Slack notifications that need PO action (issue #295):
 # decision_blocker, po_blocker, feature_closure_confirmation,
 # epic_closure_approval, evidence_unwritable (issue #372),
-# dispatch_trigger_stopped (issue #339) and failure_stop (issue #503).
+# dispatch_trigger_stopped (issue #339), failure_stop (issue #503) and catch_all_wait (issue #1014).
 # Each is retried every dispatcher cycle until it is delivered or the PO no
 # longer needs to act. A failed delivery never aborts the dispatcher.
 #
@@ -23,20 +23,14 @@
 # scan-job-blockers  (issue #393) Registers one po_blocker event for each open
 #           "## Blocked Declaration" of Type: external or Type: resource that
 #           the codex-review-bookkeeping job posted on the story of an open,
-#           non-draft PR and that no later standalone "/unblock" line from
-#           $DECISION_BLOCKER_PO_LOGIN lifts. The job is stateless by design and
-#           cannot queue the event itself, so the workflow's retry step scans
-#           before it runs. A declaration is the job's when the comment has the
-#           "## Blocked Declaration" heading, a "Declared by:" line equal to the
-#           job's DECLARED_BY and its hidden marker with action=blocker-external
-#           or action=blocker-resource (the constants are read from
-#           headless_pr_workflow.codex_review_bookkeeping, not copied). Only the
-#           latest such declaration of a story counts; <since> is its created_at,
-#           so the scan is idempotent per declaration (register de-duplicates).
-#           A failed read of a PR, a story or its comments skips that story, is
-#           logged as a [NOTIFY] warning and never stops the scan; the next cycle
-#           reads again. Exit 0 when the scan finished; 1 only when a
-#           registration failed (register's own behaviour).
+#           non-draft PR (heading, "Declared by:" equal to its DECLARED_BY and
+#           marker action=blocker-external or blocker-resource, read from
+#           headless_pr_workflow.codex_review_bookkeeping) and that no later
+#           standalone "/unblock" line from $DECISION_BLOCKER_PO_LOGIN lifts.
+#           Only a story's latest such declaration counts; <since> is its
+#           created_at, so the scan is idempotent. A failed read skips that
+#           story with a [NOTIFY] warning. Exit 0 when the scan finished; 1
+#           only when a registration failed.
 #
 # run --drain  An extra delivery attempt that dispatcher-invoke.sh makes before
 #           it chains to the next story, so an alert is not held back by hours
@@ -44,18 +38,19 @@
 #           failure, posts a comment or exits 1: the bound is counted once per
 #           cycle, by the workflow's own run.
 #
-# Event key: <event>:<issue>:<since>. For decision_blocker, <since> is the
-# (and po_blocker, issue #359) the created_at of the "## Blocked Declaration" comment, so a new blocker on the
-# same issue after an earlier one was resolved is a new event.
-#
-# For evidence_unwritable (issue #372) <since> is "<timestamp>:<item>:<ref>" of
-# the missing evidence item, so two items on one story are two events.
+# Event key: <event>:<issue>:<since>. For decision_blocker (and po_blocker, issue #359) <since> is the created_at of
+# the "## Blocked Declaration" comment, so a later blocker on the issue is a new event; for evidence_unwritable
+# (issue #372) it is "<timestamp>:<item>:<ref>", so two items on one story are two events.
 #
 # Resolved (record dropped, even if never delivered):
 #   decision_blocker,     the issue is closed, or the PO ($DECISION_BLOCKER_PO_LOGIN)
 #   po_blocker,           posted a standalone "/unblock" line after <since>
-#   failure_stop          (issue #503; <since> is the failure-stop comment's created_at)
+#   failure_stop          only that "/unblock", also on a closed issue (#503, #1107; <since>: the stop comment)
 #   closure events        the Feature or Epic issue is closed
+#   catch_all_wait        (issue #1014) the issue is closed, or one read per run of
+#                         `hpw dispatcher catch-all-age --json` is listed/none and
+#                         lists no item with this issue and <since>; unreadable,
+#                         unparseable or a failed command leaves it unresolved
 #   dispatch_trigger_stopped  (issue #339, registered with --issue 0 and --since
 #                         the creation time of the newest dispatched run, or
 #                         "none") a workflow_dispatch run of dispatcher.yml on
@@ -69,8 +64,7 @@
 #                         A closed story does not resolve it: the cleanup case
 #                         concerns a story that is already Done and closed.
 # A dropped record can be registered again (then it is dropped again by the
-# resolution check before any send), so a delivered event stays suppressed
-# while unresolved and only while unresolved.
+# resolution check before any send), so a delivered event stays suppressed while unresolved.
 #
 # State (issue #257 mechanism, no second store): one JSON object per line in
 # $DISPATCHER_STATE_DIR/<owner>/<repo>/actionable-events, restored and saved by
@@ -261,8 +255,6 @@ print(json.dumps({"declared_by": j.DECLARED_BY, "marker": j.MARKER_PREFIX,
                 and (lines | any(. as $l | $job.actions | any(. as $a | ($job.marker + " action=" + $a) as $m | $l | startswith($m + " "))));
             ([.[] | select(is_job)] | last) as $d
             | if $d == null then empty
-              elif any(.[]; .user.login == $po and .created_at > $d.created_at
-                            and (lines | any(test("^\\s*/unblock\\s*$")))) then empty
               else {since: $d.created_at,
                     type: (if ($d | lines | any(. == "Type: resource")) then "resource" else "external" end),
                     unblocked_when: ($d | lines | map(select(startswith("Unblocked when: "))) | first // "" | sub("^Unblocked when: "; "")),
@@ -271,6 +263,10 @@ print(json.dumps({"declared_by": j.DECLARED_BY, "marker": j.MARKER_PREFIX,
               end' <<< "$comments" 2>/dev/null) \
             || { echo "[NOTIFY] Warning: cannot evaluate the comments of #$story; its job blockers are not scanned this cycle" >&2; continue; }
         [[ -n "$declaration" ]] || continue
+        # A later standalone /unblock line from the PO lifts it: the one rule of `hpw` (issue #1121).
+        "$HPW_BIN" dispatcher marker po-unblock --since "$(jq -r '.since' <<< "$declaration")" \
+            --po-login "$DECISION_BLOCKER_PO_LOGIN" --input - <<< "$comments" >/dev/null 2>&1 && continue
+        [[ $? -eq 1 ]] || { echo "[NOTIFY] Warning: cannot decide whether the PO answered #$story; its job blockers are not scanned this cycle" >&2; continue; }
         context=$(jq -nc --argjson d "$declaration" --arg st "$(jq -r '.title // ""' <<< "$info")" \
                          --arg iu "https://github.com/$REPO/issues/$story" \
                   '{story_title: $st, issue_url: $iu, blocker_type: $d.type,
@@ -328,6 +324,14 @@ evidence_resolved() {
                  else false end))' <<< "$target_comments" >/dev/null 2>&1
 }
 
+# po_blocker_facts <issue> <since> <context>: adds the Feature, Epic and Found under lines of the declaration posted at <since> (#1112)
+po_blocker_facts() {
+    local c; c=$(gh api --paginate "repos/$REPO/issues/$1/comments?per_page=100" 2>/dev/null | jq -s 'add // []' 2>/dev/null) || c='[]'
+    jq -c --arg s "$2" --argjson c "${c:-[]}" '
+        def f($k): (.body // "" | gsub("\r"; "") | split("\n") | map(select(startswith($k + ": "))) | first // "" | sub("^[^:]*: *"; ""));
+        ([$c[] | select(.created_at == $s and ((.body // "") | startswith("## Blocked Declaration")))] | last // {}) as $d
+        | . + {feature: ($d | f("Feature")), epic: ($d | f("Epic")), found_under: ($d | f("Found under"))}' <<< "$3" 2>/dev/null || printf '%s' "$3"
+}
 resolved() {
     local event="$1" issue="$2" since="$3" ctx="${4:-}" state comments newest
     if [[ "$event" == dispatch_trigger_stopped ]]; then
@@ -343,14 +347,18 @@ resolved() {
         return
     fi
     state=$(gh api "repos/$REPO/issues/$issue" --jq '.state' 2>/dev/null) || state=""
-    [[ "$state" == closed ]] && return 0
+    [[ "$state" == closed && "$event" != failure_stop ]] && return 0  # a closed issue never ends a stop (#1107)
+    if [[ "$event" == catch_all_wait ]]; then
+        [[ -n "${AGE+x}" ]] || AGE=$("$HPW_BIN" dispatcher catch-all-age --repo "$REPO" --json 2>/dev/null) || AGE=""
+        jq -e --argjson i "$issue" --arg s "$since" '(.result == "listed" or .result == "none")
+            and ([.items[] | select(.issue == $i and .since == $s)] | length == 0) and ((.unreadable // []) | index($i) | not)' <<< "$AGE" >/dev/null 2>&1
+        return
+    fi
     [[ "$event" == decision_blocker || "$event" == po_blocker || "$event" == failure_stop ]] || return 1
     comments=$(gh api --paginate "repos/$REPO/issues/$issue/comments?per_page=100" 2>/dev/null | jq -s 'add // []' 2>/dev/null) \
         || return 1
-    [[ "$(jq -r --arg login "$DECISION_BLOCKER_PO_LOGIN" --arg since "$since" \
-        '[.[] | select((.user.login // "") == $login and .created_at > $since
-              and ((.body // "") | split("\n") | any(test("^\\s*/unblock\\s*$"))))] | length > 0' \
-        <<< "$comments" 2>/dev/null)" == true ]]
+    "$HPW_BIN" dispatcher marker po-unblock --since "$since" --po-login "$DECISION_BLOCKER_PO_LOGIN" --input - \
+        <<< "$comments" >/dev/null 2>&1
 }
 
 if ! load_state; then
@@ -384,6 +392,7 @@ while IFS= read -r rec; do
     fi
 
     context=$(jq -r '.context' <<< "$rec")
+    [[ "$event" == po_blocker && -n "$since" ]] && context=$(po_blocker_facts "$issue" "$since" "$context")
     if $DRY_RUN; then
         echo "[DRY RUN] Would notify Slack: $event $context" >&2
         echo "$rec" >> "$NEXT"

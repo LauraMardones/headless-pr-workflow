@@ -1,18 +1,22 @@
 """Claude sessions run Claude Code on the subscription token (issue #314, ADR-012).
-
-Drives the real ``scripts/dispatcher-invoke.sh`` end to end with the fakes in
-``tests/dispatcher_fakes.py``: the fake ``claude`` on ``CLAUDE_BIN`` keeps the
-argv, stdin and environment of every call, and its stream-json output can be
-replaced per test. The allowance script is stubbed to ``start``.
 """
+
+# Drives the real ``scripts/dispatcher-invoke.sh`` end to end with the fakes in
+# ``tests/dispatcher_fakes.py``: the fake ``claude`` on ``CLAUDE_BIN`` keeps the
+# argv, stdin and environment of every call, and its stream-json output can be
+# replaced per test. The allowance script is stubbed to ``start``.
 
 from __future__ import annotations
 
+import itertools
+import os
+import signal
+import subprocess
 import time
 
 import pytest
 
-from tests.dispatcher_fakes import REPO_ROOT, Dispatcher, needs_tools
+from tests.dispatcher_fakes import BASH, INVOKE, REPO_ROOT, Dispatcher, needs_tools
 
 pytestmark = needs_tools
 
@@ -32,8 +36,12 @@ def result(subtype="success", is_error=False, text="done", **extra):
                       "cache_read_input_tokens": 1000, "output_tokens": 7}, **extra}
 
 
+_message_ids = itertools.count(1)
+
+
 def tool_use(name, tool_input):
-    return {"type": "assistant", "message": {"content": [
+    """One assistant message (its own id, so its own turn) with a text block and one tool call."""
+    return {"type": "assistant", "message": {"id": f"msg_{next(_message_ids)}", "content": [
         {"type": "text", "text": "working"},
         {"type": "tool_use", "id": "t", "name": name, "input": tool_input}]}}
 
@@ -41,7 +49,16 @@ def tool_use(name, tool_input):
 def expected_argv(alias: str) -> list[str]:
     return ["-p", "--output-format", "stream-json", "--verbose",
             "--permission-mode", "bypassPermissions", "--strict-mcp-config",
-            "--model", alias, "--max-turns", "3"]  # AGENT_MAX_TURNS=3 in the fakes
+            "--model", alias, "--max-turns", "61"]  # AGENT_MAX_TURNS=61 in the fakes
+
+
+def base_argv(call) -> list[str]:
+    """The argv of a call without the ``--settings <file>`` pair an /implement session gets (#1059)."""
+    argv = list(call["argv"])
+    if "--settings" in argv:
+        i = argv.index("--settings")
+        del argv[i:i + 2]
+    return argv
 
 
 @pytest.fixture
@@ -77,7 +94,7 @@ def test_session_starts_with_the_ac1_flags_and_the_tier_alias(tmp_path, tier, al
     assert proc.returncode == 0, proc.stdout + proc.stderr
     calls = d.claude_calls
     assert len(calls) == 1
-    assert calls[0]["argv"] == expected_argv(alias)
+    assert base_argv(calls[0]) == expected_argv(alias)
     assert "--bare" not in calls[0]["argv"]
     assert d.session_providers == ["implement claude-code"]
     assert f"[HANDOFF] #{STORY}: handed to the Codex review loop" in proc.stdout
@@ -90,7 +107,10 @@ def test_prompt_on_stdin_is_the_substituted_command_file(d):
     raw = (REPO_ROOT / ".claude" / "commands" / "implement.md").read_bytes().decode("utf-8")
     raw = raw.replace("\r\n", "\n")  # a CRLF checkout on Windows
     # What `$(sed "s/\$ARGUMENTS/<n>/g" file)` gives: trailing newlines removed.
-    assert d.claude_calls[0]["stdin"] == raw.replace("$ARGUMENTS", str(STORY)).rstrip("\n")
+    # /implement ends with the turn-limit line (#808); AGENT_MAX_TURNS=61 in the fakes.
+    assert d.claude_calls[0]["stdin"] == (
+        raw.replace("$ARGUMENTS", str(STORY)).rstrip("\n")
+        + "\n\nSession turn limit: 61; stop starting new work at turn 40.")
 
 
 def test_review_of_a_codex_story_runs_on_opus(tmp_path):
@@ -179,9 +199,27 @@ def test_666_the_app_key_and_the_board_token_never_reach_a_session_or_a_log(d, c
     assert "APP_PRIVATE_KEY=" not in seen
 
 
+def test_723_the_run_pin_directory_never_reaches_a_session(d):
+    # AC 1-3 (issue #723): an inherited DISPATCH_HPW_PIN_DIR is not in the session or probe environment, so
+    # a dispatcher test run inside the session has no pin directory to remove. (The run itself removes its own
+    # inherited directory at exit, so the directory's survival is not asserted here.)
+    pin = d.tmp / "inherited-pin"
+    (pin / "scripts").mkdir(parents=True)
+    hpw = pin / "scripts" / "hpw"
+    hpw.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    hpw.chmod(0o755)
+
+    proc = d.run_issue(STORY, env={"DISPATCH_HPW_PIN_DIR": str(pin)})
+
+    assert d.claude_calls, proc.stdout + proc.stderr
+    for call in d.claude_calls:
+        assert "DISPATCH_HPW_PIN_DIR" not in call["env"]
+
+
 def test_666_the_session_scrub_names_both_denied_variables():
     text = (REPO_ROOT / "scripts" / "lib" / "claude-session.sh").read_text(encoding="utf-8")
-    assert "CLAUDE_SESSION_DENIED_VARS=(APP_PRIVATE_KEY HPW_BOARD_TOKEN)" in text
+    assert ("CLAUDE_SESSION_DENIED_VARS=(APP_PRIVATE_KEY HPW_BOARD_TOKEN DISPATCH_HPW_PIN_DIR DISPATCH_CHECKOUT_ROOT "
+            "DISPATCHER_STATE_DIR USAGE_LIMIT_STATE_DIR ALLOWANCE_STATE_DIR)") in text
     allowance = (REPO_ROOT / "scripts" / "dispatcher-allowance.sh").read_text(encoding="utf-8")
     assert "claude_scrubbed_exec" in allowance  # the allowance probe runs through the same scrub
 
@@ -220,7 +258,7 @@ def test_token_never_appears_in_the_log(d):
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert token not in proc.stdout + proc.stderr
-    assert "[session tool] Bash: echo [redacted]" in proc.stderr
+    assert "[turn 1/61] Bash: echo [redacted]" in proc.stderr
 
 
 # ── Result handling (AC10–AC12) ─────────────────────────────────────────────
@@ -262,6 +300,61 @@ def test_rate_limit_is_a_pause_with_its_own_line(d):
     assert f"[SESSION RATE LIMIT] /implement #{STORY} stopped at a provider usage limit; resets unknown" in proc.stderr
     assert "#316" not in proc.stderr
     assert d.posted(STORY)[0].startswith("## Paused at a provider usage limit")
+
+
+# ── Configurable turn limit (#808) ──────────────────────────────────────────
+
+BOUNDS_LINE = "[SESSION BOUNDS] AGENT_MAX_TURNS '{}' is not a whole number from 60 to 150; using 60"
+
+
+@pytest.mark.parametrize("value,limit,handoff", [
+    ("110", 110, 73), ("150", 150, 100), ("60", 60, 40), ("", 60, 40)])
+def test_808_valid_or_empty_limit_reaches_max_turns_prompt_and_start_line(d, value, limit, handoff):
+    proc = d.run_issue(STORY, env={"AGENT_MAX_TURNS": value})
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    call = d.claude_calls[0]
+    assert base_argv(call)[-2:] == ["--max-turns", str(limit)]
+    assert f"at most {limit} turns (hand-off at {handoff}) and " in proc.stderr
+    assert call["stdin"].endswith(
+        f"Session turn limit: {limit}; stop starting new work at turn {handoff}.")
+    assert "[SESSION BOUNDS]" not in proc.stderr
+
+
+@pytest.mark.parametrize("value", ["151", "59", "abc", "60.5", "-1"])
+def test_808_invalid_limit_falls_back_to_60_with_one_log_line(d, value):
+    proc = d.run_issue(STORY, env={"AGENT_MAX_TURNS": value})
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert base_argv(d.claude_calls[0])[-2:] == ["--max-turns", "60"]
+    assert proc.stderr.count("[SESSION BOUNDS]") == 1
+    assert BOUNDS_LINE.format(value) in proc.stderr
+    assert "at most 60 turns (hand-off at 40) and " in proc.stderr
+
+
+def test_808_logged_value_is_cut_to_40_characters_without_control_characters(d):
+    proc = d.run_issue(STORY, env={"AGENT_MAX_TURNS": "x\x1b[31m" + "y" * 60})
+
+    assert BOUNDS_LINE.format("x[31m" + "y" * 35) in proc.stderr
+    assert "\x1b" not in proc.stderr
+
+
+def test_808_review_prompt_carries_no_turn_limit_line(tmp_path):
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "In review", executor="codex")
+    d.add_pr(PR, STORY)
+
+    proc = d.resume()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "Session turn limit" not in d.claude_calls[0]["stdin"]
+
+
+def test_808_workflow_passes_the_repository_variable_to_the_invoke_step():
+    text = (REPO_ROOT / ".github" / "workflows" / "dispatcher.yml").read_text(encoding="utf-8")
+    step = text.split("- name: Run dispatcher invoke", 1)[1].split("\n      - name:", 1)[0]
+
+    assert "AGENT_MAX_TURNS: ${{ vars.AGENT_MAX_TURNS }}" in step
 
 
 # ── Wall clock (AC5) ────────────────────────────────────────────────────────
@@ -309,11 +402,11 @@ def test_log_has_one_line_per_tool_call_and_the_summary(d):
     proc = d.run_issue(STORY)
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    tool_lines = [line for line in proc.stderr.splitlines() if line.startswith("[session tool] ")]
+    tool_lines = [line for line in proc.stderr.splitlines() if line.startswith("[turn ")]
     assert tool_lines == [
-        "[session tool] Bash: git status",
-        '[session tool] Read: {"file_path":"README.md"}',
-        "[session tool] Bash: " + "x" * 200,
+        "[turn 1/61] Bash: git status",
+        '[turn 2/61] Read: {"file_path":"README.md"}',
+        "[turn 3/61] Bash: " + "x" * 200,
     ]
     assert (f"[SESSION] /implement #{STORY} on sonnet: success, 4 turns, 12 s, apiKeySource none, "
             "input 1110 / output 7 tokens") in proc.stderr
@@ -358,4 +451,81 @@ jq '. + {{"ITEM_{STORY}": "In review"}}' "$MOCK_DIR/state.json" > "$MOCK_DIR/s.t
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert d.session_providers == ["implement claude-code"]  # /merge and /cleanup start no session (#264)
     assert d.phases == ["merge 960", "cleanup 600"]
-    assert [call["argv"] for call in d.claude_calls] == [expected_argv("sonnet")]
+    assert [base_argv(call) for call in d.claude_calls] == [expected_argv("sonnet")]
+
+
+# ── Live tool lines (#717) ──────────────────────────────────────────────────
+
+
+def message(msg_id, *calls):
+    return {"type": "assistant", "message": {"id": msg_id, "content": [
+        {"type": "tool_use", "id": f"t{i}", "name": name, "input": tool_input}
+        for i, (name, tool_input) in enumerate(calls)]}}
+
+
+def test_717_tool_line_arrives_while_the_session_still_runs(d):
+    d.claude_stream(INIT, message("m1", ("Bash", {"command": "pytest -q"})), result())
+    d.claude_holds()
+    proc = subprocess.Popen([BASH, INVOKE.as_posix(), "--repo", "o/r", "--issue", str(STORY)],
+                            env=d.run_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, encoding="utf-8", start_new_session=True)
+    seen = []
+    try:
+        deadline = time.monotonic() + 120
+        for line in proc.stderr:
+            seen.append(line)
+            if line.startswith("[turn 1/61] Bash: pytest -q"):
+                break
+            assert time.monotonic() < deadline, "".join(seen)
+        else:
+            pytest.fail("the live line never came\n" + "".join(seen))
+        assert proc.poll() is None, "the line came only after the session ended"
+        d.claude_release()
+        rest = proc.stderr.read()
+        proc.wait(timeout=120)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+    assert proc.returncode == 0
+    assert "[turn 1/61]" not in rest, "the tool line was printed twice"
+    assert "[SESSION] " in rest
+
+
+def test_717_two_calls_of_one_message_share_a_turn_number(d):
+    d.claude_stream(
+        INIT,
+        message("m1", ("Bash", {"command": "a"}), ("Read", {"file_path": "f"})),
+        message("m1", ("Bash", {"command": "same message again"})),
+        message("m2", ("Bash", {"command": "b"})),
+        result())
+
+    proc = d.run_issue(STORY)
+
+    assert [line for line in proc.stderr.splitlines() if line.startswith("[turn ")] == [
+        "[turn 1/61] Bash: a", '[turn 1/61] Read: {"file_path":"f"}',
+        "[turn 1/61] Bash: same message again", "[turn 2/61] Bash: b"]
+
+
+@pytest.mark.parametrize("events,exit_code", [
+    ([INIT, result("error_max_turns", True)], 0),
+    ([INIT, {"type": "result", "subtype": "error_during_execution", "is_error": True}], 1),
+])
+def test_717_each_tool_line_is_printed_once_when_the_session_fails(d, events, exit_code):
+    d.claude_stream(INIT, message("m1", ("Bash", {"command": "once"})), *events[1:], exit_code=exit_code)
+
+    proc = d.run_issue(STORY)
+
+    assert proc.returncode != 0
+    assert proc.stderr.count("[turn 1/61] Bash: once") == 1
+    assert "[SESSION ERROR]" in proc.stderr
+
+
+def test_717_timeout_leaves_no_follower_and_prints_the_tool_line_once(d):
+    d.claude_stream(INIT, message("m1", ("Bash", {"command": "before the stop"})))
+    d.claude_sleeps(0)
+    d.claude_holds()
+
+    proc = d.run_issue(STORY, env={"AGENT_MAX_WALLCLOCK_SECONDS": "60"})
+
+    assert proc.stderr.count("[turn 1/61] Bash: before the stop") == 1
+    assert "stopped by the wall-clock bound" in proc.stderr

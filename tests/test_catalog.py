@@ -1,3 +1,5 @@
+"""Tests of the command catalog: names are unique, the core commands are present and blocking gates are marked."""
+
 from headless_pr_workflow.catalog import COMMANDS, command_names, find_command
 
 
@@ -14,6 +16,13 @@ def test_mvp_commands_are_present():
 
 def test_review_rounds_is_a_registered_report():
     command = find_command("review-rounds")
+
+    assert command is not None
+    assert (command.command_type, command.status) == ("report", "implemented")
+
+
+def test_post_mortem_is_a_registered_report():
+    command = find_command("post-mortem")
 
     assert command is not None
     assert (command.command_type, command.status) == ("report", "implemented")

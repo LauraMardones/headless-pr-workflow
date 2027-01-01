@@ -42,6 +42,15 @@ Out:
 
 - <Other Epics or external work this depends on, or "None".>
 
+## Pre-mortem
+
+Assume the Epic failed. Name each risk that could make it fail, with its mitigation (or the reason it is accepted).
+
+- **Risk:** <what could make the Epic fail.>
+  **Mitigation:** <what prevents or limits it, or why it is accepted.>
+
+Lessons read: <paths from scripts/lessons match --tag spec | none matched | unreadable: <reason>>
+
 ## Open Questions
 
 None.

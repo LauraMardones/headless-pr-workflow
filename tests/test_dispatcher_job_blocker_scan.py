@@ -1,10 +1,10 @@
 """The scan of the Codex review bookkeeping job's blockers (issue #393).
-
-``scripts/dispatcher-notify-retry.sh scan-job-blockers`` is driven with a fake
-``gh`` and a fake ``slack-notify.sh``; the real script registers and delivers.
-The fixture comments are the output of the job's own ``blocker_body()``, so a
-change to the job's declaration format fails these tests (F270.3).
 """
+
+# ``scripts/dispatcher-notify-retry.sh scan-job-blockers`` is driven with a fake
+# ``gh`` and a fake ``slack-notify.sh``; the real script registers and delivers.
+# The fixture comments are the output of the job's own ``blocker_body()``, so a
+# change to the job's declaration format fails these tests (F270.3).
 
 from __future__ import annotations
 

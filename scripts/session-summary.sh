@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Generates the Session Summary block a workflow command posts as its handoff
+# comment (implement, review, merge, cleanup).
 
 set -euo pipefail
 

@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
-# scripts/dispatcher-invoke.sh
+# Runs the dispatcher: the checks before a story starts, and the loop that runs one story after another.
 #
-# Dispatcher pre-flight gate and execution loop — executor routing, WIP check,
-# stale detection, comment-triggered decision-blocker resume, file-overlap
-# check, conflict blocker, and story-cycle invocation with board status
-# transitions. New work comes from the scheduler (`hpw dispatcher scheduler
-# next`, issue #473), never from a "Ready" board status (issue #474, ADR-010).
-# After each story completes or is handed off, the loop asks the scheduler
-# again and repeats the full pre-flight + cycle for its next story.
+# Dispatcher pre-flight gate and execution loop — executor routing, WIP check, stale detection, comment-
+# triggered decision-blocker resume, file-overlap check, conflict blocker, and story-cycle invocation with
+# board status transitions. New work comes from the scheduler (`hpw dispatcher scheduler next`, issue #473),
+# never from a "Ready" board status (issue #474, ADR-010). After each story completes or is handed off, the
+# loop asks the scheduler again and repeats the full pre-flight + cycle for its next story.
 #
 # The cycle depends on how the story is reviewed (issue #293, ADR-006):
 #   - Codex review loop (the Claude tiers): /implement, then the story is
@@ -18,12 +16,8 @@
 #     ADR-012; issue #315). A PR that Codex implemented outside the dispatcher
 #     is reviewed by a resume entry: /review under claude-code-opus, then the
 #     script-only /merge and /cleanup when its PR passes the merge gates.
-# Every run handles resumable work first, found from pull request facts and
-# the dispatcher's markers, never from a board status (issue #475): the merge
-# step, then due fix rounds, then pending hand-offs, then the review step,
-# then new work: one scheduler decision, asked right then with fresh facts. See
-# docs/DISPATCHER-CONFIG.md → "Codex review loop hand-off and resume" and
-# "Scheduler: new work from GitHub facts".
+# Every run resumes work in flight first, in the in-flight plan's order (#475, #774), then asks the scheduler for
+# new work. See docs/DISPATCHER-REVIEW-LOOP.md → "Codex review loop hand-off and resume" and docs/DISPATCHER-CONFIG.md → "Scheduler: new work".
 # Implements: issue #171 (pre-flight gate), issue #172 (execution loop, Feature #162),
 #             issue #179 (Slack notification wiring — decision_blocker, dispatcher_error,
 #                         feature_closure_confirmation, epic_closure_approval)
@@ -196,17 +190,17 @@ set -euo pipefail
 # completely before it runs the first line of it, and `exit` sits on the same
 # line as the closing brace so that nothing is read from the file afterwards.
 # Keep it that way: no code after the group, and no `return` at the top level.
-# `exec bash "$0"` tail calls start a new process and so read the file anew, on
-# purpose: the next story runs the code that was just merged. Sibling scripts
-# are safe: lib/*.sh are sourced once at start and the others run as separate
-# processes read at call time. See docs/DISPATCHER-CONFIG.md.
+# The restart for the next story (`exec bash "$SCRIPT_DIR/dispatcher-invoke.sh"`)
+# runs the copy of the run's start commit (#1038), never a story branch's file;
+# lib/*.sh are sourced from SCRIPT_DIR, the same copy, and the other scripts run
+# from it as separate processes. See docs/DISPATCHER-CONFIG.md.
 {
 
 # ─── Job-level wall-clock deadline (ADR-003) — survives recursive exec ────────
 # One story's cycle calls invoke_executor_command() up to two times
 # (/implement and /review; /merge and /cleanup start no session, issue #264),
 # the resume pass adds sessions for other stories, and the tail-call
-# `exec bash "$0" ...` used to move to the next ready story replaces this
+# `exec bash ...` used to move to the next ready story replaces this
 # process without starting a new Actions job — so all of that shares one
 # 6-hour job ceiling. DISPATCH_JOB_START_TS must therefore be set ONCE, at the
 # first invocation of this script for the job, and must NOT reset on
@@ -336,15 +330,6 @@ OWNER="${REPO%%/*}"
 REPO_NAME="${REPO##*/}"
 DECLARED_BY="dispatcher"
 
-# Most fix rounds the dispatcher starts per PR (issue #293). Set from the
-# repository variable of the same name; GitHub passes an unset variable as an
-# empty string, which means the default.
-CODEX_FIX_ROUND_MAX="${CODEX_FIX_ROUND_MAX:-3}"
-[[ "$CODEX_FIX_ROUND_MAX" =~ ^[1-9][0-9]*$ ]] || {
-    echo "Error: CODEX_FIX_ROUND_MAX must be a whole number of one or more; got '$CODEX_FIX_ROUND_MAX'." >&2
-    exit 1
-}
-
 # Minutes a draft PR with a green `pytest` check and no hand-off waits before the
 # dispatcher continues it (issue #578). Set from the repository variable of the same
 # name; an unset variable arrives as an empty string, which means the default.
@@ -364,19 +349,17 @@ export CONTINUE_DRAFT_AFTER_MINUTES
 CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-USAGE_LIMIT_SCRIPT="${USAGE_LIMIT_SCRIPT:-$SCRIPT_DIR/dispatcher-usage-limit.sh}"  # overridable for tests
-ALLOWANCE_SCRIPT="${ALLOWANCE_SCRIPT:-$SCRIPT_DIR/dispatcher-allowance.sh}"  # overridable for tests
-MERGE_SCRIPT="${MERGE_SCRIPT:-$SCRIPT_DIR/dispatcher-merge.sh}"          # /merge without a session (#264); overridable for tests
-CLEANUP_SCRIPT="${CLEANUP_SCRIPT:-$SCRIPT_DIR/dispatcher-cleanup.sh}"    # /cleanup without a session (#264); overridable for tests
-# The building blocks of ADR-014 (`hpw dispatcher ...`); overridable for tests.
-# By default `hpw` runs from an export of the commit the run started on (issue
-# #497): a session leaves its story branch checked out, and `scripts/hpw` runs
-# the `src/` of the checkout it sits in, so later scheduler calls would
-# otherwise decide with the branch's older code. The export is taken once per
-# run: DISPATCH_HPW_PIN_DIR survives `exec bash "$0"` (the environment is
-# kept), so a restart reuses the run's start commit; the process that exits for
-# good removes it (_dispatcher_exit_hook). Fail closed: no copy, no session.
+# The checkout, where the session runs and the git reads of its branch, head and push go. A restart
+# runs from the copy below, so the root travels in DISPATCH_CHECKOUT_ROOT (#1038).
+export DISPATCH_CHECKOUT_ROOT="${DISPATCH_CHECKOUT_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+REPO_ROOT="$DISPATCH_CHECKOUT_ROOT"
+# The building blocks of ADR-014 (`hpw dispatcher ...`); overridable for tests. By default the whole run
+# uses an export of the commit it started on (issues #497, #1038): a session leaves its story branch
+# checked out, so `hpw`, the libraries and scripts under SCRIPT_DIR, the command files of the sessions and
+# the restart for the next story would otherwise run the branch's unmerged code. The whole commit is exported (the
+# trial record runs its scripts/refine-check, #811), once per run: DISPATCH_HPW_PIN_DIR survives the
+# restart, which runs the copy's dispatcher-invoke.sh; the process that exits for good removes it
+# (_dispatcher_exit_hook). The scripts' state stays in the checkout. Fail closed: no copy, no session.
 if [[ -z "${HPW_BIN:-}" ]]; then
     if [[ ! -x "${DISPATCH_HPW_PIN_DIR:-}/scripts/hpw" ]]; then
         _hpw_pin_dir=$(mktemp -d "${TMPDIR:-/tmp}/dispatcher-hpw-pin.XXXXXX") || {
@@ -385,20 +368,24 @@ if [[ -z "${HPW_BIN:-}" ]]; then
         }
         _hpw_pin_commit=$(git -C "$REPO_ROOT" rev-parse HEAD) || _hpw_pin_commit=""
         if [[ -z "$_hpw_pin_commit" ]] \
-            || ! (set -o pipefail; git -C "$REPO_ROOT" archive "$_hpw_pin_commit" scripts/hpw src | tar -x -C "$_hpw_pin_dir") \
+            || ! (set -o pipefail; git -C "$REPO_ROOT" archive "$_hpw_pin_commit" | tar -x -C "$_hpw_pin_dir") \
             || [[ ! -x "$_hpw_pin_dir/scripts/hpw" ]]; then
             rm -rf "$_hpw_pin_dir"
             echo "Error: cannot pin hpw to the run's start commit (${_hpw_pin_commit:-unknown}): the export failed; no session starts." >&2
             exit 1
         fi
-        DISPATCH_HPW_PIN_DIR="$_hpw_pin_dir"
-        export DISPATCH_HPW_PIN_DIR
+        export DISPATCH_HPW_PIN_DIR="$_hpw_pin_dir"
         echo "hpw is pinned to the run's start commit $_hpw_pin_commit"
     fi
-    HPW_BIN="$DISPATCH_HPW_PIN_DIR/scripts/hpw"
-    export HPW_BIN  # the child scripts (usage-limit, merge, cleanup, ...) pin to the same copy
+    SCRIPT_DIR="$DISPATCH_HPW_PIN_DIR/scripts" HPW_BIN="$DISPATCH_HPW_PIN_DIR/scripts/hpw"
+    export HPW_BIN DISPATCHER_STATE_DIR="${DISPATCHER_STATE_DIR:-$REPO_ROOT/.dispatcher-state}" \
+        USAGE_LIMIT_STATE_DIR="${USAGE_LIMIT_STATE_DIR:-$REPO_ROOT/.dispatcher-usage}" ALLOWANCE_STATE_DIR="${ALLOWANCE_STATE_DIR:-$REPO_ROOT/.dispatcher-allowance}"
 fi
-COMMANDS_DIR="$REPO_ROOT/.claude/commands"
+USAGE_LIMIT_SCRIPT="${USAGE_LIMIT_SCRIPT:-$SCRIPT_DIR/dispatcher-usage-limit.sh}"  # overridable for tests
+ALLOWANCE_SCRIPT="${ALLOWANCE_SCRIPT:-$SCRIPT_DIR/dispatcher-allowance.sh}"  # overridable for tests
+MERGE_SCRIPT="${MERGE_SCRIPT:-$SCRIPT_DIR/dispatcher-merge.sh}"          # /merge without a session (#264); overridable for tests
+CLEANUP_SCRIPT="${CLEANUP_SCRIPT:-$SCRIPT_DIR/dispatcher-cleanup.sh}"    # /cleanup without a session (#264); overridable for tests
+COMMANDS_DIR="$SCRIPT_DIR/../.claude/commands"
 CLAUDE_BIN="${CLAUDE_BIN:-claude}"  # Claude Code binary; overridable for tests (shared with #317)
 # Token cleaning and the ANTHROPIC_* scrub, shared with the allowance probe (#314).
 # shellcheck source=scripts/lib/claude-session.sh
@@ -417,6 +404,10 @@ source "$SCRIPT_DIR/lib/evidence-pending.sh"
 source "$SCRIPT_DIR/lib/review-routing.sh"
 # shellcheck source=scripts/lib/conflict-round.sh
 source "$SCRIPT_DIR/lib/conflict-round.sh"
+# CODEX_FIX_ROUND_MAX (issue #293): the one fix-round-maximum rule (conflict_round.py, #683) checks a set
+# value here and stops the run on an invalid one; empty or unset is the rule's default.
+[[ -z "${CODEX_FIX_ROUND_MAX:-}" ]] || FIX_MAX=$("$HPW_BIN" dispatcher conflict-round fix-round-max \
+    --max "$CODEX_FIX_ROUND_MAX" <<< '{"heads": []}') || { echo "Error: $(jq -r '.error' <<< "$FIX_MAX")" >&2; exit 1; }
 # The work in flight from pull request facts, shared with dispatcher-poll.sh (issue #475).
 # shellcheck source=scripts/lib/in-flight.sh
 source "$SCRIPT_DIR/lib/in-flight.sh"
@@ -430,8 +421,10 @@ exec {APP_TOKEN_ERR_FD}>&2  # the job log, also where a caller redirects stderr
 # AGENT_MAX_WALLCLOCK_SECONDS is the enforced safety bound: a Claude Code
 # session runs under a `timeout` of the time left, so the script fails closed
 # through its own normal exit path, comfortably before the 6h platform kill
-# could fire (see ADR-003). AGENT_MAX_TURNS is Claude Code's --max-turns.
-AGENT_MAX_TURNS="${AGENT_MAX_TURNS:-60}"          # turns before failing closed (Claude Code --max-turns)
+# could fire (see ADR-003). AGENT_MAX_TURNS (#808) is --max-turns: 60-150, else 60; /implement hands off at 2/3.
+AGENT_MAX_TURNS="${AGENT_MAX_TURNS:-60}"
+if ! [[ "$AGENT_MAX_TURNS" =~ ^[0-9]+$ ]] || (( 10#$AGENT_MAX_TURNS < 60 || 10#$AGENT_MAX_TURNS > 150 )); then echo "[SESSION BOUNDS] AGENT_MAX_TURNS '$(printf '%s' "$AGENT_MAX_TURNS" | LC_ALL=C tr -d '\000-\037\177' | cut -c1-40)' is not a whole number from 60 to 150; using 60" >&2; AGENT_MAX_TURNS=60; fi
+AGENT_TURN_HANDOFF=$(( 10#$AGENT_MAX_TURNS * 2 / 3 ))
 AGENT_MAX_WALLCLOCK_SECONDS="${AGENT_MAX_WALLCLOCK_SECONDS:-10800}"  # 3h total budget per Actions job, shared job-wide via DISPATCH_JOB_START_TS — enforced, not incidental
 
 # A missing or invalid limit variable stops the run before anything is read or
@@ -444,7 +437,7 @@ WIP_LIMIT="$WIP_LIMIT_IMPLEMENTATION"
 LAST_ACTION="initializing"
 DISPATCH_HANDLED=false  # set true before any expected exit 1 (blocker posted)
 # Issue #352: events whose registration failed, one "<event> #<issue>" per line.
-# A file named by an exported variable, because `exec bash "$0"` drops shell
+# A file named by an exported variable, because `exec bash` restart drops shell
 # variables but keeps the environment; the process that exits for good reports
 # them and removes the file.
 if [[ -z "${DISPATCH_REGISTER_FAILURES_FILE:-}" ]]; then
@@ -462,15 +455,6 @@ CONFLICT_ROUND_SESSION=false
 FIX_ROUND_START_HEAD=""
 FIX_ROUND_BLOCKER_BEFORE=""
 
-# ─── Utility: ISO-8601 timestamp to unix seconds (Linux + macOS) ──────────────
-
-iso_to_ts() {
-    local iso="$1"
-    date -u -d "$iso" +%s 2>/dev/null \
-        || date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$iso" +%s 2>/dev/null \
-        || echo 0
-}
-
 # ─── Utility: the verified GitHub write (ADR-014 → Block 1, issue #432) ──────
 # Every comment and label the dispatcher writes goes through
 # `hpw dispatcher write`, which writes, reads back, retries and fails closed.
@@ -486,7 +470,6 @@ dispatcher_write() {
     $DRY_RUN && dry=(--dry-run)
     WRITE_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" \
         DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" \
-        EVIDENCE_RETRY_MAX="${EVIDENCE_RETRY_MAX:-3}" \
         "$HPW_BIN" dispatcher write "$@" --repo "$REPO" ${dry[@]+"${dry[@]}"}) || rc=$?
     return "$rc"
 }
@@ -500,8 +483,7 @@ write_field() {
 # current UTC time under --dry-run, or when the response carries none), so a
 # caller can key an actionable event on it (issue #359). Returns non-zero when
 # the block could not write and verify the comment.
-# post_comment <issue> <body> [<attempts>] — attempts defaults to 3; a caller
-# with its own retry loop (record_merge_owner, B2 until #433) passes 1.
+# post_comment <issue> <body> [<attempts>] — attempts defaults to 3 (write.py retries).
 
 LAST_POSTED_AT=""
 LAST_POST_CAUSE=""
@@ -529,8 +511,7 @@ write_failure_cause() {
 }
 
 post_comment() {
-    local issue_num="$1"
-    local body="$2" attempts="${3:-3}" body_file rc=0
+    local issue_num="$1" body="$2" attempts="${3:-3}" body_file rc=0
     if $DRY_RUN; then
         echo "[DRY RUN] Would post comment on #$issue_num:"
         echo "$body" | sed 's/^/  /'
@@ -542,6 +523,7 @@ post_comment() {
     if [[ $rc -ne 0 ]]; then
         LAST_POST_CAUSE=$(write_failure_cause "$rc")
         echo "Warning: the comment on #$issue_num was not written ($LAST_POST_CAUSE)." >&2
+        "$HPW_BIN" dispatcher rate-limit report --step "comment write" --detail "#$issue_num ${body%%$'\n'*}" <<< "$LAST_POST_CAUSE" >&2 || true
         return 1
     fi
     LAST_POSTED_AT=$(write_field created_at)
@@ -557,14 +539,12 @@ post_comment() {
 notify_slack() {
     local event_type="$1"
     local context_json="$2"
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     if $DRY_RUN; then
         echo "[DRY RUN] Would notify Slack: $event_type $context_json"
         return 0
     fi
     SLACK_WEBHOOK_URL="${SLACK_WEBHOOK_URL:-}" \
-        bash "$script_dir/slack-notify.sh" "$event_type" "$context_json" || true
+        bash "$SCRIPT_DIR/slack-notify.sh" "$event_type" "$context_json" || true
 }
 
 # ─── Dispatcher error EXIT trap (issue #179) ──────────────────────────────────
@@ -598,31 +578,22 @@ _dispatcher_exit_hook() {
 trap _dispatcher_exit_hook EXIT
 
 # ─── Utility: queue an event that needs PO action (issue #295) ───────────────
-# decision_blocker, po_blocker, feature_closure_confirmation and
-# epic_closure_approval are recorded in the notification state and delivered, retried and bounded by
-# scripts/dispatcher-notify-retry.sh run, which the workflow runs on every
-# cycle. A registration failure (storage and the direct Slack send both failed)
-# never aborts the invoke loop, but it is recorded and the EXIT hook reports each
-# lost event and makes the run exit 1 at its end (issue #352).
+# The event is stored, delivered, retried and bounded by scripts/dispatcher-notify-retry.sh (run every cycle). A failed
+# registration never aborts the loop; the EXIT hook reports each lost event and the run exits 1 (issue #352).
 
 register_actionable_event() {
     local event_type="$1" issue_num="$2" since="$3" context_json="$4"
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     local args=(register --repo "$REPO" --event "$event_type" --issue "$issue_num"
                 --since "$since" --context "$context_json")
     $DRY_RUN && args+=(--dry-run)
-    if ! bash "$script_dir/dispatcher-notify-retry.sh" "${args[@]}"; then
+    if ! bash "$SCRIPT_DIR/dispatcher-notify-retry.sh" "${args[@]}"; then
         echo "$event_type #$issue_num" >> "$DISPATCH_REGISTER_FAILURES_FILE" 2>/dev/null || true
         echo "Error: could not register $event_type for #$issue_num; it will not be delivered" >&2
     fi
 }
 
-# blocker_next_step <command> <number> <where> <then> — the PO's next step for a
-# Blocked Declaration (issue #606, Epic #566): prints the "Next step: ..." line
-# rendered by the one shared source, `hpw next-step render`; no text is built
-# here. Returns 1 and prints nothing when the source rejects a part, so a caller
-# posts the blocker without the field rather than not posting it.
+# blocker_next_step <command> <number> <where> <then> — the "Next step: ..." line of `hpw next-step render` (#606);
+# returns 1 and prints nothing when the source rejects a part. Blocker bodies get theirs from `post_blocker`.
 blocker_next_step() {
     local line
     if ! line=$("$HPW_BIN" next-step render --command "$1" --number "$2" --where "$3" --then "$4" 2>/dev/null) \
@@ -634,113 +605,51 @@ blocker_next_step() {
 }
 
 # register_po_blocker <issue> <title> <type> <unblocked-when> <state> [<cause>] [<next-step>]
-# Queues the po_blocker event for the "## Blocked Declaration" that
-# post_comment just posted (issue #359): a blocker only the PO can resolve.
-# The event key uses that comment's created_at, so a later blocker on the same
-# issue is a new event. Resolved by the PO's `/unblock` line or by closing the
-# issue (scripts/dispatcher-notify-retry.sh). <next-step> is the declaration's
-# "Next step:" line (issue #606); the event context carries it without the label
-# as next_step, and scripts/slack-notify.sh shows it in the message.
+# Queues the po_blocker event for the blocker post_comment just posted (keyed by its created_at); the context
+# comes from `hpw dispatcher notify po-blocker` (notify.py, issues #359, #606, #771).
 register_po_blocker() {
-    local issue_num="$1" title="$2" blocker_type="$3" unblocked_when="$4" state="$5" cause="${6:-}"
-    local next_step="${7:-}"
-    next_step="${next_step#Next step: }"
-    register_actionable_event "po_blocker" "$issue_num" "$LAST_POSTED_AT" \
-        "$(jq -nc --arg st "$title" --arg iu "https://github.com/$REPO/issues/$issue_num" \
-                  --arg bt "$blocker_type" --arg uw "$unblocked_when" --arg state "$state" \
-                  --arg cause "$cause" --arg ns "$next_step" \
-                  '{story_title: $st, issue_url: $iu, blocker_type: $bt,
-                    unblocked_when: $uw, state: $state, cause: $cause, next_step: $ns}')"
+    local issue_num="$1" out
+    out=$("$HPW_BIN" dispatcher notify po-blocker --repo "$REPO" --issue "$issue_num" --title "$2" --type "$3" \
+            --unblocked-when "$4" --state "$5" --cause "${6:-}" --next-step "${7:-}") || {
+        echo "po_blocker #$issue_num" >> "$DISPATCH_REGISTER_FAILURES_FILE" 2>/dev/null || true
+        echo "Error: could not decide the po_blocker event for #$issue_num; it will not be delivered" >&2; return 0; }
+    register_actionable_event "po_blocker" "$issue_num" "$LAST_POSTED_AT" "$(jq -c '.context' <<< "$out")"
 }
 
-# Delivers queued actionable events before the script replaces itself with the
-# run for the next story, whose sessions can take hours (issue #295). Never
-# counts a failure toward the bound and never aborts; the workflow's retry step
-# still runs once per cycle.
+# Delivers queued actionable events before the next story's run (issue #295); `hpw dispatcher notify drain-due`
+# says whether it is due (notify.py, #771). A failure never aborts and never counts toward the bound.
 drain_actionable_events() {
-    $DRY_RUN && return 0
-    local script_dir
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    bash "$script_dir/dispatcher-notify-retry.sh" run --repo "$REPO" --drain \
+    local flag=""; $DRY_RUN && flag=--dry-run
+    [[ "$("$HPW_BIN" dispatcher notify drain-due $flag | jq -r '.due')" == "true" ]] || return 0
+    bash "$SCRIPT_DIR/dispatcher-notify-retry.sh" run --repo "$REPO" --drain \
         || echo "Warning: could not deliver queued notifications before the next story" >&2
 }
 
-# ─── Utility: detect decision-type blocker and notify Slack (issue #179) ─────
-# Called after an executor fails mid-cycle. Scans recent issue comments for a
-# ## Blocked Declaration with Type: decision (posted by the executor). Fires
-# decision_blocker Slack event only for decision-type blockers — conflict and
-# dependency blockers (WIP, file overlap) do NOT trigger this notification.
-
-check_and_notify_decision_blocker() {
-    local issue_num="$1"
-    local issue_title="$2"
-    local blocker_json
-    blocker_json=$(gh api "repos/$REPO/issues/$issue_num/comments?per_page=100" \
-        | jq -c '[.[] | select(.body | (test("## Blocked Declaration") and test("Type: decision")))]
-                  | last // empty' 2>/dev/null || true)
-    [[ -z "$blocker_json" ]] && return 0
-    register_decision_blocker_event "$issue_num" "$issue_title" "$blocker_json"
+# notify_decision_blocker scan|open <issue> <title>: the decision_blocker event is due when `hpw dispatcher notify
+# decision-blocker` says so (notify.py, #179, #357, #771); the payload comes from lib/decision-blocker.sh.
+notify_decision_blocker() {
+    local mode="$1" issue_num="$2" title="$3" comments out
+    comments=$(gh api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" | jq -s 'add // []') || {
+        echo "Warning: could not read the comments of #$issue_num to check for a decision blocker" >&2; return 0; }
+    out=$("$HPW_BIN" dispatcher notify decision-blocker --mode "$mode" --po-login "${DECISION_BLOCKER_PO_LOGIN:-}" <<< "$comments") || {
+        echo "Warning: could not decide the decision blocker notification for #$issue_num" >&2; return 0; }
+    [[ "$(jq -r '.event // empty' <<< "$out")" == "decision_blocker" ]] || return 0
+    register_actionable_event "decision_blocker" "$issue_num" "$(jq -r '.since' <<< "$out")" \
+        "$(decision_blocker_context "$(jq -r '.body' <<< "$out")" "$title" "https://github.com/$REPO/issues/$issue_num")"
 }
 
-register_decision_blocker_event() {
-    local issue_num="$1" issue_title="$2" blocker_json="$3"
-    local blocker_body blocker_since
-    blocker_body=$(jq -r '.body // ""' <<< "$blocker_json")
-    blocker_since=$(jq -r '.created_at // ""' <<< "$blocker_json")
-    local issue_url="https://github.com/$REPO/issues/$issue_num"
-    register_actionable_event "decision_blocker" "$issue_num" "$blocker_since" \
-        "$(decision_blocker_context "$blocker_body" "$issue_title" "$issue_url")"
-}
-
-# The story's latest decision blocker as one JSON object (the comment plus
-# `unblocked` and `unblocked_at`). Whether it is open is decided by the one
-# open-blocker rule, `hpw dispatcher session-blocker decide --type decision`
-# (session_blocker.py, issue #649): a standalone `/unblock` line by the PO
-# after it lifts it (docs/PROJECT-STATUS.md → Decision blockers). When the rule
-# finds an open one, that is the comment printed; otherwise the newest trusted
-# decision declaration is printed as unblocked, with the time of the PO's
-# latest `/unblock` line after it. Prints nothing when the story has no
-# decision blocker; returns 1 when the comments cannot be read or the rule
-# cannot decide.
+# The story's latest decision blocker plus `unblocked` and `unblocked_at` (`hpw dispatcher notify latest-blocker`, notify.py);
+# nothing without one; returns 1 when the comments cannot be read or the rule cannot decide.
 latest_decision_blocker_json() {
-    local issue_num="$1" comments open
-    comments=$(gh api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" | jq -s 'add // []') || return 1
-    open=$("$HPW_BIN" dispatcher session-blocker decide --type decision \
-        --po-login "$DECISION_BLOCKER_PO_LOGIN" <<< "$comments") || return 1
-    jq -c --arg login "$DECISION_BLOCKER_PO_LOGIN" --argjson open "$open" '
-        (if $open.outcome == "open" then
-            [.[] | select(.html_url == $open.url and .created_at == $open.created_at)] | last
-         else
-            [.[] | select((.body | (test("## Blocked Declaration") and test("Type: decision")))
-                          and ((.user.login // "") == $login
-                               or ((.author_association // "") | IN("OWNER","MEMBER","COLLABORATOR"))
-                               or (.user.type // "") == "Bot"))] | last
-         end) as $b
-        | if $b == null then empty else
-            ([.[] | select((.user.login // "") == $login
-                           and .created_at > $b.created_at
-                           and ((.body // "") | split("\n") | any(test("^\\s*/unblock\\s*$"))))]
-              | map(.created_at) | max) as $u
-            | $b + {unblocked: ($open.outcome != "open"), unblocked_at: ($u // "")}
-          end' <<< "$comments"
+    local comments out
+    comments=$(gh api --paginate "repos/$REPO/issues/$1/comments?per_page=100" | jq -s 'add // []') || return 1
+    out=$("$HPW_BIN" dispatcher notify latest-blocker --po-login "$DECISION_BLOCKER_PO_LOGIN" <<< "$comments") || return 1
+    jq -c '.blocker // empty' <<< "$out"
 }
 
 # created_at of the story's latest decision blocker, empty when it has none.
 decision_blocker_created_at() {
     latest_decision_blocker_json "$1" 2>/dev/null | jq -r '.created_at // empty' 2>/dev/null || true
-}
-
-# After a session that exited 0 (issue #357): the PO is told when the session
-# left a decision blocker open (an Out of scope finding waits for the waiver).
-# A lifted blocker (the PO's /unblock follows it) is not announced again; the
-# event state de-duplicates a blocker already registered.
-notify_open_decision_blocker() {
-    local issue_num="$1" issue_title="$2" blocker_json
-    blocker_json=$(latest_decision_blocker_json "$issue_num") || {
-        echo "Warning: could not read the comments of #$issue_num to check for a decision blocker" >&2; return 0; }
-    [[ -n "$blocker_json" ]] || return 0
-    [[ "$(jq -r '.unblocked' <<< "$blocker_json")" == "true" ]] && return 0
-    register_decision_blocker_event "$issue_num" "$issue_title" "$blocker_json"
 }
 
 # ─── Decision-blocker resume (issue #262, issue #478) ─────────────────────────
@@ -753,186 +662,41 @@ notify_open_decision_blocker() {
 DECISION_BLOCKER_PO_LOGIN=$("$HPW_BIN" dispatcher marker po-login | jq -er '.login') || { echo "Error: could not read the PO login from hpw." >&2; exit 1; }
 
 # ─── Utility: notify Slack on feature/epic closure after a story completes ───
-# Uses the BOARD_DATA snapshot from the start of the run. Treats every story
-# finished in this run (FINISHED_ISSUES) as Done regardless of the snapshot:
-# the dispatcher writes no "Done" (issue #478), the board writer shows it only
-# after the invoke step. Sends
-# feature_closure_confirmation when all feature stories are Done, then sends
-# epic_closure_approval when all features in the epic are also Done. The standing
-# catch-all Feature and Epic never close (issue #550): neither notification is
-# registered for them. Their numbers come from `hpw dispatcher catch-all numbers`
-# (src/headless_pr_workflow/catch_all.py), never from a literal here. When that
-# call fails or prints something else, no closure notification is registered
-# for the story, one `Error:` line names the failure and the run continues.
-
+# Owner: src/headless_pr_workflow/dispatcher/notify.py (`hpw dispatcher notify closure`, #772). The rule reads the board
+# itself, counts the stories finished in this run (FINISHED_ISSUES) as Done and returns the events due; this shim registers them.
 FINISHED_ISSUES="${FINISHED_ISSUES:-}"
 
 notify_closure_if_complete() {
-    local completed_story_num="$1" finished_json catch_all_json catch_all_epic catch_all_feature
-    [[ " ${FINISHED_ISSUES:-} " == *" $completed_story_num "* ]] \
-        || FINISHED_ISSUES="${FINISHED_ISSUES:+$FINISHED_ISSUES }$completed_story_num"
+    local story="$1" out i
+    [[ " ${FINISHED_ISSUES:-} " == *" $story "* ]] || FINISHED_ISSUES="${FINISHED_ISSUES:+$FINISHED_ISSUES }$story"
     export FINISHED_ISSUES
-    finished_json=$(jq -cn --arg s "$FINISHED_ISSUES" '$s | split(" ") | map(select(length > 0) | tonumber)')
-
-    # ── Feature closure ──────────────────────────────────────────────────────
-    local feature_num
-    feature_num=$(echo "$TARGET_BODY" \
-        | sed -n 's/.*Feature group: #\([0-9][0-9]*\).*/\1/p' | head -1)
-    [[ -z "$feature_num" ]] && return 0
-
-    if $DRY_RUN; then
-        echo "[DRY RUN] Would check feature #$feature_num closure after #$completed_story_num Done"
-        return 0
-    fi
-
-    if ! catch_all_json=$("$HPW_BIN" dispatcher catch-all numbers 2>/dev/null) \
-        || ! catch_all_epic=$(jq -er 'select(type == "object" and (keys | sort) == ["epic", "feature"] and (.epic | type) == "number" and (.feature | type) == "number") | .epic' <<< "$catch_all_json" 2>/dev/null) \
-        || ! catch_all_feature=$(jq -er '.feature' <<< "$catch_all_json" 2>/dev/null); then
-        echo "Error: cannot read the catch-all numbers (hpw dispatcher catch-all numbers failed or printed no {epic, feature} JSON): no closure notification for #$completed_story_num." >&2
-        return 0
-    fi
-
-    local feature_total feature_done
-    feature_total=$(echo "$BOARD_DATA" | jq \
-        --arg fn "$feature_num" \
-        '[.data.repository.projectsV2.nodes[0].items.nodes[]
-          | select(
-              (.content | type) == "object" and
-              (.content.number != null) and
-              ((.content.body // "") | test("Feature group: #" + $fn + "([^0-9]|$)"))
-            )] | length')
-
-    [[ -z "$feature_total" || "$feature_total" -eq 0 ]] && return 0
-
-    # Count Done stories; treat the stories finished in this run as Done even if the snapshot is stale
-    feature_done=$(echo "$BOARD_DATA" | jq \
-        --arg fn "$feature_num" \
-        --argjson done "$finished_json" \
-        '[.data.repository.projectsV2.nodes[0].items.nodes[]
-          | select(
-              (.content | type) == "object" and
-              (.content.number != null) and
-              ((.content.body // "") | test("Feature group: #" + $fn + "([^0-9]|$)")) and
-              (
-                (.content.number | IN($done[])) or
-                ([.fieldValues.nodes[]
-                  | select((.field.name? // "") == "Status" and (.name? // "") == "Done")
-                ] | length > 0)
-              )
-            )] | length')
-
-    [[ -z "$feature_done" || "$feature_done" -lt "$feature_total" ]] && return 0
-
-    # All stories in the feature are Done — notify feature closure confirmation
-    if [[ "$feature_num" == "$catch_all_feature" ]]; then
-        echo "Feature #$feature_num is the standing catch-all Feature: no feature_closure_confirmation."
-    else
-        local feature_title feature_url
-        feature_title=$(gh api "repos/$REPO/issues/$feature_num" --jq '.title' 2>/dev/null \
-                        || echo "Feature #$feature_num")
-        feature_url="https://github.com/$REPO/issues/$feature_num"
-        echo "Feature #$feature_num: all $feature_total stories Done. Queuing Slack notification (feature_closure_confirmation)."
-        register_actionable_event "feature_closure_confirmation" "$feature_num" "" \
-            "$(jq -n \
-                   --arg ft "$feature_title" \
-                   --arg su "$feature_url" \
-                   '{feature_title: $ft, summary_url: $su}')"
-    fi
-
-    # ── Epic closure ─────────────────────────────────────────────────────────
-    local feature_body epic_num
-    feature_body=$(gh api "repos/$REPO/issues/$feature_num" --jq '.body // ""' 2>/dev/null \
-                   || echo "")
-    epic_num=$(echo "$feature_body" \
-        | sed -n 's/.*Parent epic: #\([0-9][0-9]*\).*/\1/p' | head -1)
-    [[ -z "$epic_num" ]] && return 0
-    if [[ "$epic_num" == "$catch_all_epic" ]]; then
-        echo "Epic #$epic_num is the standing catch-all Epic: no epic_closure_approval."
-        return 0
-    fi
-
-    # Collect all features in the epic from the board (features reference epic via body)
-    local epic_feature_nums
-    epic_feature_nums=$(echo "$BOARD_DATA" | jq -r \
-        --arg en "$epic_num" \
-        '.data.repository.projectsV2.nodes[0].items.nodes[]
-          | select(
-              (.content | type) == "object" and
-              (.content.number != null) and
-              ((.content.body // "") | test("Parent epic: #" + $en + "([^0-9]|$)"))
-            )
-          | .content.number')
-    [[ -z "$epic_feature_nums" ]] && return 0
-
-    # Verify all features' stories on the board are Done
-    local all_features_done=true
-    while IFS= read -r fn; do
-        local ftotal fdone
-        ftotal=$(echo "$BOARD_DATA" | jq \
-            --arg fn "$fn" \
-            '[.data.repository.projectsV2.nodes[0].items.nodes[]
-              | select(
-                  (.content | type) == "object" and
-                  (.content.number != null) and
-                  ((.content.body // "") | test("Feature group: #" + $fn + "([^0-9]|$)"))
-                )] | length')
-        fdone=$(echo "$BOARD_DATA" | jq \
-            --arg fn "$fn" \
-            --argjson done "$finished_json" \
-            '[.data.repository.projectsV2.nodes[0].items.nodes[]
-              | select(
-                  (.content | type) == "object" and
-                  (.content.number != null) and
-                  ((.content.body // "") | test("Feature group: #" + $fn + "([^0-9]|$)")) and
-                  (
-                    (.content.number | IN($done[])) or
-                    ([.fieldValues.nodes[]
-                      | select((.field.name? // "") == "Status" and (.name? // "") == "Done")
-                    ] | length > 0)
-                  )
-                )] | length')
-        if [[ -n "$ftotal" && "$ftotal" -gt 0 && "$fdone" -lt "$ftotal" ]]; then
-            all_features_done=false
-            break
-        fi
-    done <<< "$epic_feature_nums"
-
-    $all_features_done || return 0
-
-    # All features' stories are Done — notify epic closure approval
-    local epic_title epic_url
-    epic_title=$(gh api "repos/$REPO/issues/$epic_num" --jq '.title' 2>/dev/null \
-                 || echo "Epic #$epic_num")
-    epic_url="https://github.com/$REPO/issues/$epic_num"
-    echo "Epic #$epic_num: all features complete. Queuing Slack notification (epic_closure_approval)."
-    register_actionable_event "epic_closure_approval" "$epic_num" "" \
-        "$(jq -n \
-               --arg et "$epic_title" \
-               --arg su "$epic_url" \
-               '{epic_title: $et, summary_url: $su}')"
+    out=$("$HPW_BIN" dispatcher notify closure --repo "$REPO" --story "$story" --finished "$FINISHED_ISSUES" \
+          $($DRY_RUN && echo --dry-run) <<< "$TARGET_BODY" 2>/dev/null) && [[ "$(jq -r '.ok' <<< "$out")" == true ]] \
+        || { echo "Error: hpw could not decide the closure notification for #$story: none is registered." >&2; return 0; }
+    jq -r '.log[]' <<< "$out"
+    for i in $(seq 0 $(( $(jq '.events | length' <<< "$out") - 1 ))); do
+        register_actionable_event "$(jq -r ".events[$i].event" <<< "$out")" "$(jq -r ".events[$i].issue" <<< "$out")" "" \
+            "$(jq -c ".events[$i].context" <<< "$out")"
+    done
 }
 
-# ─── Utility: post a conflict blocker on the target issue and exit 1 ─────────
+# ─── Utility: post a blocker the Python rule composed ───────────────────────
+# post_blocker <kind> <issue> <title> [--part=value ...] — owner: session_blocker.blocker_declaration (#684).
+# Posts the declaration `hpw dispatcher session-blocker declare` returns and, when it says so, queues the po_blocker event.
+post_blocker() {
+    local out
+    out=$("$HPW_BIN" dispatcher session-blocker declare --kind="$1" --issue="$2" --title="$3" --declared-by="$DECLARED_BY" \
+          --repo "$REPO" "${@:4}" 2>/dev/null) && [[ "$(jq -r '.ok' <<< "$out")" == true ]] \
+        || { echo "Error: hpw could not compose the $1 blocker for #$2; it is not posted." >&2; return 1; }
+    jq -r '.log' <<< "$out"
+    post_comment "$2" "$(jq -r '.body' <<< "$out")" || return 1
+    [[ "$(jq -r '.register' <<< "$out")" == true ]] || return 0  # a conflict blocker queues no po_blocker event
+    register_po_blocker "$2" "$3" "$(jq -r '.type' <<< "$out")" "$(jq -r '.unblocked_when' <<< "$out")" \
+        "$(jq -r '.state' <<< "$out")" "$(jq -r '.reason' <<< "$out")" "$(jq -r '.next_step' <<< "$out")"
+}
 
 post_conflict_blocker() {
-    local issue_num="$1"
-    local issue_title="$2"
-    local unblocked_when="$3"
-    local body next_step
-    # WIP limit or file overlap: the scheduler starts the story again by itself;
-    # a manual run is the PO's choice (issue #606).
-    next_step=$(blocker_next_step "/implement" "$issue_num" "Claude Code or Codex" \
-        "the story starts once the stated condition holds") || next_step=""
-    body="## Blocked Declaration
-Type: conflict
-Declared by: $DECLARED_BY
-Blocks: #$issue_num — $issue_title
-Unblocked when: $unblocked_when
-Owner: PO (@LauraMardones)
-State of in-progress work: none"
-    [[ -n "$next_step" ]] && body+=$'\n'"$next_step"
-    echo "BLOCKED: posting conflict blocker on #$issue_num"
-    post_comment "$issue_num" "$body"
+    post_blocker conflict "$1" "$2" --unblocked-when="$3" || true
     DISPATCH_HANDLED=true
     exit 1
 }
@@ -941,62 +705,17 @@ State of in-progress work: none"
 # "Write the board status" runs `hpw dispatcher status sync`, the board's only
 # writer, once per enabled run after this script.
 
-# ─── Utility: post a mid-cycle blocker comment (reuses Blocked Declaration format) ──
+# ─── Utility: post a mid-cycle blocker comment (optional marker, cause, condition, state, next-step parts; #293, #381, #502, #606) ──
 
-post_mid_cycle_blocker() {
-    local issue_num="$1"
-    local issue_title="$2"
-    local failed_command="$3"
-    # Optional hidden marker (issue #293): records the PR head a resumable step
-    # was tried on, so a later run does not repeat it on the same head.
-    local marker="${4:-}"
-    # Optional cause and unblock condition (issue #381): the generic text stays
-    # the default; a caller that knows the cause names it instead.
-    local reason="${5:-}"
-    local unblocked_when="${6:-/$failed_command completes successfully for #$issue_num with exit code 0}"
-    # Optional state text (issue #502); the default stays the failure text.
-    local state="${7:-execution loop halted after /$failed_command failed; board reflects last successful state}"
-    # Optional next-step parts (issue #606): command, number, where, outcome. The
-    # default is the failed command on the issue, then the PO's /unblock reply.
-    local ns_command="${8:-/$failed_command}" ns_number="${9:-$issue_num}"
-    local ns_where="${10:-Claude Code or Codex}"
-    local ns_then="${11:-the PO replies /unblock on #$issue_num and the dispatcher resumes the story}"
-    local body next_step
-    next_step=$(blocker_next_step "$ns_command" "$ns_number" "$ns_where" "$ns_then") || next_step=""
-    body="## Blocked Declaration
-Type: external
-Declared by: $DECLARED_BY
-Blocks: #$issue_num — $issue_title
-Unblocked when: $unblocked_when
-Owner: PO (@LauraMardones)
-State of in-progress work: $state"
-    [[ -n "$next_step" ]] && body+=$'\n'"$next_step"
-    [[ -n "$reason" ]] && body+=$'\n'"Cause: $reason"
-    [[ -n "$marker" ]] && body+=$'\n\n'"$marker"
-    echo "MID-CYCLE FAILURE: posting blocker on #$issue_num (/$failed_command failed)"
-    post_comment "$issue_num" "$body" || return 1
-    register_po_blocker "$issue_num" "$issue_title" "external" "$unblocked_when" "$state" "$reason" "$next_step"
+post_mid_cycle_blocker() {  # FAILED_SESSION_DRAFT_PR: set by post_failed_session_blocker (#880)
+    post_blocker mid-cycle "$1" "$2" --step="$3" --marker="${4:-}" --reason="${5:-}" --unblocked-when="${6:-}" \
+        --state="${7:-}" --ns-command="${8:-}" --ns-number="${9:-}" --ns-where="${10:-}" --ns-then="${11:-}" --draft-pr="${FAILED_SESSION_DRAFT_PR:-}" --executor="${EXECUTOR_LABEL:-}"
 }
 
-# ─── Utility: the failure stop (issue #503) ──────────────────────────────────
-# After FAILED_SESSIONS_STOP_THRESHOLD failed model sessions within 24 hours
-# the dispatcher starts no new session until the PO posts a standalone
-# `/unblock` line on the issue whose comment carries the failure-stop marker.
-# The record and the stop are hidden markers in the failure blocker comments of
-# the dispatcher's own account (`hpw dispatcher failure-stop`, never the runner
-# cache), so a lost cache neither lifts the stop nor resets the count.
-# check_failure_stop <step> runs first in invoke_executor_command() and once
-# before the resume pass and the scheduler:
-#   clear      — return 0; this process does not read again until a failure
-#                is recorded.
-#   holds      — [FAILURE STOP]; no session starts; exit 0.
-#   invalid    — [FAILURE STOP ERROR] (unset, empty or invalid threshold);
-#                fail the job without a dispatcher_error Slack message.
-#   unreadable — [FAILURE STOP ERROR] naming the cause; nothing starts (fail
-#                closed); fail the job without a dispatcher_error message.
-
-FAILURE_STOP_CLEAR=false
-FAILURE_STOP_JSON=""
+# ─── Utility: the failure stop (issue #503, #770) ────────────────────────────
+# Owner: src/headless_pr_workflow/dispatcher/failure_stop.py (`hpw dispatcher failure-stop`).
+# The shims print its message and apply its action; check_failure_stop runs first in invoke_executor_command().
+FAILURE_STOP_CLEAR=false FAILURE_STOP_JSON="" FAILED_SESSION_MARKER="" FAILURE_STOP_REACHED=false FAILURE_STOP_RECORD_JSON=""
 
 failure_stop_block() {
     local rc=0
@@ -1008,7 +727,7 @@ failure_stop_block() {
 }
 
 check_failure_stop() {
-    local step="$1" before="before /$1" rc=0 error
+    local step="$1" before="before /$1" rc=0 action
     [[ -n "$step" ]] || before="before this run"
     if $DRY_RUN; then
         echo "[DRY RUN] Would check failure stop $before"
@@ -1016,83 +735,44 @@ check_failure_stop() {
     fi
     $FAILURE_STOP_CLEAR && return 0
     failure_stop_block check || rc=$?
-    error=$(jq -r '.error // empty' <<< "$FAILURE_STOP_JSON" 2>/dev/null || true)
-    case "$rc" in
-        0)
-            FAILURE_STOP_CLEAR=true
-            echo "[FAILURE STOP] clear: $(jq -r '"\(.count) of \(.threshold) failed sessions in the last \(.window_hours) hours"' <<< "$FAILURE_STOP_JSON")"
-            return 0 ;;
-        1)
-            LAST_ACTION="failure stop check $before"
-            echo "[FAILURE STOP] holds: $(jq -r '"\(.count) failed sessions reached the threshold \(.threshold) within \(.window_hours) hours; no session starts. The PO restarts the dispatcher with a standalone /unblock line on #\(.stop_issue) (\(.stop_url // "the failure-stop comment"))"' <<< "$FAILURE_STOP_JSON")"
-            DISPATCH_HANDLED=true
-            exit 0 ;;
-        2)
-            echo "[FAILURE STOP ERROR] ${error:-FAILED_SESSIONS_STOP_THRESHOLD is not a whole number of one or more} — starting nothing" >&2 ;;
-        *)
-            echo "[FAILURE STOP ERROR] the failure markers could not be read (${error:-hpw dispatcher failure-stop exited $rc}) — starting nothing" >&2 ;;
+    action=$(jq -r '.action // empty' <<< "$FAILURE_STOP_JSON" 2>/dev/null || true)
+    case "$action" in
+        continue) FAILURE_STOP_CLEAR=true; jq -r '.message' <<< "$FAILURE_STOP_JSON"; return 0 ;;
+        stop) jq -r '.message' <<< "$FAILURE_STOP_JSON"; LAST_ACTION="failure stop check $before"; DISPATCH_HANDLED=true; exit 0 ;;
+        fail) jq -r '.message' <<< "$FAILURE_STOP_JSON" >&2 ;;
+        *) echo "[FAILURE STOP ERROR] the failure markers could not be read (hpw dispatcher failure-stop exited $rc) — starting nothing" >&2 ;;
     esac
     LAST_ACTION="failure stop check $before"
     DISPATCH_HANDLED=true
     exit 1
 }
 
-# record_failed_session <issue> <step> — called for a failed model session
-# (invoke_executor_command() returned non-zero and not CLAUDE_LIMIT_STOP_RC, or
-# an /implement that ended with no PR and no open Blocked Declaration). Leaves
-# the markers for the failure blocker comment in FAILED_SESSION_MARKER and sets
-# FAILURE_STOP_REACHED when this failure records the stop. A record that cannot
-# be read still carries the session-failed marker, so the next failure counts it.
-FAILED_SESSION_MARKER=""
-FAILURE_STOP_REACHED=false
-FAILURE_STOP_RECORD_JSON=""
-
-failure_run_url() {
-    echo "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-$REPO}/actions/runs/${GITHUB_RUN_ID:-local}"
-}
-
+# record_failed_session <issue> <step> — leaves the failure blocker's markers in FAILED_SESSION_MARKER.
 record_failed_session() {
     local issue="$1" step="$2" rc=0
     FAILED_SESSION_MARKER="" FAILURE_STOP_REACHED=false FAILURE_STOP_RECORD_JSON=""
     $DRY_RUN && return 0
     FAILURE_STOP_CLEAR=false
-    failure_stop_block record --issue "$issue" --step "$step" --run-url "$(failure_run_url)" || rc=$?
-    FAILURE_STOP_RECORD_JSON="$FAILURE_STOP_JSON"
-    FAILED_SESSION_MARKER=$(jq -r '.marker // empty' <<< "$FAILURE_STOP_JSON" 2>/dev/null || true)
-    if [[ $rc -ne 0 ]]; then
-        echo "[FAILURE STOP ERROR] could not count the failed /$step for #$issue ($(jq -r '.error // empty' <<< "$FAILURE_STOP_JSON" 2>/dev/null || echo "exit $rc")); the next failure counts it" >&2
-        return 0
-    fi
-    [[ "$(jq -r '.reached' <<< "$FAILURE_STOP_JSON" 2>/dev/null)" == true ]] && FAILURE_STOP_REACHED=true
-    echo "[FAILURE STOP] recorded the failed /$step for #$issue: $(jq -r '"\(.count) of \(.threshold) in the last \(.window_hours) hours"' <<< "$FAILURE_STOP_JSON")"
+    failure_stop_block record --issue "$issue" --step "$step" --run-url "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-$REPO}/actions/runs/${GITHUB_RUN_ID:-local}" || rc=$?
+    FAILURE_STOP_RECORD_JSON="$FAILURE_STOP_JSON" FAILED_SESSION_MARKER=$(jq -r '.marker // empty' <<< "$FAILURE_STOP_JSON" 2>/dev/null || true)
+    [[ $rc -eq 0 && "$(jq -r '.reached' <<< "$FAILURE_STOP_JSON" 2>/dev/null)" == true ]] && FAILURE_STOP_REACHED=true
+    jq -er '.message' <<< "$FAILURE_STOP_JSON" 2>/dev/null >&"$((rc == 0 ? 1 : 2))" \
+        || echo "[FAILURE STOP ERROR] could not count the failed /$step for #$issue (exit $rc); the next failure counts it" >&2
+    return 0
 }
 
-# notify_failure_stop <issue> — after the comment with the failure-stop marker
-# is posted: one failure_stop event through the #295 queue, keyed by that
-# comment's created_at, resolved by the PO's /unblock on the issue.
+# notify_failure_stop <issue> — one failure_stop event through the #295 queue, after the marker comment is posted.
 notify_failure_stop() {
-    local issue="$1" next_step
     $FAILURE_STOP_REACHED || return 0
-    echo "[FAILURE STOP] stop recorded on #$issue: no new session starts until the PO posts a standalone /unblock line there"
-    # The PO's next step comes from the one shared source (issue #606); with no
-    # rendered line the message keeps a plain restart sentence.
-    next_step=$(blocker_next_step "/unblock" "$issue" "a reply on GitHub" \
-        "the dispatcher starts sessions again on its next run") || next_step=""
-    register_actionable_event "failure_stop" "$issue" "$LAST_POSTED_AT" \
-        "$(jq -c --arg iu "https://github.com/$REPO/issues/$issue" --arg n "$issue" --arg ns "$next_step" \
-                  --arg su "https://github.com/$REPO/settings/variables/actions" --arg repo "$REPO" \
-                  '{threshold, window_hours, settings_url: $su, issue_url: $iu,
-                    sessions: [(.sessions // [])[] | . + {issue_url: ("https://github.com/" + $repo + "/issues/" + (.issue | tostring))}],
-                    restart: ("Fix the cause first. "
-                              + (if $ns != "" then $ns else "Post a standalone /unblock line on #" + $n + "." end)
-                              + " " + $iu)}' \
-              <<< "$FAILURE_STOP_RECORD_JSON")"
+    jq -r '.notice' <<< "$FAILURE_STOP_RECORD_JSON"
+    register_actionable_event "failure_stop" "$1" "$LAST_POSTED_AT" "$(jq -c '.event' <<< "$FAILURE_STOP_RECORD_JSON")"
 }
 
 # post_failed_session_blocker <issue> <title> <step> [<marker> [<reason> [<unblocked-when>]]]
 # The failure blocker of post_mid_cycle_blocker with the failure-stop markers added.
 post_failed_session_blocker() {
-    local issue="$1" title="$2" step="$3" marker="${4:-}"
+    local issue="$1" title="$2" step="$3" marker="${4:-}" FAILED_SESSION_DRAFT_PR=""  # #880: the linked draft PR, read now
+    [[ "$step" != implement ]] || FAILED_SESSION_DRAFT_PR=$(find_linked_pr_json "$issue" 2>/dev/null | jq -r 'select(.draft == true) | .number' 2>/dev/null) || true
     record_failed_session "$issue" "$step"
     if [[ -n "$FAILED_SESSION_MARKER" && -n "$marker" ]]; then
         marker+=$'\n'"$FAILED_SESSION_MARKER"
@@ -1105,26 +785,24 @@ post_failed_session_blocker() {
     notify_failure_stop "$issue"
 }
 
-# pr_conflicts_with_main <pr> — 0 only when GitHub reports the PR as conflicting
-# (mergeable == false or mergeable_state == "dirty"). A clean PR, an unknown
-# mergeability (null, still being computed) and a failed read all return 1, so
-# the caller keeps the generic blocker; none of them is read as a conflict
-# (issue #381). The PR list has no mergeable fields, so the PR is read alone.
+# pr_conflicts_with_main <pr> — 0 only when `hpw dispatcher conflict-round mergeability`
+# (#1124) gives "conflicting" for the PR. A clean PR, an unknown mergeability
+# (null, still being computed) and a failed read all return 1, so the caller
+# keeps the generic blocker; none of them is read as a conflict (issue #381).
+# The PR list has no mergeable fields, so the PR is read alone.
 pr_conflicts_with_main() {
-    local pr_number="$1" detail
-    detail=$(gh api "repos/$REPO/pulls/$pr_number" 2>/dev/null) || return 1
-    jq -e '(.mergeable == false) or (.mergeable_state == "dirty")' <<< "$detail" >/dev/null 2>&1
+    local detail
+    detail=$(gh api "repos/$REPO/pulls/$1" 2>/dev/null) || return 1
+    "$HPW_BIN" dispatcher conflict-round mergeability --input - <<< "$detail" 2>/dev/null | jq -e '.word == "conflicting"' >/dev/null 2>&1
 }
 
-# pr_mergeability <pr> — prints "conflicting" (the pr_conflicts_with_main test),
-# "unknown" (mergeable == null: GitHub has not computed it yet) or "clean".
+# pr_mergeability <pr> — prints the word of `hpw dispatcher conflict-round mergeability`
+# (#1124): "conflicting", "unknown" (GitHub has not computed it yet) or "clean".
 # Returns 1 and prints nothing when the PR cannot be read (issue #409).
 pr_mergeability() {
-    local pr_number="$1" detail
-    detail=$(gh api "repos/$REPO/pulls/$pr_number" 2>/dev/null) || return 1
-    jq -er 'if (.mergeable == false) or (.mergeable_state == "dirty") then "conflicting"
-            elif .mergeable == null then "unknown"
-            else "clean" end' <<< "$detail" 2>/dev/null
+    local detail
+    detail=$(gh api "repos/$REPO/pulls/$1" 2>/dev/null) || return 1
+    "$HPW_BIN" dispatcher conflict-round mergeability --input - <<< "$detail" 2>/dev/null | jq -er '.word // empty' 2>/dev/null
 }
 
 # ─── Utility: "posted once" markers for the resume entries (issue #293) ──────
@@ -1165,15 +843,14 @@ DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}"
 # written before the dispatch job moved to the App still counts.
 DISPATCHER_MARKER_LOGINS="${DISPATCHER_MARKER_LOGINS:-}"
 resolve_dispatcher_login() {
-    if [[ -z "$DISPATCHER_LOGIN" ]]; then
+    # The list comes from `write.trusted_logins` through whoami (#1124); a login set by the workflow
+    # makes no `gh api user` call, and the App's login and the bookkeeping account count too.
+    if [[ -z "$DISPATCHER_LOGIN" || -z "${DISPATCHER_MARKER_LOGINS:-}" ]]; then
         marker_block whoami || return 1
         DISPATCHER_LOGIN=$(jq -r '.dispatcher // empty' <<< "$MARKER_JSON" 2>/dev/null || true)
         DISPATCHER_MARKER_LOGINS=$(jq -r '.trusted // .dispatcher // empty' <<< "$MARKER_JSON" 2>/dev/null || true)
     fi
-    [[ -n "$DISPATCHER_LOGIN" ]] || return 1
-    # A login set by the workflow: no whoami call; the App's login and the bookkeeping account count too.
-    [[ -n "${DISPATCHER_MARKER_LOGINS:-}" ]] || DISPATCHER_MARKER_LOGINS=$(jq -rn --arg d "$DISPATCHER_LOGIN" --arg b "${CODEX_BOOKKEEPING_LOGIN:-}"         '[$d, "hpw-automation[bot]", $b] | map(select(. != "")) | unique_by(.) | join(",")' 2>/dev/null) || return 1
-    [[ -n "${DISPATCHER_MARKER_LOGINS:-}" ]]
+    [[ -n "$DISPATCHER_LOGIN" && -n "${DISPATCHER_MARKER_LOGINS:-}" ]]
 }
 
 # build_attempt_marker <merge|review> <pr> <head> — the per-head attempt marker text,
@@ -1210,45 +887,18 @@ marker_holds() {
     esac
 }
 
-# post_blocker_once <issue> <title> <type> <marker> <unblocked-when> <state>
-#     <next-step-command> <next-step-number> <next-step-where> <next-step-then>
-# The four next-step parts are rendered by blocker_next_step (issue #606).
+# post_blocker_once <issue> <title> <type> <marker> <unblocked-when> <state> <next-step-command> <number> <where> <then>
 post_blocker_once() {
-    local issue_num="$1" issue_title="$2" blocker_type="$3" marker="$4" unblocked_when="$5" state="$6"
-    local next_step
-    if marker_holds "$issue_num" "$marker" 0; then
-        return 0
-    fi
-    next_step=$(blocker_next_step "${7:-}" "${8:-}" "${9:-}" "${10:-}") || next_step=""
-    echo "BLOCKED: posting $blocker_type blocker on #$issue_num"
-    post_comment "$issue_num" "## Blocked Declaration
-Type: $blocker_type
-Declared by: $DECLARED_BY
-Blocks: #$issue_num — $issue_title
-Unblocked when: $unblocked_when
-Owner: PO (@LauraMardones)
-State of in-progress work: $state${next_step:+
-$next_step}
-
-$marker" || return 1
-    register_po_blocker "$issue_num" "$issue_title" "$blocker_type" "$unblocked_when" "$state" "" "$next_step"
+    marker_holds "$1" "$4" 0 && return 0
+    post_blocker once "$1" "$2" --type="$3" --marker="$4" --unblocked-when="$5" --state="$6" \
+        --ns-command="${7:-}" --ns-number="${8:-}" --ns-where="${9:-}" --ns-then="${10:-}"
 }
 
 # ─── Utility: retry a required comment that could not be written (#348) ──────
 # The merge-owner marker, the merge confirmation and the cleanup closing
-# summary are durable evidence. When a write of one fails, the writer leaves an
-# evidence-pending comment (scripts/lib/evidence-pending.sh) whose hidden
-# payload is the exact text. evidence_retry posts that text once, on a later
-# run, and counts the runs that failed on hidden markers on the story, never on
-# the runner: after EVIDENCE_RETRY_MAX failed runs it posts one blocker (which queues one
-# po_blocker event, no dispatcher_error), and stops retrying until the PO posts `/unblock`.
-# Every marker is honoured only on a comment of the dispatcher's own account.
-
-EVIDENCE_RETRY_MAX="${EVIDENCE_RETRY_MAX:-3}"
-
-evidence_failed_marker() {
-    dispatcher_marker "action=evidence-retry-failed item=$1 ref=$2"
-}
+# summary are durable evidence. A failed write leaves an evidence-pending comment
+# (scripts/lib/evidence-pending.sh) whose hidden payload is the exact text.
+# write.py (retry_pending, record_failure) decides when it is retried or given up.
 
 evidence_gave_up_marker() {
     dispatcher_marker "action=evidence-gave-up item=$1 ref=$2"
@@ -1277,76 +927,44 @@ bookkeeping_fix_marker_init() {
 }
 bookkeeping_fix_marker_init
 
-# evidence_failure_count <story> <item> <ref> — failed runs recorded since the
-# last give-up marker for the item.
-evidence_failure_count() {
-    local story="$1" item="$2" ref="$3" own
-    own=$(bot_comments_json "$story") || { echo 0; return 0; }
-    jq -r --arg failed "$(evidence_failed_marker "$item" "$ref")" \
-          --arg gave "$(evidence_gave_up_marker "$item" "$ref")" '
-        ([.[] | select((.body // "") | contains($gave)) | .created_at] | max // "") as $since
-        | [.[] | select(((.body // "") | contains($failed)) and .created_at > $since)] | length' <<< "$own"
-}
-
 # pr_merged_at <pr> — the merged_at of the PR; empty when it cannot be read.
 pr_merged_at() {
     gh api "repos/$REPO/pulls/$1" --jq '.merged_at // empty' 2>/dev/null || true
 }
 
 # ─── Utility: alert when the story cannot be written at all (#372) ───────────
-# #348 counts failed runs with marker comments on the story. When the story's
-# comments cannot be written those markers fail too, nothing is counted and the
-# PO hears nothing. Then the alert is timed from a GitHub timestamp instead: the
-# item has been missing for EVIDENCE_UNWRITABLE_MINUTES or more. The one-time
-# "already alerted" is kept in the notification state (the event key holds the
-# item), and the state only decides whether to send the alert, never a merge or
-# cleanup decision.
-
-EVIDENCE_UNWRITABLE_MINUTES="${EVIDENCE_UNWRITABLE_MINUTES:-15}"
+# When the #348 failed-run markers cannot be written, write.py unwritable_alert times the alert from a GitHub
+# timestamp; the notification state keeps the one-time "already alerted" and never decides a merge or cleanup.
 
 # evidence_unwritable_alert <story> <title> <item> <ref> <target> <since> <kind> [<text>]
-# <since> is the created_at of the dispatcher's evidence-pending comment, or the
-# PR's merged_at. <kind> says how the notification state tells the evidence is
-# posted: payload (the exact <text> on <target>), merge-gate (the `Merge gate:`
-# line on the PR) or cleanup-summary (the `Command: cleanup` summary on the story).
+# <since> is the created_at of the evidence-pending comment, or the PR's merged_at; <kind> is payload (the
+# exact <text> on <target>), merge-gate (the `Merge gate:` line on the PR) or cleanup-summary (the story's summary).
 evidence_unwritable_alert() {
     local story="$1" title="$2" item="$3" ref="$4" target="$5" since="$6" kind="$7" text="${8:-}"
-    local since_ts now_ts minutes
-    if [[ -z "$since" ]]; then
-        echo "Warning: the start of the missing $item evidence on #$target is unknown; no PO alert in this run." >&2
-        return 0
-    fi
-    since_ts=$(iso_to_ts "$since")
-    now_ts=$(date -u +%s)
-    [[ "$since_ts" -gt 0 ]] || return 0
-    minutes=$(( (now_ts - since_ts) / 60 ))
-    [[ $minutes -ge $EVIDENCE_UNWRITABLE_MINUTES ]] || return 0
-    echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence on #$target has been missing for $minutes min and the story cannot be written; PO alert queued"
-    register_actionable_event "evidence_unwritable" "$story" "$since:$item:$ref" \
-        "$(jq -nc --arg st "$title" --arg sn "$story" --arg iu "https://github.com/$REPO/issues/$story" \
-                  --arg item "$item" --arg ref "$ref" --arg tn "$target" \
-                  --arg tu "https://github.com/$REPO/issues/$target" --argjson min "$minutes" \
-                  --arg kind "$kind" --arg text "$text" --arg gave "$(evidence_gave_up_marker "$item" "$ref")" \
-                  '{story_title: $st, story_number: $sn, issue_url: $iu, item: $item, ref: $ref,
-                    target_number: $tn, target_url: $tu, minutes: $min, has_pending_text: ($text != ""),
-                    resolve_kind: $kind, resolve_text: $text, gave_up_marker: $gave}')"
+    dispatcher_write unwritable-alert --story "$story" --title "$title" --item "$item" --ref "$ref" --target "$target" \
+        --since "$since" --kind "$kind" --text "$text" || true
+    case "$(write_field result)" in
+        queued)
+            echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence on #$target has been missing for $(write_field minutes) min and the story cannot be written; PO alert queued"
+            register_actionable_event "evidence_unwritable" "$story" "$(write_field event_key)" "$(jq -c .context <<< "$WRITE_JSON")" ;;
+        none)
+            [[ "$(write_field reason)" != unknown-start ]] || echo "Warning: the start of the missing $item evidence on #$target is unknown; no PO alert in this run." >&2 ;;
+    esac
 }
 
 # evidence_record_failure <story> <title> <item> <ref> <what> [<target> <since> <kind> [<text>]]
-# Records one failed run. Returns 1 while retries remain, 2 when this run is the
-# last one. With the optional arguments, a failed write of the marker or of the
-# give-up blocker on the story also checks the unwritable-story alert (#372).
+# Records one failed run through `hpw dispatcher write record-failure` (write.py decides). Returns 1 while
+# retries remain, 2 when this run is the last one. With the optional arguments, a failed write of the marker
+# or of the give-up blocker on the story also checks the unwritable-story alert (#372).
 evidence_record_failure() {
-    local story="$1" title="$2" item="$3" ref="$4" what="$5" count run unwritable=false
-    count=$(evidence_failure_count "$story" "$item" "$ref")
-    run=$(( count + 1 ))
-    post_comment "$story" "Dispatcher: $what could not be written to GitHub (failed run $run of $EVIDENCE_RETRY_MAX). It is retried on the next run.
-
-$(evidence_failed_marker "$item" "$ref")" || unwritable=true
-    if [[ $run -ge $EVIDENCE_RETRY_MAX ]] && ! marker_holds "$story" "$(evidence_gave_up_marker "$item" "$ref")" 0; then
+    local story="$1" title="$2" item="$3" ref="$4" what="$5" max unwritable=false rc=0
+    dispatcher_write record-failure --story "$story" --item "$item" --ref "$ref" --what "$what" || rc=$?
+    max=$(write_field max)
+    [[ "$(write_field failure_recorded)" == true ]] || unwritable=true
+    if [[ "$(write_field blocker_due)" == true ]]; then
         post_blocker_once "$story" "$title" "external" "$(evidence_gave_up_marker "$item" "$ref")" \
             "the evidence ($what) is posted by hand, then the PO posts /unblock" \
-            "the dispatcher failed $EVIDENCE_RETRY_MAX runs in a row to write $what; no further retry until /unblock. The text is in the evidence-pending comment ($item) on the PR or issue." \
+            "the dispatcher failed $max runs in a row to write $what; no further retry until /unblock. The text is in the evidence-pending comment ($item) on the PR or issue." \
             "/unblock" "$story" "a reply on GitHub" \
             "the dispatcher continues; the PO first posts the evidence ($item) by hand on the PR or issue" \
             || unwritable=true
@@ -1354,96 +972,64 @@ $(evidence_failed_marker "$item" "$ref")" || unwritable=true
     if $unwritable && [[ $# -ge 8 ]]; then
         evidence_unwritable_alert "$story" "$title" "$item" "$ref" "$6" "$7" "$8" "${9:-}"
     fi
-    [[ $run -lt $EVIDENCE_RETRY_MAX ]] && return 1
-    return 2
+    [[ $rc -eq 4 ]] && return 2
+    return 1
 }
 
 # evidence_retry <target> <item> <ref> <story> <title> [<expected-head>]
-# Posts the pending evidence of <item> on <target> (a PR or an issue) once,
-# through `hpw dispatcher write retry-pending` (issue #432), which also counts a
-# failed run on the story. This shim keeps the return codes and log lines:
+# Posts the pending evidence of <item> on <target> (a PR or an issue) once, through
+# `hpw dispatcher write retry-pending` (write.py decides, issue #432), which also counts a failed run on the
+# story. This shim logs the notes the rule returns, posts the give-up blocker and returns its `rc`:
 #   0  nothing is pending, it is stale, or the evidence is posted (now or earlier)
 #   1  still missing: this run's write failed, or a read failed; retries remain
 #   2  still missing and retrying has stopped (blocker posted, or /unblock needed)
 # With <expected-head>, evidence recorded for another head is never posted.
-# The give-up blocker is posted here, through post_blocker_once (#433 moves it).
 evidence_retry() {
     local target="$1" item="$2" ref="$3" story="$4" title="$5" expected_head="${6:-}"
-    local rc=0 result reason head error payload pending_at recorded args unwritable=false
+    local rc=0 kind text args unwritable=false max pending_at payload alert blocker dry
     args=(retry-pending --target "$target" --item "$item" --ref "$ref" --story "$story")
     [[ -n "$expected_head" ]] && args+=(--expected-head "$expected_head")
-    dispatcher_write "${args[@]}" || rc=$?
-    # Read every field now: post_blocker_once below writes through the block too,
-    # which replaces WRITE_JSON.
-    result=$(write_field result)
-    reason=$(write_field reason)
-    head=$(write_field head)
-    error=$(write_field error)
-    payload=$(write_field payload)
-    pending_at=$(write_field pending_at)
-    recorded=$(write_field failure_recorded)
-    # The block tried to post the text in this run.
-    if [[ "$reason" == now || "$reason" == write-failed || "$reason" == limit ]]; then
-        echo "${LOG_PREFIX}[RESUME] #$story: posting the missing $item evidence on #$target"
+    dispatcher_write "${args[@]}" || true
+    # Read every field now: post_blocker_once below writes through the block too, which replaces WRITE_JSON.
+    max=$(write_field max); pending_at=$(write_field pending_at); payload=$(write_field payload)
+    alert=$(write_field alert); blocker=$(write_field blocker_due); rc=$(write_field rc)
+    dry=false; [[ "$(write_field result)" == dry-run ]] && dry=true
+    if [[ -z "$rc" ]]; then
+        echo "Warning: the $item evidence on #$target could not be retried ($(write_field error)); retried on the next run." >&2
+        return 1
     fi
-    case "$result" in
-        none)
-            case "$reason" in
-                malformed)   echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence-pending comment on #$target is malformed; ignored" >&2 ;;
-                undecodable) echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence payload on #$target could not be decoded; ignored" >&2 ;;
-            esac
-            return 0 ;;
-        stale)
-            echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence on #$target is for head ${head:0:7}, not ${expected_head:0:7}; not posted"
-            return 0 ;;
-        posted)
-            return 0 ;;
-        dry-run)
-            echo "${LOG_PREFIX}[RESUME] #$story: posting the missing $item evidence on #$target"
-            echo "[DRY RUN] Would post comment on #$target:"
-            write_field payload | sed 's/^/  /'
-            return 0 ;;
-        missing)
-            if [[ "$reason" == unreadable ]]; then
-                echo "Warning: could not read the comments on #$target; the $item evidence is not retried in this run." >&2
-                return 1
-            fi
-            echo "Warning: the $item evidence on #$target could not be posted; retried on the next run." >&2
-            [[ "$recorded" == true ]] || unwritable=true ;;
-        gave-up)
-            if [[ "$reason" == stopped ]]; then
-                echo "${LOG_PREFIX}[RESUME SKIP] #$story: the $item evidence on #$target is still missing; retrying stopped after $EVIDENCE_RETRY_MAX runs, waiting for a PO /unblock line"
-                return 2
-            fi
-            echo "Warning: the $item evidence on #$target could not be posted; retrying stops after $EVIDENCE_RETRY_MAX runs." >&2
-            [[ "$recorded" == true ]] || unwritable=true
-            post_blocker_once "$story" "$title" "external" "$(evidence_gave_up_marker "$item" "$ref")" \
-                "the evidence (the $item evidence on #$target) is posted by hand, then the PO posts /unblock" \
-                "the dispatcher failed $EVIDENCE_RETRY_MAX runs in a row to write the $item evidence on #$target; no further retry until /unblock. The text is in the evidence-pending comment ($item) on the PR or issue." \
-                "/unblock" "$story" "a reply on GitHub" \
-                "the dispatcher continues; the PO first posts the $item evidence by hand on #$target" \
-                || unwritable=true ;;
-        *)
-            echo "Warning: the $item evidence on #$target could not be retried ($error); retried on the next run." >&2
-            return 1 ;;
-    esac
-    if $unwritable; then
+    while IFS=$'\t' read -r kind text; do
+        case "$kind" in
+            resume) echo "${LOG_PREFIX}[RESUME] #$story: $text" ;;
+            skip) echo "${LOG_PREFIX}[RESUME SKIP] #$story: $text" ;;
+            skip-err) echo "${LOG_PREFIX}[RESUME SKIP] #$story: $text" >&2 ;;
+            warn) echo "Warning: $text" >&2 ;;
+        esac
+    done < <(jq -r '.notes[]? | [.kind, .text] | @tsv' <<< "$WRITE_JSON")
+    if $dry; then
+        echo "[DRY RUN] Would post comment on #$target:"
+        sed 's/^/  /' <<< "$payload"
+    fi
+    if [[ "$blocker" == true ]]; then
+        post_blocker_once "$story" "$title" "external" "$(evidence_gave_up_marker "$item" "$ref")" \
+            "the evidence (the $item evidence on #$target) is posted by hand, then the PO posts /unblock" \
+            "the dispatcher failed $max runs in a row to write the $item evidence on #$target; no further retry until /unblock. The text is in the evidence-pending comment ($item) on the PR or issue." \
+            "/unblock" "$story" "a reply on GitHub" \
+            "the dispatcher continues; the PO first posts the $item evidence by hand on #$target" \
+            || alert=true
+    fi
+    if [[ "$alert" == true ]]; then
         evidence_unwritable_alert "$story" "$title" "$item" "$ref" "$target" "$pending_at" payload "$payload"
     fi
-    [[ "$result" == gave-up ]] && return 2
-    return 1
+    return "$rc"
 }
 
-# The cleanup closing summary is written on a story that is already Done, so no
-# board state leads back to it. When only its pending copy is on the story, the
-# story also carries this label; one listing of the label finds every such
-# story, however old. The label is only an index: what is posted is still read
-# from the dispatcher's own evidence-pending comment.
+# The cleanup closing summary is written on a Done story, so no board state leads back to it. While only
+# its pending copy is on the story, the story carries this label: one listing finds every such story. The
+# label is only an index; what is posted is still read from the dispatcher's own evidence-pending comment.
 EVIDENCE_PENDING_LABEL="evidence:pending"
-EVIDENCE_PENDING_LABEL_PATH="evidence%3Apending"
 
-# label_pending_cleanup <issue> — 0 when the story now carries the label. The
-# block creates the label first when the repository does not have it yet.
+# label_pending_cleanup <issue> — 0 when the story now carries the label (created first when missing).
 label_pending_cleanup() {
     if $DRY_RUN; then
         echo "[DRY RUN] Would add the $EVIDENCE_PENDING_LABEL label to #$1"
@@ -1451,23 +1037,52 @@ label_pending_cleanup() {
     dispatcher_write label --number "$1" --add "$EVIDENCE_PENDING_LABEL"
 }
 
-# retry_pending_cleanup_summaries — posts the pending closing summary of every
-# story that carries the label, and removes the label once nothing is pending.
-# Never stops the run: other stories are not blocked by it.
+# merge_step <operation> [args...] — the merge-step rule (merge_step.py, #681, #778): MERGE_STEP_JSON is the answer,
+# MERGE_STEP_OUTCOME its outcome, empty when the call failed.
+merge_step() {
+    MERGE_STEP_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}" \
+        DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" "$HPW_BIN" dispatcher merge-step "$@" --log-prefix "$LOG_PREFIX" 2>/dev/null) || true
+    MERGE_STEP_OUTCOME=$(jq -r 'select(.ok == true and (.post | type) == "object") | .outcome // empty' <<< "$MERGE_STEP_JSON" 2>/dev/null) \
+        || MERGE_STEP_OUTCOME=""
+}
+
+# merge_step_post <issue> [<step>] — what the last merge_step answer says to post (#778): its log lines, its blocker (a
+# typed one once, through post_blocker_once; 3 when that post fails) and its failure count. Returns the answer's rc.
+merge_step_post() {
+    local post rc b
+    post=$(jq -c '.post' <<< "$MERGE_STEP_JSON") && rc=$(jq -r '.rc' <<< "$post")
+    jq -r '.log[]' <<< "$post"; jq -r '.error[]' <<< "$post" >&2
+    mapfile -t b < <(jq -r '.blocker // empty | .type, .marker, .reason, .unblocked_when, .state, .next[]' <<< "$post")
+    if [[ -n "${b[0]:-}" ]]; then post_blocker_once "$1" "$TARGET_TITLE" "${b[0]}" "${b[1]}" "${b[@]:3}" || return 3
+    elif (( ${#b[@]} )); then post_mid_cycle_blocker "$1" "$TARGET_TITLE" "$2" "${b[@]:1}" || true; fi
+    mapfile -t b < <(jq -r '.count_failure // empty | .item, .ref, .what, .target, .since, .kind' <<< "$post")
+    (( ${#b[@]} == 0 )) || evidence_record_failure "$1" "$TARGET_TITLE" "${b[@]}" || rc=$?
+    return "$rc"
+}
+
+# cleanup_retry <operation> [args...] — the cleanup outcome and retry rule (cleanup_retry.py,
+# #754): CLEANUP_RETRY_JSON is the answer, CLEANUP_RETRY_OUTCOME its outcome or result, empty on failure.
+cleanup_retry() {
+    CLEANUP_RETRY_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}" \
+        "$HPW_BIN" dispatcher cleanup-retry "$@" 2>/dev/null) || true
+    CLEANUP_RETRY_OUTCOME=$(jq -r '.outcome // .result // empty' <<< "$CLEANUP_RETRY_JSON" 2>/dev/null) || CLEANUP_RETRY_OUTCOME=""
+}
+
+# retry_pending_cleanup_summaries — retries the pending closing summary of every labelled story;
+# the rule picks the stories and when the label comes off. Never stops the run.
 retry_pending_cleanup_summaries() {
-    local issues n title rc
+    local n title rc
     resolve_dispatcher_login || return 0
-    issues=$(gh api --paginate "repos/$REPO/issues?state=all&labels=$EVIDENCE_PENDING_LABEL_PATH&per_page=100" \
-        --jq '.[] | select(.pull_request == null) | .number' 2>/dev/null) || {
+    cleanup_retry list --repo "$REPO"
+    [[ "$CLEANUP_RETRY_OUTCOME" == read ]] || {
         echo "Warning: could not list the issues labelled $EVIDENCE_PENDING_LABEL; pending cleanup summaries are retried on a later run." >&2
         return 0
     }
-    for n in $issues; do
+    for n in $(jq -r '.issues[]?' <<< "$CLEANUP_RETRY_JSON"); do
         title=$(gh api "repos/$REPO/issues/$n" --jq '.title' 2>/dev/null) || title=""
-        rc=0
-        evidence_retry "$n" "cleanup-summary" "issue$n" "$n" "$title" || rc=$?
-        # 0: posted now or earlier, or nothing of the dispatcher's own is pending.
-        [[ $rc -eq 0 ]] || continue
+        evidence_retry "$n" "cleanup-summary" "issue$n" "$n" "$title" && rc=0 || rc=$?
+        cleanup_retry retry --repo "$REPO" --retry-rc "$rc"
+        [[ "$CLEANUP_RETRY_OUTCOME" == remove_label ]] || continue
         $DRY_RUN && echo "[DRY RUN] Would remove the $EVIDENCE_PENDING_LABEL label from #$n"
         if ! dispatcher_write label --number "$n" --remove "$EVIDENCE_PENDING_LABEL"; then
             echo "Warning: could not remove the $EVIDENCE_PENDING_LABEL label from #$n; removed on a later run." >&2
@@ -1483,8 +1098,8 @@ retry_pending_cleanup_summaries() {
 # --max-turns AGENT_MAX_TURNS and a `timeout` of the wall-clock time left of
 # AGENT_MAX_WALLCLOCK_SECONDS since DISPATCH_JOB_START_TS.
 #
-# After the session ends, logs one "[session tool]" line per tool call and one
-# "[SESSION]" summary line (stderr). Returns 0 with the result text on stdout
+# While it runs, logs a "[turn <n>/<AGENT_MAX_TURNS>] <tool>: <input>" line per tool call (#717);
+# after it ends, one "[SESSION]" summary line (stderr). Returns 0 with the result text on stdout
 # only when the stream has a `result` with subtype "success" and is_error
 # false, and Claude Code exited 0. Every other outcome returns non-zero with a
 # "[SESSION ERROR]" line on stderr; a provider usage limit stop returns
@@ -1514,8 +1129,7 @@ run_claude_code_session() {
 
 _claude_code_session() {
     local work="$1" alias="$2" token="$3" task_prompt="$4" slash_command="$5" target_arg="$6"
-    local label="/$slash_command #$target_arg"
-    local elapsed remaining
+    local label="/$slash_command #$target_arg" elapsed remaining
     elapsed=$(( $(date +%s) - DISPATCH_JOB_START_TS ))
     remaining=$(( AGENT_MAX_WALLCLOCK_SECONDS - elapsed ))
     if (( remaining <= 0 )); then
@@ -1524,24 +1138,23 @@ _claude_code_session() {
     fi
 
     printf '%s' "$task_prompt" > "$work/prompt.md"
-    echo "Starting Claude Code ($alias) for $label; at most $AGENT_MAX_TURNS turns and ${remaining}s" >&2
+    echo "Starting Claude Code ($alias) for $label; at most $AGENT_MAX_TURNS turns (hand-off at $AGENT_TURN_HANDOFF) and ${remaining}s" >&2
     local session_rc=0
     # stdout and stderr go to files, not a pipe: a process the session leaves
     # running cannot hold the step open.
     ( cd "$REPO_ROOT" && claude_scrubbed_exec "$token" \
           timeout "$remaining" "$CLAUDE_BIN" "${CLAUDE_SESSION_ARGS[@]}" \
-          --model "$alias" --max-turns "$AGENT_MAX_TURNS" \
-          < "$work/prompt.md" > "$work/stream.jsonl" 2> "$work/stderr.txt" ) || session_rc=$?
-
+          --model "$alias" --max-turns "$AGENT_MAX_TURNS" $(claude_turn_hook_args "$work" "$slash_command" "$AGENT_MAX_TURNS" "$AGENT_TURN_HANDOFF") \
+          < "$work/prompt.md" > "$work/stream.jsonl" 2> "$work/stderr.txt" ) &
+    local claude_pid=$!
+    # Follower (#717): live "[turn <n>/<limit>]" tool lines; tail ends with the session, so waiting drains it.
+    ( tail -n +1 -F --pid="$claude_pid" "$work/stream.jsonl" 2>/dev/null \
+        | jq -nrR --unbuffered --arg tok "$token" --arg max "$AGENT_MAX_TURNS" \
+            -f "$SCRIPT_DIR/lib/session-tool-lines.jq" >&2 2>/dev/null ) &
+    local follower_pid=$!
+    wait "$claude_pid" || session_rc=$?
+    wait "$follower_pid" 2>/dev/null || true; claude_turn_hook_log "$work" >&2
     jq -cR 'fromjson? // empty | select(type == "object")' "$work/stream.jsonl" > "$work/events.jsonl" 2>/dev/null || : > "$work/events.jsonl"
-
-    # One line per tool call, the input cut to 200 characters.
-    jq -r --arg tok "$token" '
-        select(.type == "assistant") | .message.content[]? | select(type == "object" and .type == "tool_use")
-        | (if (.input | type) == "object" and (.input.command | type) == "string"
-           then .input.command else (.input | tojson) end) as $in
-        | "[session tool] \(.name // "unknown"): \($in | split($tok) | join("[redacted]") | gsub("[\r\n]+"; " ") | .[0:200])"
-        ' "$work/events.jsonl" >&2 2>/dev/null || true
 
     local init result api_key_source
     init=$(jq -c 'select(.type == "system" and .subtype == "init")' "$work/events.jsonl" | tail -1)
@@ -1564,8 +1177,7 @@ _claude_code_session() {
 
     # 401: the token was rejected. Same checks and wording as the allowance
     # probe (#317 AC8).
-    local result_text
-    result_text=$(jq -r '[.result, .error] | map(strings) | join(" ")' <<< "${result:-null}" 2>/dev/null || true)
+    local result_text; result_text=$(jq -r '[.result, .error] | map(strings) | join(" ")' <<< "${result:-null}" 2>/dev/null || true)
     if jq -e '.api_error_status == 401' <<< "${result:-null}" >/dev/null 2>&1 \
         || grep -qE 'API Error: 401|401 Unauthorized|OAuth access token is invalid|authentication_error' \
             <<< "$result_text"$'\n'"$(cat "$work/stderr.txt")"; then
@@ -1588,6 +1200,8 @@ _claude_code_session() {
         return "$CLAUDE_LIMIT_STOP_RC"
     fi
 
+    { [[ $session_rc -eq 0 ]] && jq -e '.subtype == "success" and .is_error == false' <<< "${result:-null}" >/dev/null 2>&1; } \
+        || "$HPW_BIN" dispatcher rate-limit report --step "$label" <<< "$result_text"$'\n'"$(cat "$work/stderr.txt")" >&2 || true
     if [[ $session_rc -ne 0 ]]; then
         echo "[SESSION ERROR] $label: Claude Code exited with code $session_rc" >&2
         tail -n 5 "$work/stderr.txt" | jq -rR --arg tok "$token" 'split($tok) | join("[redacted]")' >&2 2>/dev/null || true
@@ -1605,190 +1219,86 @@ _claude_code_session() {
     jq -r --arg tok "$token" '(.result // "") | tostring | split($tok) | join("[redacted]")' <<< "$result"
 }
 
-# ─── Utility: subscription allowance check before a session start (#317) ────
-# Runs scripts/dispatcher-allowance.sh (ADR-012) and acts on its decision:
-#   exit 0 (start)  — return 0; the session starts as before.
-#   exit 1 (refuse) — before /implement: log [RESERVE SKIP] and write nothing;
-#                     the scheduler may choose the story again on a later run.
-#                     Before the /implement of a fix round (issue #293): log
-#                     [RESERVE SKIP] and write nothing. The resume pass tries
-#                     the fix round again on a later run.
-#                     Before /review: one comment on the
-#                     story naming the step, the window, the share left, the
-#                     reserve and the reset time; exit 0. A later poll tries it again.
-#   exit 2 (error)  — log [ALLOWANCE ERROR] and fail the job without a
-#                     dispatcher_error Slack message; after /implement, the
-#                     story gets the same comment with the reason.
-# Every non-start path sets DISPATCH_HANDLED=true and exits the script.
+# ─── Utility: the session-start gate (#317, #320, #682) ─────────────────────
+# Whether a session may start under the daily usage limit and the subscription allowance, and what a refusal
+# leaves, is decided by usage_gate.py (`hpw dispatcher usage-gate`, ADR-014 §2). Bash runs the readings
+# (scripts/dispatcher-usage-limit.sh, scripts/dispatcher-allowance.sh), prints and posts what the rule answers
+# and keeps the exit: every non-start path sets DISPATCH_HANDLED=true and exits the script (0 for a refusal, 1 for
+# an error). Only invoke_executor_command starts a session, so every start passes the same gate.
 
-allowance_comment() {
-    local step="$1" decision_json="$2"
-    jq -r --arg step "$step" --arg issue "$ISSUE_NUMBER" '
-        def line($name; $w): "- \($name): \($w.remaining_percent)% left, reserve \($w.reserve_percent)%, resets \($w.resets_at // "unknown")";
-        . as $d
-        | [ ["five-hour window", .five_hour], ["weekly window", .weekly] ]
-            | map(select(.[1].remaining_percent != null)) as $read
-        | ($read | map(select(.[1].remaining_percent < .[1].reserve_percent))) as $below
-        | (if $d.decision == "refuse"
-           then "/\($step) was not started for #\($issue): the subscription allowance is below the reserve the PO set."
-           else "/\($step) was not started for #\($issue): the subscription allowance could not be read, so nothing starts."
-           end) as $head
-        | ( if $d.decision == "refuse" and ($below | length) > 0 then $below
-            elif $d.decision == "refuse" then []
-            else $read end
-            | map(line(.[0]; .[1])) ) as $lines
-        | ["## Subscription allowance check", "", $head, ""]
-          + (if ($lines | length) > 0 then $lines + [""] else [] end)
-          + ["Reason: \($d.reason)", "",
-             "The story stays at its current step. The dispatcher tries /\($step) again on a later poll."]
-        | join("\n")' <<< "$decision_json"
+# usage_gate <operation> <facts-json> — USAGE_GATE_JSON holds the answer; fails (the caller stops, fail closed)
+# when the rule gives none.
+usage_gate() {
+    USAGE_GATE_JSON=$(DISPATCHER_LOGIN="${DISPATCHER_LOGIN:-}" CODEX_BOOKKEEPING_LOGIN="${CODEX_BOOKKEEPING_LOGIN:-}" \
+        "$HPW_BIN" dispatcher usage-gate "$1" --repo "$REPO" <<< "$2" 2>/dev/null) || true
+    jq -e '.action == "start" or .action == "stop"' <<< "$USAGE_GATE_JSON" >/dev/null 2>&1
 }
 
-# newest_own_comment_body <issue> — the body of the newest comment of the
-# dispatcher's own account (Block 2), empty when there is none or the comments
-# cannot be read (the caller then posts, as before).
-newest_own_comment_body() {
-    local own
-    own=$(bot_comments_json "$1" 2>/dev/null) || return 0
-    jq -r 'last | .body // ""' <<< "$own" 2>/dev/null || true
+# usage_gate_facts <step> <rc> <extra-json> — the facts every gate operation takes, plus the reading.
+usage_gate_facts() {
+    jq -nc --arg step "$1" --argjson rc "$2" --argjson extra "$3" --argjson issue "${ISSUE_NUMBER:-0}" \
+        --argjson fix "$($FIX_ROUND_SESSION && echo true || echo false)" \
+        --arg round "${RESUMED_ROUND:-}" --arg place "${RESUMED_ROUND_PLACE:-}" \
+        '{step: $step, rc: $rc, issue: $issue, fix_round: $fix, resumed_round: $round, resumed_place: $place} + $extra'
 }
 
-# Posts the allowance comment unless it is already the story's newest comment
-# for this step (issue #293): a resume entry is tried again on every run, and
-# a refusal that repeats must not add a comment each time.
-post_allowance_comment() {
-    local step="$1" decision_json="$2" newest
-    newest=$(newest_own_comment_body "$ISSUE_NUMBER")
-    if [[ "$newest" == "## Subscription allowance check"* \
-          && "$newest" == *"/$step was not started for #$ISSUE_NUMBER:"* ]]; then
-        echo "#$ISSUE_NUMBER: the allowance comment for /$step is already the newest comment; not posting it again"
-        return 0
+# usage_gate_apply [<issue>] — prints the lines the rule answered and posts its comment on the story.
+usage_gate_apply() {
+    local line
+    while IFS= read -r line; do echo "$line"; done < <(jq -r '.stdout[]?' <<< "$USAGE_GATE_JSON")
+    while IFS= read -r line; do echo "$line" >&2; done < <(jq -r '.stderr[]?' <<< "$USAGE_GATE_JSON")
+    if [[ "$(jq -r '.post' <<< "$USAGE_GATE_JSON")" == true ]]; then
+        post_comment "${1:-$ISSUE_NUMBER}" "$(jq -r '.comment' <<< "$USAGE_GATE_JSON")"
     fi
-    post_comment "$ISSUE_NUMBER" "$(allowance_comment "$step" "$decision_json")"
+}
+
+# usage_gate_stop <what> — a gate that gives no answer fails closed: the run stops with exit 1.
+usage_gate_stop() {
+    echo "[USAGE GATE ERROR] #$ISSUE_NUMBER: $1 gave no decision; starting nothing" >&2
+    DISPATCH_HANDLED=true
+    exit 1
 }
 
 check_subscription_allowance() {
-    local step="$1"
+    local step="$1" decision_json rc=0
     if $DRY_RUN; then
         echo "[DRY RUN] Would check subscription allowance before /$step"
         return 0
     fi
-
-    local decision_json rc=0
     decision_json=$(bash "$ALLOWANCE_SCRIPT") || rc=$?
-    [[ $rc -eq 0 ]] && return 0
-
-    if ! jq -e 'type == "object" and (.decision | type) == "string"' <<< "$decision_json" >/dev/null 2>&1; then
-        decision_json=$(jq -n --argjson rc "$rc" '{decision: "error", reason: "allowance check exited \($rc) without a decision", five_hour: {}, weekly: {}}')
-        rc=2
-    fi
-
     LAST_ACTION="allowance check before /$step for #$ISSUE_NUMBER"
-    if [[ $rc -eq 1 ]]; then
-        if [[ "$step" == "implement" ]] && $FIX_ROUND_SESSION; then
-            echo "[RESERVE SKIP] #$ISSUE_NUMBER: $RESUMED_ROUND not started; story stays in $RESUMED_ROUND_PLACE and the $RESUMED_ROUND is tried again on a later run"
-        elif [[ "$step" == "implement" ]]; then
-            echo "[RESERVE SKIP] #$ISSUE_NUMBER: /implement not started; the scheduler may choose the story again on a later poll"
-        else
-            echo "[RESERVE SKIP] #$ISSUE_NUMBER: /$step not started; commenting on the story"
-            post_allowance_comment "$step" "$decision_json"
-        fi
-        DISPATCH_HANDLED=true
-        exit 0
-    fi
-
-    echo "[ALLOWANCE ERROR] #$ISSUE_NUMBER: /$step not started: $(jq -r '.reason' <<< "$decision_json")" >&2
-    if [[ "$step" == "implement" ]] && $FIX_ROUND_SESSION; then
-        echo "#$ISSUE_NUMBER stays in $RESUMED_ROUND_PLACE; the $RESUMED_ROUND is tried again on a later run" >&2
-    elif [[ "$step" == "implement" ]]; then
-        echo "#$ISSUE_NUMBER: /implement not started; the scheduler may choose the story again on a later poll" >&2
-    else
-        post_allowance_comment "$step" "$decision_json"
-    fi
+    usage_gate allowance "$(usage_gate_facts "$step" "$rc" "$(jq -nc --arg t "$decision_json" '{decision_text: $t}')")" \
+        || usage_gate_stop "the allowance rule"
+    usage_gate_apply
+    [[ "$(jq -r '.action' <<< "$USAGE_GATE_JSON")" == start ]] && return 0
     DISPATCH_HANDLED=true
-    exit 1
+    exit "$(jq -r '.exit' <<< "$USAGE_GATE_JSON")"
 }
 
 # ─── Utility: usage limit before a session start (#320) ─────────────────────
-# The PO caps the sessions the dispatcher starts per UTC day with
-# USAGE_LIMIT_SESSIONS_PER_DAY (scripts/dispatcher-usage-limit.sh). Checked
-# before the allowance probe, so a stop by the limit spends no probe turn.
-#   exit 0 (start)  — return 0.
-#   exit 1 (refuse) — same placement as a refusal by the reserve: before
-#                     /implement the story goes back to "Ready for
-#                     implementation"; before a fix round it keeps its place
-#                     and nothing is written; before /review, /merge or
-#                     /cleanup one comment says so. The first stop of a UTC
-#                     day sets the step output usage_limit_reached=true, which
-#                     the workflow turns into one Slack notification. Exit 0:
-#                     no other session starts in this run.
-#   exit 2 (error)  — [USAGE LIMIT ERROR] from the script; fail the job without
-#                     a dispatcher_error Slack message.
-# The session is counted by record_session_start, just before it starts.
-
-usage_limit_comment() {
-    local step="$1" count="$2" limit="$3"
-    local head tail
-    if [[ -n "$limit" ]]; then
-        head="/$step was not started for #$ISSUE_NUMBER: the dispatcher has started $count of $limit sessions today, the daily limit the PO set. New sessions start again at 00:00 UTC."
-    else
-        head="/$step was not started for #$ISSUE_NUMBER: USAGE_LIMIT_SESSIONS_PER_DAY is not set or is not a whole number of zero or more, so nothing starts."
-    fi
-    tail="The story stays at its current step. The dispatcher tries /$step again on a later poll."
-    printf '## Usage limit\n\n%s\n\n%s\n' "$head" "$tail"
-}
-
-# Posts the comment unless it is already the story's newest comment for this
-# step: a resume entry is tried again on every run.
-post_usage_limit_comment() {
-    local step="$1" count="$2" limit="$3" newest
-    newest=$(newest_own_comment_body "$ISSUE_NUMBER")
-    if [[ "$newest" == "## Usage limit"* \
-          && "$newest" == *"/$step was not started for #$ISSUE_NUMBER:"* ]]; then
-        echo "#$ISSUE_NUMBER: the usage limit comment for /$step is already the newest comment; not posting it again"
-        return 0
-    fi
-    post_comment "$ISSUE_NUMBER" "$(usage_limit_comment "$step" "$count" "$limit")"
-}
+# The PO caps the sessions the dispatcher starts per UTC day with USAGE_LIMIT_SESSIONS_PER_DAY
+# (scripts/dispatcher-usage-limit.sh). Checked before the allowance probe, so a stop by the limit spends no probe
+# turn. The first stop of a UTC day sets the step output usage_limit_reached=true, which the workflow turns into one
+# Slack notification. The session is counted by record_session_start, just before it starts.
 
 check_usage_limit() {
-    local step="$1"
+    local step="$1" out rc=0
     if $DRY_RUN; then
         echo "[DRY RUN] Would check usage limit before /$step"
         return 0
     fi
-
-    local out rc=0 count="" limit=""
     out=$(bash "$USAGE_LIMIT_SCRIPT" check) || rc=$?
-    [[ $rc -eq 0 ]] && return 0
-    read -r count limit <<< "$out"
     LAST_ACTION="usage limit check before /$step for #$ISSUE_NUMBER"
-
-    if [[ $rc -eq 1 ]]; then
-        echo "[USAGE LIMIT SKIP] #$ISSUE_NUMBER: /$step not started; $count of $limit sessions today"
-        if [[ "$step" == "implement" ]] && $FIX_ROUND_SESSION; then
-            echo "#$ISSUE_NUMBER stays in $RESUMED_ROUND_PLACE; the $RESUMED_ROUND is tried again on a later run"
-        elif [[ "$step" == "implement" ]]; then
-            echo "#$ISSUE_NUMBER: /implement not started; the scheduler may choose the story again on a later poll"
-        else
-            post_usage_limit_comment "$step" "$count" "$limit"
-        fi
-        if bash "$USAGE_LIMIT_SCRIPT" notify-due && [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-            echo "usage_limit_reached=true" >> "$GITHUB_OUTPUT"
-        fi
-        DISPATCH_HANDLED=true
-        exit 0
-    fi
-
-    if [[ "$step" == "implement" ]] && $FIX_ROUND_SESSION; then
-        echo "#$ISSUE_NUMBER stays in $RESUMED_ROUND_PLACE; the $RESUMED_ROUND is tried again on a later run" >&2
-    elif [[ "$step" == "implement" ]]; then
-        echo "#$ISSUE_NUMBER: /implement not started; the scheduler may choose the story again on a later poll" >&2
-    else
-        post_usage_limit_comment "$step" "" ""
+    usage_gate usage-limit "$(usage_gate_facts "$step" "$rc" "$(jq -nc --arg o "$out" '{output: $o}')")" \
+        || usage_gate_stop "the usage limit rule"
+    usage_gate_apply
+    [[ "$(jq -r '.action' <<< "$USAGE_GATE_JSON")" == start ]] && return 0
+    if [[ "$(jq -r '.notify' <<< "$USAGE_GATE_JSON")" == true ]] \
+       && bash "$USAGE_LIMIT_SCRIPT" notify-due && [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+        echo "usage_limit_reached=true" >> "$GITHUB_OUTPUT"
     fi
     DISPATCH_HANDLED=true
-    exit 1
+    exit "$(jq -r '.exit' <<< "$USAGE_GATE_JSON")"
 }
 
 # Counts one session, just before it starts: after the usage limit and the
@@ -1893,99 +1403,44 @@ push_stopped_session_commits() {
 #   - the run exits 0 and starts no other session.
 # Only pushed commits survive a runner; the comment counts what was lost.
 
-paused_comment() {
-    local step="$1" target="$2" issue="$3" branch="$4" pr_number="$5" pr_head="$6" \
-          reset_ts="$7" unpushed="$8" dirty="$9" next="${10}" round="${11:-}" \
-          push_text="${12:-}" push_pushed="${13:-0}"
-    local reset_text="unknown — the dispatcher checks the allowance on every poll"
-    [[ -n "$reset_ts" ]] && reset_text=$(date -u -d "@$reset_ts" +%Y-%m-%dT%H:%MZ 2>/dev/null || echo "$reset_text")
-    local pr_text="no PR yet"
-    [[ -n "$pr_number" ]] && pr_text="#$pr_number, head \`${pr_head}\`"
-    local dirty_text="no uncommitted changes"
-    [[ "$dirty" == "true" ]] && dirty_text="uncommitted changes"
-    printf '## Paused at a provider usage limit\n\n'
-    printf -- '- Step: `/%s %s` for #%s%s\n' "$step" "$target" "$issue" "${round:+ ($round)}"
-    printf -- '- Branch: %s\n' "${branch:-unknown}"
-    printf -- '- PR: %s\n' "$pr_text"
-    printf -- '- Resets: %s\n' "$reset_text"
-    if [[ -n "$push_text" ]]; then
-        printf -- '- Pushed when the session stopped: %s, %s\n' "$push_text" "$dirty_text"
-        [[ "$push_pushed" -gt 0 ]] && printf -- '- pytest was not run on the pushed head; a draft PR with a red or missing pytest check is the normal state during implementation\n'
-        printf '\nOnly pushed commits survive; uncommitted changes are never committed or pushed and are redone by the next start.\n\n'
-    else
-        printf -- '- Not pushed when the session stopped: %s commit(s), %s\n\n' "$unpushed" "$dirty_text"
-        printf 'Only pushed commits survive; anything not pushed is redone by the next start.\n\n'
-    fi
-    printf 'Next: %s\n\nNo PO action is needed.\n' "$next"
+# pause_facts <step> <target> <issue> — the facts of the pause rule (usage_gate.py decide_pause) as one JSON object;
+# $PAUSE_PR_JSON and $PAUSE_HANDED_OFF are read from the caller.
+pause_facts() {
+    jq -nc --arg step "$1" --arg target "$2" --argjson issue "$3" --argjson pr "${PAUSE_PR_JSON:-null}" \
+        --arg branch "$PAUSE_BRANCH" --arg reset "${CLAUDE_LIMIT_RESET_TS:-}" --arg unpushed "$PAUSE_UNPUSHED" \
+        --argjson dirty "$PAUSE_DIRTY" --argjson conflict "$($CONFLICT_ROUND_SESSION && echo true || echo false)" \
+        --argjson fix "$($FIX_ROUND_SESSION && echo true || echo false)" --arg start_head "${FIX_ROUND_START_HEAD:-}" \
+        --arg push_text "$($SESSION_PUSH_RAN && echo "$SESSION_PUSH_TEXT")" --arg pushed "${SESSION_PUSH_PUSHED:-0}" \
+        --argjson handed_off "$PAUSE_HANDED_OFF" --argjson cont "${CONTINUE_PAUSE:-false}" '{
+            step: $step, target: $target, issue: $issue, branch: $branch, reset_ts: $reset, unpushed: ($unpushed | tonumber? // 0),
+            dirty: $dirty, conflict_round: $conflict, fix_round: $fix, fix_round_start_head: $start_head, continue_session: $cont,
+            pr_number: ($pr.number // ""), pr_head: ($pr.head.sha // ""), pr_draft: ($pr.draft // false),
+            push_text: $push_text, push_pushed: ($pushed | tonumber? // 0), handed_off: $handed_off}'
 }
 
 pause_at_usage_limit() {
     local step="$1" target="$2" issue="$3"
-    local pr_json pr_number pr_head branch unpushed dirty next reset_ts round=""
-    reset_ts="$CLAUDE_LIMIT_RESET_TS"
+    local PAUSE_PR_JSON PAUSE_BRANCH PAUSE_UNPUSHED PAUSE_DIRTY=false PAUSE_HANDED_OFF=false
     LAST_ACTION="pausing #$issue at a provider usage limit"
-    pr_json=$(find_linked_pr_json "$issue" 2>/dev/null || true)
-    pr_number=$(jq -r '.number // empty' <<< "${pr_json:-null}" 2>/dev/null || true)
-    pr_head=$(jq -r '.head.sha // empty' <<< "${pr_json:-null}" 2>/dev/null || true)
-    branch=$(jq -r '.head.ref // empty' <<< "${pr_json:-null}" 2>/dev/null || true)
-    [[ -n "$branch" ]] || branch=$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-    unpushed=$(unpushed_commit_count)
-    dirty=false
-    [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]] && dirty=true
+    PAUSE_PR_JSON=$(find_linked_pr_json "$issue" 2>/dev/null || true)
+    jq -e 'type == "object"' <<< "${PAUSE_PR_JSON:-null}" >/dev/null 2>&1 || PAUSE_PR_JSON=null
+    PAUSE_BRANCH=$(jq -r '.head.ref // empty' <<< "$PAUSE_PR_JSON" 2>/dev/null || true)
+    [[ -n "$PAUSE_BRANCH" ]] || PAUSE_BRANCH=$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+    PAUSE_UNPUSHED=$(unpushed_commit_count)
+    [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]] && PAUSE_DIRTY=true
 
-    if [[ "$step" == "implement" ]] && $CONFLICT_ROUND_SESSION; then
-        # Issue #449: a stopped conflict round is never resumed. This record is
-        # for the PO's information only: no status is written, and the
-        # dispatcher never reads it back.
-        round="conflict round"
-        next="the story stays where it is. The next run decides from the PR as it is then: a fresh conflict round while the PR still conflicts with main, or one blocker when the PR is clean but its head has no merge-owner evidence."
-    elif [[ "$step" == "implement" ]] && $FIX_ROUND_SESSION; then
-        next="the fix round is tried again on a later poll, once the usage limit and the allowance check allow it."
-        local handed_off=false
-        # Issue #446: a fix round that pushed a new head before the stop is
-        # finished here, from GitHub facts read now: merge owner for the new
-        # head, then the usual hand-off. Nothing is read back on a later run.
-        # A PR that is still a draft was re-drafted by the round and never made
-        # ready (its pytest check was not confirmed): the head is not ready for
-        # review, so nothing is recorded and no blocker is posted.
-        # Issue #447: the session may already have written "In review" before
-        # the stop; the hand-off leaves that status where it is.
-        if [[ -n "$FIX_ROUND_START_HEAD" && -n "$pr_head" && "${pr_head,,}" != "${FIX_ROUND_START_HEAD,,}" ]]; then
-          if [[ "$(jq -r '.draft // false' <<< "${pr_json:-null}" 2>/dev/null)" == "true" ]]; then
-            next="the fix round pushed head \`${pr_head}\` but the PR is still a draft, so the head is not ready for review: no merge owner is recorded and nothing is handed off. The unfinished handoff is not continued by this run."
-          else
-            FIX_ROUND_SESSION=false
-            record_merge_owner "$issue" "$FIX_ROUND_START_HEAD" || exit 1
-            hand_off_to_codex_review_loop "$FIX_ROUND_START_HEAD" "$FIX_ROUND_BLOCKER_BEFORE"
-            handed_off=true
-            FIX_ROUND_SESSION=true
-          fi
-        fi
-        # No board status is named: the board writer sets it after this run (issue #478).
-        if $handed_off; then
-            next="the fix round pushed head \`${pr_head}\` before the stop; it was recorded as the merge owner's head and handed off to the Codex review loop in this run. Codex reviews it, and any findings start a new fix round."
-        fi
-    elif [[ "$step" == "refine" ]]; then
-        next="a later \`--refine $issue\` starts a fresh session from the issue as it is on GitHub then, once the usage limit and the allowance check allow it. Nothing is written to the board."
-    elif [[ "$step" == "implement" ]]; then
-        next="/implement starts again for #$issue on a later poll, once the usage limit and the allowance check allow it, and continues on the existing branch and PR."
-    else
-        next="the story stays in \"In review\" and /$step is tried again on a later poll, once the usage limit and the allowance check allow it."
+    usage_gate pause "$(pause_facts "$step" "$target" "$issue")" || usage_gate_stop "the pause rule"
+    # Issue #446: a fix round that pushed a new head before the stop is finished here, from GitHub facts read now:
+    # merge owner for the new head, then the usual hand-off (issue #447: a status already written stays).
+    if [[ "$(jq -r '.handoff_due' <<< "$USAGE_GATE_JSON")" == true ]]; then
+        FIX_ROUND_SESSION=false
+        record_merge_owner "$issue" "$FIX_ROUND_START_HEAD" || exit 1
+        hand_off_to_codex_review_loop "$FIX_ROUND_START_HEAD" "$FIX_ROUND_BLOCKER_BEFORE"
+        FIX_ROUND_SESSION=true
+        PAUSE_HANDED_OFF=true
+        usage_gate pause "$(pause_facts "$step" "$target" "$issue")" || usage_gate_stop "the pause rule"
     fi
-
-    local body newest pr_text="no PR yet"
-    [[ -n "$pr_number" ]] && pr_text="#$pr_number, head \`$pr_head\`"
-    body=$(paused_comment "$step" "$target" "$issue" "$branch" "$pr_number" "$pr_head" "$reset_ts" "$unpushed" "$dirty" "$next" "$round" \
-        "$($SESSION_PUSH_RAN && echo "$SESSION_PUSH_TEXT")" "$SESSION_PUSH_PUSHED")
-    newest=$(newest_own_comment_body "$issue")
-    if [[ "$newest" == "## Paused at a provider usage limit"* \
-          && "$newest" == *"- Step: \`/$step $target\` for #$issue"* \
-          && "$newest" == *"- PR: $pr_text"* ]]; then
-        echo "#$issue: the pause record for /$step is already the newest comment; not posting it again"
-    else
-        post_comment "$issue" "$body" \
-            || echo "Warning: could not post the pause record on #$issue" >&2
-    fi
+    usage_gate_apply "$issue" || echo "Warning: could not post the pause record on #$issue" >&2
     DISPATCH_HANDLED=true
     echo "#$issue paused at a provider usage limit; no other session is started in this run"
     exit 0
@@ -2045,18 +1500,19 @@ invoke_executor_command() {
 
     local task_prompt
     task_prompt=$(sed "s/\$ARGUMENTS/$target_arg/g" "$command_file")
+    [[ "$slash_command" != implement ]] || task_prompt+=$'\n\n'"Session turn limit: $AGENT_MAX_TURNS; stop starting new work at turn $AGENT_TURN_HANDOFF."
 
     if $DRY_RUN; then
         echo "[DRY RUN] Would start Claude Code ($model) on the subscription for /$slash_command $target_arg"
         return 0
     fi
 
-    # Fail closed (issue #666): with no valid App token no session starts and
-    # the run stops red; a later run starts it once the token can be renewed.
+    # Fail closed (issue #666): with no valid App token no session starts and the run stops red; a later run starts it once the token can be renewed.
     app_token_require "/$slash_command #$target_arg" || exit 1
 
-    # Fail closed: a session that cannot be counted does not start.
+    # Fail closed: a session that cannot be counted, or an /implement start with no normal-flow trial record on #160 (issue #811, docs/NORMAL-FLOW-TRIAL.md), does not start.
     record_session_start || return 1
+    [[ "$slash_command" != implement ]] || "$HPW_BIN" dispatcher trial record --repo "$REPO" --story "$target_arg" --round "$($CONFLICT_ROUND_SESSION && echo conflict || { $FIX_ROUND_SESSION && echo resume || echo first; })" --turns "$AGENT_MAX_TURNS" --wallclock "$AGENT_MAX_WALLCLOCK_SECONDS" --allowance "$(jq -r '.action // empty' <<< "${USAGE_GATE_JSON:-}" 2>/dev/null)" >&2 || { echo "[TRIAL RECORD ERROR] the normal-flow trial record for /implement #$target_arg could not be written (the JSON result above names the cause) — starting no session" >&2; return 1; }
 
     case "$provider" in
         claude-code)
@@ -2072,13 +1528,8 @@ invoke_executor_command() {
 # ─── Utility: linked PR facts for the hand-off and resume entries (#293) ─────
 # Thin shims (ADR-014 §2) over the one linked-PR rule, `hpw dispatcher
 # in-flight linked` (inflight_linked in scripts/lib/in-flight.sh, issue #556).
-# find_linked_pr_json prints the linked open PR as one JSON object (number,
-# draft, head.sha), or nothing; it reads every page of the open PRs.
-# find_merged_linked_pr <issue> [<open-linked-pr-json>] prints the number of the
-# merged PR that closes the issue, looking at the 100 most recently updated
-# closed PRs, only when `hpw dispatcher in-flight plan` puts the story in the
-# finish step (issue #708): a story with an open linked PR is not finished.
-# Both return 1 when a read or the rule fails.
+# find_linked_pr_json prints the linked open PR (number, draft, head.sha), or nothing; find_merged_linked_pr
+# <issue> [<open-pr-json>] the merged one, when the plan puts the story in the finish step (#708). 1: a read failed.
 
 find_linked_pr_json() {
     local issue_num="$1" prs links
@@ -2117,14 +1568,8 @@ bookkeeping_login() {
     echo "$CODEX_BOOKKEEPING_LOGIN"
 }
 
-# fix_round_facts <issue> <pr> <head> — the one fix-round rule, `hpw dispatcher
-# in-flight fix-round` (in_flight.py decide_fix_round, issue #652), for PR <pr>
-# at <head>. Sets FIX_ROUND_JSON to its fields: `due` (the bookkeeping job's
-# findings marker names the head), `attempted` (the dispatcher's fix-round
-# attempt marker for the head holds and no newer findings marker supersedes
-# it), `start` (due and not attempted) and `heads` (every head with findings).
-# 0 when read; 3 when a login, the story's or the PR's comments cannot be read,
-# and FIX_ROUND_JSON is empty (fail closed: the caller decides nothing).
+# fix_round_facts <issue> <pr> <head> — FIX_ROUND_JSON from the one fix-round rule, `hpw dispatcher in-flight
+# fix-round` (in_flight.py decide_fix_round, #652); 3 with it empty when a login or the comments cannot be read.
 FIX_ROUND_JSON=""
 
 fix_round_facts() {
@@ -2146,133 +1591,13 @@ fix_round_facts() {
     FIX_ROUND_JSON="$out"
 }
 
-# ─── Utility: paginated project board fetch (D1 fix) ──────────────────────────
-# Walks every page of project items via cursor pagination (capped at 50 pages /
-# 5000 items as a runaway-loop safety valve) instead of the previous hard cap
-# of the first 100 items. Returns a BOARD_DATA-shaped JSON object:
-#   {data:{repository:{projectsV2:{nodes:[{id, fields:{nodes:[...]}, items:{nodes:[...]}}]}}}}
-# Project id and field definitions are captured from the first page only
-# (they do not vary per page).
-
-fetch_board_data() {
-    local cursor="" page_count=0 max_pages=50
-    local project_id="" page has_next
-    # Items accumulate on disk, not in a shell variable passed via --argjson:
-    # past ~100 project items (each carrying a full issue body) the growing
-    # JSON blob exceeds the OS argument-length limit ("Argument list too
-    # long"). jq reads file contents directly, which has no such limit.
-    local tmp_dir items_file fields_file page_file
-    tmp_dir="$(mktemp -d)"
-    items_file="$tmp_dir/items.json"
-    fields_file="$tmp_dir/fields.json"
-    echo '[]' > "$items_file"
-    echo '[]' > "$fields_file"
-
-    while :; do
-        page_count=$(( page_count + 1 ))
-        if [[ "$page_count" -gt "$max_pages" ]]; then
-            echo "Warning: hit ${max_pages}-page pagination cap ($((max_pages * 100)) items); board results may be incomplete." >&2
-            break
-        fi
-
-        if [[ -z "$cursor" ]]; then
-            page=$(board_gh api graphql -f query='
-            query($owner: String!, $repo: String!) {
-              repository(owner: $owner, name: $repo) {
-                projectsV2(first: 1) {
-                  nodes {
-                    id
-                    fields(first: 30) {
-                      nodes {
-                        ... on ProjectV2SingleSelectField { id name options { id name } }
-                      }
-                    }
-                    items(first: 100) {
-                      pageInfo { hasNextPage endCursor }
-                      nodes {
-                        id
-                        updatedAt
-                        content { ... on Issue { number title body updatedAt } }
-                        fieldValues(first: 20) {
-                          nodes {
-                            ... on ProjectV2ItemFieldSingleSelectValue {
-                              name
-                              field { ... on ProjectV2SingleSelectField { name } }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            ' -f owner="$OWNER" -f repo="$REPO_NAME") || { rm -rf "$tmp_dir"; return 1; }
-        else
-            page=$(board_gh api graphql -f query='
-            query($owner: String!, $repo: String!, $after: String) {
-              repository(owner: $owner, name: $repo) {
-                projectsV2(first: 1) {
-                  nodes {
-                    id
-                    fields(first: 30) {
-                      nodes {
-                        ... on ProjectV2SingleSelectField { id name options { id name } }
-                      }
-                    }
-                    items(first: 100, after: $after) {
-                      pageInfo { hasNextPage endCursor }
-                      nodes {
-                        id
-                        updatedAt
-                        content { ... on Issue { number title body updatedAt } }
-                        fieldValues(first: 20) {
-                          nodes {
-                            ... on ProjectV2ItemFieldSingleSelectValue {
-                              name
-                              field { ... on ProjectV2SingleSelectField { name } }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-            ' -f owner="$OWNER" -f repo="$REPO_NAME" -f after="$cursor") || { rm -rf "$tmp_dir"; return 1; }
-        fi
-
-        if [[ "$page_count" -eq 1 ]]; then
-            project_id=$(echo "$page" | jq -r '.data.repository.projectsV2.nodes[0].id // empty')
-            echo "$page" | jq -c '.data.repository.projectsV2.nodes[0].fields.nodes' > "$fields_file"
-        fi
-
-        page_file="$tmp_dir/page_${page_count}.json"
-        echo "$page" | jq '.data.repository.projectsV2.nodes[0].items.nodes' > "$page_file"
-        jq -s 'add' "$items_file" "$page_file" > "$tmp_dir/items_new.json"
-        mv "$tmp_dir/items_new.json" "$items_file"
-        rm -f "$page_file"
-
-        has_next=$(echo "$page" | jq -r '.data.repository.projectsV2.nodes[0].items.pageInfo.hasNextPage')
-        cursor=$(echo "$page" | jq -r '.data.repository.projectsV2.nodes[0].items.pageInfo.endCursor')
-
-        [[ "$has_next" == "true" ]] || break
-    done
-
-    jq -n --arg pid "$project_id" --slurpfile fields "$fields_file" --slurpfile items "$items_file" \
-        '{data:{repository:{projectsV2:{nodes:[{id:$pid, fields:{nodes:$fields[0]}, items:{nodes:$items[0]}}]}}}}'
-    rm -rf "$tmp_dir"
-}
-
 # ─── Refinement session (issue #319, F2.5) ───────────────────────────────────
 # --refine <n> starts one /refine session and ends the run. It reuses
 # invoke_executor_command(), so the usage limit, the allowance check, the token
 # cleaning and the session count are the implementation session's. It runs no
 # resume pass, no /implement, no branch, no push, no PR and no board write: the
-# /refine command writes the board status itself. A refinement decision blocker
-# answered with /unblock needs nothing here: a fresh session reads the answer.
-# The tier comes from the issue's type, not from its executor: label.
+# /refine command writes the board status itself. A decision blocker answered with /unblock needs
+# nothing here: a fresh session reads the answer. The tier comes from the issue's type, not its executor: label.
 
 # Executor tier of a refinement session by issue type (data, not logic): Epic and
 # Feature refinement slice scope and write criteria, the rest fills a known format.
@@ -2291,52 +1616,43 @@ refine_executor_label() {
     echo "${REFINE_TIER_BY_TYPE[$t]:-${REFINE_TIER_BY_TYPE[default]}}"
 }
 
-run_refine() {
-    local n="$REFINE_ISSUE" issue title labels native label rc=0
-    LAST_ACTION="refinement of #$n"
-    issue=$(gh api "repos/$REPO/issues/$n") || {
-        echo "Error: Could not fetch issue #$n from $REPO." >&2; exit 1; }
+# run_session_then_end <command> <n> <tag> [<label>] — one /<command> session for #n, then the run ends: the
+# refinement and the catch-all sort (issue #999) share it. No label: the refinement tier of the issue's type.
+run_session_then_end() {
+    local command="$1" n="$2" tag="$3" label="${4:-}" issue title rc=0
+    issue=$(gh api "repos/$REPO/issues/$n") || { echo "Error: Could not fetch issue #$n from $REPO." >&2; exit 1; }
     title=$(jq -r '.title // ""' <<< "$issue")
-    labels=$(jq -r '[.labels[].name] | join(" ")' <<< "$issue")
-    native=$(jq -r '.type.name? // ""' <<< "$issue")
-    label=$(refine_executor_label "$labels" "$native")
-    $DRY_RUN || echo "[REFINE] #$n: starting /refine on ${EXECUTOR_MODEL[$label]}"
-    invoke_executor_command "refine" "$n" "$label" || rc=$?
-    [[ $rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "refine" "$n" "$n"
+    [[ -n "$label" ]] || label=$(refine_executor_label "$(jq -r '[.labels[].name] | join(" ")' <<< "$issue")" \
+        "$(jq -r '.type.name? // ""' <<< "$issue")")
+    $DRY_RUN || echo "[$tag] #$n: starting /$command on ${EXECUTOR_MODEL[$label]}"
+    invoke_executor_command "$command" "$n" "$label" || rc=$?
+    [[ $rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "$command" "$n" "$n"
     if [[ $rc -ne 0 ]]; then
-        check_and_notify_decision_blocker "$n" "$title"
-        post_failed_session_blocker "$n" "$title" "refine"
-        DISPATCH_HANDLED=true
-        exit 1
+        notify_decision_blocker scan "$n" "$title"
+        post_failed_session_blocker "$n" "$title" "$command"; DISPATCH_HANDLED=true; exit 1
     fi
-    $DRY_RUN || echo "[REFINE] #$n: /refine finished"
-    notify_open_decision_blocker "$n" "$title"
-    drain_actionable_events
-    DISPATCH_HANDLED=true
-    exit 0
+    $DRY_RUN || echo "[$tag] #$n: /$command finished"
+    notify_decision_blocker open "$n" "$title"
+    drain_actionable_events; DISPATCH_HANDLED=true; exit 0
 }
+
+run_refine() { LAST_ACTION="refinement of #$REFINE_ISSUE"; run_session_then_end refine "$REFINE_ISSUE" REFINE; }
 
 # Before the refinement, the resume pass and the scheduler (issue #503): a
 # recorded failure stop ends the run here.
 check_failure_stop ""
 
-if [[ -n "$REFINE_ISSUE" ]]; then
-    run_refine
-fi
+[[ -z "$REFINE_ISSUE" ]] || run_refine
 
-# ─── Fetch project board data (paginated) ──────────────────────────────────────
-
-LAST_ACTION="fetching project board"
+# ─── Start check: the board exists and can be read (issue #779) ───────────────
+LAST_ACTION="checking project board"
 echo "Fetching project board..."
-BOARD_DATA=$(fetch_board_data) || {
-    echo "Error: Failed to fetch project board data." >&2; exit 1
-}
-
-PROJECT_ID=$(echo "$BOARD_DATA" | jq -r '.data.repository.projectsV2.nodes[0].id // empty')
-[[ -n "$PROJECT_ID" ]] || { echo "Error: No GitHub Projects (v2) board found on $REPO." >&2; exit 1; }
-
-# Issue #478: no Status option is required here. The dispatcher writes no
-# board status, and the board writer reports a missing option per item.
+"$HPW_BIN" dispatcher board check --repo "$REPO" >/dev/null || board_rc=$?
+case "${board_rc:-0}" in
+    0) ;;
+    1) echo "Error: No GitHub Projects (v2) board found on $REPO." >&2; exit 1 ;;
+    *) echo "Error: Failed to fetch project board data." >&2; exit 1 ;;
+esac
 
 # ─── Executable issue types (issue #256) ──────────────────────────────────────
 # Used by the resume pass below and by Step 1b.
@@ -2387,17 +1703,6 @@ admission_executor() {
     STORY_HAND_OFF_REVIEWER=$(jq -r '.hand_off // empty' <<< "$out")
 }
 
-# ─── Utility: board facts from the current $BOARD_DATA snapshot ──────────────
-
-# board_item_id_of <issue> — the board item of the issue, for the status writes
-# that stay until #461. No status is read: the item is looked up by number.
-board_item_id_of() {
-    local issue_num="$1"
-    echo "$BOARD_DATA" | jq -r --argjson n "$issue_num" '
-        [.data.repository.projectsV2.nodes[0].items.nodes[]
-         | select((.content | type) == "object" and .content.number == $n) | .id][0] // empty'
-}
-
 # ─── New work from the scheduler (issue #474, ADR-010) ───────────────────────
 # The scheduler (`hpw dispatcher scheduler next`, issue #473) decides which new
 # work starts; the dispatcher only acts on its result and reads no board
@@ -2444,7 +1749,7 @@ inflight_prepare() {
 }
 
 # Issues /implement was started for in this job. Carried across the
-# `exec bash "$0"` tail calls in the environment, like DISPATCH_JOB_START_TS, so
+# `exec bash` restarts in the environment, like DISPATCH_JOB_START_TS, so
 # the run never starts the same story twice when the facts lag behind.
 DISPATCH_RUN_STARTED_ISSUES="${DISPATCH_RUN_STARTED_ISSUES:-}"
 export DISPATCH_RUN_STARTED_ISSUES
@@ -2470,6 +1775,7 @@ ask_scheduler() {
 
 # next_new_work — ask the scheduler and act on its result. It returns only for
 # `implement #N`, with NEXT_ISSUE=N; the caller runs /implement #N.
+#   sort #N      → one /catch-all-sort session on claude-code-sonnet (issue #999), which ends the run
 #   refine #N    → one /refine session through run_refine(), which ends the run
 #   idle         → no new work, exit 0 (the run log has `[SCHEDULER] idle`)
 #   unreadable   → no new work, exit 0 (the run log has `[SCHEDULER] unreadable: ...`)
@@ -2479,10 +1785,14 @@ next_new_work() {
     echo "Asking the scheduler for new work..."
     ask_scheduler
     case "$SCHEDULER_RESULT" in
+        sort)
+            echo "Scheduler: sort #$SCHEDULER_ISSUE; one catch-all sort session, then the run ends."
+            ISSUE_NUMBER="$SCHEDULER_ISSUE" LAST_ACTION="catch-all sort of #$SCHEDULER_ISSUE"
+            run_session_then_end catch-all-sort "$SCHEDULER_ISSUE" SORT claude-code-sonnet
+            ;;
         refine)
             echo "Scheduler: refine #$SCHEDULER_ISSUE; one refinement session, then the run ends."
-            REFINE_ISSUE="$SCHEDULER_ISSUE"
-            ISSUE_NUMBER="$SCHEDULER_ISSUE"
+            REFINE_ISSUE="$SCHEDULER_ISSUE" ISSUE_NUMBER="$SCHEDULER_ISSUE"
             run_refine
             ;;
         implement)
@@ -2503,12 +1813,6 @@ next_new_work() {
 }
 
 # ─── Utility: /merge and /cleanup, shared by Steps E3/E4 and the resume pass ─
-# One merge attempt per PR head (issue #293): when /merge fails, the mid-cycle
-# blocker records the head it was tried on. The story stays in the merge step,
-# and the resume pass skips it until the PR has a new head or the PO posts a
-# standalone `/unblock` line after the blocker. Without this a blocked merge
-# would start a model session on every poll.
-
 # /merge and /cleanup start no model session (issue #264): the scripts decide
 # from GitHub and git facts alone, so there is no allowance check, no executor
 # budget increment and no executor tier. Their step-by-step parity with
@@ -2526,247 +1830,74 @@ run_phase_script() {
     bash "$script" "$@" --repo "$REPO"
 }
 
-# Merge ownership evidence (docs/MERGE-POLICY.md, issue #264): right after the
-# dispatcher's own /implement session, the PR carries a marker naming the head
-# that session produced. scripts/dispatcher-merge.sh merges only a head with
-# this marker on a comment of the dispatcher's own account, so a head pushed by
-# anyone else (a manual /implement, a human) is never merged by the dispatcher.
-merge_owner_marker() {
-    dispatcher_marker "action=merge-owner pr=$1 head=$2"
-}
+# The merge-owner marker (docs/MERGE-POLICY.md, #264): the only head scripts/dispatcher-merge.sh merges (merge_step.py → owner).
+merge_owner_marker() { dispatcher_marker "action=merge-owner pr=$1 head=$2"; }
 
+# Owner of what is posted when neither the marker nor its pending copy (#348) is written: merge_step.py owner_unwritten_post.
 record_merge_owner() {
-    local issue_num="$1" head_before="${2:-}" pr_json pr_number head_sha
+    local issue_num="$1" head_before="${2:-}" pr_json pr_number head_sha marker
     pr_json=$(find_linked_pr_json "$issue_num" 2>/dev/null) || pr_json=""
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json" 2>/dev/null)
-    head_sha=$(jq -r '.head.sha // empty' <<< "$pr_json" 2>/dev/null)
-    if [[ -z "$pr_number" || -z "$head_sha" ]]; then
-        echo "Warning: no linked PR head for #$issue_num; merge ownership not recorded (the merge will block)." >&2
-        return 0
-    fi
-    if [[ -n "$head_before" && "$head_sha" == "$head_before" ]]; then
-        echo "Note: /implement pushed no new head on PR #$pr_number; merge ownership not recorded for $head_sha." >&2
-        return 0
-    fi
-    local marker attempt
+    pr_number=$(jq -r '.number // empty' <<< "$pr_json" 2>/dev/null) head_sha=$(jq -r '.head.sha // empty' <<< "$pr_json" 2>/dev/null)
+    [[ -n "$pr_number" && -n "$head_sha" ]] || { echo "Warning: no linked PR head for #$issue_num; merge ownership not recorded (the merge will block)." >&2; return 0; }
+    [[ "$head_sha" != "$head_before" ]] || { echo "Note: /implement pushed no new head on PR #$pr_number; merge ownership not recorded for $head_sha." >&2; return 0; }
     marker=$(merge_owner_marker "$pr_number" "$head_sha")
-    for attempt in 1 2 3; do
-        post_comment "$pr_number" "$marker" 1 && return 0  # this loop is the retry
-        sleep "${COMMENT_RETRY_DELAY:-2}"
-    done
-    # Issue #348: leave the marker as an evidence-pending comment, so a later run
-    # posts it for exactly this head before the merge (ensure_merge_owner).
+    post_comment "$pr_number" "$marker" && return 0
     echo "Warning: could not record merge ownership on PR #$pr_number; recording it as pending for head ${head_sha:0:7}." >&2
-    local pending
-    pending=$(evidence_pending_comment "merge-owner" "$head_sha" "$marker")
-    for attempt in 1 2 3; do
-        post_comment "$pr_number" "$pending" 1 && return 0
-        sleep "${COMMENT_RETRY_DELAY:-2}"
-    done
-    # Neither form is on GitHub, so no later run could tell that this head is
-    # the session's own. Fail the run (an unexpected exit, so the dispatcher
-    # sends its dispatcher_error) instead of advancing without ownership.
-    echo "Error: could not record merge ownership or its pending copy on PR #$pr_number; stopping before the hand-off so the story does not advance without it." >&2
-    # Issue #540: say the true reason on the story now, with the marker the next run
-    # reads, so it does not post a neutral blocker that cannot know the cause.
-    local cause="${LAST_POST_CAUSE:-unknown}"
-    post_blocker_once "$issue_num" "${TARGET_TITLE:-}" "resource" \
-        "$(merge_owner_missing_marker "$pr_number" "$head_sha")" \
-        "the PO merges PR #$pr_number by hand with /merge $pr_number and then runs /cleanup $pr_number (docs/TAKEOVER-RULES.md → Merge Takeover)" \
-        "the merge-owner record could not be written for head ${head_sha:0:7} on PR #$pr_number (the dispatcher's own session pushed it, but the comment write failed after 6 attempts); cause: $cause; the dispatcher does not merge it" \
-        "/merge" "$pr_number" "Claude Code or Codex" \
-        "the PO runs /cleanup $pr_number (Merge Takeover)" \
-        || echo "Warning: could not post the merge-owner blocker on #$issue_num (${LAST_POST_CAUSE:-unknown})." >&2
+    post_comment "$pr_number" "$(evidence_pending_comment "merge-owner" "$head_sha" "$marker")" && return 0
+    merge_step owner --repo "$REPO" --issue "$issue_num" --pr "$pr_number" --head "$head_sha" --cause "${LAST_POST_CAUSE:-unknown}"
+    [[ -n "$MERGE_STEP_OUTCOME" ]] || { echo "Error: could not record merge ownership on PR #$pr_number; hpw could not compose its blocker." >&2; return 1; }
+    merge_step_post "$issue_num" || [[ $? -ne 3 ]] || echo "Warning: could not post the merge-owner blocker on #$issue_num (${LAST_POST_CAUSE:-unknown})." >&2
     return 1
 }
 
-# record_failed_session_owner <issue> <head-before> — issue #578 (E10, third case): a
-# dispatcher /implement session that exits non-zero may still have pushed a head. That head
-# is the dispatcher's own work, so it gets the merge-owner marker (or its evidence-pending
-# copy) after the failed-session blocker, and a continued session that pushes nothing still
-# reaches the merge. No new head: no marker. A write that fails never changes the failing
-# exit code of the run.
-record_failed_session_owner() {
-    record_merge_owner "$1" "${2:-}" || echo "Warning: the merge owner of the failed session's head on #$1 could not be recorded." >&2
-    return 0
-}
+# record_failed_session_owner <issue> <head-before> — #578: a failed /implement's own head gets the merge-owner record; never fails.
+record_failed_session_owner() { record_merge_owner "$1" "${2:-}" || echo "Warning: the merge owner of the failed session's head on #$1 could not be recorded." >&2; }
 
-# ensure_merge_owner <pr> <head> — before a merge: posts a pending owner marker
-# for exactly this head (issue #348). 0: go on to the merge script, which still
-# decides; 1: the marker is still missing, do not merge in this run.
+# ensure_merge_owner <pr> <head> — posts a pending owner marker for this head (#348); non-zero: still missing, no merge now.
 ensure_merge_owner() {
-    local pr_number="$1" head_sha="$2"
-    [[ -n "$head_sha" ]] || return 0
-    evidence_retry "$pr_number" "merge-owner" "pr$pr_number-${head_sha:0:7}" "$ISSUE_NUMBER" "$TARGET_TITLE" "$head_sha"
-    [[ $? -eq 0 ]]
+    [[ -z "$2" ]] || evidence_retry "$1" "merge-owner" "pr$1-${2:0:7}" "$ISSUE_NUMBER" "$TARGET_TITLE" "$2"
 }
 
-# po_merged_decision_pr <pr> — issue #505. 0 when PR <pr> is a decision-document
-# PR the PO merged by hand (ADR-011): /merge refuses it, so no `Merge gate:`
-# confirmation can exist. All three facts are read from GitHub now: the PR is
-# merged and its body closes this story, merged_by is DECISION_BLOCKER_PO_LOGIN,
-# and a changed file matches the decision-document rule of dispatcher-merge.sh
-# (same regex; keep the two in step). A failed read is not evidence: 1, with
-# the reason logged.
-po_merged_decision_pr() {
-    local pr_number="$1" facts files decision_files
-    if ! facts=$(gh api "repos/$REPO/pulls/$pr_number" --jq \
-        '[((.merged_at != null) | tostring), (.merged_by.login // ""),
-          (((.body // "") | ascii_downcase | test("(closes|fixes|resolves)[[:space:]]+#'"$ISSUE_NUMBER"'\\b")) | tostring)] | join("|")' 2>/dev/null); then
-        echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: PR #$pr_number could not be read for the PO-merge check; handled as an unconfirmed merge" >&2
-        return 1
-    fi
-    local merged merger closes
-    IFS='|' read -r merged merger closes <<< "$facts"
-    [[ "$merged" == "true" && "$closes" == "true" ]] || return 1
-    if [[ -z "$merger" ]]; then
-        echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: merged_by of PR #$pr_number is not readable; handled as an unconfirmed merge" >&2
-        return 1
-    fi
-    [[ -n "$DECISION_BLOCKER_PO_LOGIN" && "$merger" == "$DECISION_BLOCKER_PO_LOGIN" ]] || return 1
-    if ! files=$(gh api --paginate "repos/$REPO/pulls/$pr_number/files?per_page=100" --jq '.[].filename' 2>/dev/null); then
-        echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: the changed files of PR #$pr_number could not be read; handled as an unconfirmed merge" >&2
-        return 1
-    fi
-    # Source of the rule: scripts/dispatcher-merge.sh (decision documents, ADR-011).
-    decision_files=$(grep -E '^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$)' <<< "$files" || true)
-    [[ -n "$decision_files" ]]
-}
-
-# settle_merge_confirmation <pr> — after a completed merge: posts a pending
-# confirmation once. 0: the confirmation is on the PR (or nothing is pending),
-# cleanup may follow; 1: it is still missing. The story then stays in the merge step:
-# the next run retries it, and after the give-up blocker it waits for the PO.
+# Owner: merge_step.py decide_confirmation and confirmation_post (#681, #778). 0: cleanup may follow; 1: the confirmation
+# is still missing (the next run retries it); 2: retrying stopped, waiting for the PO's /unblock.
 settle_merge_confirmation() {
-    local pr_number="$1" rc own gave
-    evidence_retry "$pr_number" "merge-confirmation" "pr$pr_number" "$ISSUE_NUMBER" "$TARGET_TITLE"
-    rc=$?
-    [[ $rc -eq 0 ]] || return "$rc"
-    # No pending comment does not prove the confirmation exists: the merge
-    # script can fail after the merge before it wrote either (for example when
-    # the summary cannot be generated). Require the dispatcher's own
-    # confirmation (its exact `Merge gate:` line) on the PR.
-    if own=$(bot_comments_json "$pr_number") \
-        && jq -e 'any(.[]; ((.body // "") | contains("action=evidence-pending") | not)
-                           and ((.body // "") | test("(^|\n)Merge gate:")))' <<< "$own" >/dev/null; then
-        return 0
-    fi
-    # Issue #505: the PO merged a decision-document PR by hand; the dispatcher
-    # never merges it, so no confirmation is expected. No marker, no failure.
-    if po_merged_decision_pr "$pr_number"; then
-        echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: PR #$pr_number changes decision documents and the PO merged it; no merge confirmation from the dispatcher is expected"
-        return 0
-    fi
-    # The PO accepted the gap: the give-up blocker was posted and then unblocked.
-    gave=$(evidence_gave_up_marker "merge-confirmation-missing" "pr$pr_number")
-    if own=$(bot_comments_json "$ISSUE_NUMBER") \
-        && jq -e --arg g "$gave" 'any(.[]; (.body // "") | contains($g))' <<< "$own" >/dev/null \
-        && ! marker_holds "$ISSUE_NUMBER" "$gave" 0; then
-        echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: the missing merge confirmation on PR #$pr_number was waived with /unblock"
-        return 0
-    fi
-    # The give-up blocker stands: no further failure is recorded until /unblock.
-    if marker_holds "$ISSUE_NUMBER" "$gave" 0; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: PR #$pr_number is merged but carries no merge confirmation from the dispatcher; retrying stopped after $EVIDENCE_RETRY_MAX runs, waiting for a PO /unblock line"
-        return 2
-    fi
-    echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: PR #$pr_number is merged but carries no merge confirmation from the dispatcher; cleanup waits" >&2
-    evidence_record_failure "$ISSUE_NUMBER" "$TARGET_TITLE" "merge-confirmation-missing" "pr$pr_number" \
-        "the merge confirmation on PR #$pr_number (no confirmation and no pending text exist)" \
-        "$pr_number" "$(pr_merged_at "$pr_number")" merge-gate
-    rc=$?
-    return $(( rc == 0 ? 1 : rc ))
+    local pr_number="$1" rc=0
+    evidence_retry "$pr_number" "merge-confirmation" "pr$pr_number" "$ISSUE_NUMBER" "$TARGET_TITLE" || rc=$?
+    merge_step confirmation --repo "$REPO" --pr "$pr_number" --issue "$ISSUE_NUMBER" --retry-rc "$rc"
+    case "$MERGE_STEP_OUTCOME" in
+        "") echo "${LOG_PREFIX}[RESUME SKIP] #$ISSUE_NUMBER: the merge confirmation on PR #$pr_number could not be decided; cleanup waits for the next run" >&2
+            return $(( rc == 0 ? 1 : rc )) ;;
+        *) merge_step_post "$ISSUE_NUMBER" ;;
+    esac
 }
 
-# evidence_is_pending <target> <item> — 0 when the dispatcher's own account left
-# an evidence-pending comment for <item> on <target>.
-evidence_is_pending() {
-    local own
-    own=$(bot_comments_json "$1") || return 1
-    jq -e --arg m "action=evidence-pending item=$2 " \
-        'any(.[]; (.body // "") | contains($m))' <<< "$own" >/dev/null
-}
+merge_attempt_marker() { build_attempt_marker merge "$1" "$2"; }
 
-pr_is_merged() {
-    [[ "$(gh api "repos/$REPO/pulls/$1" --jq '(.merged_at != null) | tostring' 2>/dev/null)" == "true" ]]
-}
-
-merge_attempt_marker() {
-    build_attempt_marker merge "$1" "$2"
-}
-
-# decision_files_text <space-separated files> — the first 5 files, then
-# "and <k> more", so the Slack text cap never cuts the PR number or the
-# instruction (issue #502).
-decision_files_text() {
-    local -a list
-    read -r -a list <<< "$1"
-    local n=${#list[@]} shown
-    if (( n > 5 )); then
-        shown="${list[*]:0:5}"
-        shown="${shown// /, }, and $((n - 5)) more"
-    else
-        shown="${list[*]}"
-        shown="${shown// /, }"
-    fi
-    printf '%s' "$shown"
-}
-
+# Owner: merge_step.py decide_merge and merge_post (#681, #778): the outcome after the merge script and what is posted.
 run_merge_or_block() {
-    local pr_number="$1" head_sha="$2" marker=""
-    [[ -n "$head_sha" ]] && marker=$(merge_attempt_marker "$pr_number" "$head_sha")
+    local pr_number="$1" head_sha="$2" merge_err merge_rc=0
     LAST_ACTION="running the merge script for PR #$pr_number"
-    # The script's stderr is kept for the decision-document blocker (issue #502)
-    # and passed on unchanged.
-    local merge_err merge_rc=0
-    merge_err=$(mktemp) || merge_err=/dev/null
-    run_phase_script "$MERGE_SCRIPT" "/merge" --pr "$pr_number" 2>"$merge_err" || merge_rc=$?
-    [[ "$merge_err" == /dev/null ]] || cat "$merge_err" >&2
-    if [[ $merge_rc -ne 0 ]]; then
-        # The script exits 1 after a completed merge only when the confirmation
-        # comment was not posted. That is not a merge blocker (#348): the
-        # evidence-pending comment it left is retried by settle_merge_confirmation.
-        # Only when the script left the pending comment: a failure before it
-        # (for example the summary generation) must still block.
-        if pr_is_merged "$pr_number" && evidence_is_pending "$pr_number" "merge-confirmation"; then
-            echo "${LOG_PREFIX}[RESUME] #$ISSUE_NUMBER: PR #$pr_number is merged but its confirmation comment was not posted; retried on a later run"
-            return 0
-        fi
-        if [[ $merge_rc -eq 3 ]]; then
-            # Exit 3: the PR changes decision documents; the PO merges it
-            # personally (ADR-011). A planned step, not a failure (issue #502).
-            local files cause
-            files=$(sed -n 's/^.*Files: //p' "$merge_err" | head -n 1)
-            files=$(decision_files_text "$files")
-            cause="PR #$pr_number changes decision documents (ADR-011): ${files:-(files not reported)}. The PO reviews and merges it personally in GitHub. This is a planned step, not a failure."
-            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "merge" "$marker" "$cause" \
-                "The PO has reviewed and merged PR #$pr_number in GitHub, then replies with a line that is exactly /unblock." \
-                "waiting for the PO to review and merge PR #$pr_number; the story stays in the merge step" \
-                "/unblock" "$ISSUE_NUMBER" "a reply on GitHub" \
-                "the dispatcher continues after the PO has reviewed and merged PR #$pr_number in GitHub"
-        else
-            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "merge" "$marker" "" "" "" \
-                "/merge" "$pr_number"
-        fi
-        [[ "$merge_err" == /dev/null ]] || rm -f "$merge_err"
-        DISPATCH_HANDLED=true
-        exit 1
-    fi
+    merge_err=$(mktemp) || merge_err=/dev/null  # its Files: line names the decision documents (#502); passed on unchanged
+    run_phase_script "$MERGE_SCRIPT" "/merge" --pr "$pr_number" 2>"$merge_err" || merge_rc=$?; cat "$merge_err" >&2
+    merge_step merge --repo "$REPO" --pr "$pr_number" --merge-rc "$merge_rc" --issue "$ISSUE_NUMBER" --head "$head_sha" --files-from "$merge_err"
     [[ "$merge_err" == /dev/null ]] || rm -f "$merge_err"
-    echo "✓ /merge completed for PR #$pr_number"
+    if [[ -z "$MERGE_STEP_OUTCOME" ]]; then  # the rule cannot be asked: exit 0 is still a completed merge, else the merge blocker
+        (( merge_rc != 0 )) || { echo "Warning: the merge-step rule could not be read for PR #$pr_number; the merge script exited 0, so the merge is complete." >&2
+                                 echo "✓ /merge completed for PR #$pr_number"; return 0; }
+        post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" merge "$([[ -z "$head_sha" ]] || merge_attempt_marker "$pr_number" "$head_sha")" "" "" "" "/merge" "$pr_number" || true
+    elif merge_step_post "$ISSUE_NUMBER" merge; then return 0; fi
+    DISPATCH_HANDLED=true; exit 1
 }
 
-# cleanup_evidence_recorded <issue> — 0 when the dispatcher's own account left
-# the cleanup closing summary on the story, or left its pending copy and the
-# story carries the label that leads a later run back to it.
+# cleanup_evidence_recorded <issue> — 0 when the closing summary is on the story, or its pending
+# copy is and the label is now written (the rule: cleanup_retry.py decide_cleanup).
 cleanup_evidence_recorded() {
-    local own
-    own=$(bot_comments_json "$1") || return 1
-    if jq -e 'any(.[]; (.body // "") | test("(^|\n)Command: cleanup\n"))' <<< "$own" >/dev/null; then
-        return 0
-    fi
-    jq -e 'any(.[]; (.body // "") | contains("action=evidence-pending item=cleanup-summary "))' <<< "$own" >/dev/null \
-        && label_pending_cleanup "$1"
+    local rc=0
+    cleanup_retry outcome --repo "$REPO" --issue "$1"
+    [[ "$CLEANUP_RETRY_OUTCOME" == label_pending ]] || { [[ "$CLEANUP_RETRY_OUTCOME" == recorded ]]; return; }
+    label_pending_cleanup "$1" || rc=$?
+    cleanup_retry outcome --repo "$REPO" --issue "$1" --label-rc "$rc"
+    [[ "$CLEANUP_RETRY_OUTCOME" == recorded ]]
 }
 
 finish_story() {
@@ -2778,10 +1909,8 @@ finish_story() {
     # Cleanup failure is non-fatal: the PR is merged; log and continue to loop.
     if ! run_phase_script "$CLEANUP_SCRIPT" "/cleanup" --issue "$ISSUE_NUMBER"; then
         echo "Warning: /cleanup failed for #$ISSUE_NUMBER; the PR is merged but cleanup did not complete." >&2
-        # Issue #348: when neither the closing summary nor its labelled pending
-        # text is on the story, nothing leads a later run back to it. While the
-        # story stays open with its merged PR, the finish step of the next run
-        # (scripts/lib/in-flight.sh) reruns cleanup, until the give-up limit.
+        # Issue #348: with neither the summary nor its labelled pending text on the story, the finish
+        # step of the next run (scripts/lib/in-flight.sh) reruns cleanup, until the give-up limit.
         if ! cleanup_evidence_recorded "$ISSUE_NUMBER"; then
             local rc=0 merged_pr merged_at=""
             merged_pr=$(find_merged_linked_pr "$ISSUE_NUMBER" 2>/dev/null || true)
@@ -2803,30 +1932,8 @@ finish_story() {
 }
 
 # ─── Utility: hand a story to the Codex review loop after /implement (#293) ──
-# For a story whose first executor has a CODEX_REVIEW_LOOP_ROUTING row
-# (admission.py review_path, #709). The outcome is the one rule
-# session_blocker.py post_implement_outcome (#709); this shim reads its facts
-# and keeps the writes and the exit code. The
-# dispatcher starts no /review session, adds nothing to a review budget and
-# posts no review request (/implement posts it, issue #292). It writes no board
-# status (issue #478): the non-draft PR is the fact the board writer shows as
-# "In review" in the same run. It only checks the session's outcome:
-#   - no linked open PR, or a draft PR: mid-cycle blocker for /implement,
-#     exit 1;
-#   - a fix round that is due on the head the PR already had before the
-#     session means the session pushed no commit. The blocker records that
-#     head, so the same findings do not start a session on every poll. This
-#     holds whatever status the session left the story in. Exceptions (issue
-#     #357, session_blocker.py no_push_round_expected): a round that declared a decision
-#     blocker, and the post-waiver round once the session has posted a review
-#     request after the PO's /unblock; the post-waiver round without that
-#     request gets a blocker naming the missing request;
-#   - a fix round that is due on a new head means Codex answered, and the
-#     bookkeeping job acted, while the session was still running. Nothing is
-#     written and nothing is recorded: the next run starts that fix round.
-#
-# Argument: the PR head before the /implement session, or empty when the story
-# had no open PR then.
+# Argument: the PR head before the /implement session, or empty when the story had no open PR then. The dispatcher starts no
+# /review session and writes no board status (issue #478).
 
 continue_attempt_marker() {
     dispatcher_marker "action=continue-attempt pr=$1 head=$2"
@@ -2836,11 +1943,7 @@ fix_round_attempt_marker() {
     dispatcher_marker "action=fix-round-attempt pr=$1 head=$2"
 }
 
-# A pending hand-off is matched by PR, not by head. Since issue #478 no new
-# pending marker is posted (no status write can fail); one left by an earlier
-# run is cancelled by the "done" marker the resume pass posts, so it is
-# completed once. hand_off_pending_marker is the marker those runs wrote; the
-# one rule (in_flight.py hand_off_pending) matches it up to `head=`.
+# The pending marker runs before #478 wrote; the rule is in_flight.py hand_off_pending (matched by PR, not head).
 hand_off_pending_marker() {
     dispatcher_marker "action=hand-off-pending pr=$1 head=$2"
 }
@@ -2849,47 +1952,32 @@ hand_off_done_marker() {
     dispatcher_marker "action=hand-off-done pr=$1"
 }
 
-# hand_off_pending_facts <issue> <pr> — the one pending hand-off rule, `hpw
-# dispatcher in-flight hand-off` (in_flight.py hand_off_pending, issue #648),
-# for PR <pr> on story <issue>: the newest own pending marker for the PR, any
-# head, with no later done marker and no later PO /unblock. Sets HAND_OFF_JSON
-# to its fields (`pending`, `word`, `pending_at`). 0 when read; 3 when the
-# login or the story's comments cannot be read, and HAND_OFF_JSON is empty
-# (fail closed: the caller completes nothing).
+# hand_off_pending_facts <issue> <pr> — sets HAND_OFF_JSON from `hpw dispatcher in-flight hand-off` (in_flight.py
+# hand_off_pending, #648); 3 with HAND_OFF_JSON empty when the login or the comments cannot be read (fail closed).
 HAND_OFF_JSON=""
 
 hand_off_pending_facts() {
-    local issue_num="$1" pr_number="$2" story_comments out
+    local issue_num="$1" pr_number="$2" story_comments
     HAND_OFF_JSON=""
     resolve_dispatcher_login || return 3
     story_comments=$(gh api --paginate "repos/$REPO/issues/$issue_num/comments?per_page=100" 2>/dev/null \
         | jq -s 'add // []') || return 3
     # The comment list goes through stdin, not the argument list, so a long thread fits.
-    out=$(jq -c --argjson pr "$pr_number" '{pr: {number: $pr}, story_comments: .}' <<< "$story_comments" \
+    HAND_OFF_JSON=$(jq -c --argjson pr "$pr_number" '{pr: {number: $pr}, story_comments: .}' <<< "$story_comments" \
         | "$HPW_BIN" dispatcher in-flight hand-off --dispatcher "${DISPATCHER_MARKER_LOGINS:-$DISPATCHER_LOGIN}" \
-            2>/dev/null) || return 3
-    HAND_OFF_JSON="$out"
+            2>/dev/null) || { HAND_OFF_JSON=""; return 3; }
 }
 
-# complete_pending_hand_off <issue> <item-id> <pr> <draft> — posts the "done"
-# marker for a story whose earlier hand-off is still pending (a marker left by
-# a run before issue #478, when the "In review" write failed). No board status
-# is written: the board writer shows the non-draft PR as "In review". Does
-# nothing when the PR is a draft, when the one rule (hand_off_pending_facts)
-# finds no pending hand-off, or when its facts cannot be read. A story it
-# handled is not started as new work in this run; when the marker cannot be
-# posted the story is also kept out of the next-story search.
+# complete_pending_hand_off <issue> <pr> <draft> — posts the done marker when the rule, read again, still
+# finds the hand-off pending on a ready PR (in_flight.py hand_off_pending; DISPATCHER-DECISIONS.md → hand-off step).
 HAND_OFF_RESUMED_ISSUES=""
 
 complete_pending_hand_off() {
-    local issue_num="$1" item_id="$2" pr_number="$3" pr_draft="$4"
+    local issue_num="$1" pr_number="$2" pr_draft="$3"
     [[ "$pr_draft" != "true" ]] || return 0
-    if ! hand_off_pending_facts "$issue_num" "$pr_number"; then
-        echo "Warning: could not read the hand-off markers on #$issue_num; treating them as absent." >&2
-        return 0
-    fi
+    hand_off_pending_facts "$issue_num" "$pr_number" \
+        || { echo "Warning: could not read the hand-off markers on #$issue_num; treating them as absent." >&2; return 0; }
     [[ "$(jq -r '.pending' <<< "$HAND_OFF_JSON")" == "true" ]] || return 0
-
     echo "${LOG_PREFIX}[RESUME] #$issue_num: completing the hand-off on PR #$pr_number"
     HAND_OFF_RESUMED_ISSUES="${HAND_OFF_RESUMED_ISSUES:+$HAND_OFF_RESUMED_ISSUES }$issue_num"
     if post_comment "$issue_num" "## Recovery Comment
@@ -2905,13 +1993,8 @@ $(hand_off_done_marker "$pr_number")"; then
     return 0
 }
 
-# no_push_round_facts <blocker-before> <pr> — prints the inputs of the one
-# no-push round rule (session_blocker.py no_push_round_expected, issues #357
-# and #709) as one JSON object: the story's latest decision blocker and, once
-# the PO's /unblock follows it, the bookkeeping job's findings markers on the
-# PR and the PR's comments (the rule recognizes a review request with
-# review_policy.is_codex_review_request). A read that fails leaves its field
-# null: no blocker or no markers expect nothing, no PR comments hold no request.
+# no_push_round_facts <blocker-before> <pr> — the inputs of session_blocker.py no_push_round_expected (#357, #709) as one JSON
+# object; a read that fails leaves its field null (no blocker or markers expect nothing, no PR comments hold no request).
 no_push_round_facts() {
     local blocker_before="$1" pr_number="${2:-}" blocker markers=null comments=null
     blocker=$(latest_decision_blocker_json "$ISSUE_NUMBER") || blocker=null
@@ -2926,122 +2009,47 @@ no_push_round_facts() {
         "$(jq -Rn --arg b "$blocker_before" '$b')" "${markers:-null}" "${comments:-null}"
 }
 
+# Owner: session_blocker.py post_implement_outcome (#709, #777): the outcome and what is posted for it (log, note,
+# blocker). This shim reads the facts, posts what the rule returns and keeps the exit code; an answer it cannot read fails closed.
 hand_off_to_codex_review_loop() {
-    local head_before="${1:-}" blocker_before="${2:-}"
-    local reviewer="$STORY_HAND_OFF_REVIEWER"
-    local pr_json pr_number pr_draft pr_head pr_fact=null session=null conflicts=false due=false no_push=null out outcome
-    LAST_ACTION="hand-off to the Codex review loop for #$ISSUE_NUMBER"
+    local head_before="${1:-}" blocker_before="${2:-}" reviewer="$STORY_HAND_OFF_REVIEWER" pr_json pr_number pr_draft pr_head
+    local pr_fact=null check_runs=null session=null conflicts=false due=false no_push=null out post note blocker push_state=""; LAST_ACTION="hand-off to the Codex review loop for #$ISSUE_NUMBER"
     pr_json=$(find_linked_pr_json "$ISSUE_NUMBER")
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json")
-    pr_draft=$(jq -r '.draft // false' <<< "$pr_json")
-    pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
-
-    if $DRY_RUN; then
-        local pr_label="the PR /implement opens"
-        [[ -n "$pr_number" ]] && pr_label="PR #$pr_number"
-        echo "[DRY RUN] Would hand #$ISSUE_NUMBER to the Codex review loop ($reviewer) on $pr_label: no /review session and no board status write"
-        return 0
-    fi
-
-    # The facts of the one outcome rule (session_blocker.py post_implement_outcome, issue #709): with no PR, the
-    # story's own open Blocked Declaration (#533) or finding (#507), unreadable as null (fail closed: a blocker);
-    # with a draft PR, whether it conflicts with main; with a ready PR, the findings on its head (the one
-    # fix-round rule, #652; facts that cannot be read count as no findings) and the no-push round inputs.
+    pr_number=$(jq -r '.number // empty' <<< "$pr_json") pr_draft=$(jq -r '.draft // false' <<< "$pr_json") pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
+    $DRY_RUN && { echo "[DRY RUN] Would hand #$ISSUE_NUMBER to the Codex review loop ($reviewer) on ${pr_number:+PR #$pr_number}$([[ -n "$pr_number" ]] || echo 'the PR /implement opens'): no /review session and no board status write"; return 0; }
     if [[ -z "$pr_number" ]]; then
         session=$(DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" \
             "$HPW_BIN" dispatcher session-blocker read --repo "$REPO" --issue "$ISSUE_NUMBER" 2>/dev/null) || session=null
     else
-        pr_fact=$(jq -nc --argjson n "$pr_number" --arg d "$pr_draft" --arg h "$pr_head" \
-            '{number: $n, draft: ($d == "true"), head: $h}')
+        pr_fact=$(jq -c '{number, draft: (.draft // false), head: .head.sha}' <<< "$pr_json")
         if [[ "$pr_draft" == "true" ]]; then
-            pr_conflicts_with_main "$pr_number" && conflicts=true
+            pr_conflicts_with_main "$pr_number" && conflicts=true; check_runs=$(inflight_get_check_runs "$pr_head" 2>/dev/null | jq -c . 2>/dev/null) || true; push_stopped_session_commits "$ISSUE_NUMBER"; push_state="$SESSION_PUSH_STATE"; [[ "$SESSION_PUSH_PUSHED" -eq 0 ]] || record_merge_owner "$ISSUE_NUMBER" "$pr_head" || true  # E11 (#813): the pushed head gets its merge owner
+            session=$(DECISION_BLOCKER_PO_LOGIN="${DECISION_BLOCKER_PO_LOGIN:-}" "$HPW_BIN" dispatcher session-blocker read --repo "$REPO" --issue "$ISSUE_NUMBER" --pr "$pr_number" 2>/dev/null) || session=null
         elif [[ -n "$pr_head" ]] && fix_round_facts "$ISSUE_NUMBER" "$pr_number" "$pr_head"; then
             due=$(jq -r '.due == true' <<< "$FIX_ROUND_JSON")
             if $due; then no_push=$(no_push_round_facts "$blocker_before" "$pr_number"); fi
         fi
     fi
-    out=$(printf '{"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s}' "${pr_fact:-null}" \
-            "$(jq -Rn --arg h "$head_before" '$h')" "${session:-null}" "$conflicts" "$due" "${no_push:-null}" \
+    out=$(printf '{"issue":%s,"reviewer":%s,"executor":%s,"pr":%s,"head_before":%s,"session":%s,"conflicts":%s,"due":%s,"no_push":%s,"push_state":%s,"check_runs":%s}' \
+            "$ISSUE_NUMBER" "$(jq -Rn --arg r "$reviewer" '$r')" "$(jq -Rn --arg e "${EXECUTOR_LABEL:-}" '$e')" "$pr_fact" "$(jq -Rn --arg h "$head_before" '$h')" \
+            "$session" "$conflicts" "$due" "$no_push" "$(jq -Rn --arg p "$push_state" '$p')" "${check_runs:-null}" \
         | "$HPW_BIN" dispatcher session-blocker outcome 2>/dev/null) || true
-    outcome=$(jq -r 'select(.ok == true) | .outcome // empty' <<< "$out" 2>/dev/null) || outcome=""
-
-    case "$outcome" in
-        open_blocker)
-            echo "[HANDOFF] #$ISSUE_NUMBER: /implement ended without a PR; open Blocked Declaration (Type: $(jq -r '.type' <<< "$session")) from $(jq -r '.declared_by' <<< "$session"): $(jq -r '.url' <<< "$session"); no dispatcher blocker"
-            return 0 ;;
-        finding)
-            echo "[HANDOFF] #$ISSUE_NUMBER: /implement ended without a PR; finding recorded in $(jq -r '.url' <<< "$session"); no dispatcher blocker, ready to read and close"
-            return 0 ;;
-        no_pr)
-            echo "Error: No linked open PR found for #$ISSUE_NUMBER after /implement." >&2
-            post_failed_session_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" ;;
-        draft_conflict)
-            echo "Error: PR #$pr_number for #$ISSUE_NUMBER is still a draft after /implement: it conflicts with main, so no CI run can start." >&2
-            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" "" \
-                "PR #$pr_number conflicts with main (merge conflict with main); GitHub starts no CI run for a conflicting PR, so the required pytest check cannot run until it is resolved" \
-                "the PR branch is merged with main and the conflict resolved" "" \
-                "/implement" "$ISSUE_NUMBER" "Claude Code or Codex" \
-                "the PR conflict with main is resolved on the PR branch; the PO then replies /unblock on #$ISSUE_NUMBER and the dispatcher resumes the story" ;;
-        draft)
-            echo "Error: PR #$pr_number for #$ISSUE_NUMBER is still a draft after /implement." >&2
-            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" ;;
-        waits_for_po|hand_off)
-            # A round with only Out of scope findings (the session declared a decision blocker) or the post-waiver
-            # round (the PO's /unblock follows the blocker) pushes nothing by design (issue #357). Record the
-            # attempt so the round does not start again on this head.
-            if [[ "$outcome" == waits_for_po || "$(jq -r '.attempt == true' <<< "$out")" == "true" ]]; then
-                post_comment "$ISSUE_NUMBER" "Dispatcher: /implement completed on PR #$pr_number at head ${pr_head:0:7} without a new commit ($(jq -r '.reason' <<< "$out")); no further fix round starts on this head until the PR has a new head or the PO posts /unblock.
-
-$(fix_round_attempt_marker "$pr_number" "$pr_head")" \
-                    || echo "Warning: could not record the fix-round attempt for PR #$pr_number head ${pr_head:0:7}; the next run may start the round again." >&2
-            fi
-            if [[ "$outcome" == waits_for_po ]]; then
-                echo "#$ISSUE_NUMBER: the round pushed nothing and waits for the PO's decision."
-                echo "[HANDOFF] #$ISSUE_NUMBER: waiting for the PO on PR #$pr_number; no review request, no status change"
-                return 0
-            fi
-            # The non-draft PR keeps the story out of new work (scripts/lib/in-flight.sh), so no status write is
-            # needed to stop a second /implement (issue #478).
-            if [[ "$(jq -r '.due == true' <<< "$out")" == "true" ]]; then
-                echo "#$ISSUE_NUMBER: findings are already recorded for the new head ${pr_head:0:7}; the next run starts the fix round."
-            fi
-            echo "[HANDOFF] #$ISSUE_NUMBER: handed to the Codex review loop ($reviewer) on PR #$pr_number; no /review session started"
-            return 0 ;;
-        missing_request)
-            echo "Error: the post-waiver /implement for #$ISSUE_NUMBER pushed nothing and posted no review request on PR #$pr_number after the PO's /unblock." >&2
-            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" \
-                "$(fix_round_attempt_marker "$pr_number" "$pr_head")" \
-                "the post-waiver /implement pushed no commit and posted no review request on PR #$pr_number after the PO's /unblock; the latest Codex result on head ${pr_head:0:7} is still the waived findings" \
-                "a review request for head ${pr_head:0:7} is posted on PR #$pr_number and the PO posts /unblock" "" \
-                "/implement" "$ISSUE_NUMBER" "Claude Code or Codex" \
-                "the review request for head ${pr_head:0:7} is posted on PR #$pr_number; the PO then replies /unblock on #$ISSUE_NUMBER and the dispatcher resumes the story" ;;
-        pushed_nothing)
-            echo "Error: /implement for #$ISSUE_NUMBER pushed no new commit to PR #$pr_number; the findings recorded for head ${pr_head:0:7} are still open." >&2
-            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" \
-                "$(fix_round_attempt_marker "$pr_number" "$pr_head")" ;;
-        *)
-            # The rule could not decide: fail closed with a blocker, as for any unreadable outcome.
-            echo "Error: hpw dispatcher session-blocker outcome could not decide the end of /implement for #$ISSUE_NUMBER." >&2
-            post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" ;;
-    esac
-    DISPATCH_HANDLED=true
-    exit 1
+    post=$(jq -cen 'inputs | select(.ok == true) | .post' <<< "$out" 2>/dev/null) \
+        || post='{"error":"Error: hpw dispatcher session-blocker outcome could not decide the end of /implement.","blocker":{"failed":false,"next":["","","",""]}}'
+    jq -r '.log[]?' <<< "$post"; jq -r '.error // empty' <<< "$post" >&2
+    note=$(jq -r '.note // empty' <<< "$post")
+    [[ -z "$note" ]] || post_comment "$ISSUE_NUMBER" "$note" \
+        || echo "Warning: could not record the fix-round attempt for PR #$pr_number head ${pr_head:0:7}; the next run may start the round again." >&2
+    [[ "$(jq -r '.blocker == null' <<< "$post")" == true ]] && return 0
+    mapfile -t blocker < <(jq -r '.blocker | (.failed|tostring), (.marker // ""), (.reason // ""), (.unblocked_when // ""), (.state // ""), (.next[])' <<< "$post")
+    if [[ "${blocker[0]}" == true ]]; then post_failed_session_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" implement "${blocker[@]:1}"
+    else post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" implement "${blocker[@]:1}"; fi
+    DISPATCH_HANDLED=true; exit 1
 }
 
 # ─── Resume pass (issue #293) ─────────────────────────────────────────────────
-# Runs once at the start of every run, before new work, and decides everything
-# from GitHub facts read now: the linked PR, its merge gates and comment
-# markers, through scripts/lib/in-flight.sh and `hpw dispatcher in-flight plan`
-# (issue #475). No board status chooses a story; moving a card starts nothing.
-# Order: the merge step (and the finish step), then due fix rounds, then
-# hand-offs that are still pending, then the review step, then conflict rounds
-# (issue #409). A story whose spec record is stale gets no fix round, conflict
-# round, /review or /merge (resume_session_allowed, F2.7).
-#
-# load_story_context sets the per-story globals the session helpers read
-# (ISSUE_NUMBER, TARGET_*, EXECUTOR_LABEL). It returns 1 with
-# STORY_SKIP_REASON set when the item is not an executable story with a known
-# executor: label.
+# Runs once per run, before new work: each step and its order is the in-flight plan's (in_flight.py resume_rows,
+# #774), and whether a session may start is the resume gate (in_flight.resume_gate, #773).
 
 RESUME_SESSIONS=0
 STORY_SKIP_REASON=""
@@ -3052,8 +2060,9 @@ STORY_HAND_OFF_REVIEWER=""
 LOG_PREFIX=""
 $DRY_RUN && LOG_PREFIX="[DRY RUN] "
 
+# load_story_context <issue> sets ISSUE_NUMBER, TARGET_* and EXECUTOR_LABEL; 1 when the resume gate skips it.
 load_story_context() {
-    local issue_num="$1" item_id="$2" detail lbl
+    local issue_num="$1"
     STORY_SKIP_REASON=""
     TARGET=$(gh api "repos/$REPO/issues/$issue_num") || {
         STORY_SKIP_REASON="the issue could not be read"; return 1
@@ -3062,327 +2071,169 @@ load_story_context() {
     TARGET_TITLE=$(echo "$TARGET" | jq -r '.title')
     TARGET_BODY=$(echo "$TARGET" | jq -r '.body // ""')
     TARGET_LABELS=$(echo "$TARGET" | jq -r '[.labels[].name] | join(" ")')
-    TARGET_NATIVE_TYPE=$(echo "$TARGET" | jq -r '.type.name? // ""')
-    if ! detail=$(admission_issue_type "$TARGET_LABELS" "$TARGET_NATIVE_TYPE"); then
-        STORY_SKIP_REASON="not an executable Story, Task, or Bug ($detail)"
-        return 1
-    fi
+    ask_resume_gate "$issue_num" "$(jq -c '{labels: [.labels[].name], native: (.type.name? // "")}' <<< "$TARGET")" || return 1
     admission_executor "$TARGET_LABELS" || true
-    if [[ -z "$EXECUTOR_LABEL" || -z "${EXECUTOR_ROUTING[$EXECUTOR_LABEL]+x}" ]]; then
-        STORY_SKIP_REASON="no known executor: label"
-        return 1
-    fi
 }
 
-# ─── Stale spec record (issue #475, F2.7) ────────────────────────────────────
-# Before a fix round, conflict round, /review or /merge starts, the facts of
-# `hpw dispatcher facts read` (#283) are read once per run. A story whose spec
-# record is older than its Epic's current spec commit gets no such session
-# until it is re-refined; the scheduler chooses that (#473, step 2). When the
-# facts cannot be read, no such session starts in this run. Finishing a merged
-# PR starts no session and is not held back.
-RESUME_FACTS_STATE=""   # "", read or unreadable
-RESUME_FACTS_JSON=""
-RESUME_FACTS_ERROR=""
-
-read_resume_facts() {
-    [[ -z "$RESUME_FACTS_STATE" ]] || return 0
-    local out rc=0
-    out=$("$HPW_BIN" dispatcher facts read --repo "$REPO" 2>/dev/null) || rc=$?
-    if [[ $rc -eq 0 ]] && jq -e 'type == "object" and .result == "read"' <<< "$out" >/dev/null 2>&1; then
-        RESUME_FACTS_STATE=read
-        RESUME_FACTS_JSON="$out"
-    else
-        RESUME_FACTS_STATE=unreadable
-        RESUME_FACTS_ERROR=$(jq -r '.error // empty' <<< "$out" 2>/dev/null || true)
-        [[ -n "$RESUME_FACTS_ERROR" ]] || RESUME_FACTS_ERROR="hpw dispatcher facts read exited $rc"
-        echo "${LOG_PREFIX}[RESUME SKIP] facts unreadable: $RESUME_FACTS_ERROR; no in-flight session in this run" >&2
-    fi
+# ask_resume_gate <issue> <input> — 0 when the rule allows; else 1 with
+# STORY_SKIP_REASON set and the rule's log line printed (the facts line once per run).
+RESUME_FACTS_JSON="" RESUME_FACTS_LOGGED=""
+ask_resume_gate() {
+    local line out=$("$HPW_BIN" dispatcher in-flight gate --issue "$1" --executors "${!EXECUTOR_ROUTING[*]}" <<< "$2" 2>/dev/null) || true
+    jq -e '.allowed == true' <<< "$out" >/dev/null 2>&1 && return 0
+    STORY_SKIP_REASON=$(jq -r '.detail // empty' <<< "$out" 2>/dev/null) || STORY_SKIP_REASON=""
+    line=$(jq -r '.log // empty' <<< "$out" 2>/dev/null) || line=""
+    [[ -n "$STORY_SKIP_REASON" ]] || { STORY_SKIP_REASON="the resume gate could not decide"; line="[RESUME SKIP] #$1: $STORY_SKIP_REASON"; }
+    [[ -n "$line" && "$line" != "$RESUME_FACTS_LOGGED" ]] || return 1
+    [[ "$line" != *"no in-flight session in this run" ]] || RESUME_FACTS_LOGGED="$line"
+    if jq -e '.stderr == false' <<< "$out" >/dev/null 2>&1; then echo "${LOG_PREFIX}$line"; else echo "${LOG_PREFIX}$line" >&2; fi
+    return 1
 }
 
-# resume_session_allowed <issue> — 0 when a fix round, conflict round, /review
-# or /merge may start for the story; 1 (with the log line) when its spec
-# record is stale or its facts cannot be read.
+# resume_session_allowed <issue> — the spec part of the gate, on facts read once per run.
 resume_session_allowed() {
-    local issue_num="$1" entry reason record_commit epic_commit
-    read_resume_facts
-    [[ "$RESUME_FACTS_STATE" == "read" ]] || return 1
-    entry=$(jq -c --argjson n "$issue_num" '[.issues[]? | select(.number == $n)][0] // empty' <<< "$RESUME_FACTS_JSON")
-    # No entry: no parent Epic or no merged spec; such a story is never stale (#283).
-    [[ -n "$entry" ]] || return 0
-    reason=$(jq -r '[.reasons[]? | select(startswith("unreadable:"))][0] // empty' <<< "$entry")
-    if [[ -n "$reason" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: facts unreadable (${reason#unreadable: }); trying again on the next run" >&2
-        return 1
+    [[ -n "$RESUME_FACTS_JSON" ]] || RESUME_FACTS_JSON=$(inflight_read "read the facts" "$HPW_BIN" dispatcher facts read --repo "$REPO") \
+        || RESUME_FACTS_JSON="${RESUME_FACTS_JSON:-null}"
+    ask_resume_gate "$1" "$(jq -c '{facts: .}' <<< "$RESUME_FACTS_JSON" 2>/dev/null || echo '{"facts": null}')"
+}
+
+# The merge step (resume_rows, #774): /merge on the plan's PR, re-read here; its gates decide the merge.
+resume_in_merge_story() {
+    local issue_num="$1" pr_number="$2" pr_json pr_head
+    load_story_context "$issue_num" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
+    pr_json=$(find_linked_pr_json "$issue_num")
+    [[ "$(jq -r '"\(.number // "")|\(.draft // false)"' <<< "$pr_json" 2>/dev/null)" == "$pr_number|false" ]] || {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: PR #$pr_number is no longer its open ready PR; the next run decides again"; return 0; }
+    pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
+    resume_session_allowed "$issue_num" || return 0
+    [[ -n "$pr_head" ]] && marker_holds "$issue_num" "$(merge_attempt_marker "$pr_number" "$pr_head")" 0 && {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /merge was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line"; return 0; }
+    # A conflicting PR gets no /merge (#409; a conflict round, #449); a failed read leaves it to the merge gate.
+    case "$(pr_mergeability "$pr_number")" in
+        unknown) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: GitHub has not computed mergeability for PR #$pr_number yet; trying again on the next run"
+                 return 0 ;;
+        conflicting) if is_review_loop_story; then check_review_loop_pr "$issue_num" "Mergeable" "$pr_number" || true
+                     else block_merge_conflict "$issue_num" "$pr_number" "$pr_head"; fi
+                     return 0 ;;
+    esac
+    ensure_merge_owner "$pr_number" "$pr_head" || {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the merge owner marker for PR #$pr_number at head ${pr_head:0:7} is still missing; /merge waits for the retry"; return 0; }
+    # A head with no merge-owner evidence was pushed outside a dispatcher session (#406): one blocker, no /merge;
+    # evidence that cannot be read runs no /merge either (#651).
+    local evidence_rc=0
+    [[ -z "$pr_head" ]] || head_merge_owner_evidence "$pr_number" "$pr_head" || evidence_rc=$?
+    if [[ $evidence_rc -eq 3 ]]; then
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not read the merge-owner evidence on PR #$pr_number at head ${pr_head:0:7}; the next run decides again"
+        return 0
     fi
-    if [[ "$(jq -r '.stale // false' <<< "$entry")" == "true" ]]; then
-        record_commit=$(jq -r '.record.commit // "none"' <<< "$entry")
-        epic_commit=$(jq -r --argjson e "$(jq '.epic // 0' <<< "$entry")" \
-            '[.epics[]? | select(.number == $e)][0].spec.commit // "unknown"' <<< "$RESUME_FACTS_JSON")
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: stale spec record (${record_commit:0:7} is older than the Epic's ${epic_commit:0:7}); no fix round, conflict round, /review or /merge until it is re-refined"
-        return 1
-    fi
+    [[ $evidence_rc -eq 0 ]] || { block_ownerless_head "$issue_num" "$pr_number" "$pr_head" in-merge; return 0; }
+    echo ""
+    echo "${LOG_PREFIX}[RESUME] #$issue_num: /merge PR #$pr_number"
+    RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
+    run_merge_or_block "$pr_number" "$pr_head"
+    settle_merge_confirmation "$pr_number" || return 0
+    finish_story
+}
+
+# The finish step (resume_rows, #774): the plan's merged linked PR; Done and /cleanup.
+resume_finish_story() {
+    local issue_num="$1" merged_pr="${2:-}"
+    load_story_context "$issue_num" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
+    [[ -n "$merged_pr" ]] || merged_pr=$(find_merged_linked_pr "$issue_num") && [[ -n "$merged_pr" ]] || return 0
+    echo ""
+    echo "${LOG_PREFIX}[RESUME] #$issue_num: PR #$merged_pr is already merged; Done and /cleanup"
+    RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
+    settle_merge_confirmation "$merged_pr" || return 0
+    finish_story
+}
+
+# resume_pr_current <issue> <pr> <head> [draft] — 0 when the step's PR, read again, is still the story's open PR at
+# the plan's head (and a draft, when asked); else the skip line and 1, and the next run decides again (#775).
+resume_pr_current() {
+    local pr_json
+    pr_json=$(find_linked_pr_json "$1" 2>/dev/null) && [[ -n "$pr_json" ]] || pr_json=null
+    RESUME_PR_DRAFT=$(jq -r '.draft // false' <<< "$pr_json")
+    [[ "$(jq -r '"\(.number // "")|\(.head.sha // "")"' <<< "$pr_json")" == "$2|$3" && "${4:-$RESUME_PR_DRAFT}" == "$RESUME_PR_DRAFT" ]] \
+        || { echo "${LOG_PREFIX}[RESUME SKIP] #$1: PR #$2 is no longer its open PR at head ${3:0:7}; the next run decides again"; return 1; }
+}
+
+# The fix-round step: the branch and its arguments are the plan's (in_flight.py fix_round_branch, #775).
+resume_fix_round() {
+    local issue_num="$1" branch="$2" pr_number="$3" pr_head="$4" round="${5:-}" maximum="${6:-}"
+    load_story_context "$issue_num" && resume_pr_current "$issue_num" "$pr_number" "$pr_head" || return 0
+    case "$branch" in
+        over-max)
+            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: fix round $round on PR #$pr_number is above the maximum of $maximum; no session started"
+            post_blocker_once "$issue_num" "$TARGET_TITLE" "resource" "$(dispatcher_marker "action=fix-round-max pr=$pr_number")" \
+                "the findings on PR #$pr_number are fixed by hand, or CODEX_FIX_ROUND_MAX is raised and the PO posts /unblock" \
+                "PR #$pr_number has had $maximum automatic fix rounds and Codex still has findings on head ${pr_head:0:7}; branch and commits intact" \
+                "/implement" "$issue_num" "Claude Code or Codex" \
+                "the PO replies /unblock on #$issue_num and the dispatcher continues (or raises CODEX_FIX_ROUND_MAX first)" ;;
+        attempted)
+            complete_pending_hand_off "$issue_num" "$pr_number" "$RESUME_PR_DRAFT"
+            [[ " $HAND_OFF_RESUMED_ISSUES " != *" $issue_num "* ]] || return 0
+            check_review_loop_pr "$issue_num" "In implementation" "$pr_number" \
+                || echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the fix round was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line" ;;
+        start)
+            resume_session_allowed "$issue_num" || return 0
+            resume_implement "$issue_num" "$pr_number" "$pr_head" "$(fix_round_attempt_marker "$pr_number" "$pr_head")" \
+                "fix round $round" "fix round $round of $maximum, /implement on PR #$pr_number" ;;
+    esac
     return 0
 }
 
-# A story in the merge step (issue #475): an open, non-draft linked PR whose
-# merge gates pass on its current head, ignoring mergeability (in-flight.sh), or
-# a story whose linked PR is already merged (finish). The merge gates inside
-# /merge still decide whether the PR merges.
-resume_in_merge_story() {
-    local issue_num="$1" item_id="$2"
-    local pr_json pr_number pr_draft pr_head merged_pr
-    if ! load_story_context "$issue_num" "$item_id"; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2
-        return 0
-    fi
-    pr_json=$(find_linked_pr_json "$issue_num")
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json")
-    pr_draft=$(jq -r '.draft // false' <<< "$pr_json")
-    pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
-
-    if [[ -n "$pr_number" && "$pr_draft" != "true" ]]; then
-        resume_session_allowed "$issue_num" || return 0
-        if [[ -n "$pr_head" ]] && marker_holds "$issue_num" "$(merge_attempt_marker "$pr_number" "$pr_head")" 0; then
-            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /merge was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line"
-            return 0
-        fi
-        # Issue #409: a conflicting PR gets no /merge. A failed read keeps
-        # today's path: the merge gate reads the PR itself and decides.
-        local mergeability
-        if mergeability=$(pr_mergeability "$pr_number"); then
-            case "$mergeability" in
-                unknown)
-                    echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: GitHub has not computed mergeability for PR #$pr_number yet; trying again on the next run"
-                    return 0 ;;
-                conflicting)
-                    if is_review_loop_story; then
-                        # No /merge for a conflicting PR; the rule decides
-                        # whether a conflict round is owed (issue #449).
-                        check_review_loop_pr "$issue_num" "$item_id" "Mergeable" "$pr_number" || true
-                    else
-                        block_merge_conflict "$issue_num" "$pr_number" "$pr_head"
-                    fi
-                    return 0 ;;
-            esac
-        fi
-        if ! ensure_merge_owner "$pr_number" "$pr_head"; then
-            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the merge owner marker for PR #$pr_number at head ${pr_head:0:7} is still missing; /merge waits for the retry"
-            return 0
-        fi
-        # Issue #406: a head with no merge-owner evidence (after ensure_merge_owner
-        # posted a pending copy) was pushed outside a dispatcher session. The
-        # gate in dispatcher-merge.sh would refuse it: say so once, run no /merge.
-        # Evidence that cannot be read runs no /merge either (issue #651).
-        if [[ -n "$pr_head" ]]; then
-            local evidence_rc=0
-            head_merge_owner_evidence "$pr_number" "$pr_head" || evidence_rc=$?
-            if [[ $evidence_rc -eq 3 ]]; then
-                echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not read the merge-owner evidence on PR #$pr_number at head ${pr_head:0:7}; the next run decides again"
-                return 0
-            fi
-            if [[ $evidence_rc -ne 0 ]]; then
-                block_ownerless_head "$issue_num" "$pr_number" "$pr_head" in-merge
-                return 0
-            fi
-        fi
-        echo ""
-        echo "${LOG_PREFIX}[RESUME] #$issue_num: /merge PR #$pr_number"
-        RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
-        run_merge_or_block "$pr_number" "$pr_head"
-        refresh_board_after_resumed_story
-        settle_merge_confirmation "$pr_number" || return 0
-        finish_story
-        return 0
-    fi
-
-    # The finish step is the in-flight plan's answer for the PR facts read again here (issue #708).
-    merged_pr=$(find_merged_linked_pr "$issue_num" "$pr_json")
-    if [[ -n "$merged_pr" ]]; then
-        echo ""
-        echo "${LOG_PREFIX}[RESUME] #$issue_num: PR #$merged_pr is already merged; Done and /cleanup"
-        RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
-        refresh_board_after_resumed_story
-        settle_merge_confirmation "$merged_pr" || return 0
-        finish_story
-        return 0
-    fi
-
-    # No open non-draft PR and no merged PR: nothing is in the merge step. The
-    # retired in-merge-without-pr blocker reported a board status that no PR
-    # fact supports (issue #475).
-}
-
-# A review-loop story with a fix round due (issue #475): the bookkeeping job recorded findings
-# on the PR's current head. The story already holds its place within the WIP
-# limit, so the WIP and file-overlap checks are not run against it again; the
-# allowance check inside invoke_executor_command() still applies.
-resume_fix_round() {
-    local issue_num="$1" item_id="$2"
-    local pr_json pr_number pr_draft pr_head round attempt_marker_text blocker_before fix_rc=0
-    load_story_context "$issue_num" "$item_id" || return 0
-    is_review_loop_story || return 0
-
-    pr_json=$(find_linked_pr_json "$issue_num")
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json")
-    pr_draft=$(jq -r '.draft // false' <<< "$pr_json")
-    pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
-    [[ -n "$pr_number" && -n "$pr_head" ]] || return 0
-
-    # The one fix-round rule (issue #652). Facts that cannot be read decide
-    # nothing this run: no fix round, no hand-off, no conflict round.
-    fix_round_facts "$issue_num" "$pr_number" "$pr_head" || fix_rc=$?
-    if [[ $fix_rc -ne 0 ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not read the fix-round facts on PR #$pr_number at head ${pr_head:0:7}; the next run decides again"
-        return 0
-    fi
-    if [[ "$(jq -r '.due' <<< "$FIX_ROUND_JSON")" != "true" ]]; then
-        # No fix round is due. If an earlier hand-off could not write
-        # "In review", finish it now; otherwise the bookkeeping job would
-        # never act on Codex's answer.
-        complete_pending_hand_off "$issue_num" "$item_id" "$pr_number" "$pr_draft"
-        [[ " $HAND_OFF_RESUMED_ISSUES " == *" $issue_num "* ]] && return 0
-        # Issue #449: the rule decides from the PR as it is now: an owed
-        # conflict round, or one blocker for a clean head with no merge owner.
-        check_review_loop_pr "$issue_num" "$item_id" "In implementation" "$pr_number" || true
-        return 0
-    fi
-
-    # One marker per head: the count is the number of this round.
-    round=$(jq -r '.heads | length' <<< "$FIX_ROUND_JSON")
-    if [[ "$round" -gt "$CODEX_FIX_ROUND_MAX" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: fix round $round on PR #$pr_number is above the maximum of $CODEX_FIX_ROUND_MAX; no session started"
-        post_blocker_once "$issue_num" "$TARGET_TITLE" "resource" \
-            "$(dispatcher_marker "action=fix-round-max pr=$pr_number")" \
-            "the findings on PR #$pr_number are fixed by hand, or CODEX_FIX_ROUND_MAX is raised and the PO posts /unblock" \
-            "PR #$pr_number has had $CODEX_FIX_ROUND_MAX automatic fix rounds and Codex still has findings on head ${pr_head:0:7}; branch and commits intact" \
-            "/implement" "$issue_num" "Claude Code or Codex" \
-            "the PO replies /unblock on #$issue_num and the dispatcher continues (or raises CODEX_FIX_ROUND_MAX first)"
-        return 0
-    fi
-
-    # Attempted: the attempt marker for this head holds (a later PO /unblock
-    # lifts it) and no newer findings marker for the head supersedes it (issue
-    # #357: after the post-waiver no-push round a new Blocker that Codex finds
-    # on the unchanged head must start a round).
-    attempt_marker_text=$(fix_round_attempt_marker "$pr_number" "$pr_head")
-    if [[ "$(jq -r '.attempted' <<< "$FIX_ROUND_JSON")" == "true" ]]; then
-        # A round that ended without a push (issue #357) records its attempt
-        # before the "In review" write; if that write failed, the pending
-        # hand-off is finished here, without a new /implement, or the story
-        # would stay "In implementation" for good. The one rule matches it by
-        # PR, not by head (issue #648, as #478).
-        complete_pending_hand_off "$issue_num" "$item_id" "$pr_number" "$pr_draft"
-        [[ " $HAND_OFF_RESUMED_ISSUES " == *" $issue_num "* ]] && return 0
-        # Issue #449: a completed fix round on this head does not hide an owed
-        # conflict round or a head left without a merge owner.
-        check_review_loop_pr "$issue_num" "$item_id" "In implementation" "$pr_number" && return 0
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the fix round was already tried on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line"
-        return 0
-    fi
-
-    resume_session_allowed "$issue_num" || return 0
-    echo ""
-    echo "${LOG_PREFIX}[RESUME] #$issue_num: fix round $round of $CODEX_FIX_ROUND_MAX, /implement on PR #$pr_number"
-    RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
-    LAST_ACTION="invoking /implement for #$issue_num (fix round $round)"
-    # The allowance check must not put this story back to "Ready for
-    # implementation": it is unfinished work that holds its place.
-    FIX_ROUND_SESSION=true
-    blocker_before=$(decision_blocker_created_at "$issue_num")
-    FIX_ROUND_START_HEAD="$pr_head"
-    FIX_ROUND_BLOCKER_BEFORE="$blocker_before"
-    local session_rc=0
-    invoke_executor_command "implement" "$issue_num" || session_rc=$?
-    [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "implement" "$issue_num" "$issue_num"
-    if [[ $session_rc -ne 0 ]]; then
-        check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
-        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker_text"
-        record_failed_session_owner "$issue_num" "$pr_head"
-        DISPATCH_HANDLED=true
-        exit 1
-    fi
-    FIX_ROUND_SESSION=false
-    echo "✓ /implement completed for #$issue_num"
-    notify_open_decision_blocker "$issue_num" "$TARGET_TITLE"
-    record_merge_owner "$issue_num" "$pr_head" || exit 1
-    hand_off_to_codex_review_loop "$pr_head" "$blocker_before"
-}
-
-# Continue step (issue #578, E10): a draft PR left by a failed /implement session (after the
-# PO's /unblock) or by a silent stop (a green pytest check older than CONTINUE_DRAFT_AFTER_MINUTES,
-# no hand-off) gets /implement again on its existing branch and PR. `hpw dispatcher in-flight plan`
-# decides which stories are listed; this step re-reads the PR, records one attempt marker per head
-# before the session, and ends a failed session as any failed /implement session ends.
+# The continue-draft step: the branch, its arguments and log text are the plan's (in_flight.py continue_branch, #775).
 resume_continue_draft() {
-    local issue_num="$1" item_id="$2" entry reason minutes
-    local pr_json pr_number pr_draft pr_head attempt_marker_text blocker_before
-    load_story_context "$issue_num" "$item_id" || return 0
-    entry=$(jq -c --argjson n "$issue_num" '[.continue[]? | select(.number == $n)][0] // empty' <<< "$INFLIGHT_JSON")
-    reason=$(jq -r '.reason // empty' <<< "$entry")
-    minutes=$(jq -r '.minutes // empty' <<< "$entry")
-    if [[ "$STORY_EXECUTOR_LABEL_COUNT" -ne 1 || -z "${EXECUTOR_LABEL:-}" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: the story has no single known executor label"
-        return 0
-    fi
-    pr_json=$(find_linked_pr_json "$issue_num")
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json")
-    pr_draft=$(jq -r '.draft // false' <<< "$pr_json")
-    pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
-    [[ -n "$pr_number" && -n "$pr_head" && "$pr_draft" == "true" ]] || {
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the linked PR is no longer an open draft; nothing to continue"
-        return 0; }
-
-    attempt_marker_text=$(continue_attempt_marker "$pr_number" "$pr_head")
-    if marker_holds "$issue_num" "$attempt_marker_text" 0; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /implement was already continued on PR #$pr_number at head ${pr_head:0:7}; waiting for a new head or a PO /unblock line"
-        return 0
-    fi
-    resume_session_allowed "$issue_num" || return 0
+    local issue_num="$1" branch="$2" pr_number="$3" pr_head="$4" log_text="${7:-}"
+    load_story_context "$issue_num" || return 0
+    [[ "$branch" == start ]] || {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: the story has no single known executor label"; return 0; }
+    resume_pr_current "$issue_num" "$pr_number" "$pr_head" true && resume_session_allowed "$issue_num" || return 0
     # An executor with no provider row is never started here (executor:codex stays with its own worker).
-    if [[ -z "${EXECUTOR_PROVIDER[$EXECUTOR_LABEL]:-}" || -z "${EXECUTOR_MODEL[$EXECUTOR_LABEL]:-}" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: executor '$EXECUTOR_LABEL' has no provider entry"
-        return 0
-    fi
-    local why="failed session after /unblock"
-    [[ "$reason" == "silent" ]] && why="silent stop after ${minutes:-$CONTINUE_DRAFT_AFTER_MINUTES} minutes"
+    [[ -n "${EXECUTOR_PROVIDER[$EXECUTOR_LABEL]:-}" && -n "${EXECUTOR_MODEL[$EXECUTOR_LABEL]:-}" ]] || {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: draft PR cannot be continued: executor '$EXECUTOR_LABEL' has no provider entry"; return 0; }
+    resume_implement "$issue_num" "$pr_number" "$pr_head" "$(continue_attempt_marker "$pr_number" "$pr_head")" continue "$log_text"
+}
+
+# resume_implement <issue> <pr> <head> <attempt-marker> <what> <log> — the /implement of the fix-round and continue
+# steps: unfinished work keeps its place (the allowance check must not reset it), and a failed session ends as any
+# failed /implement session ends. A continue session writes its attempt marker after it ran (in_flight.py
+# continue_branch); a fix round is a review-loop story's, so it always has a hand-off reviewer.
+resume_implement() {
+    local issue_num="$1" pr_number="$2" pr_head="$3" marker="$4" what="$5" blocker_before session_rc=0 state=()
     echo ""
-    echo "${LOG_PREFIX}[RESUME] #$issue_num: continue /implement on PR #$pr_number ($why)"
+    echo "${LOG_PREFIX}[RESUME] #$issue_num: $6"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
-    LAST_ACTION="invoking /implement for #$issue_num (continue)"
-    # Like a fix round: unfinished work keeps its place, the allowance check must not reset it.
+    LAST_ACTION="invoking /implement for #$issue_num ($what)"
     FIX_ROUND_SESSION=true
     blocker_before=$(decision_blocker_created_at "$issue_num")
     FIX_ROUND_START_HEAD="$pr_head"
     FIX_ROUND_BLOCKER_BEFORE="$blocker_before"
-    local session_rc=0
     invoke_executor_command "implement" "$issue_num" || session_rc=$?
     # Issue #511: a stopped continue session's unpushed commits reach the remote first.
-    [[ $session_rc -ne 0 ]] && push_stopped_session_commits "$issue_num"
+    [[ $session_rc -eq 0 || "$what" != continue ]] || push_stopped_session_commits "$issue_num"
     if [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]]; then
-        [[ "$SESSION_PUSH_PUSHED" -gt 0 ]] && record_failed_session_owner "$issue_num" "$pr_head"
-        pause_at_usage_limit "implement" "$issue_num" "$issue_num"
+        [[ "$what" != continue || "$SESSION_PUSH_PUSHED" -le 0 ]] || record_failed_session_owner "$issue_num" "$pr_head"
+        [[ "$what" != continue ]] || CONTINUE_PAUSE=true; pause_at_usage_limit "implement" "$issue_num" "$issue_num"  # #798: continue_session fact
     fi
     if [[ $session_rc -ne 0 ]]; then
-        check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
-        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$attempt_marker_text" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
+        notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
+        [[ "$what" != continue ]] || state=("" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE")
+        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "implement" "$marker" ${state[@]+"${state[@]}"}
         record_failed_session_owner "$issue_num" "$pr_head"
         DISPATCH_HANDLED=true
         exit 1
     fi
     FIX_ROUND_SESSION=false
-    echo "✓ /implement completed for #$issue_num (continue)"
-    # One attempt per head: the marker is written after a session that ran, never before the start, so a start
-    # refused by the usage limit or the allowance, or a pause at a provider limit, leaves the draft eligible.
-    # A session that ran and left the PR a draft is not continued again on this head.
-    if ! $DRY_RUN; then
-        post_comment "$issue_num" "$attempt_marker_text" 1 || echo "Warning: the continue attempt marker for PR #$pr_number could not be written." >&2
+    if [[ "$what" == continue ]]; then
+        echo "✓ /implement completed for #$issue_num (continue)"
+        $DRY_RUN || post_comment "$issue_num" "$marker" 1 || echo "Warning: the continue attempt marker for PR #$pr_number could not be written." >&2
+    else
+        echo "✓ /implement completed for #$issue_num"
     fi
-    notify_open_decision_blocker "$issue_num" "$TARGET_TITLE"
+    notify_decision_blocker open "$issue_num" "$TARGET_TITLE"
     record_merge_owner "$issue_num" "$pr_head" || exit 1
-    if [[ -n "$STORY_HAND_OFF_REVIEWER" ]]; then
-        hand_off_to_codex_review_loop "$pr_head" "$blocker_before"
-    fi
+    [[ -z "$STORY_HAND_OFF_REVIEWER" ]] || hand_off_to_codex_review_loop "$pr_head" "$blocker_before"
 }
 
 # ─── Conflict round (issue #409, issue #449) ─────────────────────────────────
@@ -3465,13 +2316,13 @@ CONFLICT_ROUND_QUEUE=()
 CONFLICT_ROUND_ISSUES=""
 
 queue_conflict_round() {
-    local issue_num="$1" item_id="$2" from_status="$3"
+    local issue_num="$1" from_status="$2"
     [[ " $CONFLICT_ROUND_ISSUES " == *" $issue_num "* ]] && return 0
     CONFLICT_ROUND_ISSUES="${CONFLICT_ROUND_ISSUES:+$CONFLICT_ROUND_ISSUES }$issue_num"
-    CONFLICT_ROUND_QUEUE+=("$issue_num|$item_id|$from_status")
+    CONFLICT_ROUND_QUEUE+=("$issue_num|$from_status")
 }
 
-# check_review_loop_pr <issue> <item> <status> <pr> — the resume pass applies
+# check_review_loop_pr <issue> <status> <pr> — the resume pass applies
 # the rule to a review-loop story's linked PR. It queues an owed conflict
 # round, and for a story "In implementation" or "In review" it posts the
 # blocker for a clean head without merge-owner evidence. Returns 0 when the
@@ -3479,7 +2330,7 @@ queue_conflict_round() {
 # the PR in this run), 1 when the PR needs nothing from this rule or cannot be
 # read.
 check_review_loop_pr() {
-    local issue_num="$1" item_id="$2" status="$3" pr_number="$4" result state head
+    local issue_num="$1" status="$2" pr_number="$3" result state head
     if ! result=$(conflict_round_state "$issue_num" "$pr_number"); then
         echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: could not read PR #$pr_number or the comments; the next run decides again" >&2
         return 1
@@ -3489,7 +2340,7 @@ check_review_loop_pr() {
     case "$state" in
         owed)
             echo "${LOG_PREFIX}[RESUME] #$issue_num: PR #$pr_number conflicts with main; the conflict round starts after this run's merges"
-            queue_conflict_round "$issue_num" "$item_id" "$status" ;;
+            queue_conflict_round "$issue_num" "$status" ;;
         tried)
             echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: the conflict round was already tried on PR #$pr_number at head ${head:0:7}; waiting for a new head or a PO /unblock line" ;;
         blocked)
@@ -3523,7 +2374,7 @@ head_merge_owner_evidence() {
 # on the same head: only a new head, or the PO's merge takeover, changes what
 # the dispatcher can do.
 block_ownerless_head() {
-    local issue_num="$1" pr_number="$2" pr_head="$3" where="${4:-}" marker own unblocked_when state next_step ns_command ns_number ns_where ns_then
+    local issue_num="$1" pr_number="$2" pr_head="$3" where="${4:-}" marker own unblocked_when state ns_command ns_then cause
     marker=$(merge_owner_missing_marker "$pr_number" "$pr_head")
     if ! own=$(bot_comments_json "$issue_num"); then
         echo "Warning: could not read the comments of #$issue_num; the missing merge owner on PR #$pr_number is checked again on the next run" >&2
@@ -3535,42 +2386,20 @@ block_ownerless_head() {
     fi
     unblocked_when="the PO follows docs/TAKEOVER-RULES.md → Merge Takeover for PR #$pr_number, or pushes a new head and posts /unblock"
     state="the merge owner is missing for head ${pr_head:0:7} on PR #$pr_number: a session stopped after its push, before the hand-off finished; the dispatcher starts no session for this head"
-    # docs/TAKEOVER-RULES.md → Merge Takeover (issue #606).
-    ns_command="hpw pr-takeover"; ns_number="$pr_number"; ns_where="Claude Code or Codex"
-    ns_then="the PO follows Merge Takeover for PR #$pr_number and the merge continues"
+    cause="head ${pr_head:0:7} on PR #$pr_number has no dispatcher merge owner, so the dispatcher does not merge it; a draft a dispatcher session left stopped is continued by the dispatcher after the PO's /unblock, but this head is not one, so the Merge Takeover applies"
+    ns_command="hpw pr-takeover"; ns_then="the PO follows Merge Takeover for PR #$pr_number and the merge continues"  # docs/TAKEOVER-RULES.md → Merge Takeover (#606, #724)
     if [[ "$where" == "in-merge" ]]; then
         ns_command="/merge"
         ns_then="the PO runs /cleanup $pr_number (Merge Takeover)"
         unblocked_when="the PO merges PR #$pr_number by hand with /merge $pr_number and then runs /cleanup $pr_number (docs/TAKEOVER-RULES.md → Merge Takeover)"
         state="the merge owner is missing for head ${pr_head:0:7} on PR #$pr_number: no dispatcher merge-owner record exists for this head (for example a manual fix round, or a failed record write the run could not report), so the dispatcher cannot show that its own session pushed it and does not merge it"
     fi
-    next_step=$(blocker_next_step "$ns_command" "$ns_number" "$ns_where" "$ns_then") || next_step=""
-    echo "BLOCKED: posting resource blocker on #$issue_num"
-    if ! post_comment "$issue_num" "## Blocked Declaration
-Type: resource
-Declared by: $DECLARED_BY
-Blocks: #$issue_num — $TARGET_TITLE
-Unblocked when: $unblocked_when
-Owner: PO (@LauraMardones)
-State of in-progress work: $state${next_step:+
-$next_step}
-
-$marker"; then
+    if ! post_blocker once "$issue_num" "$TARGET_TITLE" --type=resource --marker="$marker" --unblocked-when="$unblocked_when" \
+            --state="$state" --reason="$cause" --ns-command="$ns_command" --ns-number="$pr_number" --ns-where="Claude Code or Codex" --ns-then="$ns_then"; then
         echo "Warning: could not post the merge-owner blocker on #$issue_num; the next run tries again." >&2
         return 0
     fi
-    register_po_blocker "$issue_num" "$TARGET_TITLE" "resource" "$unblocked_when" "$state" "" "$next_step"
     echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: PR #$pr_number head ${pr_head:0:7} has no merge-owner evidence; blocker posted"
-}
-
-# A review-loop story in the review step: the Codex review loop answers it,
-# so no /review session starts. The rule may still owe a conflict round or find an
-# ownerless head.
-check_review_loop_story_in_review() {
-    local issue_num="$1" item_id="$2" pr_number
-    pr_number=$(jq -r '.number // empty' <<< "$(find_linked_pr_json "$issue_num")")
-    [[ -n "$pr_number" ]] || return 0
-    check_review_loop_pr "$issue_num" "$item_id" "In review" "$pr_number" || true
 }
 
 # block_merge_conflict <issue> <pr> <head> — a story in the merge step with no
@@ -3594,14 +2423,18 @@ reset_conflict_round_session() {
     RESUMED_ROUND_PLACE='"In implementation"'
 }
 
-# pytest_green_on_head <head> — 0 only when the newest run of the required
-# pytest check on <head> completed with success. 1 when it failed, is still
-# running, is absent, or the check runs cannot be read.
-pytest_green_on_head() {
-    local head="$1" runs
-    runs=$(gh api "repos/$REPO/commits/$head/check-runs?check_name=pytest&per_page=100" 2>/dev/null) || return 1
-    jq -e '[.check_runs[]? | select(.name == "pytest")] | sort_by(.started_at // "") | last
-           | . != null and .status == "completed" and .conclusion == "success"' <<< "$runs" >/dev/null 2>&1
+# conflict_round_outcome <session-rc> <pr> <head> — how the round ends, by the one rule (conflict_round.py, #683):
+# session-failed, conflicting, not-green or hand-off, from the PR and the head's check runs read now (a failed
+# read is null; a dry run reads nothing). A rule that cannot be asked fails closed: session-failed or not-green.
+conflict_round_outcome() {
+    local detail=null runs=null
+    if [[ "$1" -eq 0 ]] && ! $DRY_RUN; then
+        detail=$(gh api "repos/$REPO/pulls/$2" 2>/dev/null) || detail=null
+        runs=$(gh api "repos/$REPO/commits/$3/check-runs?check_name=pytest&per_page=100" 2>/dev/null) || runs=null
+    fi
+    printf '{"pr":%s,"check_runs":%s,"dry_run":%s}' "${detail:-null}" "${runs:-null}" "$DRY_RUN" \
+        | "$HPW_BIN" dispatcher conflict-round outcome --session-rc "$1" 2>/dev/null | jq -er '.outcome | strings' 2>/dev/null \
+        || { [[ "$1" -ne 0 ]] && echo session-failed || echo not-green; }
 }
 
 # conflict_round_blocker <pr> <head> <cause> — AC 6: one blocker that names the
@@ -3623,9 +2456,9 @@ conflict_round_blocker() {
 }
 
 run_conflict_round() {
-    local issue_num="$1" item_id="$2" from_status="$3"
+    local issue_num="$1" from_status="$2"
     local pr_json pr_number pr_head blocker_before after_head
-    load_story_context "$issue_num" "$item_id" || return 0
+    load_story_context "$issue_num" || return 0
     is_review_loop_story || return 0
     pr_json=$(find_linked_pr_json "$issue_num")
     pr_number=$(jq -r '.number // empty' <<< "$pr_json")
@@ -3645,7 +2478,7 @@ run_conflict_round() {
     RESUMED_ROUND="conflict round"
     RESUMED_ROUND_PLACE="\"$from_status\""
     blocker_before=$(decision_blocker_created_at "$issue_num")
-    local session_rc=0 round_start_head="$pr_head"
+    local session_rc=0 round_start_head="$pr_head" outcome
     invoke_executor_command "implement" "$issue_num" || session_rc=$?
     # A pause posts the standard record and ends the run; the next run decides
     # from the PR (issue #449).
@@ -3656,222 +2489,105 @@ run_conflict_round() {
         after_head=$(jq -r '.head.sha // empty' <<< "$(find_linked_pr_json "$issue_num" 2>/dev/null || true)" 2>/dev/null || true)
         [[ -n "$after_head" ]] && pr_head="$after_head"
     fi
-    if [[ $session_rc -ne 0 ]]; then
-        check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
+    outcome=$(conflict_round_outcome "$session_rc" "$pr_number" "$pr_head")  # judged from the PR as it is now
+    if [[ "$outcome" == session-failed ]]; then
+        notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
         conflict_round_blocker "$pr_number" "$pr_head" "the conflict round (/implement) failed" session-failed "$round_start_head"
     fi
     reset_conflict_round_session
     echo "✓ /implement completed for #$issue_num (conflict round)"
-    notify_open_decision_blocker "$issue_num" "$TARGET_TITLE"
-    # Success is judged from the PR as it is now, not from a new head.
-    if ! $DRY_RUN && pr_conflicts_with_main "$pr_number"; then
-        conflict_round_blocker "$pr_number" "$pr_head" \
-            "the PR still conflicts with main at head ${pr_head:0:7} after the conflict round"
-    fi
-    # The round keeps the PR Ready for review even when its pytest check is
-    # not green (implement.md step 10), so a red head must not be handed off:
-    # nothing would request its review.
-    if ! $DRY_RUN && ! pytest_green_on_head "$pr_head"; then
-        conflict_round_blocker "$pr_number" "$pr_head" \
-            "the required pytest check is not green on head ${pr_head:0:7} after the conflict round, so it was not handed to the review loop"
-    fi
+    notify_decision_blocker open "$issue_num" "$TARGET_TITLE"
+    [[ "$outcome" == conflicting ]] && conflict_round_blocker "$pr_number" "$pr_head" \
+        "the PR still conflicts with main at head ${pr_head:0:7} after the conflict round"
+    # The round keeps a red PR Ready for review (implement.md step 10): nothing would request its review.
+    [[ "$outcome" == not-green ]] && conflict_round_blocker "$pr_number" "$pr_head" \
+        "the required pytest check is not green on head ${pr_head:0:7} after the conflict round, so it was not handed to the review loop"
     record_merge_owner "$issue_num" || exit 1
     hand_off_to_codex_review_loop "$(jq -r '.head.sha // empty' <<< "$pr_json")" "$blocker_before"
 }
 
 run_conflict_rounds() {
-    local entry n id from
+    local entry n from
     for entry in ${CONFLICT_ROUND_QUEUE[@]+"${CONFLICT_ROUND_QUEUE[@]}"}; do
-        IFS='|' read -r n id from <<< "$entry"
-        run_conflict_round "$n" "$id" "$from"
+        IFS='|' read -r n from <<< "$entry"
+        run_conflict_round "$n" "$from"
         drain_actionable_events
     done
     CONFLICT_ROUND_QUEUE=()
 }
 
-# A review-loop story whose hand-off is pending (the dispatcher's own
-# hand-off-pending marker without hand-off-done, issue #475): the status
-# writes of its run failed. It is completed here, before new work, so it is
-# not started a second time.
+# The hand-off step on the plan's ready PR (resume_rows, #774); complete_pending_hand_off reads the marker again.
 resume_pending_hand_off() {
-    local issue_num="$1" item_id="$2"
-    local pr_json pr_number
-    load_story_context "$issue_num" "$item_id" || return 0
-    is_review_loop_story || return 0
-    pr_json=$(find_linked_pr_json "$issue_num")
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json")
-    [[ -n "$pr_number" ]] || return 0
-    complete_pending_hand_off "$issue_num" "$item_id" "$pr_number" "$(jq -r '.draft // false' <<< "$pr_json")"
+    load_story_context "$1" && complete_pending_hand_off "$1" "$2" false
+    return 0
 }
 
-# A story in the review step (an open, non-draft linked PR outside the merge
-# step, issue #475) whose executor has a REVIEW_EXECUTOR_ROUTING row (issue
-# #315, F308.9): its PR was implemented outside the dispatcher, so no Codex
-# review loop answers it. /review runs on the PR under the executor the table
-# names, through invoke_executor_command(), so the usage limit and the
-# allowance check apply. When the PR's merge gates then put it in the merge
-# step, the merge and cleanup scripts run as for any story in the merge step.
-# Otherwise the entry ends: fixes are made outside the dispatcher.
-# One /review attempt per PR head: a failed /review records the head in its
-# blocker, and a later run skips that head until the PR has a new head or the
-# PO posts /unblock (same rule as "one merge attempt per head").
 review_attempt_marker() {
     build_attempt_marker review "$1" "$2"
 }
 
+# The review step: the branch and its arguments are the plan's (in_flight.py review_branch, #776).
 resume_review_story() {
-    local issue_num="$1" item_id="$2"
-    local review_label pr_json pr_number pr_draft pr_head marker
-    if ! load_story_context "$issue_num" "$item_id"; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2
-        return 0
-    fi
-    # A story that uses the Codex review loop waits for Codex Cloud: no
-    # /review session. Its PR may conflict with main after another merge (a
-    # conflict round, issue #409), or a stopped session may have left its head
-    # without a merge owner (one blocker, issue #449).
-    if is_review_loop_story; then
-        check_review_loop_story_in_review "$issue_num" "$item_id"
-        return 0
-    fi
-    if [[ "$STORY_EXECUTOR_LABEL_COUNT" -ne 1 ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: \"In review\" needs exactly one executor: label to pick a reviewer; it has $STORY_EXECUTOR_LABEL_COUNT"
-        return 0
-    fi
-    review_label="$STORY_REVIEW_EXECUTOR"
-    if [[ -z "$review_label" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: no review path for executor:$EXECUTOR_LABEL in REVIEW_EXECUTOR_ROUTING or CODEX_REVIEW_LOOP_ROUTING"
-        return 0
-    fi
-
-    pr_json=$(find_linked_pr_json "$issue_num")
-    pr_number=$(jq -r '.number // empty' <<< "$pr_json")
-    pr_draft=$(jq -r '.draft // false' <<< "$pr_json")
-    pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json")
-    if [[ -z "$pr_number" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: no linked open PR"
-        return 0
-    fi
-    if [[ "$pr_draft" == "true" ]]; then
-        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: PR #$pr_number is a draft"
-        return 0
-    fi
-    marker=""
-    if [[ -n "$pr_head" ]]; then
-        marker=$(review_attempt_marker "$pr_number" "$pr_head")
-        if marker_holds "$issue_num" "$marker" 0; then
-            echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /review was already tried on PR #$pr_number head ${pr_head:0:7}; waiting for a new head or /unblock"
-            return 0
-        fi
-    fi
-
+    local issue_num="$1" branch="$2" pr_number="$3" pr_head="$4" marker session_rc=0
+    load_story_context "$issue_num" || { echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: $STORY_SKIP_REASON" >&2; return 0; }
+    case "$branch" in
+        no-single-executor) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: \"In review\" needs exactly one executor: label to pick a reviewer; it has $5"; return 0 ;;
+        no-reviewer) echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: no review path for executor:$5 in REVIEW_EXECUTOR_ROUTING or CODEX_REVIEW_LOOP_ROUTING"; return 0 ;;
+    esac
+    resume_pr_current "$issue_num" "$pr_number" "$pr_head" false || return 0
+    [[ "$branch" != loop ]] || { check_review_loop_pr "$issue_num" "In review" "$pr_number" || true; return 0; }
+    marker=$(review_attempt_marker "$pr_number" "$pr_head")
+    ! marker_holds "$issue_num" "$marker" 0 || {
+        echo "${LOG_PREFIX}[RESUME SKIP] #$issue_num: /review was already tried on PR #$pr_number head ${pr_head:0:7}; waiting for a new head or /unblock"; return 0; }
     resume_session_allowed "$issue_num" || return 0
     echo ""
-    echo "${LOG_PREFIX}[RESUME] #$issue_num: /review on PR #$pr_number under $review_label"
+    echo "${LOG_PREFIX}[RESUME] #$issue_num: /review on PR #$pr_number under $5"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
     LAST_ACTION="invoking /review for #$issue_num"
-    local session_rc=0
-    invoke_executor_command "review" "$pr_number" "$review_label" || session_rc=$?
+    invoke_executor_command "review" "$pr_number" "$5" || session_rc=$?
     [[ $session_rc -eq $CLAUDE_LIMIT_STOP_RC ]] && pause_at_usage_limit "review" "$pr_number" "$issue_num"
     if [[ $session_rc -ne 0 ]]; then
-        check_and_notify_decision_blocker "$issue_num" "$TARGET_TITLE"
-        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "review" "$marker" "" "" "" \
-            "/review" "$pr_number"
+        notify_decision_blocker scan "$issue_num" "$TARGET_TITLE"
+        post_failed_session_blocker "$issue_num" "$TARGET_TITLE" "review" "$marker" "" "" "" "/review" "$pr_number"
         DISPATCH_HANDLED=true
         exit 1
     fi
     $DRY_RUN && return 0
     echo "✓ /review completed for PR #$pr_number"
-    notify_open_decision_blocker "$issue_num" "$TARGET_TITLE"
-
-    # Record the head as reviewed before anything else: when /review leaves the
-    # story "In review" (a failed board write, a finding awaiting PO waiver), the
-    # next poll must not review the same head again.
-    if [[ -n "$marker" ]]; then
-        post_comment "$issue_num" "Dispatcher: /review completed on PR #$pr_number at head ${pr_head:0:7}; no further /review runs on this head until the PR has a new head or the PO posts /unblock.
+    notify_decision_blocker open "$issue_num" "$TARGET_TITLE"
+    # The head is recorded as reviewed first, so a /review that leaves the PR outside the merge step is not repeated.
+    post_comment "$issue_num" "Dispatcher: /review completed on PR #$pr_number at head ${pr_head:0:7}; no further /review runs on this head until the PR has a new head or the PO posts /unblock.
 
 $marker" || echo "Warning: could not record the /review attempt for PR #$pr_number head ${pr_head:0:7}; the next run may review it again." >&2
-    fi
-
-    refresh_board_after_resumed_story
-    # The merge runs only when the PR's gate facts put it in the merge step
-    # (issue #475); the board status decides nothing.
+    # The merge runs only when the PR's gate facts, read again, put it in the merge step (#475).
     pr_head=$(jq -r '.head.sha // empty' <<< "$(find_linked_pr_json "$issue_num" 2>/dev/null || true)" 2>/dev/null || true)
     if [[ -n "$pr_head" ]] && inflight_gates_pass "$pr_number" "$pr_head"; then
-        resume_in_merge_story "$issue_num" "$item_id"
+        resume_in_merge_story "$issue_num" "$pr_number"
         return 0
     fi
     echo "${LOG_PREFIX}[RESUME] #$issue_num: /review left PR #$pr_number outside the merge step; no merge"
 }
 
-# The closure check of each finished story reads $BOARD_DATA. Re-read it after
-# every story the resume pass finishes, so the last two stories of a feature
-# finished in one pass see each other as Done.
-refresh_board_after_resumed_story() {
-    $DRY_RUN && return 0
-    BOARD_DATA=$(fetch_board_data) || {
-        echo "Error: Failed to fetch project board data." >&2; exit 1
-    }
-}
-
 # One delivery attempt after each item, so an alert queued by one story is not
 # held back by the next one (issue #349).
 run_resume_pass() {
-    local list count i
+    local rows row cmd args
     retry_pending_cleanup_summaries
-    # Every step finds its stories from pull request facts, whatever their board
-    # status (issue #475); a failed read starts no in-flight session.
+    # Steps come from pull request facts, never a board status (#475); a failed read starts no in-flight session.
     if ! inflight_prepare || ! inflight_compute; then
         echo "${LOG_PREFIX}[RESUME SKIP] the work in flight could not be read; no in-flight session in this run" >&2
         return 0
     fi
-    local plan="$INFLIGHT_JSON"
-
-    # The merge step, then the finish step.
-    list=$(jq -c '.merge + .finish' <<< "$plan")
-    count=$(jq 'length' <<< "$list")
-    for ((i=0; i < count; i++)); do
-        resume_row_story resume_in_merge_story "$(jq -r ".[$i].number" <<< "$list")"
+    # One loop over the plan's rows in its order: merge, finish, fix rounds, continued drafts, hand-offs, review (#774).
+    mapfile -t rows < <(jq -c '.resume[]' <<< "$INFLIGHT_JSON")
+    for row in ${rows[@]+"${rows[@]}"}; do
+        cmd=$(jq -r '.command' <<< "$row") && mapfile -t args < <(jq -r '.args[]' <<< "$row")
+        [[ "$cmd" == resume_* ]] && declare -F "$cmd" >/dev/null || { echo "Warning: no resume step '$cmd'" >&2; continue; }
+        "$cmd" "$(jq -r '.number' <<< "$row")" ${args[@]+"${args[@]}"}
         drain_actionable_events
     done
-
-    list=$(jq -c '.fix_round' <<< "$plan")
-    count=$(jq 'length' <<< "$list")
-    for ((i=0; i < count; i++)); do
-        resume_row_story resume_fix_round "$(jq -r ".[$i].number" <<< "$list")"
-        drain_actionable_events
-    done
-
-    list=$(jq -c '.continue' <<< "$plan")
-    count=$(jq 'length' <<< "$list")
-    for ((i=0; i < count; i++)); do
-        resume_row_story resume_continue_draft "$(jq -r ".[$i].number" <<< "$list")"
-        drain_actionable_events
-    done
-
-    list=$(jq -c '.hand_off' <<< "$plan")
-    count=$(jq 'length' <<< "$list")
-    for ((i=0; i < count; i++)); do
-        resume_row_story resume_pending_hand_off "$(jq -r ".[$i].number" <<< "$list")"
-        drain_actionable_events
-    done
-
-    list=$(jq -c '.review' <<< "$plan")
-    count=$(jq 'length' <<< "$list")
-    for ((i=0; i < count; i++)); do
-        resume_row_story resume_review_story "$(jq -r ".[$i].number" <<< "$list")"
-        drain_actionable_events
-    done
-
-    # Last: every /merge of this run is done, so each round starts from the
-    # newest main (issue #409).
+    # Last: every /merge of this run is done, so each round starts from the newest main (issue #409).
     run_conflict_rounds
-}
-
-# resume_row_story <function> <issue> — runs a resume step for a story found
-# from the facts, with its board item for the status writes that stay until #461.
-resume_row_story() {
-    "$1" "$2" "$(board_item_id_of "$2")"
 }
 
 REQUESTED_ISSUE="$ISSUE_NUMBER"
@@ -3881,12 +2597,6 @@ if ! $RESUME_PASS_DONE; then
     run_resume_pass
     RESUME_PASS_DONE=true
     ISSUE_NUMBER="$REQUESTED_ISSUE"
-    if [[ $RESUME_SESSIONS -gt 0 && $DRY_RUN == false ]]; then
-        echo "Re-fetching board after the resume pass..."
-        BOARD_DATA=$(fetch_board_data) || {
-            echo "Error: Failed to fetch project board data." >&2; exit 1
-        }
-    fi
 fi
 
 if $RESUME_ONLY; then
@@ -3896,12 +2606,7 @@ if $RESUME_ONLY; then
 fi
 
 # ─── Steps 3 and 4: no stale rollback (issue #478) ───────────────────────────
-# The stale recovery wrote "In implementation" back to an earlier status, and
-# the decision-blocker resume wrote the status after a PO `/unblock`. Both were
-# board writes only: since issue #475 the scheduler and the resume pass decide
-# from pull request facts and comments, never from a board status, so the
-# writes changed no session. The board writer shows each story's status from
-# the same facts.
+# The stale recovery and the decision-blocker resume wrote board statuses only; both are gone.
 
 # The scheduled run (issue #474): one scheduler decision for new work, after
 # the work in flight above.
@@ -3910,8 +2615,7 @@ if $SCHEDULED; then
     ISSUE_NUMBER="$NEXT_ISSUE"
 fi
 
-# A story whose pending hand-off the resume pass just handled already has its
-# work on the PR. It is not started as new work in this run.
+# A story whose pending hand-off the resume pass just handled has its work on the PR: no new /implement.
 if [[ " $HAND_OFF_RESUMED_ISSUES " == *" $ISSUE_NUMBER "* ]]; then
     echo "#$ISSUE_NUMBER: its hand-off was handled by the resume pass; /implement is not started again. Dispatcher exiting cleanly."
     DISPATCH_HANDLED=true
@@ -3919,11 +2623,8 @@ if [[ " $HAND_OFF_RESUMED_ISSUES " == *" $ISSUE_NUMBER "* ]]; then
 fi
 
 # ─── Utility: skip a story for this run and go on (issues #256, #315, #474) ──
-# Adds the story to the run's skip list (carried across the recursive exec by
-# --non-executable-issues), then asks the scheduler again (next_new_work): it
-# starts the scheduler's next action or exits 0. It writes nothing: no board
-# status, comment, blocker, Slack message, session count or allowance probe. It
-# never returns.
+# Adds the story to the run's skip list (--non-executable-issues) and asks the
+# scheduler again (next_new_work). It writes nothing and never returns.
 
 skip_story_and_continue() {
     local skipped="$1" action="$2"
@@ -3937,7 +2638,7 @@ skip_story_and_continue() {
     $DRY_RUN && _NEXT_ARGS+=(--dry-run)
     DISPATCH_HANDLED=true
     drain_actionable_events
-    exec bash "$0" "${_NEXT_ARGS[@]}"
+    exec bash "$SCRIPT_DIR/dispatcher-invoke.sh" "${_NEXT_ARGS[@]}"
 }
 
 # ─── Step 1: Fetch target story ───────────────────────────────────────────────
@@ -4023,7 +2724,7 @@ if ! inflight_prepare || ! inflight_compute; then
 fi
 IN_IMPL_ITEMS="[]"
 for active_num in $(jq -r --argjson target "$ISSUE_NUMBER" '.in_implementation[] | select(. != $target)' <<< "$INFLIGHT_JSON"); do
-    active_issue=$(gh api "repos/$REPO/issues/$active_num") || {
+    active_issue=$(inflight_read "WIP pre-flight read of #$active_num" gh api "repos/$REPO/issues/$active_num") || {
         echo "Error: could not read #$active_num for the WIP pre-flight of #$ISSUE_NUMBER; /implement not started." >&2
         exit 1
     }
@@ -4101,14 +2802,14 @@ continue_with_next_new_work() {
     $DRY_RUN && _NEXT_ARGS+=(--dry-run)
 
     if $DRY_RUN; then
-        echo "[DRY RUN] Would exec: bash $0 ${_NEXT_ARGS[*]}"
+        echo "[DRY RUN] Would exec: bash $SCRIPT_DIR/dispatcher-invoke.sh ${_NEXT_ARGS[*]}"
         DISPATCH_HANDLED=true
         exit 0
     fi
 
     DISPATCH_HANDLED=true
     drain_actionable_events
-    exec bash "$0" "${_NEXT_ARGS[@]}"
+    exec bash "$SCRIPT_DIR/dispatcher-invoke.sh" "${_NEXT_ARGS[@]}"
 }
 
 # ─── Step E1: /implement ──────────────────────────────────────────────────────
@@ -4135,14 +2836,14 @@ if [[ $SESSION_RC -eq $CLAUDE_LIMIT_STOP_RC ]]; then
     pause_at_usage_limit "implement" "$ISSUE_NUMBER" "$ISSUE_NUMBER"
 fi
 if [[ $SESSION_RC -ne 0 ]]; then
-    check_and_notify_decision_blocker "$ISSUE_NUMBER" "$TARGET_TITLE"
+    notify_decision_blocker scan "$ISSUE_NUMBER" "$TARGET_TITLE"
     post_failed_session_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" "implement" "" "" "" "execution loop halted after /implement failed; board reflects last successful state; $SESSION_PUSH_STATE"
     record_failed_session_owner "$ISSUE_NUMBER" "$HEAD_BEFORE_IMPLEMENT"
     DISPATCH_HANDLED=true
     exit 1
 fi
 echo "✓ /implement completed for #$ISSUE_NUMBER"
-notify_open_decision_blocker "$ISSUE_NUMBER" "$TARGET_TITLE"
+notify_decision_blocker open "$ISSUE_NUMBER" "$TARGET_TITLE"
 record_merge_owner "$ISSUE_NUMBER" "$HEAD_BEFORE_IMPLEMENT" || exit 1
 
 # ─── Review path (issue #293) ─────────────────────────────────────────────────

@@ -1,10 +1,10 @@
-"""WIP and queue limits are repository variables, not hardcoded (issue #358).
+"""WIP and queue limits are repository variables, not hardcoded (issue #358)."""
 
-The shared check (``scripts/lib/limits.sh``) on its own, the real
-``scripts/dispatcher-invoke.sh`` driven with the fakes in
-``tests/dispatcher_fakes.py``, the real ``scripts/flow-review.sh`` against a fake
-``curl``, and the workflow file and scripts as text.
-"""
+# The shared check (``scripts/lib/limits.sh``) on its own, the real
+# ``scripts/dispatcher-invoke.sh`` driven with the fakes in
+# ``tests/dispatcher_fakes.py``, the real ``scripts/flow-review.sh`` against a fake
+# ``curl``, and the workflow file and scripts as text.
+#
 
 from __future__ import annotations
 

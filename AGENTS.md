@@ -43,6 +43,12 @@ other PR comment. In documentation and tests, refer to ADR-006 or to the shared
 constant in `src/headless_pr_workflow/review_policy.py` instead of repeating
 the phrase.
 
+## Code Atlas
+
+Start in the code atlas: read the system map ATLAS.md at the repository root first, then the ATLAS.md of each folder the change touches, and only then the code files it points to.
+
+A session that already knows the file it needs may open it directly after the folder map. The system map is [ATLAS.md](ATLAS.md).
+
 ## Stale Checkout Handling
 
 The sandbox workspace may be initialized from an older checkout and `git fetch` may be blocked. At the start of each session:
@@ -57,8 +63,11 @@ The sandbox workspace may be initialized from an older checkout and `git fetch` 
 
 ## Running Tests
 
-Run focused tests locally; the full suite runs in CI. Select the test files for the
-changed modules or scripts and for directly affected callers, commands, or contracts:
+The required CI `pytest` run for the exact PR head is the focused test evidence of an
+implementation handoff; the full suite runs in CI. A local focused run is allowed but
+never required, in any environment, and a skipped local run is no deviation. Select the
+test files for the changed modules or scripts and for directly affected callers,
+commands, or contracts; a local run, when made, runs them:
 
 ```
 python -m pytest tests/test_example.py tests/test_other.py
@@ -67,12 +76,13 @@ python -m pytest tests/test_example.py tests/test_other.py
 Test file names do not always mirror production file names. Use repository search
 (for example `grep -rn "<changed-name>" tests/ src/ scripts/ docs/ .claude/`) to find
 indirect callers and test coverage. Record the selected files and the reason for
-including them in the implementation handoff.
+including them in the implementation handoff, with the CI `pytest` run's result, run URL
+and head SHA.
 
 Shared test infrastructure (`conftest.py`, `tests/dispatcher_fakes.py`, or any other
 shared fixture or helper) needs a wider set: every test file that uses it, or a
-representative local subset when that set is too large. State any omitted local
-coverage and why in the handoff. The full CI suite is mandatory in either case.
+representative subset when that set is too large; the handoff names the set.
+The full CI suite is mandatory in either case.
 
 CI also runs the suite on every push to `main`, and `/verify-closure` uses that run for the verified `main` SHA as its full-suite evidence, and for each criterion test file it executes, instead of a local run.
 
@@ -96,8 +106,9 @@ python -m pytest -n 4
 
 Locally, use 4 workers rather than `-n auto`. On a 16-core Windows machine, `-n 4`
 ran the suite about three times faster than serial with no new failures, while
-`-n auto` (16 workers) added failures. CI runs the full suite with `-n auto`, which
-is 4 workers on its runner. Parallel execution is not a pytest default
+`-n auto` (16 workers) added failures. CI runs the suite as 3 parts on 3 runners
+(`--shard-index <i> --shard-count 3`, each with `-n auto`, 4 workers on its runner),
+and the `pytest` job succeeds only when all 3 parts do. Parallel execution is not a pytest default
 (no `addopts`), so targeted runs stay serial. On the Windows Codex fallback use
 `py -3.12 -m pytest` and `py -3.12 -m pytest -n 4`. Each xdist worker gets its own
 `popen-gwN` directory under the temp base below, so workers do not share temp trees.
@@ -128,6 +139,10 @@ Quick reference for constraints specific to the Codex Windows sandbox. Each entr
 | Default Python version lacks pytest | `python -m pytest` → `No module named pytest` | Use `py -3.12 -m pytest`. Run `py -0p` to list available Python versions. |
 | pytest temp root outside sandbox | Setup errors on first test run | `conftest.py` sets the temp root to `.pytest_sessions/` above the repo when `PYTEST_DEBUG_TEMPROOT` is unset (#135, #384). If errors persist, set `PYTEST_DEBUG_TEMPROOT=C:\tmp`. See [Running Tests](#running-tests). |
 | `gh` CLI blocked | `gh issue view` and similar commands are denied | Use `mcp__github__*` tools exclusively. `/merge` cannot run there because the merge gate needs GraphQL-capable `gh`. See [GitHub Operations](#github-operations). |
+
+## Catch-all Issues
+
+Follow-up work found outside `/implement` and `/review` is filed as a catch-all issue with `hpw catch-all-issue create --repo <owner/repo> --found-under <epic> --origin <link> --title <text> --reason <text>` (`--kind bug` for a defect, `--kind task` for technical work that needs no user story (for example tests, documentation or dependency updates), and the default story otherwise or when unclear). An existing issue is checked with `hpw catch-all-issue link <n> --repo <owner/repo>`. `--found-under` is an open `type:epic` issue, never a Story; the helper refuses any other number. Where `gh` is unavailable, the GitHub plugin creates the issue with the same lines and the chosen `type:` label.
 
 ## Branch Naming
 

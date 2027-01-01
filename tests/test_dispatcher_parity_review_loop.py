@@ -1,24 +1,27 @@
 """Parity baseline for the review-loop, fix-round and marker rules (issue #582, Epic #519, Feature #525).
-
-Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
-implementation. For every case below, one set of GitHub facts (the story's comments, the PR, its
-conversation comments, its ``pytest`` check runs, the executor labels) goes through each copy of
-the rule, as its entry point calls it, and the decision of each copy is recorded in ``CASES``.
-
-Shell copies run for real in bash (``scripts/lib/*.sh`` sourced, ``scripts/dispatcher-invoke.sh``
-functions extracted), and the marker shims run the real ``hpw dispatcher marker`` block, against a
-fake ``gh`` executable on ``PATH`` that serves the facts and fails a read the case names. Python
-copies get a fake gateway whose failing reads raise ``GatewayError``. The harness follows the
-conventions of ``tests/test_dispatcher_parity_in_flight.py`` (#571).
-
-``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class of
-the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose copies
-agree must not be in it, and a divergent case must be. Nothing here changes a decision.
-
-No rule of this group reads the open-PR list: each takes the linked PR that ``linked_pr_lookup``
-found, whose paging (more than 100 open PRs) the #571 baseline records. Here the PR's own reads
-fail instead: its detail, its comments, its check runs.
 """
+
+# Each rule of this group in the ``docs/DISPATCHER-DECISIONS.md`` inventory has more than one
+# implementation. For every case below, one set of GitHub facts (the story's comments, the PR, its
+# conversation comments, its ``pytest`` check runs, the executor labels) goes through each copy of
+# the rule, as its entry point calls it, and the decision of each copy is recorded in ``CASES``.
+#
+# Shell copies run for real in bash (``scripts/lib/*.sh`` sourced, ``scripts/dispatcher-invoke.sh``
+# functions extracted), and the marker shims run the real ``hpw dispatcher marker`` block, against a
+# fake ``gh`` executable on ``PATH`` that serves the facts and fails a read the case names. Python
+# copies get a fake gateway whose failing reads raise ``GatewayError``. The harness follows the
+# conventions of ``tests/test_dispatcher_parity_in_flight.py`` (#571).
+#
+# ``DIVERGENCES`` lists every case where the copies decide differently, with the resolution class of
+# the #525 divergence decision (``contract``, ``read defect`` or ``PO decision``). A case whose copies
+# agree must not be in it, and a divergent case must be. Nothing here changes a decision.
+#
+# The entry-equivalence tests moved to ``tests/test_dispatcher_parity_review_loop_entries_fix_round.py`` (#652, #683)
+# and ``tests/test_dispatcher_parity_review_loop_entries_hand_off_routing.py`` (#648, #709).
+#
+# No rule of this group reads the open-PR list: each takes the linked PR that ``linked_pr_lookup``
+# found, whose paging (more than 100 open PRs) the #571 baseline records. Here the PR's own reads
+# fail instead: its detail, its comments, its check runs.
 
 from __future__ import annotations
 
@@ -35,8 +38,8 @@ import pytest
 from headless_pr_workflow.dispatcher.gateway import GatewayError
 from headless_pr_workflow.dispatcher.in_flight import fix_round, plan_in_flight
 from headless_pr_workflow.dispatcher.marker import decide_holds, marker_holds, merge_owner_evidence
-from headless_pr_workflow.dispatcher.admission import executable_stories, review_path
-from headless_pr_workflow.dispatcher.session_blocker import no_push_round_expected, post_implement_outcome, read_session_blocker
+from headless_pr_workflow.dispatcher.admission import review_path
+from headless_pr_workflow.dispatcher.session_blocker import no_push_round_expected, post_implement_outcome
 from headless_pr_workflow.review_policy import CODEX_REVIEW_TRIGGER_PHRASE
 from tests.dispatcher_fakes import BASH, REPO_ROOT, needs_tools
 from tests.script_tools import windows_env
@@ -147,14 +150,15 @@ INVOKE_FUNCTIONS = (
     "marker_list_json", "bookkeeping_fix_marker_init", "bookkeeping_login", "fix_round_facts",
     "fix_round_attempt_marker", "hand_off_pending_marker",
     "hand_off_pending_facts", "hand_off_done_marker", "complete_pending_hand_off", "merge_owner_marker",
-    "head_merge_owner_evidence", "build_attempt_marker", "merge_attempt_marker", "pytest_green_on_head", "conflict_round_state",
+    "head_merge_owner_evidence", "build_attempt_marker", "merge_attempt_marker", "conflict_round_outcome", "conflict_round_state",
     "conflict_round_attempt_marker", "is_review_loop_story", "admission_executor", "hand_off_to_codex_review_loop",
-    "find_linked_pr_json", "pr_conflicts_with_main", "no_push_round_facts", "latest_decision_blocker_json",
+    "find_linked_pr_json", "pr_conflicts_with_main", "inflight_get_check_runs", "no_push_round_facts", "latest_decision_blocker_json",
 )  # fmt: skip
 
 
 def _function(name: str) -> str:
-    match = re.search(rf"^{name}\(\) \{{\n.*?^\}}\n", INVOKE_TEXT, re.MULTILINE | re.DOTALL)
+    # A function body spans lines, or sits on one line (``name() { ...; }``, #778).
+    match = re.search(rf"^{name}\(\) \{{(?: [^\n]*\}}\n|\n.*?^\}}\n)", INVOKE_TEXT, re.MULTILINE | re.DOTALL)
     assert match, f"{name} not found in scripts/dispatcher-invoke.sh"
     return match.group(0)
 
@@ -203,6 +207,7 @@ def bash(tmp: Path, f: dict[str, Any], body: str) -> tuple[int, str]:
         "DRY_RUN=false", f'ISSUE_NUMBER={STORY}', 'TARGET_TITLE="Story"', 'DECLARED_BY=dispatcher',
         'LAST_ACTION=""', 'DISPATCH_HANDLED=false',
         "RESUME_SESSIONS=0", 'NON_EXECUTABLE_ISSUES=""', 'post_comment() { echo "posted"; }',
+        'push_stopped_session_commits() { SESSION_PUSH_STATE=""; SESSION_PUSH_PUSHED=0; }',  # the push of a draft's commits (#813) has its own tests
         f"LABELS=({labels})",
         f'source "{(LIB / "review-routing.sh").as_posix()}"', f'source "{(LIB / "conflict-round.sh").as_posix()}"',
         f'source "{(LIB / "in-flight.sh").as_posix()}"',  # inflight_linked, which find_linked_pr_json calls (#556)
@@ -236,10 +241,13 @@ def resume_rule(tmp: Path, f: dict[str, Any]) -> str:
     return out.split()[0] if rc == 0 and out else "unreadable"
 
 
-def poll_rule(tmp: Path, f: dict[str, Any]) -> str:
-    """The poll's review-loop branch: a review-step row, a mergeability filter, then ``conflict_round_rule``."""
+def poll_rule(tmp: Path, f: dict[str, Any], steps: tuple[str, ...] = ("review", "merge", "fix_round")) -> str:
+    """The poll's review-loop branch: a row in ``steps``, a mergeability filter, then ``conflict_round_rule``.
 
-    if step(f) != "review":
+    Since #683 the poll applies the rule to review-step, merge-step and fix-round rows (``CONFLICT_DUE``);
+    ``OWNER_MISSING_DUE`` still lists review-step rows only (``steps=("review",)``)."""
+
+    if step(f) not in steps:
         return "not checked"
     if "pr" in f["fail"] or "story" in f["fail"] or "prc" in f["fail"]:
         return "unreadable"
@@ -265,14 +273,15 @@ def resume_fix_round_facts(tmp: Path, f: dict[str, Any]) -> dict[str, Any] | Non
     return json.loads(out) if rc == 0 else None
 
 
-def conflict_rule_fix_round(tmp: Path, f: dict[str, Any]) -> dict[str, Any] | None:
-    """The fix-round fields ``conflict_round_rule`` reads (``conflict_fix_round``) from the poll's three values."""
+def conflict_rule_start(tmp: Path, f: dict[str, Any]) -> bool | None:
+    """Whether ``conflict_round_rule`` (the shim of ``conflict_round.decide_conflict_round``, #683) starts a fix
+    round from the poll's three values: its word is ``fix-round-due``; ``None`` when it decides nothing."""
 
     if "pr" in f["fail"] or "story" in f["fail"] or "prc" in f["fail"]:
         return None  # the poll and conflict_round_state read nothing more and decide nothing
-    rc, out = bash(tmp, f, 'jq -s . "$FACTS/pr.json" "$FACTS/story.json" "$FACTS/prc.json" '
-                           f'| conflict_fix_round "{BOT}" "{BK}" "{PO}" {HEAD}')  # fmt: skip
-    return json.loads(out) if rc == 0 else None
+    rc, out = bash(tmp, f, 'cat "$FACTS/pr.json" "$FACTS/story.json" "$FACTS/prc.json" '
+                           f'| conflict_round_rule "{BOT}" "{BK}" "{PO}"')  # fmt: skip
+    return out == "fix-round-due" if rc == 0 and out else None
 
 
 def python_fix_round(f: dict[str, Any]) -> dict[str, Any] | None:
@@ -290,7 +299,8 @@ def fix_round_due_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
     Since #652 every entry calls the one rule, ``in_flight.decide_fix_round``: the poll and the resume pass
     through ``plan_in_flight`` (a row it does not put in ``fix_round`` goes to the review step, where the
     conflict rule decides it), the resume pass's fix round and hand-off check through the ``fix_round_facts``
-    shim, and ``conflict_round_rule`` through ``conflict_fix_round``.
+    shim. Since #683 ``conflict_round_rule`` is a shim of ``conflict_round.decide_conflict_round``, which calls
+    ``decide_fix_round`` itself and reads only ``start`` (``fix_round_attempt_once_per_head``).
     """
 
     def word(fields: dict[str, Any] | None) -> str:
@@ -301,7 +311,6 @@ def fix_round_due_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
     return {
         "in_flight.py:decide_fix_round (plan_in_flight + review step, poll and resume)": poll,
         "dispatcher-invoke.sh:fix_round_facts (resume_fix_round, hand-off check)": word(resume_fix_round_facts(tmp / "invoke", f)),
-        "conflict-round.sh:conflict_fix_round (conflict_round_rule)": word(conflict_rule_fix_round(tmp / "rule", f)),
     }  # fmt: skip
 
 
@@ -319,14 +328,18 @@ def fix_round_attempt_once_per_head_decisions(f: dict[str, Any], tmp: Path) -> d
 
 
 def fix_round_max_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
-    """``fix round`` or ``blocked`` (above ``CODEX_FIX_ROUND_MAX``, the invoke default) for a head with findings."""
+    """``fix round`` or ``blocked`` (above ``CODEX_FIX_ROUND_MAX``, unset: the rule's default) for a head with
+    findings, or ``none``. Since #683 both entries ask the one rule, ``conflict_round.decide_fix_round_limit``:
+    the resume pass's fix round through ``hpw dispatcher conflict-round fix-round-max`` on its fix-round facts,
+    the plan (poll and resume) through ``over_max`` on its ``fix_round`` entry."""
 
-    maximum = int(re.search(r'^CODEX_FIX_ROUND_MAX="\$\{CODEX_FIX_ROUND_MAX:-(\d+)\}"$', INVOKE_TEXT, re.MULTILINE)[1])
-    fields = resume_fix_round_facts(tmp, f)
-    invoke = "none" if not fields or not fields["due"] else ("blocked" if len(fields["heads"]) > maximum else "fix round")
+    rc, out = bash(tmp, f, f'fix_round_facts {STORY} {PR} {HEAD} && jq -e .due <<< "$FIX_ROUND_JSON" >/dev/null && '
+                           '"$HPW_BIN" dispatcher conflict-round fix-round-max --max "" <<< "$FIX_ROUND_JSON"')
+    invoke = "none" if rc != 0 else ("blocked" if json.loads(out)["over"] else "fix round")
+    entry = next(iter(plan(f)["fix_round"]), None)
     return {
-        "dispatcher-invoke.sh:CODEX_FIX_ROUND_MAX (resume_fix_round)": invoke,
-        "in_flight.py:plan_in_flight": "fix round" if step(f) == "fix_round" else "none",
+        "conflict_round.py:decide_fix_round_limit (resume_fix_round)": invoke,
+        "in_flight.py:plan_in_flight": "none" if entry is None else ("blocked" if entry["over_max"] else "fix round"),
     }
 
 
@@ -360,7 +373,7 @@ def poll_hand_off(f: dict[str, Any]) -> str:
 def resume_hand_off(tmp: Path, f: dict[str, Any]) -> str:
     """The resume path (``complete_pending_hand_off``, from ``resume_pending_hand_off`` and ``resume_fix_round``)."""
 
-    _, out = bash(tmp, f, f"complete_pending_hand_off {STORY} item {PR} false")
+    _, out = bash(tmp, f, f"complete_pending_hand_off {STORY} {PR} false")
     return "pending" if "posted" in out else "none"
 
 
@@ -402,7 +415,7 @@ def merge_owner_evidence_decisions(f: dict[str, Any], tmp: Path) -> dict[str, st
         "dispatcher-merge.sh:evidence_rc (marker merge-owner)": by_rc.get(rc_merge, "unreadable"),
         "conflict-round.sh:conflict_merge_owner (resume)": word(resume_rule(tmp / "rule", f)),
         "dispatcher-invoke.sh:head_merge_owner_evidence (resume, merge step)": by_rc.get(rc_head, "unreadable"),
-        "dispatcher-poll.sh:OWNER_MISSING_DUE": word(poll_rule(tmp / "poll", f)),
+        "dispatcher-poll.sh:OWNER_MISSING_DUE": word(poll_rule(tmp / "poll", f, ("review",))),
     }  # fmt: skip
 
 
@@ -439,14 +452,17 @@ def conflict_round_owed_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str
     def word(w: str) -> str:
         return w if w in ("owed", "unreadable", "not checked") else "nothing"
 
-    return {"conflict-round.sh:conflict_round_rule (dispatcher-invoke.sh:check_review_loop_pr)": word(resume_rule(tmp / "rule", f)),
+    return {CONFLICT[0]: word(resume_rule(tmp / "rule", f)),
             "dispatcher-poll.sh:CONFLICT_DUE": word(poll_rule(tmp / "poll", f))}  # fmt: skip
 
 
 def pytest_check_green_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
-    """Whether the head's checks let the PR go on: ``green`` or ``not green``."""
+    """Whether the head's checks let the PR go on: ``green`` or ``not green``.
 
-    rc, _ = bash(tmp, f, f"pytest_green_on_head {HEAD}")
+    Since #683 the conflict round asks the one rule (``conflict_round.pytest_green``, on ``checks_value``, the
+    gate's own evaluation) through ``conflict_round_outcome``: ``hand-off`` is green, ``not-green`` is not."""
+
+    _, outcome = bash(tmp, f, f"conflict_round_outcome 0 {PR} {HEAD}")
     if "checks" in f["fail"]:
         gate = "unreadable"  # merge-gate-summary's own error path: checks=fail
     else:
@@ -457,7 +473,8 @@ def pytest_check_green_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]
         required = SimpleNamespace(names=("pytest",), status="available")
         gate = MERGE_GATE._checks_value(context, required, MERGE_GATE.REQUIRED_POLICY_VALUE)
     return {"merge-gate-summary:_checks_value": "green" if gate == "pass" else "not green",
-            "dispatcher-invoke.sh:pytest_green_on_head": "green" if rc == 0 else "not green"}  # fmt: skip
+            "conflict_round.py:pytest_green (dispatcher-invoke.sh:conflict_round_outcome)":
+                "green" if outcome == "hand-off" else "not green"}  # fmt: skip
 
 
 def review_path_routing_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
@@ -473,7 +490,7 @@ def review_path_routing_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str
 
 
 OUTCOME_WORDS = {"open_blocker": "declaration kept", "finding": "finding", "draft_conflict": "conflict blocker",
-                 "waits_for_po": "waits for PO", "hand_off": "hand-off"}  # every other outcome posts the blocker
+                 "draft_pending": "draft pending", "waits_for_po": "waits for PO", "hand_off": "hand-off"}  # every other outcome posts the blocker
 
 
 def post_implement_outcome_decisions(f: dict[str, Any], tmp: Path) -> dict[str, str]:
@@ -490,7 +507,7 @@ def post_implement_outcome_decisions(f: dict[str, Any], tmp: Path) -> dict[str, 
             f'hand_off_to_codex_review_loop "{f["head_before"]}" "" 2>&1')
     rc, out = bash(tmp, f, "( " + body + " )")
     shell = ("declaration kept" if "open Blocked Declaration" in out else "finding" if "finding recorded in" in out else "conflict blocker" if "BLOCKER conflict" in out
-             else "blocker" if "BLOCKER" in out else "waits for PO" if "waiting for the PO" in out
+             else "blocker" if "BLOCKER" in out else "draft pending" if "waits for pytest on head" in out else "waits for PO" if "waiting for the PO" in out
              else "hand-off" if "handed to the Codex review loop" in out else f"none ({rc})")
     facts_in = json.loads((tmp / "outcome-in.json").read_text(encoding="utf-8"))
     python = OUTCOME_WORDS.get(post_implement_outcome(facts_in)["outcome"], "blocker")
@@ -523,11 +540,10 @@ def same(copies: tuple[str, ...] | list[str], decision: str) -> dict[str, str]:
 
 FOUND = [comment(BK, findings(), T_FIND)]
 DUE = ("in_flight.py:decide_fix_round (plan_in_flight + review step, poll and resume)",
-       "dispatcher-invoke.sh:fix_round_facts (resume_fix_round, hand-off check)",
-       "conflict-round.sh:conflict_fix_round (conflict_round_rule)")
+       "dispatcher-invoke.sh:fix_round_facts (resume_fix_round, hand-off check)")
 TRIED = ("in_flight.py:decide_fix_round", "dispatcher-invoke.sh:fix_round_facts (resume_fix_round)",
          "conflict-round.sh:conflict_round_rule (resume)")
-MAX = ("dispatcher-invoke.sh:CODEX_FIX_ROUND_MAX (resume_fix_round)", "in_flight.py:plan_in_flight")
+MAX = ("conflict_round.py:decide_fix_round_limit (resume_fix_round)", "in_flight.py:plan_in_flight")
 REQUEST = ("session_blocker.py:no_push_round_expected", "dispatcher-invoke.sh:no_push_round_facts (hand-off)")
 HAND_OFF = ("in_flight.py:hand_off_pending (plan_in_flight, poll and resume)",
             "dispatcher-invoke.sh:hand_off_pending_facts (in-flight hand-off)",
@@ -540,8 +556,10 @@ ATTEMPT_COPIES = ("marker.py:marker_holds", "dispatcher-invoke.sh:merge_attempt_
 HOLDS = ("marker.py:decide_holds", "dispatcher-poll.sh:conflict_round_rule (marker decide)",
          "dispatcher-invoke.sh:conflict_round_state (resume, marker decide)",
          "dispatcher-invoke.sh:marker_holds (resume shim, marker holds)")  # fmt: skip
-CONFLICT = ("conflict-round.sh:conflict_round_rule (dispatcher-invoke.sh:check_review_loop_pr)", "dispatcher-poll.sh:CONFLICT_DUE")
-GREEN = ("merge-gate-summary:_checks_value", "dispatcher-invoke.sh:pytest_green_on_head")
+CONFLICT = ("conflict_round.py:decide_conflict_round (conflict-round.sh:conflict_round_rule, "
+            "dispatcher-invoke.sh:check_review_loop_pr)",
+            "dispatcher-poll.sh:CONFLICT_DUE")
+GREEN = ("merge-gate-summary:_checks_value", "conflict_round.py:pytest_green (dispatcher-invoke.sh:conflict_round_outcome)")
 ROUTING = ("admission.py:review_path", "review-routing.sh:review_path_of (poll)",
            "dispatcher-invoke.sh:admission_executor + is_review_loop_story (new work, resume)")
 PHRASE = CODEX_REVIEW_TRIGGER_PHRASE
@@ -593,7 +611,7 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
     },
     "fix_round_max": {
         "third-round": (facts(prc=heads(3)), same(MAX, "fix round")),
-        "fourth-round": (facts(prc=heads(4)), {MAX[0]: "blocked", MAX[1]: "fix round"}),
+        "fourth-round": (facts(prc=heads(4)), same(MAX, "blocked")),
         "pr-comments-unreadable": (facts(prc=heads(4), fail=("prc",)), same(MAX, "none")),
     },
     "no_push_round_expected": {
@@ -668,8 +686,8 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "conflicting-blocked": (facts(mergeable=False, story=[comment(PO, "## Blocked Declaration\nType: dependency\n", T0)]),
                                 same(CONFLICT, "nothing")),
         "mergeability-unknown": (facts(mergeable=None), same(CONFLICT, "nothing")),
-        "conflicting-in-merge-step": (facts(mergeable=False, gates_pass=True), {CONFLICT[0]: "owed", CONFLICT[1]: "not checked"}),
-        "conflicting-with-findings": (facts(mergeable=False, prc=FOUND), {CONFLICT[0]: "nothing", CONFLICT[1]: "not checked"}),
+        "conflicting-in-merge-step": (facts(mergeable=False, gates_pass=True), same(CONFLICT, "owed")),
+        "conflicting-with-findings": (facts(mergeable=False, prc=FOUND), same(CONFLICT, "nothing")),
         "pr-unreadable": (facts(mergeable=False, fail=("pr",)), same(CONFLICT, "unreadable")),
         "story-comments-unreadable": (facts(mergeable=False, fail=("story",)), same(CONFLICT, "unreadable")),
     },
@@ -709,6 +727,11 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
         "draft-pr-conflicting": (facts(draft=True, mergeable=False), same(OUTCOME, "conflict blocker")),
         "draft-pr-mergeability-unknown": (facts(draft=True, mergeable=None), same(OUTCOME, "blocker")),
         "draft-pr-unreadable": (facts(draft=True, fail=("pr",)), same(OUTCOME, "blocker")),
+        "draft-pr-pytest-pending": (facts(draft=True, checks=[run(None)]), same(OUTCOME, "draft pending")),  # #841
+        "draft-pr-pytest-red": (facts(draft=True, checks=[run("failure")]), same(OUTCOME, "blocker")),
+        "draft-pr-pytest-checks-unreadable": (facts(draft=True, checks=[run(None)], fail=("checks",)), same(OUTCOME, "blocker")),
+        "draft-pr-pytest-pending-conflicting": (facts(draft=True, mergeable=False, checks=[run(None)]),
+                                                same(OUTCOME, "conflict blocker")),
         "ready-pr": (facts(), same(OUTCOME, "hand-off")),
         "ready-pr-with-session-declaration": (facts(story=[declaration("claude-code-session")]), same(OUTCOME, "hand-off")),
         "round-pushed-nothing": (facts(prc=FOUND, head_before=HEAD), same(OUTCOME, "blocker")),
@@ -723,18 +746,10 @@ CASES: dict[str, dict[str, tuple[dict[str, Any], dict[str, str]]]] = {
 
 # Every case whose copies decide differently, with its resolution class under the #525 divergence decision.
 DIVERGENCES: dict[tuple[str, str], tuple[str, str]] = {
-    ("fix_round_max", "fourth-round"): (
-        "contract", "CODEX_FIX_ROUND_MAX stops the rounds with a resource blocker (dispatcher-invoke.sh header); "
-                    "plan_in_flight still lists the story in fix_round: apply the maximum in the plan."),
     ("merge_owner_evidence", "mergeability-unknown"): (
         "contract", "The conflict rule decides nothing while mergeability is unknown (issue #449), and the poll skips "
                     "the PR; ownership itself is evidence on the head: the consolidated rule reads it apart from "
                     "mergeability."),
-    ("conflict_round_owed", "conflicting-in-merge-step"): (
-        "contract", "conflict-round.sh exists so that the poll and the resume pass cannot disagree (issue #449); the "
-                    "poll applies the rule only to review-step rows: apply it to merge-step and fix-round rows too."),
-    ("conflict_round_owed", "conflicting-with-findings"): (
-        "contract", "As conflicting-in-merge-step, for a fix-round row; the rule gives fix-round-due for both."),
 }
 
 # Divergences that a consolidation story resolved: the copies now agree on the case, so it is no longer a
@@ -767,6 +782,16 @@ RESOLVED: dict[tuple[str, str], tuple[str, str]] = {
     ("merge_owner_evidence", "pr-comments-unreadable"): (
         "read defect", "Resolved by #651: the resume pass's merge step no longer counts a failed read as owned; it "
                        "runs no /merge this run, as the other entries fail closed."),
+    ("fix_round_max", "fourth-round"): (
+        "contract", "Resolved by #683: conflict_round.py decide_fix_round_limit is the one rule; the resume pass's fix "
+                    "round asks it through hpw dispatcher conflict-round fix-round-max, and plan_in_flight applies it "
+                    "as over_max on the fix_round entry, so both entries decide blocked."),
+    ("conflict_round_owed", "conflicting-in-merge-step"): (
+        "contract", "Resolved by #683: the poll applies the one rule (conflict_round.py decide_conflict_round) to "
+                    "merge-step and fix-round rows too, as the resume pass does, so both entries owe the round."),
+    ("conflict_round_owed", "conflicting-with-findings"): (
+        "contract", "Resolved by #683, as conflicting-in-merge-step, for a fix-round row: the rule gives fix-round-due "
+                    "at both entries, so neither owes a conflict round."),
 }
 
 REQUIRED_KINDS = {
@@ -849,237 +874,3 @@ def test_doc_links_each_rule_to_its_fixtures_and_lists_each_divergence():
         assert f"`{rule}`" in section, rule
     for (rule, case), (kind, _) in DIVERGENCES.items():
         assert re.search(rf"`{rule}`[^\n]*`{case}`[^\n]*{kind}", section), (rule, case)
-
-
-# ── Entry equivalence of the one fix-round rule (issue #652, AC 2) ────────────
-# The same facts go through the poll path and the resume path. Each path reads due, attempted and start
-# from the one rule: the poll through plan_in_flight (due) and the fields conflict_round_rule reads, the
-# resume pass through the fix_round_facts shim of resume_fix_round. A path changed to decide differently
-# (a copy of its own, another marker or another account) fails here.
-
-EQUIVALENCE: dict[str, tuple[dict[str, Any], tuple[bool, bool, bool]]] = {
-    "findings-on-head": (facts(prc=FOUND), (True, False, True)),
-    "no-findings": (facts(), (False, False, False)),
-    "findings-on-older-head": (facts(prc=[comment(BK, findings(OLD), T_FIND)]), (False, False, False)),
-    "findings-by-another-account": (facts(prc=[comment(OTHER, findings(), T_FIND)]), (False, False, False)),
-    # Divergence (4) of #556, option A (PO decision of 2026-11-16): due, attempted, no round.
-    "findings-then-attempt": (facts(prc=FOUND, story=[comment(BOT, ATTEMPT, T0)]), (True, True, False)),
-    "attempt-then-po-unblock": (facts(prc=FOUND, story=[comment(BOT, ATTEMPT, T0), unblock(T1)]), (True, False, True)),
-    "attempt-then-newer-findings": (facts(prc=[comment(BK, findings(), T1)], story=[comment(BOT, ATTEMPT, T0)]),
-                                    (True, False, True)),
-    "attempt-by-another-account": (facts(prc=FOUND, story=[comment(OTHER, ATTEMPT, T0)]), (True, False, True)),
-    "newest-attempt-listed-first": (
-        facts(prc=FOUND, story=[comment(BOT, ATTEMPT, T1), unblock(T0), comment(BOT, ATTEMPT, T_EARLY)]),
-        (True, True, False)),
-}  # fmt: skip
-
-
-def poll_path(f: dict[str, Any], tmp: Path) -> tuple[bool, bool, bool]:
-    fields = conflict_rule_fix_round(tmp, f)
-    assert fields is not None
-    return step(f) == "fix_round", fields["attempted"], fields["start"]
-
-
-def resume_path(f: dict[str, Any], tmp: Path) -> tuple[bool, bool, bool]:
-    fields = resume_fix_round_facts(tmp, f)
-    assert fields is not None
-    return fields["due"], fields["attempted"], fields["start"]
-
-
-@pytest.mark.parametrize("case", sorted(EQUIVALENCE))
-def test_652_poll_and_resume_decide_the_fix_round_alike(case, tmp_path):
-    f, expected = EQUIVALENCE[case]
-
-    poll, resume = poll_path(f, tmp_path / "poll"), resume_path(f, tmp_path / "resume")
-
-    assert poll == resume == expected, case
-    python = python_fix_round(f)
-    assert python is not None and (python["due"], python["attempted"], python["start"]) == expected
-    # The conflict rule's word follows start on both entries (poll and conflict_round_state).
-    word = resume_rule(tmp_path / "rule", f)
-    assert (word == "fix-round-due") == expected[2], (case, word)
-    rc, out = bash(tmp_path / "poll-rule", f, 'cat "$FACTS/pr.json" "$FACTS/story.json" "$FACTS/prc.json" '
-                                              f'| conflict_round_rule "{BOT}" "{BK}" "{PO}"')  # fmt: skip
-    assert rc == 0 and out == word
-
-
-@pytest.mark.parametrize("fail", ["story", "prc"])
-def test_652_unreadable_comments_start_no_round_on_either_entry(fail, tmp_path):
-    f = facts(prc=FOUND, fail=(fail,))
-
-    assert resume_fix_round_facts(tmp_path / "resume", f) is None
-    assert resume_rule(tmp_path / "rule", f) == "unreadable"
-    assert poll_rule(tmp_path / "poll", f) == "unreadable"  # the review step's conflict rule fails closed
-    assert step(f) == "review" and plan(f)["in_implementation"] == []
-
-
-def test_652_findings_then_attempt_keeps_the_wip_place():
-    """The PO decision of 2026-11-16 on #556, case (4): the tried round stays in fix_round."""
-
-    f, _ = EQUIVALENCE["findings-then-attempt"]
-    result = plan(f)
-    assert [e["number"] for e in result["fix_round"]] == [STORY] and result["in_implementation"] == [STORY]
-
-
-def test_652_each_entry_calls_the_one_rule():
-    conflict_round = (LIB / "conflict-round.sh").read_text(encoding="utf-8")
-    assert "dispatcher in-flight fix-round" in conflict_round
-    assert "move-in-implementation" not in conflict_round and "fix-round-attempt" not in conflict_round
-    shim = _function("fix_round_facts")
-    assert '"$HPW_BIN" dispatcher in-flight fix-round' in shim
-    for gone in ("fix_round_due", "fix_round_heads", "head_in_list", "fix_round_attempt_superseded"):
-        assert not re.search(rf"^{gone}\(\)", INVOKE_TEXT, re.MULTILINE), gone
-        assert not re.search(rf"\b{gone}\b", INVOKE_TEXT), gone
-    resume = re.search(r"^resume_fix_round\(\) \{\n.*?^\}\n", INVOKE_TEXT, re.MULTILINE | re.DOTALL).group(0)
-    hand_off = _function("hand_off_to_codex_review_loop")
-    assert "fix_round_facts " in resume and "fix_round_facts " in hand_off
-    in_flight = (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "in_flight.py").read_text(encoding="utf-8")
-    plan_source = in_flight.split("def plan_in_flight(", 1)[1].split("\ndef ", 1)[0]
-    assert "decide_fix_round(" in plan_source and "findings_on_head" not in in_flight
-
-
-# ── Entry equivalence of the one pending hand-off rule (issue #648, AC 2) ─────
-# The same story comments go through the poll path (plan_in_flight's hand_off step) and the resume path
-# (complete_pending_hand_off, which resume_pending_hand_off and both branches of resume_fix_round call).
-# A path changed to decide differently (a copy of its own, the full marker with the head, another account)
-# fails here.
-
-HAND_OFF_CASES = sorted(CASES["hand_off_pending"])
-
-
-@pytest.mark.parametrize("case", HAND_OFF_CASES)
-def test_648_poll_and_resume_decide_the_hand_off_alike(case, tmp_path):
-    f, baseline = CASES["hand_off_pending"][case]
-
-    poll, resume = poll_hand_off(f), resume_hand_off(tmp_path, f)
-
-    assert poll == resume == baseline[HAND_OFF[0]], case
-
-
-def test_648_pending_for_older_head_is_completed_at_every_entry(tmp_path):
-    """The resolved divergence: a pending marker for a head the PR no longer has is still pending (#478)."""
-
-    f, _ = CASES["hand_off_pending"]["pending-for-older-head"]
-    assert poll_hand_off(f) == resume_hand_off(tmp_path, f) == "pending"
-
-
-def test_648_unreadable_story_comments_complete_nothing_on_either_entry(tmp_path):
-    f, _ = CASES["hand_off_pending"]["story-comments-unreadable"]
-
-    rc, _ = bash(tmp_path / "shim", f, f"hand_off_pending_facts {STORY} {PR}")
-    assert rc == 3
-    assert resume_hand_off(tmp_path / "complete", f) == "none"
-    assert step(f) == "review" and plan(f)["hand_off"] == []
-
-
-def test_648_each_entry_calls_the_one_rule():
-    shim = _function("hand_off_pending_facts")
-    assert '"$HPW_BIN" dispatcher in-flight hand-off' in shim
-    complete = _function("complete_pending_hand_off")
-    assert "hand_off_pending_facts " in complete and "marker_holds" not in complete
-    resume = _function("resume_fix_round")
-    assert resume.count("complete_pending_hand_off ") == 2 and "hand_off_pending_marker" not in resume
-    assert "complete_pending_hand_off " in _function("resume_pending_hand_off")
-    assert not re.search(r"^hand_off_pending_prefix\(\)", INVOKE_TEXT, re.MULTILINE)
-    assert not re.search(r"marker_holds [^\n]*hand_off_pending", INVOKE_TEXT)
-    in_flight = (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher" / "in_flight.py").read_text(encoding="utf-8")
-    plan_source = in_flight.split("def plan_in_flight(", 1)[1].split("\ndef ", 1)[0]
-    assert "hand_off_pending(" in plan_source
-
-
-# ── Entry equivalence of the review-loop rules (issue #709, AC 3) ─────────────
-# The same labels, PR and comments go through every entry that applies each rule and through the Python rule:
-# the review path through the poll (review_path_of), the new-work path and the resume pass (admission_executor,
-# is_review_loop_story and the hand-off check) and the in-flight list (admission stories); the no-push round and
-# the outcome after /implement through hand_off_to_codex_review_loop, which the new-work path, the fix round and
-# the resume pass all call. An entry changed to decide by itself (a table of its own, another count) fails here.
-
-ROUTING_LABELS = [("claude-code-opus",), ("claude-code-haiku",), ("claude-code-sonnet",), ("codex",),
-                  ("codex", "claude-code-opus"), ("claude-code-opus", "codex"), ("someone",), ()]  # fmt: skip
-
-
-@pytest.mark.parametrize("labels", ROUTING_LABELS, ids=["+".join(x) or "none" for x in ROUTING_LABELS])
-def test_709_every_entry_routes_the_review_alike(labels, tmp_path):
-    f = facts(labels=labels)
-    route = review_path(list(labels))
-
-    _, poll = bash(tmp_path / "poll", f, 'review_path_of "${LABELS[@]}"')
-    _, story = bash(tmp_path / "story", f, 'echo "$STORY_REVIEW_PATH|$STORY_REVIEW_EXECUTOR|$STORY_HAND_OFF_REVIEWER"; '
-                                           "is_review_loop_story && echo loop || echo other")  # fmt: skip
-    issue = {"number": STORY, "labels": [{"name": "type:story"}, *({"name": f"executor:{x}"} for x in labels)]}
-    in_flight = executable_stories([issue])[0]["review_loop"]
-
-    assert poll == route["path"]
-    assert story.splitlines() == [f'{route["path"]}|{route["review_executor"]}|{route["hand_off"]}',
-                                  "loop" if route["path"] == "loop" else "other"]  # fmt: skip
-    assert in_flight == (route["path"] == "loop")
-
-
-def test_709_an_unreadable_routing_answer_routes_nothing(tmp_path):
-    f = facts(labels=("claude-code-opus",))
-    body = 'HPW_BIN=false; review_path_of claude-code-opus; admission_executor "executor:claude-code-opus"; echo "rc=$? $STORY_REVIEW_PATH [$STORY_HAND_OFF_REVIEWER]"'
-
-    _, out = bash(tmp_path, f, body)
-
-    assert out.splitlines() == ["none", "rc=1 none []"]
-
-
-POST_IMPLEMENT_ENTRIES = ("new work", "fix round", "resume")
-
-
-@pytest.mark.parametrize("case", sorted(CASES["post_implement_outcome"]))
-def test_709_the_hand_off_acts_on_the_one_outcome_rule(case, tmp_path):
-    f, baseline = CASES["post_implement_outcome"][case]
-
-    decisions = post_implement_outcome_decisions(f, tmp_path)
-
-    assert set(decisions.values()) == {baseline[OUTCOME[0]]}, case
-
-
-def test_709_each_entry_calls_the_one_rule():
-    routing = (LIB / "review-routing.sh").read_text(encoding="utf-8")
-    assert "dispatcher admission executor" in routing and "declare -A" not in routing
-    assert "review_path_of " in POLL_TEXT and "ROUTING[" not in POLL_TEXT
-    in_flight_sh = (LIB / "in-flight.sh").read_text(encoding="utf-8")
-    assert "ROUTING[" not in in_flight_sh and ".review_loop" in in_flight_sh
-    assert "CODEX_REVIEW_LOOP_ROUTING[" not in INVOKE_TEXT and "REVIEW_EXECUTOR_ROUTING[" not in INVOKE_TEXT
-    assert '"$HPW_BIN" dispatcher admission executor' in _function("admission_executor")
-    assert _function("is_review_loop_story").count("\n") == 3  # one test of the rule's answer
-    for gone in ("review_by_dispatcher_session", "no_push_round_is_expected", "review_request_after",
-                 "codex_review_trigger_phrase", "NO_PUSH_ROUND_REASON"):
-        assert not re.search(rf"\b{gone}\b", INVOKE_TEXT + POLL_TEXT + routing), gone
-    hand_off = _function("hand_off_to_codex_review_loop")
-    assert '"$HPW_BIN" dispatcher session-blocker outcome' in hand_off and "no_push_round_facts " in hand_off
-    assert "is_codex_review_request" in (REPO_ROOT / "src" / "headless_pr_workflow" / "dispatcher"
-                                         / "session_blocker.py").read_text(encoding="utf-8")  # fmt: skip
-    # Every entry that ends /implement for a review-loop story reaches the same shim.
-    assert INVOKE_TEXT.count("hand_off_to_codex_review_loop \"") >= len(POST_IMPLEMENT_ENTRIES)
-
-
-@pytest.mark.parametrize(("blocker", "markers", "prc", "expected"), [
-    (None, [], [], (False, "", False)),
-    ({"created_at": T1, "unblocked": False}, [], [], (True, "waiting for the PO's decision", False)),
-    ({"created_at": T_FIND, "unblocked": False}, [], [], (False, "", False)),  # the blocker from before the session
-    (NO_PUSH_BLOCKER, [{"created_at": T0}], [comment(MEMBER, PHRASE, T1)], (False, "", False)),  # newer findings
-    (NO_PUSH_BLOCKER, None, [comment(MEMBER, PHRASE, T1)], (False, "", False)),  # markers unreadable
-    (NO_PUSH_BLOCKER, [], None, (False, "", True)),  # PR comments unreadable: no request
-    (NO_PUSH_BLOCKER, [], [comment(MEMBER, PHRASE, T1)],
-     (True, "post-waiver round: the PO's /unblock follows the decision blocker", False)),
-])  # fmt: skip
-def test_709_no_push_round_rule(blocker, markers, prc, expected):
-    out = no_push_round_expected(blocker, T_FIND, markers, prc)
-
-    assert (out["expected"], out["reason"], out["missing_request"]) == expected
-
-
-def test_709_an_unreadable_outcome_answer_posts_the_blocker(tmp_path):
-    """The hand-off fails closed when the one outcome rule cannot answer: the generic blocker, exit 1."""
-
-    f = facts()
-    body = ('post_mid_cycle_blocker() { echo "BLOCKER generic"; }\n'
-            'HPW_BIN=false; hand_off_to_codex_review_loop "" "" 2>&1')
-
-    rc, out = bash(tmp_path, f, body)
-
-    assert "could not decide the end of /implement" in out and "BLOCKER generic" in out
-    assert "handed to the Codex review loop" not in out and rc == 1

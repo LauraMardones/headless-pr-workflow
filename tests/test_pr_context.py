@@ -1,3 +1,5 @@
+"""Tests of the PR context parser: core fields, status rollup nodes and check buckets."""
+
 import json
 
 from headless_pr_workflow.github import pr_context

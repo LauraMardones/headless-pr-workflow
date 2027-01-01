@@ -41,13 +41,13 @@ done
 
 fail() { echo "/cleanup stopped for #$ISSUE: $*" >&2; exit 1; }
 
-# Step 1: GitHub says the PR is merged, before anything local is touched.
+# Step 1: GitHub says the PR is merged, before anything local is touched. Which closed PR closes the issue is the
+# dispatcher's one rule, `hpw dispatcher in-flight linked` (#1118); a failed read or rule changes nothing.
 if [[ -z "$PR" ]]; then
-    PR=$(gh api "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100" 2>/dev/null \
-        | jq -r --argjson n "$ISSUE" '
-            map(select(.merged_at != null and
-                ((.body // "") | ascii_downcase | test("(closes|fixes|resolves)[[:space:]]+#\($n)\\b"))))
-            | first | .number // empty') || PR=""
+    closed=$(gh api "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100" 2>/dev/null) \
+        && jq -e 'type == "array"' >/dev/null 2>&1 <<< "$closed" || fail "the closed PRs could not be read from GitHub; nothing was changed."
+    links=$(jq -c --argjson n "$ISSUE" '{issues: [$n], open: [], closed: .}' <<< "$closed" | "$HPW_BIN" dispatcher in-flight linked --repo "$REPO" --input - 2>/dev/null) \
+        && PR=$(jq -er --arg n "$ISSUE" 'select(.result == "read") | .merged[$n] // ""' <<< "$links") || fail "hpw could not decide which closed PR closes #$ISSUE; nothing was changed."
 fi
 [[ -n "$PR" ]] || fail "no merged PR that closes #$ISSUE was found on GitHub; nothing was changed."
 merged=$(gh api "repos/$REPO/pulls/$PR" --jq '(.merged_at != null)|tostring' 2>/dev/null) || merged=""
@@ -114,10 +114,10 @@ echo "Manual follow-up:"; [[ ${#manual[@]} -gt 0 ]] && printf '  %s\n' "${manual
 
 # Closing comment on the issue.
 if [[ ${#failed[@]} -gt 0 ]]; then blockers="${failed[*]}"; else blockers="none"; fi
-checks="hpw post-merge-sync --execute, hpw branch-cleanup --execute"
-[[ ${#kept[@]} -gt 0 ]] && checks+="; kept: ${#kept[@]} item(s), reported in the dispatcher log"
-# Durable evidence: retried, and a failure to post fails the phase (the
-# dispatcher logs it as a warning; the story is already Done) with the text logged.
+checks="hpw post-merge-sync --execute, hpw branch-cleanup --execute"; [[ ${#kept[@]} -gt 0 ]] && checks+="; kept: ${#kept[@]} item(s), reported in the dispatcher log"
+# Post-mortem facts (#870): a failed read is a line in the comment, never a failure.
+pm=$("$HPW_BIN" post-mortem story --issue "$ISSUE" --pr "$PR" --repo "$REPO" --when-required 2>"$branch_err") || pm="Post-mortem: unreadable — $(one_line "$(head -n1 "$branch_err")")"; pm=${pm:+$'\n\n'$pm}
+# Durable evidence: retried; a failed post fails the phase (a warning; the story is Done), text logged.
 if summary=$(bash "$SESSION_SUMMARY_SCRIPT" --command cleanup --issue "$ISSUE" --pr "$PR" \
         --checks "$checks" --blockers "$blockers" --next done); then
     # The verified write (ADR-014 → Block 1, issue #432): up to 3 attempts, read
@@ -125,7 +125,7 @@ if summary=$(bash "$SESSION_SUMMARY_SCRIPT" --command cleanup --issue "$ISSUE" -
     # evidence-pending comment (issue #348), so a later run posts it once.
     write_rc=0
     if body_file=$(mktemp); then
-        printf '%s' "$summary" > "$body_file"
+        printf '%s' "$summary$pm" > "$body_file"
         "$HPW_BIN" dispatcher write comment --repo "$REPO" --number "$ISSUE" --body-file "$body_file" \
             --evidence-item cleanup-summary --evidence-head - >/dev/null || write_rc=$?
         rm -f "$body_file"
@@ -134,7 +134,7 @@ if summary=$(bash "$SESSION_SUMMARY_SCRIPT" --command cleanup --issue "$ISSUE" -
     fi
     if [[ $write_rc -ne 0 ]]; then
         echo "The closing comment on #$ISSUE could not be posted after 3 attempts. A later dispatcher run posts it; or post it manually:" >&2
-        echo "$summary" >&2
+        echo "$summary$pm" >&2
         failed+=("closing comment not posted")
     fi
 else
@@ -142,5 +142,5 @@ else
     failed+=("closing comment not generated")
 fi
 
-[[ ${#failed[@]} -eq 0 ]] || exit 1
+[[ ${#failed[@]} -eq 0 ]] || { "$HPW_BIN" dispatcher rate-limit report --step cleanup <<< "${failed[*]}" >&2 || true; exit 1; }
 exit 0

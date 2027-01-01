@@ -1,14 +1,14 @@
-"""Run the real ``hpw dispatcher`` block against a bash ``gh`` fake (issue #432).
+"""Run the real ``hpw dispatcher`` block against a bash ``gh`` fake (issue #432)."""
 
-Shell harnesses put a fake ``hpw`` on ``HPW_BIN`` that hands ``hpw dispatcher ...``
-to this script (``fake_hpw_route``). It runs the real block code with ``gh``
-started as ``bash <fake gh>``: on Windows Python cannot start a bash script
-directly (AGENTS.md → Running Tests), so the real ``scripts/hpw`` would not reach
-the fake there. Only the transport differs from production.
-
-Environment: ``HPW_FAKE_BASH`` (the bash to run the fake with) and
-``HPW_FAKE_GH`` (the fake ``gh`` script).
-"""
+# Shell harnesses put a fake ``hpw`` on ``HPW_BIN`` that hands ``hpw dispatcher ...``
+# to this script (``fake_hpw_route``). It runs the real block code with ``gh``
+# started as ``bash <fake gh>``: on Windows Python cannot start a bash script
+# directly (AGENTS.md → Running Tests), so the real ``scripts/hpw`` would not reach
+# the fake there. Only the transport differs from production.
+#
+# Environment: ``HPW_FAKE_BASH`` (the bash to run the fake with) and
+# ``HPW_FAKE_GH`` (the fake ``gh`` script).
+#
 
 from __future__ import annotations
 
@@ -40,7 +40,8 @@ def fake_state_route() -> str:
 
     python = Path(sys.executable).as_posix()
     return (
-        'if [[ "${1:-} ${2:-}" == "dispatcher state" || "${1:-} ${2:-} ${3:-}" == "dispatcher marker po-login" ]]; then\n'
+        'if [[ "${1:-} ${2:-}" == "dispatcher state" || "${1:-} ${2:-} ${3:-}" == "dispatcher marker po-login"\n'
+        '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker po-unblock" ]]; then\n'
         f'    shift; PYTHONPATH="{(REPO_ROOT / "src").as_posix()}" exec "{python}" -m headless_pr_workflow.dispatcher "$@"\n'
         "fi\n"
     )
@@ -49,8 +50,8 @@ def fake_state_route() -> str:
 def fake_in_flight_route() -> str:
     """Bash lines for a fake ``hpw``: ``hpw dispatcher in-flight ...``, ``hpw dispatcher admission ...`` and
     ``hpw dispatcher marker decide ...``, ``hpw dispatcher marker merge-owner-decide ...``,
-    ``hpw dispatcher session-blocker decide ...`` and ``hpw dispatcher merge-gates decide ...`` run the real rule
-    (issues #475, #557, #628, #649, #650, #651); ``marker attempt`` and ``marker po-login`` (#710) read no GitHub.
+    ``hpw dispatcher session-blocker decide ...``, ``hpw dispatcher merge-gates decide ...`` and
+    ``hpw dispatcher conflict-round ...`` run the real rule (issues #475, #557, #628, #649, #650, #651, #683);``marker attempt`` and ``marker po-login`` (#710) read no GitHub.
 
     The rules decide from the facts in their input only, so they need no ``gh`` fake.
     """
@@ -58,6 +59,7 @@ def fake_in_flight_route() -> str:
     python = Path(sys.executable).as_posix()
     return (
         'if [[ "${1:-} ${2:-}" == "dispatcher in-flight" || "${1:-} ${2:-}" == "dispatcher admission"\n'
+        '      || "${1:-} ${2:-}" == "dispatcher conflict-round"\n'
         '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker decide"\n'
         '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker merge-owner-decide"\n'
         '      || "${1:-} ${2:-} ${3:-}" == "dispatcher marker attempt"\n'

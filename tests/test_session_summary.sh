@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Tests of scripts/session-summary.sh: the generated handoff block, its flags and its refusals.
+
 
 set -euo pipefail
 

@@ -1,3 +1,5 @@
+"""Content assertions on the refine-story, refine-task and refine-bug command files."""
+
 from pathlib import Path
 
 import pytest

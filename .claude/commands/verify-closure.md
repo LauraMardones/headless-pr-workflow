@@ -106,6 +106,7 @@ Use fresh GitHub data, not assistant memory or local notes.
 - Include every direct child Feature from both discovery surfaces.
 - Require each child to have exactly the `type:feature` label and to be closed.
   Any open child Feature blocks a ready-for-PO result.
+- Read each Feature's `### Lesson proposals` section first (section 9).
 - Use each closed Feature's GitHub delivery evidence and merged PR inventory to
   map delivery to the Epic goal and every Epic criterion.
 - Do not treat a closed label or narrative summary by itself as proof that an
@@ -183,9 +184,27 @@ Then run only these local checks from the verified checkout:
 2. For an Epic with a merged spec, `scripts/criteria-check --epic $ARGUMENTS --repo LauraMardones/headless-pr-workflow --ref <FULL_MAIN_SHA>`
    as a required check. Exit `0` is `PASS`, exit `1` is `FAIL`, exit `2` is
    `BLOCKED` (`criteria_check_result` in the model). A missing run is a blocker.
-   Keep its text output for the `### Coverage check` section. A Feature, or an
+   Keep its text output for the `### Coverage check` section. An Epic criterion
+   that no Feature serves and whose **Verified by:** line names "the PO" is listed
+   as `E<n>: PO check - ...` and is no finding; give it a `PO CHECK` row. A Feature, or an
    Epic with no merged spec, does not run it.
-3. Only the criterion checks that CI cannot give, for example a criterion that
+   The check skips closed child issues created before 2026-11-07 that carry no
+   criterion ids (ADR-019); its
+   `skip: #<n> - created before 2026-11-07 (<createdAt>), no criterion ids`
+   lines are not findings.
+   A coverage line `E<n>: traced by the coverage table of #<epic>: …` is the
+   trace for that Epic criterion (ADR-018): the Epic body's coverage table
+   names the issues that delivered it. The criterion's row in
+   `### Criterion evidence matrix` and the `### Coverage check` section report
+   each issue the table names as closed. A named issue that is open or not a
+   child of the Epic is a finding of the check (`coverage-table-issue-open`,
+   `coverage-table-issue-not-child`), so the run exits `1`.
+3. `scripts/hpw post-mortem closure --issue $ARGUMENTS --repo LauraMardones/headless-pr-workflow`
+   as a required check (`docs/POST-MORTEM.md`). Exit `0` is `PASS`; any other
+   exit is `BLOCKED` (`post_mortem_check_result` in the model). Keep its exact
+   stdout for the `### Post-mortem facts` section. A `BLOCKED` row blocks the
+   summary like every other required check (section 7).
+4. Only the criterion checks that CI cannot give, for example a criterion that
    names Windows, or a test that CI skips on Linux. Record each one in
    `### Checks` with the reason CI cannot give it.
 
@@ -194,6 +213,11 @@ not run locally, not even as a short extra check. Cite it from that run in the
 criterion row as "passed in the CI `pytest` run on the verified SHA (Checks)".
 That citation is valid only when the CI row in `### Checks` is `PASS`; otherwise
 the row is not `PASS`.
+
+Run every `hpw` command as `scripts/hpw` from the root of the verified
+checkout: it runs the `src/` of the checkout it sits in, which section 2 has
+bound to the verified `main` SHA. An `hpw` from `PATH` may run another commit
+and is never evidence.
 
 Record every exact command and classify its result as `PASS`, `FAIL`, or
 `BLOCKED`. A non-zero test result is `FAIL`. A command that cannot run because
@@ -215,7 +239,8 @@ Verification passes only when all of the following are true:
 - the Epic branch has no open child Feature;
 - every declared criterion row is `PASS`, or `PO CHECK` where the rules of
   section 5 allow it; and
-- the CI `pytest` run for the verified SHA and every required focused and criterion-specific check is `PASS`.
+- the CI `pytest` run for the verified SHA, the `scripts/hpw post-mortem closure`
+  check and every required focused and criterion-specific check is `PASS`.
 
 If any condition fails or is blocked:
 
@@ -277,13 +302,16 @@ With no listed issue the section holds the line `none` under the heading.
 | 2 | ... | PASS | `tests/test_example.py` passed in the CI `pytest` run on the verified SHA (Checks) |
 
 For an Epic with a merged spec, `#` is the spec's id (`E1`) and Result is
-`PASS` or `PO CHECK`.
+`PASS` or `PO CHECK`. For an Epic criterion traced by the coverage table, the
+Evidence cell names each issue the table names as closed.
 
 ### Coverage check
 (Epic with a merged spec only)
 ```
 <text output of scripts/criteria-check>
 ```
+(For each `traced by the coverage table of #<epic>` line: each issue the table
+names, reported as closed.)
 
 ### Checks
 | Check | Result |
@@ -291,6 +319,30 @@ For an Epic with a merged spec, `#` is the spec's id (`E1`) and Result is
 | `python -m pytest tests/test_verify_closure_command.py` | PASS |
 | `scripts/criteria-check --epic <n> --repo LauraMardones/headless-pr-workflow --ref <FULL_MAIN_SHA>` (Epic with a merged spec only) | PASS |
 | CI `pytest` on `<full SHA>` — `<run URL>` | PASS |
+| `scripts/hpw post-mortem closure --issue <n> --repo LauraMardones/headless-pr-workflow` | PASS |
+| `scripts/hpw post-mortem lessons --issue <n> --repo LauraMardones/headless-pr-workflow --summary <draft>` | PASS |
+
+### Post-mortem facts
+<exact stdout of scripts/hpw post-mortem closure>
+
+### Lesson proposals
+(Epic only: first the line `Features read: lessons section of <#f, ... | none>; bugs and P1 findings again of <#f, ... | none>`.)
+none, or `none — read #<n>[, #<n>...]: <reason>`, or one block per proposal:
+
+#### <lesson title>
+
+Tags: <tag>, <tag>
+Seen in: #<epic>
+Source: <fact row> of #<child issue>
+
+##### Lesson
+...
+
+##### Why
+...
+
+##### How to apply
+...
 
 ### PO hands-on checks
 (only when a row is `PO CHECK`; one numbered block per `PO CHECK` row)
@@ -309,11 +361,68 @@ none
 
 ### Next action
 Reply with exactly "yes" to confirm and close, or "no" to send it back.
+Next step a: reply `yes` on #<n> on GitHub; then run /verify-closure <n> again in Claude Code or Codex to close the issue.
+Next step b: reply `no` on #<n> on GitHub; then the issue goes back for rework and stays open.
 ```
+
+`### Post-mortem facts` holds the check's stdout unchanged and changes no
+criterion result. `### Lesson proposals` follows it: the line `none`, or one
+block per proposal in the lesson file format of `docs/lessons/README.md`, each
+heading one level lower (`LessonProposal` and `lesson_proposals_section` in the
+model). Make a proposal only from a fact in `### Post-mortem facts`, and name
+that fact row and its child issue on `Source:`; `Seen in:` names the Epic (a
+Feature's parent Epic). A proposal is not a lesson until a lessons PR merges.
+Phase 1 writes no file: no `retro.md`, no lesson file and no other repository
+change; both sections live only in this one comment.
+
+When `### Post-mortem facts` holds a child row with type `type:bug` or a
+Deviation other than `none`, read what is behind each such row before writing
+the section, then write at least one proposal, or exactly one line
+`none — read #<n>[, #<n>...]: <reason>` that names every such child and gives a
+non-empty reason. With no bug and no deviation, a bare `none` stays allowed. A
+proposal still needs a fact row as its `Source:`. What to read behind a row:
+
+- `type:bug`: the bug's body and its merged PR's description.
+- `review blocker`: the P1/P0 Codex findings and the `CHANGES_REQUESTED` review
+  bodies on the merged PR.
+- `CI loop`: the names of the failed test parts and the failing tests of each
+  failed head.
+- `rework`: the comments around each `reopened` event, and the description and
+  last comment of each PR closed without merge.
+- `residual risk`: the `residual risk:` items of the latest implement Session
+  Summary.
+
+Before posting, write the drafted summary to a local file outside the
+repository and run
+`scripts/hpw post-mortem lessons --issue <n> --repo LauraMardones/headless-pr-workflow --summary <draft>`.
+It makes GET reads only and takes the facts from GitHub, never from the table
+in the draft. Exit `0` is `PASS` and goes into `### Checks`. On exit `1`
+(`lessons: #<n> not named`), rewrite `### Lesson proposals` as the output says
+and run the check again, without asking the PO; post only after exit `0`. Exit
+`2` is `BLOCKED` like every other required check (section 7). Every
+target needs the check.
+
+For an Epic target, read the `### Lesson proposals` section of each direct child
+Feature's latest closure summary first, and look for causes that two or more
+Features share; such a proposal names each Feature's fact row on `Source:`. Read
+bugs and P1 findings again (as the list above says) only for a Feature whose
+section is a bare `none`, or missing, while its facts include a bug or a
+deviation. The Epic's section opens with the line
+`Features read: lessons section of <#f, ... | none>; bugs and P1 findings again of <#f, ... | none>`,
+and every Feature under the Epic appears on it exactly once. When the section is
+a reason line, it names the Features with a bug or a deviation. The lessons check
+recomputes both groups from GitHub and refuses a missing line, a missing or
+doubled Feature, and a Feature in the wrong group (`lessons: #<n>` lines): fix
+the line and run the check again. A Feature with no closure summary makes it
+exit `2`.
 
 When a row is `PO CHECK`, the next action reads instead: "Do the PO checks
 below; reply `yes` only if every check gave the expected result, otherwise
-`no`."
+`no`." The two `Next step` lines stay the same in both variants. Write them
+with `scripts/hpw next-step render --command yes --number <n> --where "a reply on GitHub" --then <outcome>`
+(`--command no` for the second line, `--then` as in the template; the option letters
+`a` and `b` prefix the lines), never by hand, with `<n>` the issue number. The
+accepted replies and the continuation do not change.
 
 After posting, return only a concise human-readable result containing the issue
 URL, full verified SHA, `PASS`, the new comment URL, and the exact reply
@@ -338,6 +447,8 @@ order, using fresh GitHub responses rather than chat context or cached objects.
 4. Select the newest successful `## Technical Closure Verification` comment
    with the target's exact `verify-closure` marker. Reject an unreadable marker,
    wrong target/type, missing full SHA, or conflicting newest summaries.
+   `parse_technical_summary` in the model reads each field only from its own
+   section; `### Post-mortem facts` and `### Lesson proposals` change no field.
 5. Fetch the full current remote `main` SHA. It must exactly equal the summary's
    verified SHA. If it differs, stop with: rerun technical verification. Never
    carry an earlier PO confirmation onto a replacement summary.
@@ -421,6 +532,8 @@ path, post:
 - Checks: <checks recorded in the technical summary>
 - PO hands-on checks: E<n>, … confirmed by the PO's reply
 - Catch-all issues listed: #<a>, #<b>, or `none` (Epic only)
+- Retro: specs/<n>-<slug>/retro.md through a later PR — hpw post-mortem retro --epic <n> (docs/POST-MORTEM.md) (Epic only)
+- Lessons: docs/lessons/ through a later PR — <k> lesson proposals (docs/POST-MORTEM.md → retro.md) (Feature under the catch-all Epic only)
 - Blockers: none
 - Close result: closed
 ```
@@ -433,6 +546,19 @@ Include the `- Catch-all issues listed:` line only for an Epic. It carries the
 issue numbers from the `### Catch-all issues found under this Epic` section of
 the technical summary it consumes (`TechnicalSummary.catch_all_issues`), or
 `none`; it is never re-read from GitHub.
+
+Include the `- Retro:` line only for an Epic, on the close and the repair path
+alike. Its path is the folder of the summary's `Spec:` path (`retro_path` in the
+model), or `specs/<n>-<slug>/retro.md` for an Epic with no merged spec. It names
+the Tech Lead's later retro PR (`docs/POST-MORTEM.md` → `## retro.md`); the
+continuation writes no file.
+
+Include the `- Lessons:` line only for a `type:feature` target whose parent Epic
+is the catch-all Epic (`CATCH_ALL_EPIC`) and whose consumed summary has lesson proposals
+(`TechnicalSummary.lesson_proposals`, more than 0), on the close and the repair
+path alike. `<k>` is read from that summary, never re-read. It names the lessons
+PR the Tech Lead opens (`docs/POST-MORTEM.md` → `## retro.md`); the continuation
+writes no file.
 
 The evidence records the PO's comment; it must not claim that the verifier made
 the product judgment. Return a concise human-readable result with target URL,

@@ -1,10 +1,10 @@
 """A session that edits scripts/dispatcher-invoke.sh must not derail the run (issue #345).
-
-bash reads a script in pieces, by byte offset. The fake session below rewrites the
-script in place (lines inserted and deleted before the current position) while the
-dispatcher waits for it. The run must still finish with the code it started with,
-and the ``exec bash "$0"`` tail call must start the rewritten file.
 """
+
+# bash reads a script in pieces, by byte offset. The fake session below rewrites the
+# script in place (lines inserted and deleted before the current position) while the
+# dispatcher waits for it. The run must still finish with the code it started with,
+# and the ``exec bash "$0"`` tail call must start the rewritten file.
 
 from __future__ import annotations
 

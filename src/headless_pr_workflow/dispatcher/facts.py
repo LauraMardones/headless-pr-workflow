@@ -1,15 +1,14 @@
-"""Facts reader: ``hpw dispatcher facts read`` (issue #283, ADR-010, ADR-014).
+"""Facts reader: ``hpw dispatcher facts read`` (issue #283, ADR-010, ADR-014)."""
 
-Reads, from GitHub alone, each open Epic's merged spec and each open Epic,
-Feature and story's spec record, refinement, decision blocker, hard
-dependencies and declared files (issue #473), and derives *refined*, *ready*
-and *stale* from them. It writes
-nothing: the gateway it is given is only asked to read.
-
-Result words and exit codes: ``read`` (0), ``unreadable`` (3: the open-issue
-list, the ``specs/`` folder or a spec file's history could not be read). A
-failure on one issue is reported on that issue and is not an exit code.
-"""
+# Reads, from GitHub alone, each open Epic's merged spec and each open Epic,
+# Feature and story's spec record, refinement, decision blocker, hard
+# dependencies and declared files (issue #473), and derives *refined*, *ready*
+# and *stale* from them. It writes
+# nothing: the gateway it is given is only asked to read.
+#
+# Result words and exit codes: ``read`` (0), ``unreadable`` (3: the open-issue
+# list, the ``specs/`` folder or a spec file's history could not be read). A
+# failure on one issue is reported on that issue and is not an exit code.
 
 from __future__ import annotations
 
@@ -17,8 +16,10 @@ import os
 import re
 from typing import Any, Mapping
 
+from ..catch_all import CATCH_ALL_FEATURE
+from . import implement_answer
 from .gateway import Gateway, GatewayError
-from .write import _UNBLOCK_LINE, DEFAULT_PO_LOGIN, Result, log
+from .write import DEFAULT_PO_LOGIN, Result, log, po_unblocks
 
 BLOCK = "facts"
 OPERATION = "read"
@@ -31,12 +32,25 @@ KNOWN_TYPES = ("epic", "feature", *STORY_TYPES)
 SPEC_LINE = re.compile(r"^[ \t]*Spec:\s*\[`([^`]+)`\]\((\S+)\)\s+at\s+`([0-9a-fA-F]{7,40})`(?:\s.*)?$", re.M)
 _PARENT_EPIC = re.compile(r"^[ \t]*Parent epic:\s*#(\d+)\b", re.I | re.M)
 _FEATURE_GROUP = re.compile(r"^[ \t]*Feature group:\s*#(\d+)\b", re.I | re.M)
+# The sort entry heading of `catch_all_sort` in scripts/refine-check (SORT_HEADING), for the `unsorted` fact (#999).
+_SORT_HEADING = re.compile(r"^###\s+Catch-all sort\b.*$", re.M)
 _CRITERION_PREFIX = re.compile(r"^[ \t]*Criterion prefix:\s*(F\d+)\b", re.I | re.M)
 _REFINE_COMMAND = re.compile(r"^[ \t]*Command:\s*refine(?:-[A-Za-z]+)?[ \t]*$", re.M)
+# The sort's Session Summary (.claude/commands/catch-all-sort.md), for the `sorted-after-refinement` reason (#1023).
+_SORT_COMMAND = re.compile(r"^[ \t]*Command:\s*catch-all-sort[ \t]*$", re.M)
 # The refine-check item may follow other checks on the line, e.g. "spec-check — pass; refine-check — pass" (#492).
 _CHECK_RESULT = re.compile(
     r"^[ \t]*Checks run:[^\n]*?(?<![\w-])refine-check\s*[—–-]+\s*(pass|fail|unreadable)\b", re.I | re.M
 )
+# The spec a failed refinement waits for (issue #872): the PO's next step in the summary's `Next action:` line, as
+# `hpw next-step render` writes it (docs/NEXT-STEP-KINDS.md): run `/spec <epic>`, or reply `review and merge the
+# spec PR` on #<pr>.
+_NEXT_ACTION = re.compile(r"^[ \t]*Next action:([^\n]*)$", re.M)
+_WAITS_FOR_PR = re.compile(r"\breview and merge the spec PR\b[^#\n]*#(\d+)\b", re.I)
+_WAITS_FOR_EPIC = re.compile(r"(?<![\w/])/spec\s+#?(\d+)\b")
+_WAITS_FOR_TITLE = re.compile(r'(?<![\w/])/spec\s+"[^"\n]+"')  # a spec with no Epic number yet (#1013)
+# The Epic of a waited-for spec PR: the `specs/<epic>-<slug>/` folder the PR changes (issue #1010).
+_SPEC_FOLDER = re.compile(r"^specs/(\d+)-[^/]+/")
 
 # The linked-PR rule (issue #556, PO decision of 2026-11-16, option A): a PR is linked to issue <n> when its
 # body names it after one of GitHub's closing keywords, and of several open linked PRs the first in the list
@@ -59,9 +73,6 @@ def linked_pr(prs: list[Mapping[str, Any]], number: int, *, merged: bool = False
             return pr
     return None
 
-# The "Unblocked" comment of the Blocked Status Protocol; dispatcher/status.py reads the same line for the other types.
-_UNBLOCKED_COMMENT = re.compile(r"^\s*Unblocked\b(?!\s+when\b)", re.M | re.I)
-
 
 def parse_sections(body: str) -> dict[str, str]:
     """Map each ``## `` heading to its text; headings inside code fences are ignored."""
@@ -79,6 +90,12 @@ def parse_sections(body: str) -> dict[str, str]:
         elif current is not None:
             sections[current].append(line)
     return {name: "\n".join(lines).strip() for name, lines in sections.items()}
+
+
+def has_sort_entry(body: str) -> bool:
+    """Whether ``## Decisions`` has a ``### Catch-all sort`` entry: the opposite of refine-check's "no sort entry"."""
+
+    return bool(_SORT_HEADING.search(parse_sections(body).get("Decisions", "")))
 
 
 def files_affected(body: str) -> list[str] | None:
@@ -107,13 +124,41 @@ def files_affected(body: str) -> list[str] | None:
     return paths
 
 
-def hard_dependencies(sections: dict[str, str], own: int) -> list[int] | None:
-    """The issues under ``Hard depends on:``; ``None`` when the section or the line is missing."""
+_KIND_WORD = r"(?:(?:issue|story|task|bug|feature|epic|pr)\s+)?"
+_LEADING_REF = re.compile(r"^[\s*_`(]*" + _KIND_WORD + r"#(\d+)", re.I)
+_REF_SEPARATOR = re.compile(r"^[\s*_`)]*(?:,|/|&|\+|\band\b)[\s*_`]*" + _KIND_WORD + r"#(\d+)", re.I)
+
+
+def _leading_references(entry: str) -> list[int]:
+    """The ``#<n>`` references that lead a ``Hard depends on:`` entry; later ones are context (#704).
+
+    The leading run is one reference, optionally after a kind word (Issue, Story, Task, Bug, Feature, Epic, PR),
+    followed by more joined by ``,``, ``/``, ``&``, ``+`` or ``and``. Own copy of the rule in scripts/refine-check; tests check that they agree.
+    """
+
+    match = _LEADING_REF.match(entry)
+    if not match:
+        return []
+    numbers = [int(match.group(1))]
+    rest = entry[match.end():]
+    while True:
+        match = _REF_SEPARATOR.match(rest)
+        if not match:
+            return numbers
+        numbers.append(int(match.group(1)))
+        rest = rest[match.end():]
+
+
+def _hard_entries(sections: dict[str, str]) -> list[str] | None:
+    """The ``Hard depends on:`` entries: the label-line text and each list item with its continuation lines.
+
+    ``None`` when there is no ``## Dependencies`` section or no label line.
+    """
 
     text = sections.get("Dependencies")
     if text is None:
         return None
-    collected: list[str] = []
+    entries: list[list[str]] = []
     active = False
     found = False
     for line in text.split("\n"):
@@ -121,50 +166,46 @@ def hard_dependencies(sections: dict[str, str], own: int) -> list[int] | None:
         if bare.startswith("hard depends on"):
             active = True
             found = True
-            continue
-        if bare.startswith(("soft depends on", "revalidate after")):
-            active = False
-        if active:
-            collected.append(line)
-    if not found:
-        return None
-    numbers = [int(n) for n in re.findall(r"#(\d+)", "\n".join(collected))]
-    return sorted({n for n in numbers if n != own})
-
-
-_NONE_ENTRY = re.compile(r"^[\s*_]*none\b", re.I)
-
-
-def unnumbered_dependencies(sections: dict[str, str]) -> list[str]:
-    """The ``Hard depends on:`` entries that name no issue number and are not a ``none`` entry (#529).
-
-    Entries are the text on the label line and each list item (or loose paragraph) after it, up to the next
-    ``Soft depends on`` / ``Revalidate after`` line. Own copy of the rule in scripts/refine-check;
-   
-    """
-
-    entries: list[list[str]] = []
-    active = False
-    for line in sections.get("Dependencies", "").split("\n"):
-        bare = line.strip().strip("*_ ").lower()
-        if bare.startswith("hard depends on"):
-            active = True
             rest = re.sub(r"^[\s*_]*hard depends on[\s*_]*:?[\s*_]*", "", line.strip(), flags=re.I).strip()
-            entries = [[rest]] if rest else []
+            entries = entries + ([[rest]] if rest else [])
             continue
         if bare.startswith(("soft depends on", "revalidate after")):
             active = False
         if not active or not line.strip():
             continue
-        item = re.match(r"^[-*]\s+(?:\[[ xX]\]\s*)?(.*)$", line)
+        item = re.match(r"^ {0,3}(?:[-*+]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s*)?(.*)$", line)
         if item:
             entries.append([item.group(1)])
         elif entries:
             entries[-1].append(line.strip())
         else:
             entries.append([line.strip()])
-    texts = [" ".join(part for part in entry if part).strip() for entry in entries]
-    return [t for t in texts if t and not re.search(r"#\d+", t) and not _NONE_ENTRY.match(t)]
+    if not found:
+        return None
+    return [t for t in (" ".join(part for part in entry if part).strip() for entry in entries) if t]
+
+
+def hard_dependencies(sections: dict[str, str], own: int) -> list[int] | None:
+    """The issues that lead an entry under ``Hard depends on:``; ``None`` when the section or the line is missing."""
+
+    entries = _hard_entries(sections)
+    if entries is None:
+        return None
+    return sorted({n for entry in entries for n in _leading_references(entry) if n != own})
+
+
+_NONE_ENTRY = re.compile(r"^[\s*_]*none\b", re.I)
+
+
+def unnumbered_dependencies(sections: dict[str, str]) -> list[str]:
+    """The ``Hard depends on:`` entries with no leading issue number that are not a ``none`` entry (#529, #704).
+
+    Entries are the text on the label line and each list item (or loose paragraph) after it, up to the next
+    ``Soft depends on`` / ``Revalidate after`` line. Own copy of the rule in scripts/refine-check;
+    tests check that they agree.
+    """
+
+    return [t for t in _hard_entries(sections) or [] if not _leading_references(t) and not _NONE_ENTRY.match(t)]
 
 
 class _Unreadable(Exception):
@@ -275,13 +316,79 @@ class _Facts:
                 if latest is None or str(comment.get("created_at") or "") >= str(latest.get("created_at") or ""):
                     latest = comment
         if latest is None:
-            return {"created_at": None, "refine_check": "none", "url": None}
-        result = _CHECK_RESULT.search(str(latest.get("body") or ""))
-        return {"created_at": latest.get("created_at"), "refine_check": result.group(1).lower() if result else "unreadable",
-                "url": latest.get("html_url")}  # fmt: skip
+            return {"created_at": None, "refine_check": "none", "url": None, "waits_for_spec": None}
+        body = str(latest.get("body") or "")
+        result = _CHECK_RESULT.search(body)
+        check = result.group(1).lower() if result else "unreadable"
+        return {"created_at": latest.get("created_at"), "refine_check": check, "url": latest.get("html_url"),
+                "waits_for_spec": None if check == "pass" else self.waits_for_spec(body)}  # fmt: skip
+
+    def sorted_at(self, comments: list[dict[str, Any]]) -> str:
+        """The ``created_at`` of the latest trusted ``Command: catch-all-sort`` Session Summary, or ``""`` (#1023)."""
+        return max((str(c.get("created_at") or "") for c in comments if self.trusted(c)
+                    and "## Session Summary" in str(c.get("body") or "") and _SORT_COMMAND.search(str(c.get("body") or ""))),
+                   default="")  # fmt: skip
+
+    def waits_for_spec(self, body: str) -> dict[str, Any] | None:
+        """The spec named in the summary's ``Next action:`` line and when it merged (issue #872), or ``None``.
+
+        ``state`` is ``merged`` (``merged_at`` set), ``not-merged`` or ``unreadable``; only ``merged_at`` lifts
+        the ``last-refinement-failed`` gate, so a read failure leaves the gate as it is. ``spec_epic`` is the Epic
+        whose spec is waited for (issue #1010): the ``/spec <epic>`` number, or the one Epic whose
+        ``specs/<epic>-*/`` folder the spec PR changes (``None`` for none or several, or a working title).
+        """
+
+        line = _NEXT_ACTION.search(body)
+        text = line.group(1) if line else ""
+        pr, epic = _WAITS_FOR_PR.search(text), _WAITS_FOR_EPIC.search(text)
+        if pr is not None:
+            found: dict[str, Any] = {"epic": None, "pr": int(pr.group(1))}
+        elif epic is not None:
+            found = {"epic": int(epic.group(1)), "pr": None}
+        elif _WAITS_FOR_TITLE.search(text):
+            return {"epic": None, "pr": None, "state": "not-merged", "merged_at": None, "spec_epic": None}
+        else:
+            return None
+        found["spec_epic"] = found["epic"]
+        try:
+            if found["pr"] is not None:
+                merged_at = self.gw.pull_request(found["pr"]).get("merged_at")
+                epics = {int(m.group(1)) for f in self.gw.pr_files(found["pr"]) if (m := _SPEC_FOLDER.match(f))}
+                found["spec_epic"] = next(iter(epics)) if len(epics) == 1 else None
+            else:
+                spec = self.spec(found["epic"])
+                merged_at = spec["committed_at"] if spec["state"] == "merged" else None
+        except GatewayError as exc:
+            log(f"[FACTS] waited-for spec unreadable: {exc}")
+            return {**found, "state": "unreadable", "merged_at": None}
+        merged_at = str(merged_at) if merged_at else None
+        return {**found, "state": "merged" if merged_at else "not-merged", "merged_at": merged_at}
 
     def decision_blocker(self, comments: list[dict[str, Any]]) -> dict[str, Any]:
-        return self._blocker(comments, "decision")
+        """The decision blocker; ``unblocked_at`` is the ``/unblock`` that answers it (#746).
+
+        That is the newest PO ``/unblock`` before the first later trusted declaration of another type,
+        or the first one after the blocker when none lies in that window. ``state`` is unchanged.
+        """
+
+        from .session_blocker import read_declaration
+
+        found = self._decided(comments, self._blocker(comments, "decision"), "decision")
+        if found["state"] != "unblocked":
+            return found
+        since = str(found["created_at"] or "")
+        blocker = self._newest(comments, "decision")
+        later = [
+            str(c.get("created_at") or "") for c in comments
+            if self.trusted(c) and str(c.get("created_at") or "") > since
+            and read_declaration(str(c.get("body") or "")) is not None
+        ]  # fmt: skip
+        if not later:
+            return found
+        end = min(later)
+        times = self._unblock_times(comments, since, blocker)
+        window = [t for t in times if t < end]
+        return {**found, "unblocked_at": max(window) if window else min(times)}
 
     def dependency_blocker(self, comments: list[dict[str, Any]], refinement: dict[str, Any]) -> dict[str, Any]:
         """Like ``decision_blocker``; a passing refine summary or a trusted ``Unblocked`` comment after it lifts it too (#529).
@@ -291,17 +398,11 @@ class _Facts:
         reported as before.
         """
 
-        from .session_blocker import decide_open_blocker
-
         summary_at = str(refinement.get("created_at") or "") if refinement.get("refine_check") == "pass" else ""
         found = self._unblocked_comment(comments, self._blocker(comments, "dependency"))
         if found["state"] == "open" and summary_at > str(found["created_at"] or ""):
             found = {**found, "state": "unblocked", "unblocked_at": summary_at}
-        if found["state"] == "none":
-            return found
-        if decide_open_blocker(self, comments, types=("dependency",), refine_pass_at=summary_at) is not None:
-            return {**found, "state": "open", "unblocked_at": None}
-        return found if found["state"] == "unblocked" else {**found, "state": "unblocked"}
+        return self._decided(comments, found, "dependency", refine_pass_at=summary_at)
 
     def other_blocker(self, comments: list[dict[str, Any]]) -> dict[str, Any]:
         """An open ``Type: external``, ``resource`` or ``conflict`` declaration (#561), the rule of ``status.other_blocker_open``.
@@ -309,36 +410,65 @@ class _Facts:
         The PO's ``/unblock`` line or a trusted ``Unblocked`` comment lifts it; a passing refine summary does not.
         """
 
-        return self._unblocked_comment(comments, self._blocker(comments, "external", "resource", "conflict"))
+        kinds = ("external", "resource", "conflict")
+        return self._decided(comments, self._unblocked_comment(comments, self._blocker(comments, *kinds)), *kinds)
+
+    def _decided(self, comments: list[dict[str, Any]], found: dict[str, Any], *kinds: str,
+                 refine_pass_at: str = "") -> dict[str, Any]:
+        """``found`` with its ``state`` from the one open-blocker rule, ``session_blocker.decide_open_blocker`` (#649, #1122)."""
+
+        from .session_blocker import decide_open_blocker
+
+        if found["state"] == "none":
+            return found
+        if decide_open_blocker(self, comments, types=kinds, refine_pass_at=refine_pass_at) is not None:
+            return {**found, "state": "open", "unblocked_at": None}
+        return found if found["state"] == "unblocked" else {**found, "state": "unblocked"}
 
     def _unblocked_comment(self, comments: list[dict[str, Any]], found: dict[str, Any]) -> dict[str, Any]:
+        from .session_blocker import _lifts
+
         if found["state"] == "open":
             lifted = [
                 str(c.get("created_at") or "") for c in comments
                 if self.trusted(c) and str(c.get("created_at") or "") > str(found["created_at"] or "")
-                and "## Blocked Declaration" not in str(c.get("body") or "")
-                and _UNBLOCKED_COMMENT.search(str(c.get("body") or ""))
+                and _lifts(str(c.get("body") or ""))
             ]  # fmt: skip
             if lifted:
                 found = {**found, "state": "unblocked", "unblocked_at": max(lifted)}
         return found
 
-    def _blocker(self, comments: list[dict[str, Any]], *kinds: str) -> dict[str, Any]:
+    def _unblock_times(self, comments: list[dict[str, Any]], since: str,
+                       blocker: dict[str, Any] | None = None) -> list[str]:
+        """Every time the PO's ``/unblock`` (``write.po_unblocks``) or, for a catch-all sort blocker, the automation's
+        placement answer (``session_blocker.placement_answers``, #1177) came after ``since``, in time order."""
+
+        from .session_blocker import placement_answers
+
+        lifts = [*po_unblocks(comments, self.po_login, since), *placement_answers(comments, blocker or {})]
+        return sorted(str(c.get("created_at") or "") for c in lifts)
+
+    def _newest(self, comments: list[dict[str, Any]], *kinds: str) -> dict[str, Any] | None:
+        """The newest trusted declaration of one of ``kinds``, read by ``session_blocker.read_declaration`` (#1122)."""
+
+        from .session_blocker import read_declaration
+
         blocker = None
         for comment in comments:
-            body = str(comment.get("body") or "")
-            if self.trusted(comment) and "## Blocked Declaration" in body and any(f"Type: {kind}" in body for kind in kinds):
+            declared = read_declaration(str(comment.get("body") or ""))
+            if self.trusted(comment) and declared is not None and declared["type"] in kinds:
                 if blocker is None or str(comment.get("created_at") or "") >= str(blocker.get("created_at") or ""):
                     blocker = comment
+        return blocker
+
+    def _blocker(self, comments: list[dict[str, Any]], *kinds: str) -> dict[str, Any]:
+        """The newest trusted declaration of one of ``kinds`` (``_newest``) with its state from the lift times."""
+
+        blocker = self._newest(comments, *kinds)
         if blocker is None:
             return {"state": "none", "created_at": None, "unblocked_at": None, "url": None}
         since = str(blocker.get("created_at") or "")
-        times = [
-            str(c.get("created_at") or "") for c in comments
-            if self.po_login and (c.get("user") or {}).get("login") == self.po_login
-            and str(c.get("created_at") or "") > since
-            and any(_UNBLOCK_LINE.match(line) for line in str(c.get("body") or "").split("\n"))
-        ]  # fmt: skip
+        times = self._unblock_times(comments, since, blocker)
         unblocked_at = max(times) if times else None
         return {"state": "unblocked" if unblocked_at else "open", "created_at": since or None,
                 "unblocked_at": unblocked_at, "url": blocker.get("html_url")}  # fmt: skip
@@ -364,6 +494,13 @@ def _label(labels: list[str], prefix: str) -> str | None:
     return next((label for label in labels if label.startswith(prefix)), None)
 
 
+def _executor(labels: list[str]) -> str | None:
+    """Every ``executor:`` label, space-separated (issue #712): one label is the executor; two or more are a conflict
+    that neither runner picks (``scheduler.choose_next`` skips it as ``conflicting-executor-labels``)."""
+
+    return " ".join(label for label in labels if label.startswith("executor:")) or None
+
+
 def _labels(issue: dict[str, Any]) -> list[str]:
     return [str(label.get("name")) for label in issue.get("labels") or [] if isinstance(label, dict) and label.get("name")]
 
@@ -373,14 +510,46 @@ def _match(pattern: re.Pattern[str], body: str) -> str | None:
     return found.group(1) if found else None
 
 
+def missing_placement_lines(body: str) -> list[str]:
+    """The placement lines the scheduler needs and the body lacks, ``Parent epic:`` first (issue #699)."""
+
+    missing = []
+    if _match(_PARENT_EPIC, body) is None:
+        missing.append("Parent epic:")
+    if _match(_FEATURE_GROUP, body) is None:
+        missing.append("Feature group:")
+    return missing
+
+
+class _OpenPrs:
+    """The open PRs, read only when the rule asks for them: a story with no candidate answer reads none (#1051)."""
+
+    def __init__(self, gateway: Gateway) -> None:
+        self.gw = gateway
+
+    def __iter__(self) -> Any:
+        return iter(self.gw.list_open_prs())
+
+
+def _answered_implement_decision(facts: _Facts, number: int, comments: list[dict[str, Any]]) -> bool:
+    """The PO's ``/unblock`` is an *``/implement`` answer* (``implement_answer.read_implement_answer``, #823, #1051):
+    the story keeps its refinement. Open PRs that cannot be read give no answer (fail closed)."""
+
+    try:
+        found = implement_answer.read_implement_answer(facts.gw, facts, number, comments, _OpenPrs(facts.gw))  # type: ignore[arg-type]
+    except GatewayError:
+        return False
+    return found is not None
+
+
 def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, dict[str, Any]],
               parent: int | None) -> dict[str, Any]:  # fmt: skip
     number = int(issue["number"])
     entry: dict[str, Any] = {
         "number": number, "title": issue.get("title"), "type": kind, "prio": _label(_labels(issue), "prio:"),
-        "executor": _label(_labels(issue), "executor:"), "epic": parent, "feature": None, "criterion_prefix": None, "record": None, "refinement": None,
+        "executor": _executor(_labels(issue)), "epic": parent, "feature": None, "criterion_prefix": None, "record": None, "refinement": None,
         "decision_blocker": None, "dependency_blocker": None, "other_blocker": None, "dependencies": None, "files_affected": None, "refined": False, "ready": False,
-        "stale": False, "reasons": [],
+        "stale": False, "unsorted": None, "reasons": [],
     }  # fmt: skip
     if "body" not in issue:
         entry["reasons"] = ["unreadable: body"]
@@ -409,6 +578,8 @@ def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, 
         return entry
     entry["refinement"] = facts.refinement(comments)
     entry["decision_blocker"] = facts.decision_blocker(comments)
+    if kind in STORY_TYPES and entry["feature"] == CATCH_ALL_FEATURE:  # the scheduler's sort step (#999)
+        entry["unsorted"] = not has_sort_entry(body) and entry["decision_blocker"]["state"] == "none"
     reasons: list[str] = []
     merged = spec["state"] == "merged"
     record = entry["record"]
@@ -419,11 +590,15 @@ def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, 
     if entry["refinement"]["refine_check"] != "pass":
         refined = False
         reasons.append("no-passing-summary")
+    elif kind in STORY_TYPES and facts.sorted_at(comments) > str(entry["refinement"]["created_at"] or ""):
+        refined = False  # moved by a sort after its refinement: it waits under its new Feature (#1023)
+        reasons.append("sorted-after-refinement")
     blocker = entry["decision_blocker"]
     if blocker["state"] == "open":
         refined = False
         reasons.append("open-decision-blocker")
-    elif blocker["state"] == "unblocked" and str(entry["refinement"]["created_at"] or "") <= blocker["unblocked_at"]:
+    elif (blocker["state"] == "unblocked" and str(entry["refinement"]["created_at"] or "") <= blocker["unblocked_at"]
+          and not _answered_implement_decision(facts, number, comments)):
         refined = False
         reasons.append("summary-before-unblock")
     entry["refined"] = refined
@@ -470,10 +645,14 @@ def read_facts(gateway: Gateway, repo: str, *, epic: int | None = None, env: Map
 
 def _read(facts: _Facts, only_epic: int | None) -> Result:
     open_issues = [i for i in facts.gw.list_open_issues() if isinstance(i.get("number"), int)]
+    from .admission import issue_type, native_type  # admission imports this module
+
     typed: list[tuple[dict[str, Any], str]] = []
     for issue in open_issues:
-        kinds = [label.split(":", 1)[1] for label in _labels(issue) if label.startswith("type:")]
-        kind = next((k for k in kinds if k in KNOWN_TYPES), None)
+        type_labels = [label for label in _labels(issue) if label.startswith("type:")]
+        if len(type_labels) > 1:  # left out by the rule below unless it is an Epic or Feature: named, not silent (#1086)
+            log(f"[FACTS] #{issue['number']} has more than one type: label: {' '.join(type_labels)}")
+        kind = issue_type(_labels(issue), native_type(issue))
         if kind:
             typed.append((issue, kind))
 

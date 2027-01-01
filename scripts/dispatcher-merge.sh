@@ -10,7 +10,7 @@
 #
 # Exit 0: the PR is merged (now or already). Exit 1: blocked or failed; the
 # reason is on stderr. Exit 2: invalid invocation. Exit 3: the PR changes
-# decision documents (ADR-011); the PO merges it personally. The reason on
+# decision documents or lessons (ADR-011; spec #617); the PO merges it. The reason on
 # stderr ends with "Files: <file> <file> ..." (issue #502).
 #
 # Anything this script cannot judge blocks the merge (fail closed). It never
@@ -41,7 +41,7 @@ done
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "Error: --repo must be owner/name." >&2; exit 2; }
 case "$METHOD" in squash|merge|rebase) ;; *) echo "Error: invalid --method: $METHOD" >&2; exit 2 ;; esac
 
-block() { echo "/merge blocked for PR #$PR: $*" >&2; exit 1; }
+block() { echo "/merge blocked for PR #$PR: $*" >&2; "$HPW_BIN" dispatcher rate-limit report --step merge <<< "$*" >&2 || true; exit 1; }
 
 # hpw's stderr is kept for the block message, never dropped (issue #374).
 hpw_err=$(mktemp) || { echo "Error: could not create a temporary file." >&2; exit 1; }
@@ -81,13 +81,13 @@ if ! gh api graphql -f query='{ viewer { login } }' >/dev/null 2>&1; then
     block "merging requires GraphQL-capable gh (2.50 or later) to run the merge gate; the GraphQL call failed (for example HTTP 403). GitHub Actions or a local session provides it. No GitHub mutation was made."
 fi
 
-# Decision documents (ADR-011): the PO merges these personally.
-if ! files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename' 2>/dev/null); then
-    block "the changed files of the PR could not be read, so the decision-document rule cannot be checked."
-fi
-decision_files=$(grep -E '^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$)' <<< "$files" || true)
+# Decision documents (ADR-011) and lessons (spec #617), which the PO merges: the one rule is `hpw dispatcher merge-step decision-documents` (#1125).
+files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[].filename' 2>/dev/null) \
+    || block "the changed files of the PR could not be read, so the decision-document rule cannot be checked."
+decision_files=$("$HPW_BIN" dispatcher merge-step decision-documents --input - <<< "$files" 2>"$hpw_err" | jq -rs 'if length == 1 and (.[0] | type == "object" and .ok == true and (.files | type == "array" and all(type == "string"))) then .[0].files[] else error("unreadable") end' 2>/dev/null) \
+    || block "the decision documents among the changed files could not be read from hpw, so the decision-document rule cannot be checked: $(bounded < "$hpw_err")"
 if [[ -n "$decision_files" ]]; then
-    echo "/merge blocked for PR #$PR: the PR changes decision documents (ADR-011); the PO merges such PRs personally in GitHub. Files: $(tr '\n' ' ' <<< "$decision_files" | sed 's/ *$//')" >&2
+    echo "/merge blocked for PR #$PR: the PR changes decision documents (ADR-011; lessons: spec #617); the PO merges such PRs personally in GitHub. Files: $(tr '\n' ' ' <<< "$decision_files" | sed 's/ *$//')" >&2
     exit 3
 fi
 

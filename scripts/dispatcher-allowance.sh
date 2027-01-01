@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/dispatcher-allowance.sh
+# Checks the subscription allowance before the dispatcher starts a model session.
 #
 # Subscription allowance check run by the dispatcher before every model
 # session start (ADR-012, issue #317). One Claude Code turn on Haiku, signed in

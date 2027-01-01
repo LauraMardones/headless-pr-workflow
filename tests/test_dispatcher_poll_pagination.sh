@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_dispatcher_poll_pagination.sh
+# Checks that dispatcher-poll.sh reads every page of open issues and pull requests.
 #
 # Regression test for issue #248: dispatcher-poll.sh read only the first 100
 # items and silently missed work added after that page (e.g. #240). Since

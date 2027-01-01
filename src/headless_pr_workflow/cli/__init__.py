@@ -78,6 +78,11 @@ def main(argv: list[str] | None = None) -> int:
 
         return dispatcher_main(arguments[1:])
 
+    if arguments[:1] == ["blocker"]:
+        from ..blocker_facts import main as blocker_main
+
+        return blocker_main(arguments[1:])
+
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -94,10 +99,15 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _sync_legacy_overrides() -> None:
+    # cli.py and the modules that hold code moved out of it each look names up in their own globals.
+    modules = [_legacy_cli]
+    for module_name in ("cli_common", "cli_parser", "cli_pr_review", "cli_pr_merge"):
+        modules.append(importlib.import_module(f"headless_pr_workflow.{module_name}"))
     for name, value in globals().items():
         if name.startswith("_"):
             continue
         if name in {"argparse", "importlib", "json", "sys", "Path", "build_parser", "main"}:
             continue
-        if hasattr(_legacy_cli, name):
-            setattr(_legacy_cli, name, value)
+        for module in modules:
+            if hasattr(module, name):
+                setattr(module, name, value)

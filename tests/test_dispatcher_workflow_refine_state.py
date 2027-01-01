@@ -1,13 +1,13 @@
 """Workflow contract for the dispatcher state cache (issue #257).
-
-GitHub-hosted runners are ephemeral, so ``.dispatcher-state`` (the
-actionable-events state of issue #295) must be restored from ``actions/cache``
-before the poll and saved after it on every enabled run, and runs must be
-serialized so two runs never read the same snapshot and race to write it. The
-step names come from the ready-for-refinement notification, retired by #474.
-
-The workflow is parsed textually (PyYAML is not a project dependency).
 """
+
+# GitHub-hosted runners are ephemeral, so ``.dispatcher-state`` (the
+# actionable-events state of issue #295) must be restored from ``actions/cache``
+# before the poll and saved after it on every enabled run, and runs must be
+# serialized so two runs never read the same snapshot and race to write it. The
+# step names come from the ready-for-refinement notification, retired by #474.
+#
+# The workflow is parsed textually (PyYAML is not a project dependency).
 
 from __future__ import annotations
 

@@ -1,13 +1,13 @@
 """The failure stop in the real ``scripts/dispatcher-invoke.sh`` (issue #503).
-
-The block itself is covered by ``tests/test_dispatcher_failure_stop.py``. Here the
-invoke script runs against the fakes of ``tests/dispatcher_fakes.py``: sessions
-fail, the stop is recorded in comments, and later runs start nothing until the
-PO posts ``/unblock``. The last test checks the ``failure_stop`` Slack payload.
-
-The fake GitHub stamps comments with a fixed October 2026 clock, so
-``FAILURE_STOP_NOW`` fixes the clock of the 24-hour window to match.
 """
+
+# The block itself is covered by ``tests/test_dispatcher_failure_stop.py``. Here the
+# invoke script runs against the fakes of ``tests/dispatcher_fakes.py``: sessions
+# fail, the stop is recorded in comments, and later runs start nothing until the
+# PO posts ``/unblock``. The last test checks the ``failure_stop`` Slack payload.
+#
+# The fake GitHub stamps comments with a fixed October 2026 clock, so
+# ``FAILURE_STOP_NOW`` fixes the clock of the 24-hour window to match.
 
 from __future__ import annotations
 
@@ -167,6 +167,32 @@ def test_ac5_failures_before_the_unblock_do_not_count_toward_the_next_stop(d):
     assert len(stop_events(d)) == 1
 
 
+# ── Issue #1145: the stop on an issue closed long ago ───────────────────────
+
+
+def test_1145_ac8_a_labelled_stop_on_an_old_closed_issue_holds_until_the_unblock(d):
+    fail_twice(d)
+    issue = d._read("issue_12.json")
+    assert "dispatcher:failure-stop" in [label["name"] for label in issue["labels"]]  # written when the stop was recorded
+    d.close_issue(12)
+    d._write("issue_12.json", {**d._read("issue_12.json"), "closed_at": "2026-10-13T11:00:00Z"})
+    sessions = list(d.sessions)
+    later = env(FAILURE_STOP_NOW="2026-10-23T12:00:00Z")  # ten days after the close
+
+    proc = d.run_issue(13, env=later)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "[FAILURE STOP] holds" in proc.stdout and "#12" in proc.stdout
+    assert d.sessions == sessions
+
+    d.add_comment(12, "/unblock", login=PO, at="2026-10-23T11:00:00Z")
+    proc = d.run_issue(13, env=later)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "[FAILURE STOP] holds" not in proc.stdout
+    assert "implement 13" in d.sessions
+
+
 # ── AC 6: the setting is read on every run ──────────────────────────────────
 
 
@@ -256,3 +282,27 @@ def test_failure_stop_event_payload(tmp_path):
     failing = subprocess.run([BASH, NOTIFY.as_posix(), "failure_stop", ctx], env={**base, "MOCK_RC": "22"},
                              capture_output=True, text=True)
     assert failing.returncode != 0  # a failed delivery fails the script, so the #295 queue tries again
+
+
+# ── #770: one decision on every path ────────────────────────────────────────
+
+
+def test_every_entry_path_reaches_the_same_stop_decision(d):
+    """New work, a single issue, the resume pass and --refine read the same stop and decide the same."""
+    fail_twice(d)
+    sessions = list(d.sessions)
+    runs = {"issue": d.run_issue(13, env=env()), "refine": d.run_refine(13, env=env()),
+            "resume": d.resume(env=env()), "scheduled": d.run(env=env())}  # fmt: skip
+
+    outcomes = {name: (p.returncode, "[FAILURE STOP] holds" in p.stdout) for name, p in runs.items()}
+    assert set(outcomes.values()) == {(0, True)}, outcomes
+    assert d.sessions == sessions
+
+
+def test_every_entry_path_fails_closed_on_an_invalid_threshold(d):
+    runs = [d.run_issue(13, env=env("0")), d.run_refine(13, env=env("0")), d.resume(env=env("0")),
+            d.run(env=env("0"))]  # fmt: skip
+
+    assert {p.returncode for p in runs} == {1}
+    assert all("[FAILURE STOP ERROR]" in p.stderr for p in runs)
+    assert d.sessions == []

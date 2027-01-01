@@ -1,3 +1,5 @@
+# The command-line entry point for Windows PowerShell: puts src\ on PYTHONPATH and
+# runs the hpw CLI.
 param(
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]] $Args

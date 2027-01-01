@@ -1,3 +1,5 @@
+"""Tests of the required check policy loaded from the branch policy: unavailable checks and workflows decide what is required."""
+
 import importlib.util
 import json
 import shutil

@@ -15,6 +15,8 @@ WORKFLOW = REPO_ROOT / ".github" / "workflows" / "dispatcher.yml"
 
 STEP_RE = re.compile(r"^      - name: (.+)$", re.MULTILINE)
 GIT_AUTH_STEP = "Configure git to authenticate through gh"
+GIT_IDENTITY_STEP = "Set the git commit identity"
+IDENTITY = "hpw-automation[bot] <359569321+hpw-automation[bot]@users.noreply.github.com>"
 
 
 def steps() -> list[tuple[str, str]]:
@@ -143,3 +145,24 @@ def test_no_step_writes_or_prints_a_secret_in_its_run_script():
     # names a secret could echo it or write it into git config.
     for name, body in steps():
         assert "secrets." not in run_text(body), (name, run_text(body))
+
+
+def test_git_identity_step_runs_the_subcommand():
+    body = step(GIT_IDENTITY_STEP)
+    assert re.search(r"^        run: bash scripts/dispatcher-workflow-step.sh git-identity\s*$", body, re.MULTILINE), body
+    assert "env:" not in body
+
+
+def test_git_identity_step_has_the_invoke_condition():
+    assert step_if(step(GIT_IDENTITY_STEP)) == step_if(step("Run dispatcher invoke"))
+
+
+def test_git_identity_step_runs_after_checkout_and_before_invoke():
+    names = [n for n, _ in steps()]
+    assert names.index("Checkout") < names.index(GIT_IDENTITY_STEP) < names.index("Run dispatcher invoke")
+
+
+def test_dispatcher_config_documents_the_git_identity():
+    text = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text()
+    assert IDENTITY in text and GIT_IDENTITY_STEP in text
+    assert "push token is unchanged" in text

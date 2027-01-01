@@ -1,15 +1,15 @@
-"""Scheduler rule: ``hpw dispatcher scheduler next`` (issue #473, ADR-010, ADR-014).
+"""Scheduler rule: ``hpw dispatcher scheduler next`` (issue #473, ADR-010, ADR-014)."""
 
-Chooses the dispatcher's next new-work action from the facts of ``hpw dispatcher
-facts read``: which Epic, Feature or story to refine, or which ready story to
-start implementing (steps 2 to 6 of #460 → "Order of actions in a run"; step 1,
-work in flight, stays with the dispatcher). ``choose_next`` is pure: it gets no
-gateway and writes nothing. ``next_action`` reads the facts with ``read_facts``
-unless they are given.
-
-Result words and exit codes: ``refine`` and ``implement`` (0), ``idle`` (1:
-nothing to do), ``unreadable`` (3: the facts or the limits cannot be used).
-"""
+# Chooses the dispatcher's next new-work action from the facts of ``hpw dispatcher
+# facts read``: which Epic, Feature or story to refine, or which ready story to
+# start implementing (steps 2 to 6 of #460 → "Order of actions in a run"; step 1,
+# work in flight, stays with the dispatcher), and ahead of them which unsorted
+# catch-all issue to sort (issue #999). ``choose_next`` is pure: it gets no
+# gateway and writes nothing. ``next_action`` reads the facts with ``read_facts``
+# unless they are given.
+#
+# Result words and exit codes: ``sort``, ``refine`` and ``implement`` (0), ``idle`` (1:
+# nothing to do), ``unreadable`` (3: the facts or the limits cannot be used).
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
+from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from ..review_policy import CODEX_EXECUTOR_LABEL
 from .admission import overlapping_paths, wip_reached
 from .facts import STORY_TYPES, read_facts
@@ -29,7 +30,7 @@ OPERATION = "next"
 
 LIMIT_NAMES = ("WIP_LIMIT_IMPLEMENTATION", "READY_BUFFER_MIN", "READY_BUFFER_MAX")
 
-_EXIT_BY_RESULT = {"refine": EXIT_OK, "implement": EXIT_OK, "idle": EXIT_NO, "unreadable": EXIT_UNREADABLE}
+_EXIT_BY_RESULT = {"sort": EXIT_OK, "refine": EXIT_OK, "implement": EXIT_OK, "idle": EXIT_NO, "unreadable": EXIT_UNREADABLE}
 _PRIO = re.compile(r"^prio:P(\d+)$")
 _PREFIX = re.compile(r"^F(\d+)$")
 _NO_RANK = 1_000_000
@@ -118,6 +119,37 @@ def _prefix_rank(prefix: Any) -> int:
     return int(found.group(1)) if found else _NO_RANK
 
 
+def spec_record_gate(entry: Mapping[str, Any]) -> str | None:
+    """Why no session may start for an issue of the facts (``stale_spec_gate``, #473 step 2), or ``None``.
+
+    The first ``unreadable: <step>`` reason when its facts could not be read, else ``stale-record`` when its spec
+    record is older than its Epic's current spec commit; such a story is refined, never implemented, until it is
+    re-refined. ``choose_next`` applies it to new work, ``in_flight.resume_gate`` to the resume pass (#773).
+    """
+
+    unreadable = next((str(r) for r in entry.get("reasons") or [] if str(r).startswith("unreadable:")), None)
+    return unreadable or ("stale-record" if entry.get("stale") else None)
+
+
+def refine_after_unblock_gate(entry: Mapping[str, Any]) -> str | None:
+    """Whether an issue of the facts is due a refinement after the PO's ``/unblock`` (``refine_after_unblock``, #824).
+
+    ``unblocked`` when its decision blocker is answered and its latest refinement is older than the ``/unblock``
+    (``summary-before-unblock``); ``waiting`` when the refinement after it has not passed (``no-passing-summary``),
+    also while it waits for a spec merge; ``None`` otherwise, also for an entry that ``facts read`` counts as refined
+    (spec #519's exemption). Reads only ``refined``, ``reasons`` and ``decision_blocker.state`` and compares no times:
+    ``choose_next`` refines such a story in flight at step 2, ``in_flight.resume_gate`` stops its fix round, conflict
+    round, ``/review`` and ``/merge`` until the refinement passes.
+    """
+
+    if entry.get("refined") or (entry.get("decision_blocker") or {}).get("state") != "unblocked":
+        return None
+    reasons = {str(r) for r in entry.get("reasons") or []}
+    if "summary-before-unblock" in reasons:
+        return "unblocked"
+    return "waiting" if "no-passing-summary" in reasons else None
+
+
 def _refine_gate(entry: dict[str, Any], spec: dict[str, Any]) -> str | None:
     """``unblocked`` for a resume, a skip reason, or ``None`` when the rule may refine the issue."""
 
@@ -129,10 +161,31 @@ def _refine_gate(entry: dict[str, Any], spec: dict[str, Any]) -> str | None:
     unblocked_at = str(blocker.get("unblocked_at") or "") if blocker.get("state") == "unblocked" else ""
     if unblocked_at and summary_at <= unblocked_at:
         return "unblocked"
+    # The spec the summary waits for, whichever Epic owns it, lifts the gate once it merged after the summary (#872).
+    waited_merged_at = str((refinement.get("waits_for_spec") or {}).get("merged_at") or "")
     if (summary_at and refinement.get("refine_check") != "pass" and summary_at > str(spec.get("committed_at") or "")
-            and summary_at > unblocked_at):  # fmt: skip
+            and summary_at > unblocked_at and summary_at > waited_merged_at):  # fmt: skip
         return "last-refinement-failed"
     return None
+
+
+def home_epic_hold(entry: Mapping[str, Any], epics: Mapping[int, Mapping[str, Any]]) -> str | None:
+    """``home-epic-not-refined #<e>`` for a catch-all issue whose waited-for spec of Epic ``<e>`` has merged while
+    ``<e>`` is absent from the facts or its record is not ``current`` (issue #1010), else ``None``.
+
+    The resume of an answered home blocker moves the issue to a Feature of ``<e>``, which exists only once ``<e>``
+    is refined; the hold reads facts only and starts no session.
+    """
+
+    if entry.get("feature") != CATCH_ALL_FEATURE:
+        return None
+    waits = (entry.get("refinement") or {}).get("waits_for_spec") or {}
+    home = waits.get("spec_epic")
+    if waits.get("state") != "merged" or not isinstance(home, int) or home == CATCH_ALL_EPIC:
+        return None
+    if ((epics.get(home) or {}).get("record") or {}).get("state") == "current":
+        return None
+    return f"home-epic-not-refined #{home}"
 
 
 def _stories_left_to_refine(issues: Mapping[int, dict[str, Any]], epics: Mapping[int, dict[str, Any]],
@@ -157,7 +210,8 @@ def _stories_left_to_refine(issues: Mapping[int, dict[str, Any]], epics: Mapping
         if (epic is None or not feature.get("refined") or feature.get("stale")
                 or (story.get("refined") and not story.get("stale")) or number in active):  # fmt: skip
             continue
-        if _refine_gate(story, epic.get("spec") or {}) in ("open-decision-blocker", "last-refinement-failed"):
+        if (_refine_gate(story, epic.get("spec") or {}) in ("open-decision-blocker", "last-refinement-failed")
+                or home_epic_hold(story, epics)):  # fmt: skip
             continue
         left.append(number)
     return sorted(left)
@@ -168,11 +222,12 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
     """The next action from the facts (the ``read`` output of ``hpw dispatcher facts read``). No GitHub call.
 
     ``executor="claude"`` (the Actions scheduler) never refines an ``executor:codex`` story, task or bug: the local
-    Codex worker refines it (issue #535). ``executor="codex"`` returns only that story refinement (``codex_refine_due``).
+    Codex worker refines it (issue #535). ``executor="codex"`` returns only the refinement and the implementation
+    start of such stories, in the same order (``codex_queue``, issue #712).
     """
 
     implementing = set(in_implementation)  # counts for the WIP limit and the file overlap
-    active = implementing | set(in_flight)  # every story with work in flight: never started, refined only when stale
+    active = implementing | set(in_flight)  # work in flight: never started, refined when stale or answered (#824)
     epics = {int(e["number"]): e for e in facts.get("epics") or []}
     issues = {int(i["number"]): i for i in facts.get("issues") or []}
     stories = [i for i in issues.values() if i.get("type") in STORY_TYPES]
@@ -198,6 +253,20 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
 
     def add(entry: dict[str, Any], kind: str, epic: int, step: int, group: int, reason: str, sort_key: tuple) -> None:
         candidates.append(_Candidate(entry, kind, epic, step, group, reason, sort_key))
+
+    # ── Catch-all sort: after step 1, before step 2 (issue #999) ─────────────
+    # Held only by unreadable facts, --exclude (below) and an open Blocked Declaration of another type; not by the
+    # ready buffer, the WIP limit, the Epic or Feature order or the executor: label. Never a step-6 candidate.
+    unsorted = {n for n, i in issues.items() if i.get("type") in STORY_TYPES and i.get("unsorted") is True}
+    for number in sorted(unsorted):
+        entry = issues[number]
+        held = spec_record_gate(entry)
+        if held and held.startswith("unreadable:"):
+            skip(number, held)
+        elif any((entry.get(name) or {}).get("state") == "open" for name in ("dependency_blocker", "other_blocker")):
+            skip(number, "sort-held: open blocker")
+        else:
+            add(entry, "sort", entry.get("epic"), 1, 0, "unsorted", (number,))
 
     # ── Epics: steps 2 and 3 ─────────────────────────────────────────────────
     ready_epics: set[int] = set()  # Epics whose Features and stories may be refined
@@ -230,16 +299,35 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
 
     # ── Features and stories: refinement at steps 2, 4 and 6 ─────────────────
     ready = sum(1 for s in stories if s.get("ready") and s["number"] not in active)
-    waiting = sum(1 for s in stories if s.get("refined") and not s.get("ready") and s["number"] not in active)
+    waiting_stories = sorted(s["number"] for s in stories
+                             if s.get("refined") and not s.get("ready") and s["number"] not in active)  # fmt: skip
+    waiting = len(waiting_stories)
     buffer_open = ready < limits.buffer_min and ready + waiting < limits.buffer_max
 
     left_to_refine = _stories_left_to_refine(issues, epics, stories, active)
 
+    # Issue #703 (spec #306, E4): an open hard dependency of a waiting story is refined even when the buffer is
+    # full, so a waiting story never waits for good. Each maps to the lowest waiting story that names it; a refined
+    # dependency that waits is itself a waiting story, so the rule repeats through it.
+    dependency_of: dict[int, int] = {}
+    for waiting_number in waiting_stories:
+        for item in (issues[waiting_number].get("dependencies") or {}).get("items") or []:
+            dep = item.get("number")
+            if item.get("state") == "open" and isinstance(dep, int) and (issues.get(dep) or {}).get("type") in STORY_TYPES:
+                dependency_of.setdefault(dep, waiting_number)
+    feature_dependency_of: dict[int, int] = {}  # an unrefined Feature that holds such a dependency
+    for dep, waiting_number in dependency_of.items():
+        holder = issues[dep].get("feature")
+        if isinstance(holder, int) and not issues[dep].get("refined") and dep not in active:
+            feature_dependency_of[holder] = min(feature_dependency_of.get(holder, waiting_number), waiting_number)
+
     for number, entry in sorted(issues.items()):
+        if number in unsorted:
+            continue  # the sort step's
         kind = entry.get("type")
-        unreadable = next((r for r in entry.get("reasons") or [] if str(r).startswith("unreadable:")), None)
-        if unreadable:
-            skip(number, unreadable)
+        held = spec_record_gate(entry)
+        if held and held.startswith("unreadable:"):
+            skip(number, held)
             continue
         epic_number = entry.get("epic")
         epic = epics.get(epic_number) if isinstance(epic_number, int) else None
@@ -247,8 +335,9 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
             continue  # no-parent or parent-not-open-epic: nothing to schedule
         if entry.get("refined") or (epic.get("spec") or {}).get("state") != "merged":
             continue  # nothing to refine, or listed once under its Epic
-        if number in active and not entry.get("stale"):
-            continue  # in implementation: only a stale record is refined here; the rest is work in flight (step 1)
+        after_unblock = refine_after_unblock_gate(entry) if number in active else None
+        if number in active and not entry.get("stale") and not after_unblock:
+            continue  # in flight: only a stale record or an answer after it is refined here; the rest is step 1
         if epic_number not in ready_epics:
             skip(number, "epic-not-refined")
             continue
@@ -263,11 +352,16 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
                 continue
         sort_key = key(entry, epic)
         gate = _refine_gate(entry, epic.get("spec") or {})
+        if gate not in ("open-decision-blocker", "last-refinement-failed"):
+            gate = home_epic_hold(entry, epics) or gate
         if number in active:
-            if gate in ("open-decision-blocker", "last-refinement-failed"):
+            if gate in ("open-decision-blocker", "last-refinement-failed") or str(gate).startswith("home-epic-"):
                 skip(number, gate)
-            else:
+            elif entry.get("stale"):
                 add(entry, "refine", epic_number, 2, 2, "stale-record", sort_key)
+            else:  # the refinement after the /unblock, or again once the spec it waited for merged (#824)
+                add(entry, "refine", epic_number, 2, 3, "unblocked" if after_unblock == "unblocked" else "spec-merged",
+                    sort_key)  # fmt: skip
         elif gate == "unblocked":
             add(entry, "refine", epic_number, 2, 3, "unblocked", sort_key)
         elif gate:
@@ -275,21 +369,26 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
         elif kind == "feature":
             if entry.get("stale"):
                 add(entry, "refine", epic_number, 2, 1, "stale-record", sort_key)
+            elif (not buffer_open or left_to_refine) and number in feature_dependency_of:
+                add(entry, "refine", epic_number, 4, 0, f"dependency-of-waiting #{feature_dependency_of[number]}",
+                    sort_key)  # fmt: skip
             elif not buffer_open:
                 skip(number, "buffer-full")
             elif left_to_refine:
                 skip(number, f"stories-left-to-refine #{left_to_refine[0]}")
             else:
                 add(entry, "refine", epic_number, 4, 0, "not-refined", sort_key)
-        elif not buffer_open:
+        elif not buffer_open and number not in dependency_of:
             skip(number, "buffer-full")
-        elif entry.get("stale"):
-            add(entry, "refine", epic_number, 6, 0, "stale-record", sort_key)
         else:
-            add(entry, "refine", epic_number, 6, 1, "not-refined", sort_key)
+            exception = None if buffer_open else f"dependency-of-waiting #{dependency_of[number]}"
+            if entry.get("stale"):
+                add(entry, "refine", epic_number, 6, 0, exception or "stale-record", sort_key)
+            else:
+                add(entry, "refine", epic_number, 6, 1, exception or "not-refined", sort_key)
 
     # ── Implementation start: step 5 ─────────────────────────────────────────
-    starts = [s for s in stories if s.get("ready") and not s.get("stale") and s["number"] not in active]
+    starts = [s for s in stories if s.get("ready") and spec_record_gate(s) is None and s["number"] not in active]
     if starts and wip_reached(len(implementing), limits.wip):
         for entry in starts:
             skip(entry["number"], "wip-limit")
@@ -326,8 +425,14 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
     def codex_story(c: _Candidate) -> bool:
         return c.entry.get("type") in STORY_TYPES and c.entry.get("executor") == CODEX_EXECUTOR_LABEL
 
+    # A story with more than one executor: label is picked by neither runner; the skip reason reports it (#712).
+    conflicting = {c.entry["number"]: c.entry["executor"] for c in candidates if c.kind != "sort"
+                   and c.entry.get("type") in STORY_TYPES and " " in str(c.entry.get("executor") or "")}  # fmt: skip
+    for number, labels in conflicting.items():
+        skip(number, f"conflicting-executor-labels {labels}")
+    candidates = [c for c in candidates if c.entry["number"] not in conflicting]
     if executor == "codex":
-        candidates = [c for c in candidates if c.kind == "refine" and codex_story(c)]
+        candidates = [c for c in candidates if c.kind in ("refine", "implement") and codex_story(c)]
     else:
         for c in candidates:
             if c.kind == "refine" and codex_story(c):
@@ -351,13 +456,22 @@ def codex_refine_due(facts: Mapping[str, Any], *, in_implementation: Sequence[in
                      in_flight: Sequence[int] = ()) -> list[int]:  # fmt: skip
     """The ``executor:codex`` stories, tasks and bugs due for story refinement, in the scheduler's order (issue #535)."""
 
-    due: list[int] = []
+    return [int(a["issue"]) for a in codex_queue(facts, in_implementation=in_implementation, limits=limits,
+                                                 in_flight=in_flight) if a["kind"] == "refine"]  # fmt: skip
+
+
+def codex_queue(facts: Mapping[str, Any], *, in_implementation: Sequence[int], limits: Limits,
+                in_flight: Sequence[int] = ()) -> list[dict[str, Any]]:  # fmt: skip
+    """The Codex worker's new work: each ``choose_next`` action for an ``executor:codex`` story, task or bug, in the
+    scheduler's order (issue #712). The worker claims the first of them it may claim; no other order exists."""
+
+    actions: list[dict[str, Any]] = []
     while True:
-        action = choose_next(facts, in_implementation=in_implementation, limits=limits, exclude=due,
-                             in_flight=in_flight, executor="codex").action
+        action = choose_next(facts, in_implementation=in_implementation, limits=limits,
+                             exclude=[a["issue"] for a in actions], in_flight=in_flight, executor="codex").action
         if not action:
-            return due
-        due.append(int(action["issue"]))
+            return actions
+        actions.append(action)
 
 
 def _unreadable(error: str, limits: Limits | None) -> SchedulerResult:

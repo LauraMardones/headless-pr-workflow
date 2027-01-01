@@ -1,12 +1,12 @@
-"""Content assertions for the pull-based human attention rule (issue #294).
+"""Content assertions for the pull-based human attention rule (issue #294)."""
 
-``docs/HEADLESS-PR-WORKFLOW.md`` states that human attention is pulled, not
-polled, as a non-negotiable invariant and in its own top-level section, and
-``docs/ROLES.md`` → "## Human Approver" points at that section. These tests
-fail if any load-bearing part of that statement is removed or drifts: the
-invariant bullet, the section heading, the four clause terms, the closing
-doorbell line, the gap-is-still-the-rule sentence, or the ROLES reference.
-"""
+# ``docs/HEADLESS-PR-WORKFLOW.md`` states that human attention is pulled, not
+# polled, as a non-negotiable invariant and in its own top-level section, and
+# ``docs/ROLES.md`` → "## Human Approver" points at that section. These tests
+# fail if any load-bearing part of that statement is removed or drifts: the
+# invariant bullet, the section heading, the four clause terms, the closing
+# doorbell line, the gap-is-still-the-rule sentence, or the ROLES reference.
+#
 
 from pathlib import Path
 

@@ -1,18 +1,17 @@
-"""Block 1: the verified GitHub write (ADR-014 → Decision → 3 → Block 1, issue #432).
+"""Block 1: the verified GitHub write (ADR-014 → Decision → 3 → Block 1, issue #432)."""
 
-Each operation writes, reads the result back from GitHub, retries, and fails
-closed. A write that cannot be verified is ``failed`` (exit 1), never "could not
-decide". A comment is posted at most once per call: before a retry, the block
-looks for an identical comment of the dispatcher's own account that was not
-there before the first attempt.
-
-Result words and exit codes:
-
-- ``written``, ``already``, ``dry-run`` → exit 0
-- ``pending`` (the evidence-pending comment was left), ``failed`` → exit 1
-- ``retry-pending`` adds ``none``, ``posted`` (exit 0), ``stale``, ``missing``
-  (exit 1) and ``gave-up`` (exit 4: retrying stopped until the PO's ``/unblock``).
-"""
+# Each operation writes, reads the result back from GitHub, retries, and fails
+# closed. A write that cannot be verified is ``failed`` (exit 1), never "could not
+# decide". A comment is posted at most once per call: before a retry, the block
+# looks for an identical comment of the dispatcher's own account that was not
+# there before the first attempt.
+#
+# Result words and exit codes:
+#
+# - ``written``, ``already``, ``dry-run`` → exit 0
+# - ``pending`` (the evidence-pending comment was left), ``failed`` → exit 1
+# - ``retry-pending`` adds ``none``, ``posted`` (exit 0), ``stale``, ``missing``
+#   (exit 1) and ``gave-up`` (exit 4: retrying stopped until the PO's ``/unblock``).
 
 from __future__ import annotations
 
@@ -22,14 +21,17 @@ import re
 import sys
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping
+from datetime import datetime
+from typing import Any, Callable, Iterable, Mapping
 
+from ..next_step import GITHUB_REPLY, LABEL as NEXT_STEP_LABEL, NextStepError, render as render_next_step
 from .gateway import BoardItem, Gateway, GatewayError, mask_tokens
 
 BLOCK = "write"
 DEFAULT_ATTEMPTS = 3
 DEFAULT_RETRY_DELAY = 2.0
 DEFAULT_EVIDENCE_RETRY_MAX = 3
+DEFAULT_UNWRITABLE_MINUTES = 15
 DEFAULT_PO_LOGIN = "LauraMardones"
 EVIDENCE_PENDING_ATTEMPTS = 3
 
@@ -53,6 +55,7 @@ _EXIT_BY_RESULT = {
     "dry-run": EXIT_OK,
     "none": EXIT_OK,
     "posted": EXIT_OK,
+    "queued": EXIT_OK,
     "pending": EXIT_NO,
     "failed": EXIT_NO,
     "stale": EXIT_NO,
@@ -62,6 +65,7 @@ _EXIT_BY_RESULT = {
     "holds": EXIT_OK,
     "read": EXIT_OK,
     "absent": EXIT_NO,
+    "not-holds": EXIT_NO,
     "unblocked": EXIT_NO,
     "cancelled": EXIT_NO,
     "unreadable": EXIT_UNREADABLE,
@@ -182,6 +186,12 @@ def _by(comment: Mapping[str, Any], login: str) -> bool:
     """The comment's author is ``login``, or one of the comma-separated logins in it."""
 
     return _author(comment) in logins_of(login)
+
+
+def by_app(comment: Mapping[str, Any]) -> bool:
+    """The comment's author is the automation App itself (``APP_LOGIN``) and no other account (#1177)."""
+
+    return _author(comment) == APP_LOGIN
 
 
 def trusted_logins(login: str, env: Mapping[str, str] | None = None) -> str:
@@ -440,13 +450,22 @@ def write_label(
 # ── retry-pending ─────────────────────────────────────────────────────────────
 
 
+def po_unblocks(comments: Iterable[Mapping[str, Any]], po_login: str, since: str) -> list[Mapping[str, Any]]:
+    """The PO's ``/unblock`` comments strictly after ``since``, in time order: the one reading of the rule (#1119).
+
+    A comment counts when its ``user.login`` is ``po_login`` (an empty login matches none), its ``created_at`` is
+    after ``since`` (ISO 8601 text of one format, so text order is time order) and one of its lines trims to exactly
+    ``/unblock`` (``docs/PROJECT-STATUS.md``). Each caller keeps only its own question: yes or no, first, latest, every.
+    """
+
+    found = [c for c in comments
+             if po_login and _author(c) == po_login and str(c.get("created_at") or "") > since
+             and any(_UNBLOCK_LINE.match(line) for line in str(c.get("body") or "").split("\n"))]  # fmt: skip
+    return sorted(found, key=lambda c: str(c.get("created_at") or ""))
+
+
 def _po_unblocked_after(comments: list[dict[str, Any]], po_login: str, since: str) -> bool:
-    return any(
-        _author(c) == po_login
-        and str(c.get("created_at") or "") > since
-        and any(_UNBLOCK_LINE.match(line) for line in str(c.get("body") or "").split("\n"))
-        for c in comments
-    )
+    return bool(po_unblocks(comments, po_login, since))
 
 
 def _gave_up(comments: list[dict[str, Any]], login: str, marker: str, po_login: str) -> bool:
@@ -466,7 +485,7 @@ def _failure_count(own: list[dict[str, Any]], item: str, ref: str) -> int:
     return sum(1 for c in own if failed in str(c.get("body") or "") and str(c.get("created_at") or "") > since)
 
 
-def retry_pending(
+def _retry_pending(
     gateway: Gateway,
     target: int,
     item: str,
@@ -485,7 +504,7 @@ def retry_pending(
     """
 
     settings = settings or Settings.from_env()
-    base: dict[str, Any] = {"target": target, "item": item, "ref": ref, "story": story}
+    base: dict[str, Any] = {"target": target, "item": item, "ref": ref, "story": story, "max": settings.evidence_retry_max}
     try:
         login = trusted_logins(gateway.viewer_login())
         own = [c for c in gateway.list_comments(target) if _by(c, login)]
@@ -530,12 +549,7 @@ def retry_pending(
     # One failed run: count it on the story with the dispatcher's own marker.
     story_own = [c for c in story_comments if _by(c, login)]
     run = _failure_count(story_own, item, ref) + 1
-    what = f"the {item} evidence on #{target}"
-    failure_body = (
-        f"Dispatcher: {what} could not be written to GitHub (failed run {run} of {settings.evidence_retry_max}). "
-        f"It is retried on the next run.\n\n{evidence_failed_marker(item, ref)}"
-    )
-    recorded = _post_verified(gateway, story, failure_body, DEFAULT_ATTEMPTS, settings, once=False)
+    recorded = _record_failed_run(gateway, story, item, ref, f"the {item} evidence on #{target}", run, settings)
     fields = {**base, "run": run, "failure_recorded": recorded.result == "written",
               "blocker_due": run >= settings.evidence_retry_max, "payload": payload,
               "attempts": posted.fields.get("attempts")}  # fmt: skip
@@ -543,3 +557,166 @@ def retry_pending(
     if run >= settings.evidence_retry_max:
         return Result("retry-pending", "gave-up", error=error, fields={**fields, "reason": "limit"})
     return Result("retry-pending", "missing", error=error, fields={**fields, "reason": "write-failed"})
+
+
+def _record_failed_run(gateway: Gateway, story: int, item: str, ref: str, what: str, run: int, settings: Settings) -> Result:
+    """Post the failed-run marker of ``run`` on ``story`` (the one text of both retry paths)."""
+
+    body = (
+        f"Dispatcher: {what} could not be written to GitHub (failed run {run} of {settings.evidence_retry_max}). "
+        f"It is retried on the next run.\n\n{evidence_failed_marker(item, ref)}"
+    )
+    return _post_verified(gateway, story, body, DEFAULT_ATTEMPTS, settings, once=False)
+
+
+def record_failure(
+    gateway: Gateway,
+    story: int,
+    item: str,
+    ref: str,
+    what: str,
+    *,
+    dry_run: bool = False,
+    settings: Settings | None = None,
+) -> Result:
+    """Record one failed run of an evidence that has no pending copy (``evidence_record_failure``, #348).
+
+    The one place that decides when such a failure is retried or given up: ``missing`` while runs
+    remain, ``gave-up`` on the run that reaches the retry maximum, with ``blocker_due`` unless the
+    give-up marker already holds. An unreadable story counts as no earlier failure, so retrying goes
+    on without a blocker. The give-up blocker is posted by the bash caller.
+    """
+
+    settings = settings or Settings.from_env()
+    base: dict[str, Any] = {"story": story, "item": item, "ref": ref, "max": settings.evidence_retry_max}
+    login = ""
+    comments: list[dict[str, Any]] = []
+    try:
+        login = trusted_logins(gateway.viewer_login())
+        comments = gateway.list_comments(story)
+    except GatewayError:
+        pass  # run 1; the marker write below fails the same way
+    own = [c for c in comments if _by(c, login)] if login else []
+    run = _failure_count(own, item, ref) + 1
+    recorded = Result("comment", "dry-run") if dry_run else _record_failed_run(gateway, story, item, ref, what, run, settings)
+    last = run >= settings.evidence_retry_max
+    held = last and bool(login) and _gave_up(comments, login, evidence_gave_up_marker(item, ref), settings.po_login)
+    fields = {**base, "run": run, "failure_recorded": recorded.result in ("written", "dry-run"), "blocker_due": last and not held}
+    return Result("record-failure", "gave-up" if last else "missing", fields=fields)
+
+
+def retry_pending(
+    gateway: Gateway,
+    target: int,
+    item: str,
+    ref: str,
+    story: int,
+    *,
+    expected_head: str | None = None,
+    dry_run: bool = False,
+    settings: Settings | None = None,
+) -> Result:
+    """``_retry_pending`` with what the bash shim does next: ``rc`` (0 done, 1 retry later, 2 retrying
+    stopped), the log ``notes`` (``resume``, ``skip`` and ``skip-err`` lines of the dispatcher log, ``warn``
+    lines of stderr), and ``alert``: the failed run was not recorded on the story, so the unwritable-story
+    check (#372) applies. The give-up blocker is posted when ``blocker_due``."""
+
+    result = _retry_pending(gateway, target, item, ref, story, expected_head=expected_head, dry_run=dry_run,
+                            settings=settings)  # fmt: skip
+    f, reason = result.fields, result.fields.get("reason")
+    ev, on = f"the {item} evidence", f"on #{target}"
+    notes: list[dict[str, str]] = []
+    rc, alert = 0, False
+    if reason in ("now", "write-failed", "limit") or result.result == "dry-run":
+        notes.append({"kind": "resume", "text": f"posting the missing {item} evidence {on}"})
+    if result.result == "none" and reason == "malformed":
+        notes.append({"kind": "skip-err", "text": f"the {item} evidence-pending comment {on} is malformed; ignored"})
+    elif result.result == "none" and reason == "undecodable":
+        notes.append({"kind": "skip-err", "text": f"{ev} payload {on} could not be decoded; ignored"})
+    elif result.result == "stale":
+        notes.append({"kind": "skip", "text": f"{ev} {on} is for head {str(f.get('head') or '')[:7]}, "
+                                              f"not {(expected_head or '')[:7]}; not posted"})
+    elif result.result == "missing" and reason == "unreadable":
+        notes.append({"kind": "warn", "text": f"could not read the comments {on}; {ev} is not retried in this run."})
+        rc = 1
+    elif result.result == "missing":
+        notes.append({"kind": "warn", "text": f"{ev} {on} could not be posted; retried on the next run."})
+        rc, alert = 1, not f.get("failure_recorded")
+    elif result.result == "gave-up" and reason == "stopped":
+        notes.append({"kind": "skip", "text": f"{ev} {on} is still missing; retrying stopped after {f.get('max')} runs, "
+                                              "waiting for a PO /unblock line"})
+        rc = 2
+    elif result.result == "gave-up":
+        notes.append({"kind": "warn", "text": f"{ev} {on} could not be posted; retrying stops after {f.get('max')} runs."})
+        rc, alert = 2, not f.get("failure_recorded")
+    f.update({"notes": notes, "rc": rc, "alert": alert})
+    return result
+
+
+# The PO's next step for each missing item kind (issue #892). Only the dispatcher's own account can post the
+# evidence (``evidence_resolved``), so a reply that carries the text would resolve nothing: the PO fixes the write
+# (the documentation link of the message) and replies `/unblock` on the story, and the dispatcher's next run posts it.
+_UNWRITABLE_OUTCOMES = {
+    "merge-gate": "posts the merge confirmation",
+    "cleanup-summary": "posts the cleanup closing summary",
+    "payload": "posts the text of the evidence-pending comment",
+}
+UNWRITABLE_DOCS_ANCHOR = "docs/DISPATCHER-CONFIG.md#github-token--project_token"
+
+
+def unwritable_next_step(kind: str, story: int, target: int) -> str:
+    """The rendered next step text (without its label) of an ``evidence_unwritable`` alert; "" when it cannot render."""
+    outcome = _UNWRITABLE_OUTCOMES.get(kind, _UNWRITABLE_OUTCOMES["payload"])
+    try:
+        return render_next_step("/unblock", story, GITHUB_REPLY,
+                                f"once the write works the dispatcher's next run {outcome} on #{target} and the alert stops"
+                                ).removeprefix(f"{NEXT_STEP_LABEL}: ")
+    except NextStepError:  # an alert without a next step still goes out and shows (unknown)
+        return ""
+
+
+def unwritable_alert(
+    story: int,
+    title: str,
+    item: str,
+    ref: str,
+    target: int,
+    since: str,
+    kind: str,
+    text: str,
+    repo: str,
+    *,
+    now: float | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Result:
+    """Whether the story that cannot be written gets a PO alert (``evidence_unwritable_alert``, #372).
+
+    ``since`` is the ``created_at`` of the evidence-pending comment or the PR's ``merged_at``: the alert
+    is due when the item has been missing for ``EVIDENCE_UNWRITABLE_MINUTES`` or more (default 15). An
+    empty or unreadable ``since`` never queues one. ``queued`` carries the event ``context`` and the
+    ``minutes``; the bash caller registers it.
+    """
+
+    env = os.environ if env is None else env
+    try:
+        limit = int(env.get("EVIDENCE_UNWRITABLE_MINUTES") or DEFAULT_UNWRITABLE_MINUTES)
+    except ValueError:
+        limit = DEFAULT_UNWRITABLE_MINUTES
+    base: dict[str, Any] = {"story": story, "item": item, "ref": ref, "target": target}
+    if not since:
+        return Result("unwritable-alert", "none", fields={**base, "reason": "unknown-start"})
+    try:
+        since_ts = datetime.fromisoformat(since.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return Result("unwritable-alert", "none", fields={**base, "reason": "unreadable-start"})
+    minutes = int(((time.time() if now is None else now) - since_ts) // 60)
+    if since_ts <= 0 or minutes < limit:
+        return Result("unwritable-alert", "none", fields={**base, "reason": "too-recent", "minutes": minutes})
+    context = {"story_title": title, "story_number": str(story), "issue_url": f"https://github.com/{repo}/issues/{story}",
+               "item": item, "ref": ref, "target_number": str(target), "target_url": f"https://github.com/{repo}/issues/{target}",
+               "minutes": minutes, "has_pending_text": text != "", "resolve_kind": kind, "resolve_text": text,
+               "gave_up_marker": evidence_gave_up_marker(item, ref),
+               "next_step": unwritable_next_step(kind, story, target),
+               "docs_url": f"https://github.com/{repo}/blob/main/{UNWRITABLE_DOCS_ANCHOR}"}  # fmt: skip
+    return Result("unwritable-alert", "queued", fields={**base, "minutes": minutes, "context": context,
+                                                        "event_key": f"{since}:{item}:{ref}"})  # fmt: skip

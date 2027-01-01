@@ -34,6 +34,8 @@ A PR may be merged only when all conditions are true after a fresh GitHub refres
 
 ### Required-check gate
 
+The required `pytest` check includes the file-size ratchet configured in `.hpw/file-size.json` and run by `tests/test_file_size_ratchet.py`.
+
 For `main` in this repository, GitHub branch protection requires the `pytest` check, so the absent-by-policy bypass does not apply to `main`. The bypass applies only to a branch whose `docs/required-check-policy.json` entry declares `required_status_checks` as `absent`, and only while all of these are true:
 
 - GitHub does not report configured required status checks for `main`, or branch-protection required-check data is unavailable for this private repository.
@@ -56,6 +58,8 @@ When `docs/required-check-policy.json` declares `required_status_checks` as `req
 | Configured required checks, empty status-check rollup | `required_check_status: missing`, blocking | `checks=fail(missing-required)` |
 
 A `required` policy never yields `policy_absent` or `absent-ok`. Because of the "no required checks configured" row, `docs/required-check-policy.json` must be switched to `required` only after branch protection actually requires the check; switching it earlier blocks every PR targeting that branch.
+
+The `pytest` check includes the atlas check over every code, script and test file, with the system map `ATLAS.md` required.
 
 ## Approval Gate: Independent Review
 
@@ -181,7 +185,9 @@ Merge ownership belongs to the implementation session that last produced the app
 
 implementation session -> pushed head SHA -> separate review session -> approval -> same implementation session may merge after fresh refresh
 
-A head a dispatcher `/implement` session pushed before it failed is owned by the dispatcher: the failed session produced it, so the dispatcher records the merge-owner marker for that head at the failure (issue #578). A head pushed by a human or a manual session gets no marker.
+A head a dispatcher `/implement` session pushed before it failed is owned by the dispatcher: the failed session produced it, so the dispatcher records the merge-owner marker for that head at the failure (issue #578). A head a local Codex worker session handed off is owned by the worker: the worker records the merge-owner marker for exactly the head its own `codex-end result=done` record of an `implement` attempt names, at the hand-off (`finish`) or, when that write failed, on a later run's catch-up while the PR is still at that head (issue #886; [`docs/DISPATCHER-CODEX-WORKER.md`](DISPATCHER-CODEX-WORKER.md#local-codex-worker) → Local Codex worker). These are the only two cases in which the worker writes the marker. A head pushed by a human or a manual session gets no marker.
+
+A draft PR that a dispatcher `/implement` session left stopped is continued by the dispatcher, not by a manual `/implement` ([`docs/DISPATCHER-REVIEW-LOOP.md`](DISPATCHER-REVIEW-LOOP.md#continuing-a-draft-pr) → Continuing a draft PR). After a failed session, the PO replies `/unblock` on the story and the dispatcher continues `/implement` on the same branch and PR. After a silent stop, the dispatcher continues it by itself once the head's `pytest` check has been green for `CONTINUE_DRAFT_AFTER_MINUTES`. A manual `/implement` on such a draft leaves a head with no dispatcher merge owner, which the dispatcher then blocks as `merge-owner-missing`. The Merge Takeover is the path only for a head the dispatcher does not own (a head pushed by a human or a manual session).
 
 If that session is unavailable, a takeover session may become merge owner only after:
 

@@ -1,10 +1,10 @@
-"""The local pytest loop on any OS and checkout matches CI (issue #384).
+"""The local pytest loop on any OS and checkout matches CI (issue #384)."""
 
-Covers the per-session temp tree from ``conftest.py`` (no cross-run deletion, outside
-git, ``PYTEST_DEBUG_TEMPROOT`` kept), the Git Bash and ``PATH`` selection in
-``tests/script_tools.py`` with an injected ``which`` and ``os_name``, and the LF rule
-for shell scripts in ``.gitattributes``.
-"""
+# Covers the per-session temp tree from ``conftest.py`` (no cross-run deletion, outside
+# git, ``PYTEST_DEBUG_TEMPROOT`` kept), the Git Bash and ``PATH`` selection in
+# ``tests/script_tools.py`` with an injected ``which`` and ``os_name``, and the LF rule
+# for shell scripts in ``.gitattributes``.
+#
 
 from __future__ import annotations
 

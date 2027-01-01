@@ -74,7 +74,7 @@ BOARD_QUERY='query($owner: String!, $repo: String!, $cursor: String) {
           pageInfo { hasNextPage endCursor }
           nodes {
             id
-            content { __typename ... on Issue { number state repository { nameWithOwner } labels(first: 50) { nodes { name } } } }
+            content { __typename ... on Issue { number state body repository { nameWithOwner } labels(first: 50) { nodes { name } } } }
             fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
           }
         }

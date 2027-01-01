@@ -1,12 +1,11 @@
-"""The note on a story the scheduler skips with ``no-feature`` (issue #616, Feature #460, F2.11).
+"""The note on a story the scheduler skips with ``no-feature`` (issue #616, Feature #460, F2.11)."""
 
-``hpw dispatcher no-feature-note`` reads the scheduler's ``skipped`` list and posts one
-comment on each ``no-feature`` story, through the verified write of Block 1, once per
-issue: a comment of the dispatcher's own account that carries the marker
-``action=no-feature-note`` (found with Block 2, ``marker list``) stops every later note,
-also when the story has no ``Feature group:`` again. Comments that cannot be read write
-nothing (unreadable, never absent). It writes no Slack event and starts no session.
-"""
+# ``hpw dispatcher no-feature-note`` reads the scheduler's ``skipped`` list and posts one
+# comment on each ``no-feature`` story, through the verified write of Block 1, once per
+# issue: a comment of the dispatcher's own account that carries the marker
+# ``action=no-feature-note`` (found with Block 2, ``marker list``) stops every later note,
+# also when the story has no ``Feature group:`` again. Comments that cannot be read write
+# nothing (unreadable, never absent). It writes no Slack event and starts no session.
 
 from __future__ import annotations
 
@@ -20,6 +19,8 @@ BLOCK = "no-feature-note"
 ACTION = "no-feature-note"
 REASON = "no-feature"
 MARKER = dispatcher_marker(marker_text(ACTION, []))
+PARENT_NOTE_ACTION = "missing-parent-note"  # the other note of the pair (issue #699); ``missing_parent_note`` writes it
+PARENT_MARKER = dispatcher_marker(marker_text(PARENT_NOTE_ACTION, []))
 
 NOTE_BODY = """## Not scheduled: no Feature group
 
@@ -56,10 +57,12 @@ def no_feature_issues(skipped: Any) -> list[int] | None:
 def note_one(gateway: Gateway, number: int, *, dry_run: bool, settings: Settings) -> dict[str, Any]:
     """``{"issue", "result"[, "error"]}`` for one story; ``result`` is written, already, dry-run, failed or unreadable."""
 
-    held = list_markers(gateway, number, marker=MARKER, author=DEFAULT_AUTHOR)
-    if held.result != "read":
-        return {"issue": number, "result": "unreadable", "error": held.error or "comments unreadable"}
-    if held.fields.get("comments"):
+    # The two notes count as one per issue (issue #699): the placement comment's marker also stops this note.
+    reads = [list_markers(gateway, number, marker=m, author=DEFAULT_AUTHOR) for m in (MARKER, PARENT_MARKER)]
+    unreadable = next((r for r in reads if r.result != "read"), None)
+    if unreadable is not None:
+        return {"issue": number, "result": "unreadable", "error": unreadable.error or "comments unreadable"}
+    if any(r.fields.get("comments") for r in reads):
         return {"issue": number, "result": "already"}
     outcome = write_comment(gateway, number, note_text(), dry_run=dry_run, settings=settings)
     if outcome.result in ("written", "already"):

@@ -13,7 +13,9 @@ import pytest
 
 from headless_pr_workflow.dispatcher.cli import main as dispatcher_main
 from headless_pr_workflow.dispatcher.gateway import GatewayError
-from headless_pr_workflow.dispatcher.session_blocker import open_session_blocker, read_session_blocker
+from headless_pr_workflow.dispatcher.session_blocker import (blocker_declaration, blocker_declaration_result, open_session_blocker,
+                                                              read_declaration,
+                                                              read_session_blocker)
 from tests.dispatcher_fakes import HAVE_TOOLS, Dispatcher
 
 needs_tools = pytest.mark.skipif(not HAVE_TOOLS, reason="requires bash, jq and timeout")
@@ -542,3 +544,410 @@ def test_ac4_a_lifted_finding_keeps_the_dispatchers_blocker(tmp_path):
 
     assert proc.returncode != 0 and "Error: No linked open PR found" in proc.stderr + proc.stdout
     assert len(po_events(d)) == 1
+
+
+# ── The blocker after a failed step (issue #684) ─────────────────────────────
+
+def test_684_mid_cycle_declaration_takes_its_defaults_from_the_failed_step():
+    out = blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="review", marker="<!-- m -->", reason="why")
+
+    assert out["type"] == "external" and out["register"] is True
+    assert out["unblocked_when"] == "/review completes successfully for #7 with exit code 0"
+    assert out["state"] == "execution loop halted after /review failed; board reflects last successful state"
+    assert out["next_step"].startswith("Next step: ") and "`/review 7`" in out["next_step"]
+    assert out["body"].endswith("Cause: why\n\n<!-- m -->")
+    assert out["body"].startswith("## Blocked Declaration\nType: external\nDeclared by: dispatcher\nBlocks: #7 — T\n")
+
+
+def test_684_conflict_declaration_has_type_conflict_and_queues_no_po_event():
+    out = blocker_declaration("conflict", 7, "T", "dispatcher", unblocked_when="a slot is free")
+
+    assert out["type"] == "conflict" and out["register"] is False
+    assert "Type: conflict" in out["body"] and "Unblocked when: a slot is free" in out["body"]
+    assert out["body"].endswith("State of in-progress work: none\n" + out["next_step"])
+    assert "`/implement 7`" in out["next_step"]
+
+
+def test_684_once_declaration_keeps_the_callers_type_state_and_marker():
+    out = blocker_declaration("once", 7, "T", "dispatcher", type_="resource", marker="<!-- m -->",
+                              unblocked_when="the PO acts", state="stuck",
+                              next_step=("/unblock", "7", "a reply on GitHub", "the story resumes"))
+
+    assert out["type"] == "resource" and out["register"] is True and out["reason"] == ""
+    assert "Type: resource" in out["body"] and out["body"].endswith(out["next_step"] + "\n\n<!-- m -->")
+
+
+def test_684_a_rejected_next_step_part_posts_the_blocker_without_the_field():
+    out = blocker_declaration("once", 7, "T", "dispatcher", type_="resource", unblocked_when="x", state="y",
+                              next_step=("", "", "", ""))
+
+    assert out["next_step"] == "" and "Next step" not in out["body"]
+
+
+@pytest.mark.parametrize("kind,parts", [("nope", {}), ("mid-cycle", {}), ("conflict", {}), ("once", {"type_": "resource"})])
+def test_684_a_missing_part_or_unknown_kind_is_unreadable(kind, parts):
+    result = blocker_declaration_result(kind, 7, "T", "dispatcher", **parts)
+
+    assert result.result == "unreadable" and result.exit_code == 3
+
+
+def test_684_declare_runs_through_the_cli(capsys):
+    code = dispatcher_main(["session-blocker", "declare", "--kind=mid-cycle", "--issue=7", "--title=-T", "--declared-by=dispatcher",
+                            "--step=implement", "--marker=", "--ns-then="])
+
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["ok"] is True and out["block"] == "session-blocker" and out["operation"] == "declare"
+    assert "Blocks: #7 — -T" in out["body"]
+
+
+# ── what is posted after /implement (issue #777) ─────────────────────────────
+
+HEAD = "abcdef1234567890"
+PR = {"number": 9, "draft": False, "head": HEAD}
+MARKER = f"<!-- hpw:dispatcher action=fix-round-attempt pr=9 head={HEAD} -->"
+SESSION = {"outcome": "open_blocker", "type": "decision", "declared_by": "claude", "url": "https://x/c"}
+
+
+def posted(monkeypatch: pytest.MonkeyPatch | None = None, rule: dict[str, Any] | None = None, **facts: Any) -> dict[str, Any]:
+    from headless_pr_workflow.dispatcher import session_blocker as sb
+
+    if rule is not None:
+        assert monkeypatch is not None
+        monkeypatch.setattr(sb, "no_push_round_expected", lambda *a: rule)
+    out = sb.post_implement_outcome({"issue": 7, "reviewer": "codex", "pr": None, "head_before": "", "session": None,
+                                     "conflicts": False, "due": False, "no_push": None, **facts})
+    return {"outcome": out["outcome"], **out["post"]}
+
+
+def test_777_open_blocker_and_finding_post_only_a_log_line() -> None:
+    out = posted(session=SESSION)
+    assert out["outcome"] == "open_blocker" and out["blocker"] is None and out["note"] is None and out["error"] is None
+    assert out["log"] == ["[HANDOFF] #7: /implement ended without a PR; open Blocked Declaration (Type: decision) from claude: "
+                          "https://x/c; no dispatcher blocker"]
+    out = posted(session={"outcome": "finding", "url": "https://x/f"})
+    assert out["outcome"] == "finding" and out["blocker"] is None and "finding recorded in https://x/f" in out["log"][0]
+
+
+@pytest.mark.parametrize("session", [None, {"outcome": "none"}, "garbage"])
+def test_777_no_pr_and_an_unreadable_session_post_the_failed_session_blocker(session: Any) -> None:
+    out = posted(session=session)
+    assert out["outcome"] == "no_pr" and out["error"] == "Error: No linked open PR found for #7 after /implement."
+    assert out["blocker"]["failed"] is True and out["blocker"]["marker"] == "" and out["blocker"]["next"] == ["", "", "", ""]
+
+
+def test_777_draft_pr_posts_the_generic_blocker_and_a_conflict_the_conflict_blocker() -> None:
+    out = posted(pr={**PR, "draft": True})
+    assert out["outcome"] == "draft" and out["error"] == "Error: PR #9 for #7 is still a draft after /implement."
+    assert out["blocker"]["failed"] is False and out["blocker"]["reason"] == "" and out["blocker"]["next"] == ["", "", "", ""]
+    out = posted(pr={**PR, "draft": True}, conflicts=True)
+    blocker = out["blocker"]
+    assert out["outcome"] == "draft_conflict" and "conflicts with main" in out["error"]
+    assert "merge conflict with main" in blocker["reason"] and blocker["failed"] is False
+    assert blocker["unblocked_when"] == "the PR branch is merged with main and the conflict resolved"
+    assert blocker["next"][:3] == ["/implement", "7", "Claude Code or Codex"] and "/unblock on #7" in blocker["next"][3]
+
+
+def test_777_a_new_head_hands_off_without_a_note_or_blocker() -> None:
+    out = posted(pr=PR, head_before="0123456", due=True)
+    assert out["outcome"] == "hand_off" and out["note"] is None and out["blocker"] is None
+    assert out["log"] == ["#7: findings are already recorded for the new head abcdef1; the next run starts the fix round.",
+                          "[HANDOFF] #7: handed to the Codex review loop (codex) on PR #9; no /review session started"]
+    assert posted(pr=PR)["log"] == [out["log"][1]]
+
+
+def test_777_a_round_that_waits_for_the_po_records_the_attempt_and_hands_off_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    rule = {"expected": True, "missing_request": False, "reason": "waiting for the PO's decision"}
+    out = posted(monkeypatch, rule, pr=PR, head_before=HEAD, due=True)
+    assert out["outcome"] == "waits_for_po" and out["blocker"] is None
+    assert out["note"].startswith("Dispatcher: /implement completed on PR #9 at head abcdef1 without a new commit "
+                                  "(waiting for the PO's decision); no further fix round starts on this head")
+    assert out["note"].endswith("\n\n" + MARKER)
+    assert out["log"][1] == "[HANDOFF] #7: waiting for the PO on PR #9; no review request, no status change"
+
+
+def test_777_the_post_waiver_round_records_the_attempt_then_hands_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    rule = {"expected": True, "missing_request": False, "reason": "post-waiver round: the PO's /unblock follows the decision blocker"}
+    out = posted(monkeypatch, rule, pr=PR, head_before=HEAD, due=True)
+    assert out["outcome"] == "hand_off" and out["blocker"] is None and out["note"].endswith(MARKER)
+    assert out["log"] == ["[HANDOFF] #7: handed to the Codex review loop (codex) on PR #9; no /review session started"]
+
+
+def test_777_a_post_waiver_round_without_a_request_posts_the_missing_request_blocker(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = posted(monkeypatch, {"expected": False, "missing_request": True, "reason": ""}, pr=PR, head_before=HEAD, due=True)
+    blocker = out["blocker"]
+    assert out["outcome"] == "missing_request" and out["note"] is None and "posted no review request on PR #9" in out["error"]
+    assert blocker["marker"] == MARKER and blocker["failed"] is False
+    assert blocker["unblocked_when"] == "a review request for head abcdef1 is posted on PR #9 and the PO posts /unblock"
+    assert blocker["next"][:3] == ["/implement", "7", "Claude Code or Codex"]
+    assert blocker["next"][3].startswith("the review request for head abcdef1 is posted on PR #9; the PO then replies /unblock on #7")
+
+
+def test_777_a_round_that_pushed_nothing_posts_the_marker_blocker(monkeypatch: pytest.MonkeyPatch) -> None:
+    out = posted(monkeypatch, {"expected": False, "missing_request": False, "reason": ""}, pr=PR, head_before=HEAD, due=True)
+    assert out["outcome"] == "pushed_nothing" and out["note"] is None
+    assert out["error"] == "Error: /implement for #7 pushed no new commit to PR #9; the findings recorded for head abcdef1 are still open."
+    assert out["blocker"] == {"failed": False, "marker": MARKER, "reason": "", "unblocked_when": "", "state": "",
+                              "next": ["", "", "", ""]}
+
+
+def test_777_the_cli_returns_the_post_object_and_fails_closed_on_a_non_object(capsys: pytest.CaptureFixture[str],
+                                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"issue": 7, "pr": None, "session": None})))
+    code = dispatcher_main(["session-blocker", "outcome"])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["outcome"] == "no_pr" and out["post"]["blocker"]["failed"] is True
+    monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
+    code = dispatcher_main(["session-blocker", "outcome"])
+    assert code == 3 and json.loads(capsys.readouterr().out)["ok"] is False
+
+
+def test_813_turn_budget_handoff_names_the_cause_and_the_unblock_step_else_the_generic_blocker() -> None:
+    pr = {"number": 9, "draft": True, "head": HEAD}
+    budget = {"outcome": "none", "turn_budget": {"limit": 110, "handoff": 73}}
+    out = posted(pr=pr, session=budget, push_state="2 commit(s) pushed; branch b")
+    blocker = out["blocker"]
+    assert out["outcome"] == "draft" and blocker["failed"] is False
+    assert "turn limit 110, hand-off at 73" in blocker["reason"] and blocker["state"] == "2 commit(s) pushed; branch b"
+    assert blocker["next"][0] == "/unblock" and blocker["next"][1] == "7"
+    generic = posted(pr=pr, session={"outcome": "none"})["blocker"]
+    assert generic["failed"] is False and generic["reason"] == "" and generic["next"] == ["", "", "", ""]
+
+
+# ── a draft PR whose pytest check is pending (issue #841) ────────────────────
+
+DRAFT = {**PR, "draft": True}
+
+
+def _runs(*runs: tuple[str, str | None, str]) -> dict[str, Any]:
+    return {"check_runs": [{"name": "pytest", "status": status, "conclusion": conclusion, "started_at": at}
+                           for status, conclusion, at in runs]}
+
+
+@pytest.mark.parametrize("status", ["queued", "in_progress"])
+def test_841_a_draft_with_a_pending_pytest_check_posts_nothing(status: str) -> None:
+    out = posted(pr=DRAFT, check_runs=_runs((status, None, "2026-12-06T10:00:00Z")), session={"outcome": "none"})
+    assert out["outcome"] == "draft_pending" and out["blocker"] is None and out["error"] is None and out["note"] is None
+    assert out["log"] == ["[HANDOFF] #7: /implement completed; draft PR #9 waits for pytest on head abcdef1; "
+                          "no dispatcher blocker, the silent-stop rule continues it"]
+
+
+def test_841_the_newest_pytest_run_decides() -> None:
+    older_red = _runs(("completed", "failure", "2026-12-06T09:00:00Z"), ("queued", None, "2026-12-06T10:00:00Z"))
+    assert posted(pr=DRAFT, check_runs=older_red)["outcome"] == "draft_pending"
+    newer_red = _runs(("queued", None, "2026-12-06T09:00:00Z"), ("completed", "failure", "2026-12-06T10:00:00Z"))
+    assert posted(pr=DRAFT, check_runs=newer_red)["outcome"] == "draft"
+
+
+@pytest.mark.parametrize("check_runs", [
+    _runs(("completed", "failure", "2026-12-06T10:00:00Z")), _runs(("completed", "success", "2026-12-06T10:00:00Z")),
+    {"check_runs": []}, {"check_runs": [{"name": "lint", "status": "in_progress"}]}, None, "garbage",
+])
+def test_841_a_red_green_absent_or_unreadable_check_keeps_the_draft_blocker(check_runs: Any) -> None:
+    out = posted(pr=DRAFT, check_runs=check_runs)
+    assert out["outcome"] == "draft" and out["blocker"] is not None and out["error"]
+
+
+def test_841_a_conflict_or_a_turn_budget_hand_off_keeps_its_blocker_over_a_pending_check() -> None:
+    pending = _runs(("in_progress", None, "2026-12-06T10:00:00Z"))
+    assert posted(pr=DRAFT, check_runs=pending, conflicts=True)["outcome"] == "draft_conflict"
+    budget = {"outcome": "none", "turn_budget": {"limit": 110, "handoff": 73}}
+    out = posted(pr=DRAFT, check_runs=pending, session=budget)
+    assert out["outcome"] == "draft" and "turn limit 110" in out["blocker"]["reason"]
+
+
+# ── a stopped dispatcher draft names the PO's /unblock (issue #880) ──────────
+
+UNBLOCK_NEXT = ["/unblock", "7", "a reply on GitHub", "the dispatcher continues /implement 7 on draft PR #9 on its next run"]
+UNBLOCK_WHEN = "the PO replies /unblock on #7; the dispatcher then continues /implement 7 on the same branch and PR #9"
+
+
+def _declared(blocker: dict[str, Any]) -> dict[str, Any]:
+    """The declaration ``post_mid_cycle_blocker`` posts for a ``_post_for`` blocker (``post_blocker mid-cycle``)."""
+
+    return blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="implement", marker=blocker["marker"],
+                               reason=blocker["reason"], unblocked_when=blocker["unblocked_when"],
+                               state=blocker["state"], next_step=tuple(blocker["next"]))
+
+
+def assert_unblock_blocker(declaration: dict[str, Any]) -> None:
+    """AC 1, AC 3: the /unblock next step, and /implement named only as what the dispatcher continues."""
+
+    body = declaration["body"]
+    assert declaration["type"] == "external" and declaration["register"] is True
+    assert "Declared by: dispatcher" in body and f"Unblocked when: {UNBLOCK_WHEN}" in body
+    assert declaration["next_step"] == ("Next step: reply `/unblock` on #7 on GitHub; then the dispatcher continues "
+                                        "/implement 7 on draft PR #9 on its next run.")
+    assert "`/implement" not in body and "run `/" not in body and "Claude Code or Codex" not in body
+    assert "/implement 7" not in body.replace("the dispatcher continues /implement 7", "").replace(
+        "the dispatcher then continues /implement 7", "")
+
+
+@pytest.mark.parametrize("executor", ["claude-code-opus", "claude-code-sonnet"])
+def test_880_ac1_a_stopped_draft_names_the_unblock_reply(executor: str) -> None:
+    out = posted(pr=DRAFT, session={"outcome": "none"}, executor=executor, push_state="1 commit(s) pushed; branch b")
+    blocker = out["blocker"]
+    assert out["outcome"] == "draft" and out["error"] == "Error: PR #9 for #7 is still a draft after /implement."
+    assert blocker["next"] == UNBLOCK_NEXT and blocker["unblocked_when"] == UNBLOCK_WHEN
+    assert blocker["failed"] is False and blocker["reason"] == "" and blocker["state"] == "1 commit(s) pushed; branch b"
+    assert_unblock_blocker(_declared(blocker))
+
+
+def test_880_ac1_a_conflicting_draft_keeps_its_cause_and_names_the_unblock_reply() -> None:
+    out = posted(pr=DRAFT, conflicts=True, executor="claude-code-opus")
+    blocker = out["blocker"]
+    assert out["outcome"] == "draft_conflict" and "conflicts with main" in out["error"]
+    assert blocker["reason"].startswith("PR #9 conflicts with main (merge conflict with main); GitHub starts no CI run")
+    assert blocker["next"] == UNBLOCK_NEXT and blocker["unblocked_when"] == UNBLOCK_WHEN and blocker["failed"] is False
+    assert_unblock_blocker(_declared(blocker))
+
+
+@pytest.mark.parametrize("executor", [None, "", "codex", "claude-code", "x-claude-code-opus", 7])
+def test_880_ac4_a_draft_of_another_executor_keeps_the_implement_step(executor: Any) -> None:
+    draft = _declared(posted(pr=DRAFT, executor=executor)["blocker"])
+    assert "run `/implement 7` in Claude Code or Codex" in draft["next_step"] and "reply `/unblock`" not in draft["next_step"]
+    conflict = posted(pr=DRAFT, conflicts=True, executor=executor)["blocker"]
+    assert conflict["next"][:3] == ["/implement", "7", "Claude Code or Codex"]
+    assert conflict["unblocked_when"] == "the PR branch is merged with main and the conflict resolved"
+
+
+def test_880_ac4_the_other_outcomes_keep_their_text_for_a_claude_code_executor(monkeypatch: pytest.MonkeyPatch) -> None:
+    claude = {"executor": "claude-code-opus"}
+    no_pr = _declared(posted(session={"outcome": "none"}, **claude)["blocker"])
+    assert "run `/implement 7` in Claude Code or Codex" in no_pr["next_step"]
+    budget = posted(pr=DRAFT, session={"outcome": "none", "turn_budget": {"limit": 110, "handoff": 73}}, **claude)["blocker"]
+    assert budget["next"] == ["/unblock", "7", "a reply on GitHub", "/implement 7 continues on the same branch and PR #9"]
+    assert "turn limit 110, hand-off at 73" in budget["reason"]
+    pending = posted(pr=DRAFT, check_runs=_runs(("queued", None, "2026-12-06T10:00:00Z")), **claude)
+    assert pending["outcome"] == "draft_pending" and pending["blocker"] is None
+    nothing = posted(monkeypatch, {"expected": False, "missing_request": False, "reason": ""}, pr=PR, head_before=HEAD,
+                     due=True, **claude)
+    assert nothing["outcome"] == "pushed_nothing"
+    assert "run `/implement 7` in Claude Code or Codex" in _declared(nothing["blocker"])["next_step"]
+    missing = posted(monkeypatch, {"expected": False, "missing_request": True, "reason": ""}, pr=PR, head_before=HEAD,
+                     due=True, **claude)
+    assert missing["outcome"] == "missing_request" and missing["blocker"]["next"][:3] == ["/implement", "7", "Claude Code or Codex"]
+
+
+def test_880_ac2_a_failed_session_on_a_draft_declares_the_unblock_reply() -> None:
+    out = blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="implement", marker="<!-- m -->", state="s",
+                              draft_pr="9", executor="claude-code-opus")
+    assert_unblock_blocker(out)
+    assert out["state"] == "s" and out["body"].endswith("\n\n<!-- m -->")
+
+
+@pytest.mark.parametrize("draft_pr,executor", [("", "claude-code-opus"), ("9", ""), ("9", "codex")])
+def test_880_ac4_a_failed_session_without_a_draft_or_claude_executor_keeps_the_implement_step(draft_pr: str,
+                                                                                               executor: str) -> None:
+    out = blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="implement", draft_pr=draft_pr, executor=executor)
+    assert out["next_step"] == ("Next step: run `/implement 7` in Claude Code or Codex; then the PO replies /unblock "
+                                "on #7 and the dispatcher resumes the story.")
+    assert out["unblocked_when"] == "/implement completes successfully for #7 with exit code 0"
+
+
+def test_880_declare_passes_the_draft_pr_and_executor_through_the_cli(capsys: pytest.CaptureFixture[str]) -> None:
+    code = dispatcher_main(["session-blocker", "declare", "--kind", "mid-cycle", "--issue", "7", "--title", "T",
+                            "--declared-by", "dispatcher", "--step", "implement", "--draft-pr", "9",
+                            "--executor", "claude-code-opus"])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["unblocked_when"] == UNBLOCK_WHEN
+    assert out["next_step"].startswith("Next step: reply `/unblock` on #7 on GitHub")
+
+
+def test_880_a_caller_named_next_step_or_another_step_keeps_its_text() -> None:
+    """The conflict round names its own /implement step; a failed /review is no draft continuation."""
+    own = blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="implement", draft_pr="9", executor="claude-code-opus",
+                              next_step=("/implement", "7", "Claude Code or Codex", "the conflict is resolved"))
+    assert own["next_step"].startswith("Next step: run `/implement 7` in Claude Code or Codex; then the conflict is resolved")
+    review = blocker_declaration("mid-cycle", 7, "T", "dispatcher", step="review", draft_pr="9", executor="claude-code-opus")
+    assert "`/review 7`" in review["next_step"]
+
+
+# ── Feature, Epic and Found under on the declaration (issue #1110) ──────────────────────
+
+FACTS = ("#20 Feature twenty", "#10 Epic ten", "#11 Other epic")
+FACT_LINES = ["Feature: #20 Feature twenty", "Epic: #10 Epic ten", "Found under: #11 Other epic"]
+DECLARE_CASES = [("conflict", {"unblocked_when": "a slot is free"}), ("mid-cycle", {"step": "review"}),
+                 ("once", {"type_": "resource", "unblocked_when": "x", "state": "y"})]  # fmt: skip
+
+
+def _fact_lines(body: str) -> list[str]:
+    lines = body.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith("Blocks:"))
+    return lines[start + 1:start + 4]
+
+
+@pytest.mark.parametrize(("kind", "parts"), DECLARE_CASES)
+def test_1110_each_kind_writes_the_three_fact_lines_right_after_blocks(kind, parts):
+    body = blocker_declaration(kind, 7, "T", "dispatcher", facts=FACTS, **parts)["body"]
+
+    assert _fact_lines(body) == FACT_LINES
+    assert body.splitlines()[4:7] == FACT_LINES and body.splitlines()[7].startswith("Unblocked when:")
+    assert read_declaration(body)["declared_by"] == "dispatcher"
+
+
+@pytest.mark.parametrize(("kind", "parts"), DECLARE_CASES)
+def test_1110_a_part_not_read_is_unknown_and_none_is_kept(kind, parts):
+    unknown = blocker_declaration(kind, 7, "T", "dispatcher", **parts)["body"]
+    none = blocker_declaration(kind, 7, "T", "dispatcher", facts=("none", "#10 E", "none"), **parts)["body"]
+
+    assert _fact_lines(unknown) == ["Feature: unknown", "Epic: unknown", "Found under: unknown"]
+    assert _fact_lines(none) == ["Feature: none", "Epic: #10 E", "Found under: none"]
+
+
+class _Issues:
+    """A fake gateway for the facts reader: issue 7 is a story under Feature 20 and Epic 10, found under Epic 11."""
+
+    ISSUES = {7: ("Parent epic: #10\nFeature group: #20\nFound under: #11\n", ["type:story"], "S"),
+              10: ("", ["type:epic"], "Epic ten"), 11: ("", ["type:epic"], "Other epic"),
+              20: ("Parent epic: #10\n", ["type:feature"], "Feature twenty")}  # fmt: skip
+
+    def __init__(self, unreadable: bool = False) -> None:
+        self.unreadable = unreadable
+
+    def _issue(self, number: int) -> tuple[str, list[str], str]:
+        if self.unreadable or number not in self.ISSUES:
+            raise GatewayError("read", "unreadable")
+        return self.ISSUES[number]
+
+    def issue_body(self, number: int) -> str:
+        return self._issue(number)[0]
+
+    def issue_labels(self, number: int) -> list[str]:
+        return self._issue(number)[1]
+
+    def issue_native_type(self, number: int) -> str:
+        return ""
+
+    def issue_title(self, number: int) -> str:
+        return self._issue(number)[2]
+
+
+def _declare(capsys, *extra: str, gateway: Any = None) -> str:
+    code = dispatcher_main(["session-blocker", "declare", "--kind", "mid-cycle", "--issue", "7", "--title", "T",
+                            "--declared-by", "dispatcher", "--step", "review", *extra],
+                           gateway_factory=lambda repo: gateway)  # type: ignore[arg-type,return-value]
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0 and out["ok"] is True
+    return out["body"]
+
+
+def test_1110_declare_with_repo_reads_the_facts_through_the_reader(capsys):
+    body = _declare(capsys, "--repo", "o/r", gateway=_Issues())
+
+    assert _fact_lines(body) == ["Feature: #20 Feature twenty", "Epic: #10 Epic ten", "Found under: #11 Other epic"]
+
+
+def test_1110_declare_without_repo_or_with_a_failed_read_still_posts_with_unknown(capsys):
+    unknown = ["Feature: unknown", "Epic: unknown", "Found under: unknown"]
+
+    assert _fact_lines(_declare(capsys, gateway=_Issues())) == unknown
+    assert _fact_lines(_declare(capsys, "--repo", "o/r", gateway=_Issues(unreadable=True))) == unknown
+
+    def broken(repo: str) -> Any:
+        raise RuntimeError("no gh")
+
+    code = dispatcher_main(["session-blocker", "declare", "--kind", "mid-cycle", "--issue", "7", "--title", "T",
+                            "--declared-by", "dispatcher", "--step", "review", "--repo", "o/r"], gateway_factory=broken)
+    assert code == 0 and _fact_lines(json.loads(capsys.readouterr().out)["body"]) == unknown

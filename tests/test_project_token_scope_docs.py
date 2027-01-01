@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from headless_pr_workflow.codex_review_bookkeeping import TOKEN_SCOPES_DOC
+from headless_pr_workflow.codex_review_bookkeeping import APP_PERMISSIONS_DOC, TOKEN_SCOPES_DOC
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -124,3 +124,44 @@ def test_666_the_readme_row_names_the_same_users():
     row = next(line for line in read("README.md").splitlines() if line.startswith("| `PROJECT_TOKEN` |"))
     assert "board" in row and "PO's own sessions" in row and "codex-review-bookkeeping.yml" in row
     assert "App" in row
+
+
+# ── Issue #893 (AC 6): the bookkeeping job's thread resolution takes the App's token ──────────
+
+
+def test_893_the_docs_give_the_thread_resolution_to_the_app_and_the_rest_of_the_job_to_project_token():
+    token = token_section()
+    assert "except that job's review-thread resolution, which takes the GitHub App's installation token" in token
+    assert "hands it to that step alone as `HPW_THREAD_RESOLVE_TOKEN`" in token
+    assert "never falls back to `PROJECT_TOKEN` for the resolution" in token
+    assert "The Codex review bookkeeping job resolves review threads with this token" not in token
+    (row,) = [line for line in token.splitlines() if line.startswith("| Review-thread resolution (`resolveReviewThread`) |")]
+    assert "The App's installation token" in row and "`HPW_THREAD_RESOLVE_TOKEN`" in row
+    assert "Pull requests: Read and write" in row
+    app = _app_section()
+    assert "**the App's token takes the bookkeeping job's `resolveReviewThread`**" in app
+    assert "`CODEX_BOOKKEEPING_LOGIN` is the `PROJECT_TOKEN` account, unchanged by issue #893" in app
+
+
+def test_893_the_error_message_names_a_section_that_exists():
+    path, _, heading = APP_PERMISSIONS_DOC.partition(" → ")
+
+    assert path == TOKEN_DOC
+    assert f"\n## {heading.strip(chr(34))}" in read(TOKEN_DOC)
+    assert "| Pull requests | Read and write |" in _app_section()
+
+
+def test_893_the_workflow_doc_names_the_app_token_for_the_thread_resolution():
+    text = read("docs/HEADLESS-PR-WORKFLOW.md")
+    assert "The thread resolution alone (`resolveReviewThread`) takes the GitHub App's installation token" in text
+    assert "`HPW_THREAD_RESOLVE_TOKEN`" in text
+
+
+def test_893_the_trial_closure_reading_names_the_bot_resolver_and_keeps_the_old_limit():
+    text = read("docs/NORMAL-FLOW-TRIAL.md")
+    closure = text[text.index("## Closure reading\n") :]
+    assert "Issue #893 moves the job's thread resolutions to the App identity; until then" not in closure
+    assert "a thread it resolved after that change shows a Bot as its resolver" in closure
+    assert "is automatic by this rule alone, with no log line" in closure
+    assert "For a thread resolved before issue #893 merged" in closure and "[THREAD RESOLVED]" in closure
+    assert "closure may proceed with this limit named for those resolutions" in closure

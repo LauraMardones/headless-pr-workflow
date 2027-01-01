@@ -61,6 +61,8 @@ Review takeover must not rely on local notes that are not represented in GitHub 
 
 Merge takeover is stricter than implementation takeover.
 
+A draft PR that a dispatcher `/implement` session left stopped is continued by the dispatcher, not by a manual `/implement` ([`docs/DISPATCHER-REVIEW-LOOP.md`](DISPATCHER-REVIEW-LOOP.md#continuing-a-draft-pr) → Continuing a draft PR). After a failed session, the PO replies `/unblock` on the story and the dispatcher continues `/implement` on the same branch and PR. After a silent stop, the dispatcher continues it by itself once the head's `pytest` check has been green for `CONTINUE_DRAFT_AFTER_MINUTES`. A manual `/implement` on such a draft leaves a head with no dispatcher merge owner, which the dispatcher then blocks as `merge-owner-missing`. The Merge Takeover is the path only for a head the dispatcher does not own (a head pushed by a human or a manual session).
+
 A takeover session may merge only when:
 
 - The original merge owner is unavailable or explicitly hands off ownership.

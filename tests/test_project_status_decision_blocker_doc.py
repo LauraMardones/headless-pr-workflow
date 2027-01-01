@@ -1,17 +1,17 @@
 """Content assertions for the decision-blocker resume contract in
-``docs/PROJECT-STATUS.md`` (issue #262; the next-step field, issue #605).
+``docs/PROJECT-STATUS.md`` (issue #262; the next-step field, issue #605)."""
 
-These deterministic assertions anchor the load-bearing rules of the
-normative "## Blocked Declaration" template and the Resolution protocol so
-they cannot silently drift away from what
-``check_and_resolve_decision_blocker_comment()`` in
-``scripts/dispatcher-invoke.sh`` actually implements: the declaration
-template must itself carry the ``Next step`` field, one per option for a
-decision (an executor following the template "exactly" must not be able to
-omit it),
-and the Resolution section must describe the automated, standalone-line
-detection rule.
-"""
+# These deterministic assertions anchor the load-bearing rules of the
+# normative "## Blocked Declaration" template and the Resolution protocol so
+# they cannot silently drift away from what
+# ``check_and_resolve_decision_blocker_comment()`` in
+# ``scripts/dispatcher-invoke.sh`` actually implements: the declaration
+# template must itself carry the ``Next step`` field, one per option for a
+# decision (an executor following the template "exactly" must not be able to
+# omit it),
+# and the Resolution section must describe the automated, standalone-line
+# detection rule.
+#
 
 from pathlib import Path
 
@@ -122,3 +122,26 @@ def test_implement_and_review_tell_executor_to_write_decision_fields() -> None:
         text = read(path)
         for field in ("`Question:`", "`Options:`", "`Recommendation:`"):
             assert field in text, f"{path} must mention {field}"
+
+
+def test_declaration_template_places_feature_epic_found_under_after_blocks_and_effect_after_recommendation() -> None:
+    lines = _template_block().splitlines()
+    names = [line.split(":", 1)[0] for line in lines if ":" in line]
+
+    assert names.index("Feature") == names.index("Blocks") + 1
+    assert names.index("Epic") == names.index("Feature") + 1
+    assert names.index("Found under") == names.index("Epic") + 1
+    assert names.index("Effect on Epic") == names.index("Recommendation") + 1
+    effect = next(line for line in lines if line.startswith("Effect on Epic:"))
+    assert "Type is decision" in effect and "omit for all other blocker types" in effect
+    for line in lines:
+        if line.startswith(("Feature:", "Epic:", "Found under:")):
+            assert "none" in line and "unknown" in line
+
+
+def test_document_explains_the_new_lines_and_the_command() -> None:
+    document = read("docs/PROJECT-STATUS.md")
+
+    assert "hpw blocker facts" in document
+    assert "`none` means" in document and "`unknown` means" in document
+    assert "the Epic the effect is about" in document

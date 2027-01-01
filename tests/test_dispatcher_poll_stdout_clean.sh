@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_dispatcher_poll_stdout_clean.sh
+# Checks that the poll's stdout stays the JSON object the workflow reads.
 #
 # Regression test for issue #220: dispatcher-poll.sh stdout corruption.
 #

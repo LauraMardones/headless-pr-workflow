@@ -1,9 +1,10 @@
 """The in-flight rule: ``hpw dispatcher in-flight plan`` (issue #475).
-
-``plan_in_flight`` decides each story's resume step and the two scheduler lists from the
-facts ``scripts/lib/in-flight.sh`` read. The rule is pure, so these tests give it rows
-directly; the scripts that read the facts are covered by the dispatcher tests.
 """
+
+# ``plan_in_flight`` decides each story's resume step and the two scheduler lists from the
+# facts ``scripts/lib/in-flight.sh`` read. The rule is pure, so these tests give it rows
+# directly; the scripts that read the facts are covered by the dispatcher tests. The tests that send the same facts through the poll and the
+# resume pass are in ``tests/test_dispatcher_in_flight_resume.py``.
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ from tests.dispatcher_fakes import REPO_ROOT, bookkeeping_marker
 
 BOT, BK, PO = "hpw-bot", "hpw-bk", "LauraMardones"
 HEAD = "a" * 40
+PAUSED_93 = "continue /implement on PR #93 (paused at a provider usage limit)"  # the plan's log text (#1051)
 
 
 def comment(body: str, login: str = BOT, at: str = "2026-10-13T10:00:00Z", **extra) -> dict:
@@ -293,8 +295,8 @@ def _section(path, heading: str) -> str:
 
 
 def test_ac12_dispatcher_config_names_the_fact_behind_each_step():
-    flow = _section(DOCS / "DISPATCHER-CONFIG.md", "## Codex review loop hand-off and resume")
-    facts = _section(DOCS / "DISPATCHER-CONFIG.md", "### Work in flight from PR facts")
+    flow = _section(DOCS / "DISPATCHER-REVIEW-LOOP.md", "## Codex review loop hand-off and resume")
+    facts = _section(DOCS / "DISPATCHER-REVIEW-LOOP.md", "### Work in flight from PR facts")
     for needle in ("ignoring the mergeability gate", "`policy`, `checks`, `approval`, `threads` and `head`",
                    "a merged linked PR", "the bookkeeping job's findings marker", "`hand-off-pending` marker",
                    "with no `hand-off-done` marker", "not in the merge step", "`hpw dispatcher in-flight plan`",
@@ -440,3 +442,210 @@ def test_a_fix_round_due_is_not_continued_and_stays_in_implementation():
 def test_unread_comments_continue_nothing_and_hold_no_wip_place():
     result = plan_at({**draft_row(green="2026-11-26T08:00:00Z"), "story_comments": None})
     assert continued(result) == [] and result["in_implementation"] == [] and result["in_flight"] == [3]
+
+
+# ── The paused continue reason (issue #798) ──────────────────────────────────
+
+
+def pause(*, step: str = "`/implement 3` for #3", pr: int = 93, head: str = HEAD, login: str = BOT,
+          at: str = "2026-11-26T11:00:00Z", next_: str = "/implement starts again for #3 on a later poll, once the usage "
+          "limit and the allowance check allow it, and continues on the existing branch and PR.") -> dict:
+    """The dispatcher's pause record as ``usage_gate.paused_comment`` writes it."""
+
+    return comment(f"## Paused at a provider usage limit\n\n- Step: {step}\n- Branch: claude/issue-3-x\n"
+                   f"- PR: #{pr}, head `{head}`\n- Resets: 2026-11-26T11:30Z\n- Pushed when the session stopped: 1 "
+                   f"commit(s), no uncommitted changes\n\nNext: {next_}\n\nNo PO action is needed.\n", login=login, at=at)
+
+
+FIX_ROUND_NEXT = "the fix round is tried again on a later poll, once the usage limit and the allowance check allow it."
+
+
+@pytest.mark.parametrize("green", [
+    pytest.param(None, id="red-pending-or-absent"),
+    pytest.param("2026-11-26T11:59:00Z", id="green-within-the-wait"),
+    pytest.param("2026-11-26T08:00:00Z", id="green-past-the-wait"),
+])
+def test_798_a_paused_draft_is_continued_whatever_its_pytest_check(green):
+    """AC 1, AC 4, AC 5: the pause alone is the fact; no wait, a WIP place and the continue branch."""
+
+    result = plan_at(draft_row(story=[pause()], green=green))
+    assert continued(result) == [3] and result["continue"][0]["reason"] == "paused"
+    assert result["in_implementation"] == [3] and result["in_flight"] == []
+    assert result["continue"][0]["args"] == ["start", "93", HEAD, "paused", "60", PAUSED_93]
+    assert [r for r in result["resume"] if r["step"] == "continue"][0]["args"] == ["start", "93", HEAD, "paused", "60", PAUSED_93]
+
+
+def test_798_a_paused_draft_with_a_red_check_is_continued_from_the_row_check_runs():
+    """AC 6, the regression: a red ``pytest`` run on the head, as the poll reads it, no longer hides the pause."""
+
+    runs = {"check_runs": [{"name": "pytest", "status": "completed", "conclusion": "failure",
+                            "started_at": "2026-11-26T10:00:00Z", "completed_at": "2026-11-26T10:10:00Z"}]}
+    row_ = {k: v for k, v in draft_row(story=[pause()]).items() if k != "green_completed_at"}
+    result = plan_at({**row_, "check_runs": runs})
+    assert continued(result) == [3] and result["continue"][0]["reason"] == "paused"
+
+
+@pytest.mark.parametrize("story", [
+    pytest.param([pause(head="b" * 40)], id="older-head"),
+    pytest.param([pause(pr=94)], id="another-pr"),
+    pytest.param([pause(login="someone")], id="another-account"),
+    pytest.param([pause(login=PO)], id="the-po-account"),
+    pytest.param([pause(step="`/implement 3` for #3 (conflict round)")], id="conflict-round"),
+    pytest.param([pause(next_=FIX_ROUND_NEXT)], id="fix-round"),
+    pytest.param([pause(step="`/review 93` for #3")], id="review"),
+    pytest.param([pause(step="`/refine 3` for #3")], id="refine"),
+    pytest.param([pause(step="`/implement 4` for #4", next_="/implement starts again for #4 on a later poll.")],
+                 id="another-story"),
+    pytest.param([pause(), pause(step="`/review 93` for #3", at="2026-11-26T11:30:00Z")], id="not-the-newest-record"),
+    pytest.param([pause(), pause(login="someone", at="2026-11-26T11:30:00Z")], id="newest-record-by-another-account"),
+])
+def test_798_paused_is_not_listed_without_its_facts(story):
+    """AC 2: the existing rules decide; here neither ``failed`` nor ``silent`` holds."""
+
+    result = plan_at(draft_row(story=story))
+    assert continued(result) == [] and result["in_implementation"] == [] and result["in_flight"] == [3]
+
+
+def test_798_paused_falls_back_to_the_existing_rules():
+    """AC 2: a pause for an older head leaves the green check to ``silent`` and the lifted blocker to ``failed``."""
+
+    old = pause(head="b" * 40)
+    assert plan_at(draft_row(story=[old], green="2026-11-26T08:00:00Z"))["continue"][0]["reason"] == "silent"
+    assert plan_at(draft_row(story=[old, EXTERNAL, UNBLOCK]))["continue"][0]["reason"] == "failed"
+    # ``failed`` comes first, then ``paused``, then ``silent``.
+    assert plan_at(draft_row(story=[EXTERNAL, UNBLOCK, pause()]))["continue"][0]["reason"] == "failed"
+    assert plan_at(draft_row(story=[pause()], green="2026-11-26T08:00:00Z"))["continue"][0]["reason"] == "paused"
+
+
+def test_798_a_paused_pr_that_is_not_a_draft_is_never_continued():
+    result = plan_at({**row(3, pr=93, review_loop=False, story=[pause()]), "green_completed_at": None})
+    assert continued(result) == []
+
+
+@pytest.mark.parametrize("blocker", ["external", "dependency", "decision", "resource"])
+def test_798_paused_is_not_listed_while_a_blocker_of_any_type_waits(blocker):
+    """AC 3: an open blocker of any type."""
+
+    declaration = comment(f"## Blocked Declaration\nType: {blocker}\nDeclared by: dispatcher\nBlocks: #3",
+                          at="2026-11-26T11:10:00Z", author_association="OWNER")
+    result = plan_at(draft_row(story=[pause(), declaration]))
+    assert continued(result) == [] and result["in_flight"] == [3]
+
+
+def test_798_paused_holds_one_attempt_per_head():
+    """AC 3: a ``continue-attempt`` marker for the head holds until a later PO ``/unblock`` lifts it."""
+
+    attempt = comment(continue_attempt_marker(93, HEAD), at="2026-11-26T11:20:00Z")
+    assert continued(plan_at(draft_row(story=[pause(), attempt]))) == []
+    later = comment("/unblock", login=PO, at="2026-11-26T11:40:00Z")
+    assert continued(plan_at(draft_row(story=[pause(), attempt, later]))) == [3]
+    other = comment(continue_attempt_marker(93, "b" * 40), at="2026-11-26T11:20:00Z")
+    assert continued(plan_at(draft_row(story=[pause(), other]))) == [3]
+
+
+@pytest.mark.parametrize("executors", [["codex"], ["claude-code-sonnet", "codex"]])
+def test_798_paused_is_not_listed_for_an_executor_other_than_claude_code(executors):
+    """AC 3: ``executor:codex`` stories stay with their own worker."""
+
+    result = plan_at({**draft_row(story=[pause()]), "executors": executors})
+    assert continued(result) == [] and result["in_flight"] == [3]
+
+
+def test_798_a_fix_round_due_takes_precedence_over_the_pause():
+    """AC 3: a fix round due is the fix-round step, not a continue row."""
+
+    result = plan_at({**draft_row(review_loop=True, story=[pause()]), "pr_comments": [FINDINGS]})
+    assert steps(result)["fix_round"] == [3] and continued(result) == [] and result["in_implementation"] == [3]
+
+
+# ── The one green-time selection (issue #745) ────────────────────────────────
+
+
+def _check(started: str, conclusion: str | None, completed: str | None = None, name: str = "pytest") -> dict:
+    return {"name": name, "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
+            "started_at": started, "completed_at": completed}
+
+
+def test_green_completed_at_is_the_completed_at_of_the_newest_successful_pytest_run():
+    from headless_pr_workflow.dispatcher.in_flight import green_completed_at
+
+    runs = {"check_runs": [_check("2026-11-26T07:00:00Z", "failure", "2026-11-26T07:10:00Z"),
+                           _check("2026-11-26T08:00:00Z", "success", "2026-11-26T08:10:00Z"),
+                           _check("2026-11-26T09:00:00Z", "success", "2026-11-26T09:30:00Z", name="lint")]}
+    assert green_completed_at(runs) == "2026-11-26T08:10:00Z"
+
+
+@pytest.mark.parametrize("runs", [
+    {"check_runs": [_check("2026-11-26T08:00:00Z", "failure", "2026-11-26T08:10:00Z")]},
+    {"check_runs": [_check("2026-11-26T08:00:00Z", None)]},
+    {"check_runs": [_check("2026-11-26T07:00:00Z", "success", "2026-11-26T07:10:00Z"),
+                    _check("2026-11-26T08:00:00Z", "failure", "2026-11-26T08:10:00Z")]},
+    {"check_runs": []}, {}, None, "x",
+])  # fmt: skip
+def test_green_completed_at_is_none_for_a_red_pending_superseded_or_absent_run(runs):
+    from headless_pr_workflow.dispatcher.in_flight import green_completed_at
+
+    assert green_completed_at(runs) is None
+
+
+def test_a_row_with_check_runs_continues_a_silent_stop_and_a_row_with_green_completed_at_still_works():
+    runs = {"check_runs": [_check("2026-11-26T08:00:00Z", "success", "2026-11-26T08:10:00Z")]}
+    base = row(3, pr=93, draft=True, review_loop=False)
+    assert plan_at({**base, "check_runs": runs})["in_implementation"] == [3]
+    assert plan_at({**base, "check_runs": runs}, minutes=1000)["in_implementation"] == []
+    assert plan_at({**base, "green_completed_at": "2026-11-26T08:10:00Z"})["in_implementation"] == [3]
+    assert plan_at({**base, "green_completed_at": None, "check_runs": runs})["in_implementation"] == []
+
+
+def test_841_a_draft_whose_pending_pytest_check_turned_green_is_continued_as_a_silent_stop():
+    base = row(3, pr=93, draft=True, review_loop=False)
+    pending = {"check_runs": [_check("2026-11-26T10:00:00Z", None, None)]}
+    green = {"check_runs": [_check("2026-11-26T10:00:00Z", "success", "2026-11-26T10:20:00Z")]}
+    assert plan_at({**base, "check_runs": pending})["continue"] == []
+    result = plan_at({**base, "check_runs": green})
+    assert continued(result) == [3] and result["continue"][0]["reason"] == "silent"
+
+
+
+# ── Comments that cannot be read hold a WIP place (issue #1085) ──────────────
+
+
+def unread(r: dict) -> dict:
+    """``r`` as ``scripts/lib/in-flight.sh`` passes it when a needed comment read failed."""
+
+    return {**r, "story_comments": None, "pr_comments": None, "comments_unreadable": True}
+
+
+@pytest.mark.parametrize("draft", [False, True], ids=["ready", "draft"])
+def test_1085_unread_comments_of_a_story_with_a_pr_hold_its_wip_place(draft):
+    result = plan(unread(row(3, pr=93, draft=draft)), row(4, pr=94, draft=draft))
+    # AC 1, AC 2: the unread story holds a WIP and file-overlap place; the readable one is in flight.
+    assert result["in_implementation"] == [3] and result["in_flight"] == [4]
+    # AC 3: no fix round, hand-off or continuation is started from comments that were not read.
+    assert steps(result)["fix_round"] == [] and steps(result)["hand_off"] == [] and result["continue"] == []
+
+
+def test_1085_a_ready_pr_with_unread_comments_stays_in_review():
+    result = plan(unread(row(3, pr=93)))
+    assert steps(result)["review"] == [3] and [e["number"] for e in result["resume"]] == [3]
+    assert result["in_implementation"] == [3] and result["in_flight"] == []
+
+
+def test_1085_a_pr_that_passes_the_merge_gates_stays_in_merge_and_takes_no_wip_place():
+    result = plan(unread(row(3, pr=93, gates=True)))
+    assert steps(result)["merge"] == [3] and steps(result)["review"] == []
+    assert result["in_implementation"] == [] and result["in_flight"] == [3]
+
+
+@pytest.mark.parametrize("draft", [False, True], ids=["ready", "draft"])
+def test_1085_the_place_is_held_only_while_the_read_fails(draft):
+    # AC 5: the next plan with readable comments gives the same lists as before #1085.
+    readable = plan(row(3, pr=93, draft=draft))
+    assert readable["in_implementation"] == [] and readable["in_flight"] == [3]
+    assert plan(unread(row(3, pr=93, draft=draft)))["in_implementation"] == [3]
+    assert plan(row(3, pr=93, draft=draft)) == readable
+
+
+def test_1085_a_story_without_a_pr_is_still_only_in_flight():
+    result = plan(unread(row(3)))
+    assert result["in_implementation"] == [] and result["in_flight"] == [3]

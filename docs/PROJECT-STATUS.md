@@ -44,7 +44,7 @@ The statuses are listed in the order of `STATUSES` in `status.py`. Each one name
 
 **Applies to:** all.
 
-**Fact:** the issue has no refinement for the current spec commit: it was never refined, it is a Feature not yet broken down, or it is stale after a scope change. This is the refinement queue, the issues the scheduler may refine next. A stale issue shows Not refined even with an open linked PR (see Precedence).
+**Fact:** the issue has no refinement for the current spec commit: it was never refined, it is a Feature not yet broken down, or it is stale after a scope change. This is the refinement queue, the issues the scheduler may refine next. A stale issue with an open linked PR shows the PR's status instead (see Precedence); no implementation session starts for it until it is re-refined (`docs/DISPATCHER-REVIEW-LOOP.md` → Stale spec record).
 
 ### Blocked
 
@@ -109,7 +109,7 @@ The status of an issue is the first match in this order. A later step is not rea
 3. **In specification**: an open PR adds or changes the Epic's spec (see the status above for which issues it applies to).
 4. **No spec**: the issue is not refined and has no open linked PR, and it has no open parent Epic, or its Epic has no merged spec and no open spec PR.
 5. **Refinement failed**: the latest refinement for the current spec failed, with no `/unblock` after it.
-6. **Not refined**: the issue is not refined for the current spec and has no open linked PR.
+6. **Not refined**: the issue is not refined for the current spec and has no open linked PR. A story, task or bug under an open Epic with a merged spec whose refinement is stale and that has an open linked PR is not Not refined: it shows the PR's status (step 8).
 7. For an Epic or Feature that is refined: **In progress**.
 8. For a story, task or bug with an open linked PR: **Mergeable** if a non-draft PR passes its merge gates on the current head; otherwise **In review** if a PR is not draft; otherwise **In implementation** (an open draft PR).
 9. **Ready to implement**: refined for the current spec, every hard dependency closed, no open linked PR.
@@ -119,7 +119,7 @@ Notes on the order:
 
 - An issue outside any open Epic that has an open linked PR shows the PR's status, not No spec.
 - A refined story under an Epic with no merged spec keeps its implementation statuses, because it can still be implemented.
-- An issue with a stale spec record shows Not refined even with an open PR, because no further implementation session starts for it (#460).
+- An issue with a stale spec record and an open linked PR shows the PR's status (Mergeable, In review or In implementation), not Not refined, and no implementation session starts for it until it is re-refined (#460, #698; `docs/DISPATCHER-REVIEW-LOOP.md` → Stale spec record). Without an open PR it stays Not refined.
 
 ### Hand-off to review
 
@@ -280,8 +280,12 @@ Checked: <required when Type is decision: repository documentation and parent Ep
 Question: <required when Type is decision: the decision itself, one sentence; omit for all other blocker types>
 Options: <required when Type is decision: 2-4 options, one per line, each as "<letter>) <option> — <consequence>"; omit for all other blocker types>
 Recommendation: <required when Type is decision: the letter of one listed option plus a one-sentence reason; omit for all other blocker types>
+Effect on Epic: <required when Type is decision: "#<epic> <title>", the Epic the effect is about, then one line per option in the order of Options, each "<letter>) <effect on the Epic's goal>; <effect on when the Epic can close>"; omit for all other blocker types>
 Declared by: <executor name or GitHub handle>
 Blocks: #<issue-number> — <story title>
+Feature: <#<n> <title> | none | unknown>
+Epic: <#<n> <title> | none | unknown>
+Found under: <#<n> <title> | none | unknown>
 Unblocked when: <specific, testable condition — not a general description>
 Owner: <who is responsible for resolving this blocker>
 State of in-progress work: <branch name and summary of work completed so far, or "none">
@@ -290,6 +294,8 @@ Next step <letter>: <required when Type is decision: one line per option in Opti
 ```
 
 All fields shown for the selected blocker type are required. The **"Checked"** field is mandatory for `Type: decision` and must name what was searched so the pre-declaration check is auditable; omit it for other types. The **"Unblocked when"** field must state a specific, testable condition — not a vague description like "when the dependency is done". The **"Next step"** field names the PO's next step in three parts: the command with its issue or PR number, where to run it (`Claude Code`, `Codex`, `Claude Code or Codex`, or `a reply on GitHub`), and what happens afterwards. Its text comes from the one shared source, `hpw next-step render` (`src/headless_pr_workflow/next_step.py`), never from a hand-written sentence, and it never contains the Codex review trigger phrase (`AGENTS.md` → Codex Review Requests): it names the command that posts it. For `Type: decision` the declaration carries one **"Next step <letter>"** line per option instead of the single field, so each answer says what follows it; the PO still answers with a reply that includes a line that is exactly `/unblock` (Resolution), and a next step that is that reply says so. The `Next step` field replaces the former `Resume instruction` field; `Type`, `Declared by`, `Unblocked when` and the `/unblock` rule are unchanged. `docs/NEXT-STEP-KINDS.md` lists every comment kind that waits for the PO and whether its producer writes the field yet; a producer listed there as `pending` still writes `Resume instruction: n/a` until its story converts it. The **"Question"**, **"Options"** and **"Recommendation"** fields are required for `Type: decision` and omitted for the other four types: `Question` is one sentence; `Options` is 2–4 lines, each `<letter>) <option> — <consequence>`; `Recommendation` names one listed option letter and a one-sentence reason. The `decision_blocker` Slack notification carries them so the PO can decide without opening the issue.
+
+The **"Feature"**, **"Epic"** and **"Found under"** lines follow `Blocks:` in all five types. Each is `#<n> <title>`, `none` or `unknown`: `none` means the issue has no such reference (an Epic has no Feature), `unknown` means the issue or the referenced issue could not be read, and neither stops the declaration. They are read from the issue body references `Feature group:`, `Parent epic:` and `Found under:` and the referenced issues' titles, at the time of writing, by `hpw blocker facts --repo <owner/repo> --issue <n>` (`src/headless_pr_workflow/blocker_facts.py`); an issue that is itself a Feature or an Epic is its own Feature or Epic. The **"Effect on Epic"** field of a `Type: decision` declaration follows `Recommendation:`; it names the Epic the effect is about, which is the `Found under` issue when there is one and otherwise the issue's own Epic (the fourth line of the command's output), and carries one effect line for every option letter of `Options`. The shared check `missing_lines` in the same module names each missing line.
 
 ### Decision blockers
 
@@ -393,7 +399,9 @@ with no merged spec is verified from its issue body as before, and the summary
 says `Spec: none found — criteria taken from the issue body`.
 
 For an Epic with a merged spec, `scripts/criteria-check --epic <n> --ref <SHA>`
-is a required check; its output goes under `### Coverage check`. A criterion
+is a required check; its output goes under `### Coverage check`. An uncovered
+Epic criterion whose **Verified by:** line names "the PO" is listed there as a
+PO check, not as a finding. A criterion
 whose **Verified by:** line names "the PO" may get the result `PO CHECK`: the
 verifier cites what it can prove, and the summary's `### PO hands-on checks`
 section gives the PO numbered steps, the exact text to post, the expected
@@ -507,7 +515,7 @@ The pre-flight check is:
 4. Count active **In implementation** stories, except a draft PR with no session at work (parked behind an open blocker, inside the `CONTINUE_DRAFT_AFTER_MINUTES` wait, or with a `pytest` check that is not green): it shows **In implementation** on the board but holds no WIP place and no file-overlap place; the dispatcher continues it as described in `docs/DISPATCHER-CONFIG.md` → Continuing a draft PR.
 5. Compare file lists for overlap with the candidate story.
 
-The WIP limit is the repository variable `WIP_LIMIT_IMPLEMENTATION` (see [WIP and queue limits](DISPATCHER-CONFIG.md#wip-and-queue-limits)); the current value is **2 parallel stories**. The dispatcher and the flow review read the variable, so the number is not stated anywhere else as a source of truth. Parallel implementation is allowed only when both of these conditions are true:
+The WIP limit is the repository variable `WIP_LIMIT_IMPLEMENTATION` (see [WIP and queue limits](DISPATCHER-CONFIG.md#wip-and-queue-limits)). The dispatcher and the flow review read the variable, so the number is not stated anywhere else as a source of truth. Parallel implementation is allowed only when both of these conditions are true:
 
 - Fewer than `WIP_LIMIT_IMPLEMENTATION` stories are already **In implementation**.
 - The candidate story's declared files do not overlap with any active **In implementation** story.

@@ -1,25 +1,25 @@
-"""Shared bash and ``PATH`` selection for tests that run the repository's shell scripts (issue #384).
+"""Shared bash and ``PATH`` selection for tests that run the repository's shell scripts (issue #384)."""
 
-On Linux a harness runs scripts with a narrow ``PATH`` (the fake bin, ``/usr/bin``,
-``/bin``), so CI still catches a script that uses a tool it should not. On Windows
-that ``PATH`` hides ``jq`` (e.g. Chocolatey's ``C:\\ProgramData\\chocolatey\\lib\\jq\\tools``),
-``git`` and ``python3``, so the harness keeps the host ``PATH`` behind the fakes.
-
-On Windows ``bash`` must be Git Bash: ``shutil.which("bash")`` can return the WSL
-launcher ``C:\\Windows\\System32\\bash.exe`` (and ``subprocess`` resolves a bare
-``"bash"`` to it before ``PATH``), so Git Bash is located from the ``git`` executable
-first. Every function takes ``which``, ``os_name`` and ``isfile`` so the selection
-is testable on any OS.
-
-Two Git Bash habits break scripts that pass on Linux (issue #398), so on Windows
-``windows_env`` sets two variables. ``BASH_ENV`` points at ``tests/windows_bash_env.sh``,
-which defines ``jq`` as ``jq -b``: a native ``jq.exe`` ends lines with CRLF and
-``$(jq -r ...)`` then keeps a trailing ``\\r``. A function, unlike a wrapper script,
-starts no extra process, so the dispatcher is not slowed down. And
-``MSYS2_ARG_CONV_EXCL`` names the slash commands, because Git Bash rewrites an
-argument such as ``/review #398`` to ``C:/Program Files/Git/review #398`` before a
-native tool sees it. Paths such as ``/tmp/...`` are still converted.
-"""
+# On Linux a harness runs scripts with a narrow ``PATH`` (the fake bin, ``/usr/bin``,
+# ``/bin``), so CI still catches a script that uses a tool it should not. On Windows
+# that ``PATH`` hides ``jq`` (e.g. Chocolatey's ``C:\\ProgramData\\chocolatey\\lib\\jq\\tools``),
+# ``git`` and ``python3``, so the harness keeps the host ``PATH`` behind the fakes.
+#
+# On Windows ``bash`` must be Git Bash: ``shutil.which("bash")`` can return the WSL
+# launcher ``C:\\Windows\\System32\\bash.exe`` (and ``subprocess`` resolves a bare
+# ``"bash"`` to it before ``PATH``), so Git Bash is located from the ``git`` executable
+# first. Every function takes ``which``, ``os_name`` and ``isfile`` so the selection
+# is testable on any OS.
+#
+# Two Git Bash habits break scripts that pass on Linux (issue #398), so on Windows
+# ``windows_env`` sets two variables. ``BASH_ENV`` points at ``tests/windows_bash_env.sh``,
+# which defines ``jq`` as ``jq -b``: a native ``jq.exe`` ends lines with CRLF and
+# ``$(jq -r ...)`` then keeps a trailing ``\\r``. A function, unlike a wrapper script,
+# starts no extra process, so the dispatcher is not slowed down. And
+# ``MSYS2_ARG_CONV_EXCL`` names the slash commands, because Git Bash rewrites an
+# argument such as ``/review #398`` to ``C:/Program Files/Git/review #398`` before a
+# native tool sees it. Paths such as ``/tmp/...`` are still converted.
+#
 
 from __future__ import annotations
 

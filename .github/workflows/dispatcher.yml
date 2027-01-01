@@ -93,6 +93,11 @@
 # DISPATCHER_LOGIN is the App's bot login and CODEX_BOOKKEEPING_LOGIN the
 # PROJECT_TOKEN account. The board-status job keeps PROJECT_TOKEN.
 #
+# 2026-12-08 (issue #732): the step "Set the git commit identity" sets git's
+# global user name and email to the hpw-automation App's identity before the
+# invoke step, so a session's first commit carries it with no git config call.
+# The push token is unchanged.
+#
 # Prototype divergences:
 # D1: dispatcher-poll.sh does not yet exist on main (story #170 is in review).
 #     This workflow references the script by path; the run step will fail gracefully
@@ -140,6 +145,9 @@ jobs:
       DISPATCHER_LOGIN: hpw-automation[bot]
       CODEX_BOOKKEEPING_LOGIN: LauraMardones
       HPW_API_CALL_LOG: /tmp/hpw-api-calls.log
+      # Issue #801: the list reads send If-None-Match and keep their answers
+      # here, in the folder the cache steps already carry between runs.
+      HPW_READ_STORE_DIR: ${{ github.workspace }}/.dispatcher-state/read-store
 
     steps:
       - name: Checkout
@@ -150,6 +158,12 @@ jobs:
           # full history lets a session merge origin/main without --unshallow.
           persist-credentials: false
           fetch-depth: 0
+
+      # Issue #1032: a session may switch the checkout to a story branch, so
+      # the steps after invoke run the step script of this copy of the start
+      # commit (HPW_START_DIR), not the checkout's. A failed copy stops the job.
+      - name: Copy the start commit's scripts
+        run: bash scripts/dispatcher-workflow-step.sh start-pin
 
       - name: Guard — check DISPATCHER_ENABLED
         id: guard
@@ -164,7 +178,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@v3
         with:
-          app-id: ${{ secrets.APP_ID }}
+          client-id: ${{ secrets.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       # Issue #666: the only step that sees APP_PRIVATE_KEY. The broker it
@@ -213,6 +227,7 @@ jobs:
           HPW_BOARD_TOKEN: ${{ secrets.PROJECT_TOKEN }}
           WIP_LIMIT_IMPLEMENTATION: ${{ vars.WIP_LIMIT_IMPLEMENTATION }}
           CONTINUE_DRAFT_AFTER_MINUTES: ${{ vars.CONTINUE_DRAFT_AFTER_MINUTES }}
+          CODEX_FIX_ROUND_MAX: ${{ vars.CODEX_FIX_ROUND_MAX }}  # the fix-round maximum in the plan (issue #683)
           READY_BUFFER_MIN: ${{ vars.READY_BUFFER_MIN }}
           READY_BUFFER_MAX: ${{ vars.READY_BUFFER_MAX }}
           STATE_WRITER: ${{ steps.scope.outputs.state_writer }}
@@ -265,6 +280,11 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: bash scripts/dispatcher-workflow-step.sh git-auth
 
+      # Issue #732: one commit identity for every session this job starts.
+      - name: Set the git commit identity
+        if: steps.guard.outputs.enabled == 'true' && (steps.poll.outputs.issue_number != '' || steps.poll.outputs.resumable == 'true' || inputs.refine_issue != '')
+        run: bash scripts/dispatcher-workflow-step.sh git-identity
+
       - name: Run dispatcher invoke
         if: steps.guard.outputs.enabled == 'true' && (steps.poll.outputs.issue_number != '' || steps.poll.outputs.resumable == 'true' || inputs.refine_issue != '')
         id: invoke
@@ -277,6 +297,7 @@ jobs:
           READY_BUFFER_MAX: ${{ vars.READY_BUFFER_MAX }}
           USAGE_LIMIT_SESSIONS_PER_DAY: ${{ vars.USAGE_LIMIT_SESSIONS_PER_DAY }}
           FAILED_SESSIONS_STOP_THRESHOLD: ${{ vars.FAILED_SESSIONS_STOP_THRESHOLD }}
+          AGENT_MAX_TURNS: ${{ vars.AGENT_MAX_TURNS }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           RESERVE_FIVE_HOUR_PERCENT: ${{ vars.RESERVE_FIVE_HOUR_PERCENT }}
           RESERVE_WEEKLY_PERCENT: ${{ vars.RESERVE_WEEKLY_PERCENT }}
@@ -296,7 +317,7 @@ jobs:
           USAGE_LIMIT_SESSIONS_PER_DAY: ${{ vars.USAGE_LIMIT_SESSIONS_PER_DAY }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           REPO: ${{ github.repository }}
-        run: bash scripts/dispatcher-workflow-step.sh usage-limit-notify
+        run: bash "${HPW_START_DIR:?the start-pin step did not run}"/scripts/dispatcher-workflow-step.sh usage-limit-notify
 
       # Issue #320: runs even when the invoke step failed, so a session that
       # failed is still counted and a loop of failing restarts reaches the limit.
@@ -304,7 +325,7 @@ jobs:
       # later than the day this run began; save under the day it ends on.
       - name: Set cache save date
         if: always() && steps.guard.outputs.enabled == 'true'
-        run: bash scripts/dispatcher-workflow-step.sh cache-save-date
+        run: bash "${HPW_START_DIR:?the start-pin step did not run}"/scripts/dispatcher-workflow-step.sh cache-save-date
 
       - name: Save session state cache
         if: always() && steps.guard.outputs.enabled == 'true' && (steps.poll.outputs.issue_number != '' || steps.poll.outputs.resumable == 'true' || inputs.refine_issue != '')
@@ -327,7 +348,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           STATE_WRITER: ${{ steps.scope.outputs.state_writer }}
           REPO: ${{ github.repository }}
-        run: bash scripts/dispatcher-workflow-step.sh trigger-check
+        run: bash "${HPW_START_DIR:?the start-pin step did not run}"/scripts/dispatcher-workflow-step.sh trigger-check
 
       # Issue #295: delivers and retries the Slack notifications that need PO
       # action (decision blocker, Feature closure, Epic closure). It runs on
@@ -344,7 +365,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           STATE_WRITER: ${{ steps.scope.outputs.state_writer }}
           REPO: ${{ github.repository }}
-        run: bash scripts/dispatcher-workflow-step.sh retry
+        run: bash "${HPW_START_DIR:?the start-pin step did not run}"/scripts/dispatcher-workflow-step.sh retry
 
       # Saved on every enabled default-branch run, after the invoke and retry
       # steps (issue #295), so state they changed survives even when one of them
@@ -364,7 +385,7 @@ jobs:
 
       - name: Report the API usage
         if: always()
-        run: bash scripts/dispatcher-workflow-step.sh api-usage
+        run: bash "${HPW_START_DIR:?the start-pin step did not run}"/scripts/dispatcher-workflow-step.sh api-usage
 
   # Issue #573: event writes can run while dispatch invokes a session. Only
   # this short job joins the event writer's group; dispatch keeps its own group.

@@ -1,20 +1,20 @@
-"""Block 2: markers under the dispatcher's own account (ADR-014 → Decision → 3 → Block 2, issue #433).
+"""Block 2: markers under the dispatcher's own account (ADR-014 → Decision → 3 → Block 2, issue #433)."""
 
-A marker counts only on a comment whose ``user.login`` is the account that
-should have written it. For the dispatcher those are the logins of
-``write.trusted_logins`` (issue #666): its own, the App's and the
-``PROJECT_TOKEN`` account's. A login that cannot be resolved, or comments that cannot
-be read, give ``unreadable`` (exit 3) and never match any author.
-
-Result words and exit codes:
-
-- ``holds`` → ``holds`` (0), ``absent``, ``unblocked``, ``cancelled`` (1), ``unreadable`` (3)
-- ``decide`` → as ``holds``, over comments read from ``--input`` instead of GitHub (issue #628)
-- ``merge-owner`` → ``holds`` (0), ``absent`` (1), ``unreadable`` (3): merge-owner evidence for a head (issue #647)
-- ``merge-owner-decide`` → as ``merge-owner``, over comments read from ``--input`` instead of GitHub
-- ``list``, ``whoami`` → ``read`` (0) or ``unreadable`` (3)
-- ``write`` → Block 1's words (``written``, ``already``, ``dry-run``; ``failed`` is exit 1)
-"""
+# A marker counts only on a comment whose ``user.login`` is the account that
+# should have written it. For the dispatcher those are the logins of
+# ``write.trusted_logins`` (issue #666): its own, the App's and the
+# ``PROJECT_TOKEN`` account's. A login that cannot be resolved, or comments that cannot
+# be read, give ``unreadable`` (exit 3) and never match any author.
+#
+# Result words and exit codes:
+#
+# - ``holds`` → ``holds`` (0), ``absent``, ``unblocked``, ``cancelled`` (1), ``unreadable`` (3)
+# - ``decide`` → as ``holds``, over comments read from ``--input`` instead of GitHub (issue #628)
+# - ``merge-owner`` → ``holds`` (0), ``absent`` (1), ``unreadable`` (3): merge-owner evidence for a head (issue #647)
+# - ``merge-owner-decide`` → as ``merge-owner``, over comments read from ``--input`` instead of GitHub
+# - ``po-unblock`` → ``holds`` (0) when a PO ``/unblock`` came after ``--since``, ``not-holds`` (1), ``unreadable`` (3)
+# - ``list``, ``whoami`` → ``read`` (0) or ``unreadable`` (3)
+# - ``write`` → Block 1's words (``written``, ``already``, ``dry-run``; ``failed`` is exit 1)
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from .write import (
     Result,
     Settings,
     _by,
+    po_unblocks,
     _po_unblocked_after,
     trusted_logins,
     write_comment,
@@ -189,6 +190,20 @@ def decide_marker(
         return Result("decide", "unreadable", error="the login is empty", fields=_decided_by(None), block=BLOCK)
     word, comment = decide_holds(comments, login.strip(), marker, po_login=po_login, cancel=cancel)
     return Result("decide", word, fields=_decided_by(comment), block=BLOCK)
+
+
+def decide_po_unblock(comments: Any, *, po_login: str, since: str) -> Result:
+    """``marker po-unblock``: the one PO ``/unblock`` rule (``_po_unblocked_after``) over comments already read.
+
+    ``unblocked_at`` is the time of the earliest PO ``/unblock`` after ``since``, else ``None``.
+    """
+
+    if not isinstance(comments, list) or not all(isinstance(c, dict) for c in comments):
+        return Result("po-unblock", "unreadable", error="input: the comments are not a JSON array of objects",
+                      fields={"unblocked_at": None}, block=BLOCK)  # fmt: skip
+    found = po_unblocks(comments, po_login, since)
+    return Result("po-unblock", "holds" if found else "not-holds",
+                  fields={"unblocked_at": str(found[0].get("created_at") or "") if found else None}, block=BLOCK)  # fmt: skip
 
 
 def merge_owner_marker(pr: int, head: str) -> str:

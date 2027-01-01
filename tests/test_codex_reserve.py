@@ -1,7 +1,7 @@
 """Issue #542: the Codex worker's eligibility command (reserve and Claude review capacity).
 
 Fakes stand in for the Codex allowance reading, the Claude allowance probe and the PR facts; no model session
-runs. Variables and reasons named here are the ones docs/DISPATCHER-CONFIG.md → "Eligibility command" lists.
+runs. Variables and reasons named here are the ones docs/DISPATCHER-CODEX-WORKER.md → "Eligibility command" lists.
 """
 
 from __future__ import annotations
@@ -20,7 +20,9 @@ from headless_pr_workflow.dispatcher.codex_reserve import Allowance, Config, Win
 from headless_pr_workflow.dispatcher.gateway import GatewayError
 
 from tests.script_tools import find_bash, host_env, requires
-from tests.test_codex_worker import BRANCH, CONFIG, H1, REPO, T0, WorkerGitHub, claims, do_claim, settings  # noqa: F401
+from tests.test_codex_worker import (  # noqa: F401
+    BRANCH, CONFIG, H1, REPO, T0, WorkerGitHub, _scheduler, claims, do_claim, settings,
+)  # _scheduler serves the scheduler's new work for the cards (#712)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RESET = "2026-11-13T15:00:00Z"
@@ -365,16 +367,15 @@ def test_the_hook_runs_through_an_explicit_bash_command_as_the_docs_set_it_up():
     proc = subprocess.run(argv, capture_output=True, encoding="utf-8", env=host_env(), timeout=60)
     assert proc.returncode == 2 and proc.stdout == ""
     assert codex_worker.command_gate(command)("o/r", 1, "bogus") == (False, "eligibility-unreadable")
-    docs = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
-    git_bash = '"C:/Program Files/Git/bin/bash.exe"'
-    assert f'CODEX_WORKER_ELIGIBILITY_COMMAND={git_bash} "C:/work/headless-pr-workflow/scripts/codex-eligibility.sh"' in docs
-    assert f"CODEX_ALLOWANCE_COMMAND={git_bash} " in docs
-    assert f"CLAUDE_ALLOWANCE_COMMAND={git_bash} " in docs
-    assert 'bash "C:/work' not in docs
+    docs = (REPO_ROOT / "docs" / "DISPATCHER-CODEX-WORKER.md").read_text(encoding="utf-8")
+    # The WSL 2 setup (#788): Ubuntu's bash and an absolute WSL path, no Git Bash and no Windows paths.
+    clone = "/home/po/dev/headless-pr-workflow/scripts"
+    assert f'CODEX_WORKER_ELIGIBILITY_COMMAND="bash {clone}/codex-eligibility.sh"' in docs
+    assert f'CODEX_ALLOWANCE_COMMAND="bash {clone}/codex-allowance.sh print"' in docs
+    assert f'CLAUDE_ALLOWANCE_COMMAND="bash {clone}/dispatcher-allowance.sh"' in docs
+    assert "`~` and `$HOME` are not expanded" in docs
     assert "bash <repo>/scripts/codex-eligibility.sh" in docs
-    assert "A bare `bash` is WSL's `bash.exe`" in docs
-    assert "`allowance-unreadable`" in docs and "exited 127" in docs
-    assert "`/c/Users/...` as `C:\\c\\Users\\...`" in docs and "`C:/Users/...`" in docs
+    assert "Git/bin/bash.exe" not in docs and "C:/work" not in docs and "/c/Users" not in docs
 
 
 # ── the worker: the wait record carries the reason and the reset time; replays post it once ──
@@ -441,7 +442,7 @@ def test_the_worker_never_reaches_for_claude_work_when_it_waits(gh, settings):
 
 
 def test_the_docs_name_the_same_variables_and_reasons():
-    text = (REPO_ROOT / "docs" / "DISPATCHER-CONFIG.md").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "docs" / "DISPATCHER-CODEX-WORKER.md").read_text(encoding="utf-8")
     for word in ("CODEX_RESERVE_FIVE_HOUR_PERCENT", "CODEX_RESERVE_WEEKLY_PERCENT", "CODEX_REVIEW_QUEUE_MAX",
                  "CODEX_ALLOWANCE_COMMAND", "CODEX_ALLOWANCE_TIMEOUT", "CLAUDE_ALLOWANCE_COMMAND",
                  "CODEX_CLAUDE_PROBE_TIMEOUT", "codex-reserve", "reserve-config", "claude-reserve", "review-queue",

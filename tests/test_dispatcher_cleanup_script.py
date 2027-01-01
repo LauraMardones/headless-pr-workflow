@@ -1,11 +1,11 @@
 """scripts/dispatcher-cleanup.sh: /cleanup without a model session (issue #264).
-
-The script orchestrates ``hpw post-merge-sync`` and ``hpw branch-cleanup``,
-which own the safety classification and are tested in test_post_merge_sync*.py
-and test_branch_cleanup*.py. These tests cover what the script itself decides:
-merged state first, what is reported, and what counts as a failure. See
-docs/DISPATCHER-MERGE-CLEANUP-MAP.md.
 """
+
+# The script orchestrates ``hpw post-merge-sync`` and ``hpw branch-cleanup``,
+# which own the safety classification and are tested in test_post_merge_sync*.py
+# and test_branch_cleanup*.py. These tests cover what the script itself decides:
+# merged state first, what is reported, and what counts as a failure. See
+# docs/DISPATCHER-MERGE-CLEANUP-MAP.md.
 
 from __future__ import annotations
 
@@ -55,7 +55,8 @@ def test_report_names_what_was_done(h):
     proc = run(h)
     assert proc.returncode == 0, proc.stderr
     assert hpw_calls(h) == [f"hpw post-merge-sync {PR} --repo {REPO} --execute --json",
-                            f"hpw branch-cleanup {PR} --repo {REPO} --execute --json"]
+                            f"hpw branch-cleanup {PR} --repo {REPO} --execute --json",
+                            f"hpw post-mortem story --issue {ISSUE} --pr {PR} --repo {REPO} --when-required"]
     assert "local base branch: safe_fast_forward" in proc.stdout
     assert "deleted: remote:claude/issue-12-x" in proc.stdout
     body = h.body(COMMENTS)
@@ -76,6 +77,24 @@ def test_no_merged_pr_touches_nothing(h):
     assert hpw_calls(h) == [] and h.posts == []
 
 
+def test_1118_unreadable_prs_and_a_failed_hpw_stop_with_their_own_message(h, tmp_path):
+    (h.mock / f"repos_{REPO.replace('/', '_')}_pulls.json").unlink()  # the closed-PR read fails
+    unread = run(h)
+    h.fixture(f"repos/{REPO}/pulls", [{"number": PR, "body": f"Fix #{ISSUE}", "merged_at": "2026-10-13T00:00:00Z"}])
+    failing = tmp_path / "hpw-fails"
+    failing.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8", newline="\n")
+    failing.chmod(0o755)
+    no_rule = h.run("dispatcher-cleanup.sh", "--issue", str(ISSUE), "--repo", REPO,
+                    env_overrides={"HPW_BIN": failing.as_posix()})
+    h.fixture(f"repos/{REPO}/pulls", [{"number": PR, "body": f"Fix #{ISSUE}", "merged_at": None}])
+    none = run(h)
+    assert [p.returncode for p in (unread, no_rule, none)] == [1, 1, 1]
+    assert "closed PRs could not be read" in unread.stderr and "hpw could not decide" in no_rule.stderr
+    assert "no merged PR that closes" in none.stderr and "no merged PR" not in unread.stderr + no_rule.stderr
+    assert all("nothing was changed" in p.stderr for p in (unread, no_rule, none))
+    assert hpw_calls(h) == [] and h.posts == []
+
+
 def test_unmerged_pr_touches_nothing(h):
     h.fixture(f"repos/{REPO}/pulls/{PR}", {"merged_at": None})
     proc = run(h)
@@ -93,7 +112,7 @@ def test_unrelated_dirty_base_is_left_alone(h):
     assert proc.returncode == 0  # kept, reported, not a failure
     assert "local base branch kept (blocked_unrelated_dirty_work)" in proc.stdout
     assert "git stash push -- notes.txt" in proc.stdout
-    assert hpw_calls(h)[-1].startswith("hpw branch-cleanup")  # the rest still runs
+    assert hpw_calls(h)[1].startswith("hpw branch-cleanup")  # the rest still runs
 
 
 def test_stale_copy_is_restored_then_fast_forwarded(h):
@@ -222,3 +241,49 @@ def test_failed_closing_comment_leaves_the_exact_text_as_a_pending_comment(h):
     payload = base64.b64decode(match.group(1)).decode("utf-8")
     assert payload.startswith("## Session Summary\n") and "Command: cleanup" in payload
     assert not body.startswith("## Session Summary")  # never mistaken for the evidence
+
+
+def test_870_post_mortem_block_follows_the_session_summary(h):
+    h.set("hpw_post-mortem.json", "## Post-mortem\n- fact\n")
+    proc = run(h)
+    assert proc.returncode == 0, proc.stderr
+    assert f"hpw post-mortem story --issue {ISSUE} --pr {PR} --repo {REPO} --when-required" in hpw_calls(h)
+    body = h.body(COMMENTS)
+    assert body.startswith("## Session Summary\n")
+    assert body.endswith("\n\n## Post-mortem\n- fact"), body
+
+
+def test_870_empty_post_mortem_adds_nothing(h):
+    proc = run(h)
+    assert proc.returncode == 0, proc.stderr
+    body = h.body(COMMENTS)
+    assert "Post-mortem" not in body and not body.endswith("\n\n")
+
+
+def test_870_failing_post_mortem_adds_the_unreadable_line_and_not_a_failure(h):
+    h.set("hpw_post-mortem.json", "partial stdout")
+    h.set("hpw_post-mortem.stderr", "gh unavailable\nsecond line\n")
+    h.set("hpw_post-mortem.rc", "2")
+    proc = run(h)
+    assert proc.returncode == 0, proc.stderr
+    body = h.body(COMMENTS)
+    assert body.endswith("\n\nPost-mortem: unreadable — gh unavailable"), body
+    assert "partial stdout" not in body and "Blockers: none" in body and "Failed:" not in proc.stdout
+
+
+def test_870_pending_copy_carries_the_post_mortem_block(h):
+    h.set("hpw_post-mortem.json", "## Post-mortem\n- fact\n")
+    h.set("post_fail_times", "3")
+    proc = run(h)
+    assert proc.returncode == 1
+    match = re.search(r"payload=([A-Za-z0-9+/=]*) -->", h.body(COMMENTS))
+    assert match
+    assert base64.b64decode(match.group(1)).decode("utf-8").endswith("\n\n## Post-mortem\n- fact")
+
+
+def test_870_cleanup_md_names_the_post_mortem_command_and_unreadable_line():
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[1] / ".claude/commands/cleanup.md").read_text(encoding="utf-8")
+    assert ("hpw post-mortem story --issue <issue> --pr <pr> --repo LauraMardones/headless-pr-workflow "
+            "--when-required") in text
+    assert "Post-mortem: unreadable — <first line of stderr>" in text

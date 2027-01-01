@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_dispatcher_invoke_non_executable.sh
+# Checks that dispatcher-invoke.sh skips a non-executable item with a warning instead of crashing.
 #
 # Regression tests for issue #256: a non-executable item (Epic, Feature,
 # missing or unsupported type) in "Ready to implement" must be skipped
@@ -206,17 +206,22 @@ if [[ "\${1:-} \${2:-}" == "dispatcher state" ]]; then  # Block 3 (issue #434): 
 fi
 if [[ "\${1:-} \${2:-}" == "dispatcher in-flight" || "\${1:-} \${2:-}" == "dispatcher admission" \
       || "\${1:-} \${2:-} \${3:-}" == "dispatcher session-blocker outcome" \
-      || "\${1:-} \${2:-} \${3:-}" == "dispatcher marker po-login" ]]; then  # issues #475, #709, #710: the real rule, on the facts the script read
+      || "\${1:-} \${2:-} \${3:-}" == "dispatcher marker po-login" \
+      || "\${1:-} \${2:-}" == "dispatcher usage-gate" ]]; then  # issues #475, #709, #710, #682: the real rule, on the facts the script read
     shift; PYTHONPATH="$SCRIPT_DIR/src" exec "\$(command -v python3 || command -v python)" -m headless_pr_workflow.dispatcher "\$@"
 fi
 EOF
 cat >> "$FAKE_BIN/hpw" << 'EOF'
 if [[ "${1:-} ${2:-}" == "dispatcher failure-stop" ]]; then  # issue #503: no failure recorded, no stop
     if [[ "${3:-}" == record ]]; then
-        echo '{"ok":true,"block":"failure-stop","operation":"record","result":"recorded","threshold":1000,"count":1,"window_hours":24,"sessions":[],"marker":"","reached":false}'
+        echo '{"ok":true,"block":"failure-stop","operation":"record","result":"recorded","threshold":1000,"count":1,"window_hours":24,"sessions":[],"marker":"","reached":false,"message":"[FAILURE STOP] recorded"}'
     else
-        echo '{"ok":true,"block":"failure-stop","operation":"check","result":"clear","threshold":1000,"count":0,"window_hours":24,"sessions":[]}'
+        echo '{"ok":true,"block":"failure-stop","operation":"check","result":"clear","threshold":1000,"count":0,"window_hours":24,"sessions":[],"action":"continue","message":"[FAILURE STOP] clear"}'
     fi
+    exit 0
+fi
+if [[ "${1:-} ${2:-} ${3:-}" == "dispatcher trial record" ]]; then  # issue #811: the start is recorded
+    echo '{"ok":true,"block":"trial","operation":"record","result":"written","trial":"t","seq":1,"eligible":true}'
     exit 0
 fi
 if [[ "${1:-} ${2:-} ${3:-}" == "dispatcher scheduler next" ]]; then  # issue #474
@@ -233,6 +238,7 @@ if [[ "${1:-} ${2:-} ${3:-}" == "dispatcher scheduler next" ]]; then  # issue #4
     echo "{\"ok\":true,\"block\":\"scheduler\",\"operation\":\"next\",\"result\":\"$kind\",\"action\":{\"kind\":\"$kind\",\"issue\":$num},\"skipped\":[]}"
     exit 0
 fi
+[[ "${1:-} ${2:-}" != "dispatcher board" ]] || exit 0  # the start check (#779): the fake `gh` board exists
 [[ "${1:-} ${2:-}" == "dispatcher write" ]] || { echo "fake hpw: unsupported: $*" >&2; exit 2; }
 op="$3"; shift 3
 repo="" number="" file="" status="" dry=false
@@ -323,7 +329,7 @@ run_dispatcher() {
         HPW_BIN="$FAKE_BIN/hpw" \
         USAGE_LIMIT_SESSIONS_PER_DAY="${USAGE_LIMIT:-1000}" FAILED_SESSIONS_STOP_THRESHOLD=1000 \
         WIP_LIMIT_IMPLEMENTATION=2 READY_BUFFER_MIN=3 READY_BUFFER_MAX=5 \
-        AGENT_MAX_TURNS=3 AGENT_MAX_WALLCLOCK_SECONDS=600 \
+        AGENT_MAX_TURNS=61 AGENT_MAX_WALLCLOCK_SECONDS=600 \
         timeout 120 bash "$DISPATCHER_SCRIPT" --repo "o/r" "$@" \
         > "$d/stdout" 2> "$d/stderr" || RUN_RC=$?
     RUN_OUT=$(cat "$d/stdout")

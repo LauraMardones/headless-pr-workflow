@@ -1,12 +1,11 @@
-"""The one gateway between the dispatcher building blocks and GitHub (ADR-014 → Decision → 2).
+"""The one gateway between the dispatcher building blocks and GitHub (ADR-014 → Decision → 2)."""
 
-Every call runs ``gh`` through ``subprocess`` with the token ``gh`` already uses
-(``GH_TOKEN``). No other HTTP client. A board read or write (``board_item``,
-``list_board_items``, ``set_board_status``) runs with ``PROJECT_TOKEN`` from
-``HPW_BOARD_TOKEN`` when it is set (issue #666, ADR-017): in the dispatch job
-``GH_TOKEN`` is the App's token, which cannot see the user-owned board. A failed call raises ``GatewayError`` with
-the step and ``gh``'s last stderr line; the token never appears in it.
-"""
+# Every call runs ``gh`` through ``subprocess`` with the token ``gh`` already uses
+# (``GH_TOKEN``). No other HTTP client. A board read or write (``board_item``,
+# ``list_board_items``, ``set_board_status``) runs with ``PROJECT_TOKEN`` from
+# ``HPW_BOARD_TOKEN`` when it is set (issue #666, ADR-017): in the dispatch job
+# ``GH_TOKEN`` is the App's token, which cannot see the user-owned board. A failed call raises ``GatewayError`` with
+# the step and ``gh``'s last stderr line; the token never appears in it.
 
 from __future__ import annotations
 
@@ -16,11 +15,13 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Protocol, Sequence
 
 TOKEN_ENV_NAMES = ("GH_TOKEN", "GITHUB_TOKEN")
 BOARD_TOKEN_ENV = "HPW_BOARD_TOKEN"
+READ_STORE_ENV = "HPW_READ_STORE_DIR"
 
 BOARD_QUERY = """query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
@@ -56,7 +57,7 @@ BOARD_ITEMS_QUERY = """query($owner: String!, $repo: String!, $cursor: String) {
           pageInfo { hasNextPage endCursor }
           nodes {
             id
-            content { __typename ... on Issue { number state repository { nameWithOwner } labels(first: 50) { nodes { name } } } }
+            content { __typename ... on Issue { number state body repository { nameWithOwner } labels(first: 50) { nodes { name } } } }
             fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
           }
         }
@@ -99,6 +100,14 @@ class GatewayError(Exception):
         self.not_found = not_found
 
 
+class BoardMissingError(GatewayError):
+    """The repository has no Projects v2 board the token can see."""
+
+
+class BoardPageCapError(GatewayError):
+    """The board has more pages of items than ``BOARD_ITEMS_MAX_PAGES``."""
+
+
 def mask_tokens(text: str, env: dict[str, str] | None = None) -> str:
     """Replace every token value of the environment in ``text`` with ``***``."""
 
@@ -130,6 +139,7 @@ class BoardCard:
     state: str | None = None  # "open" or "closed" for an issue
     labels: tuple[str, ...] = ()
     status: str | None = None
+    body: str = ""  # the issue's body, for the closure rule (#772)
 
 
 @dataclass(frozen=True)
@@ -181,15 +191,23 @@ class Gateway(Protocol):
 
     def list_closed_issues(self) -> list[dict[str, Any]]: ...
 
+    def issues_with_label(self, label: str) -> list[dict[str, Any]]: ...
+
     def list_issues_closed_since(self, since: str) -> list[dict[str, Any]]: ...
 
     def merge_gates_pass(self, number: int, head: str) -> bool: ...
+
+    def merge_gate_line(self, number: int, head: str) -> str | None: ...
 
     # Board sync (``board_sync.py``, issue #476).
 
     def list_board_items(self) -> BoardSnapshot: ...
 
     def issue_body(self, number: int) -> str: ...
+
+    def issue_native_type(self, number: int) -> str: ...
+
+    def issue_title(self, number: int) -> str: ...
 
     def edit_issue_body(self, number: int, body: str) -> None: ...
 
@@ -200,6 +218,10 @@ class Gateway(Protocol):
     def matching_branches(self, prefix: str) -> dict[str, str]: ...
 
     def pr_reviews(self, number: int) -> list[dict[str, Any]]: ...
+
+    def pr_draft_events(self, number: int) -> list[dict[str, Any]]: ...
+
+    def check_runs(self, sha: str) -> dict[str, Any]: ...
 
 
 def parse_json_stream(text: str) -> list[Any]:
@@ -339,6 +361,7 @@ class GhGateway:
         self.gh_command = tuple(gh_command)
         self._login: str | None = None
         self._cache: dict[tuple[str, int | str | None], list[dict[str, Any]]] | None = None
+        self._gate_lines: dict[tuple[int, str], str] = {}
 
     def enable_read_cache(self) -> None:
         """Remember the list reads of this instance (one command invocation); a write drops them."""
@@ -375,17 +398,26 @@ class GhGateway:
 
     def _list_comments(self, number: int) -> list[dict[str, Any]]:
         step = f"read comments on #{number}"
-        output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/issues/{number}/comments?per_page=100"])
-        return self._pages(step, output, what="comments")
+        url = f"repos/{self.repo}/issues/{number}/comments?per_page=100"
+        stored = self._read_stored(step, url, "comments")
+        if stored is not None:
+            return stored
+        return self._pages(step, self._run(step, ["api", "--paginate", url]), what="comments")
 
     def rate_limit_reset(self) -> int | None:
         """The epoch second the core rate limit resets (``GET /rate_limit`` does not count against it), else ``None``."""
 
+        return self.rate_limit_core()[1]
+
+    def rate_limit_core(self) -> tuple[int | None, int | None]:
+        """The core quota's ``(remaining, reset epoch)`` from one ``GET /rate_limit``; ``None`` for a figure that cannot be read."""
+
         try:
-            reset = json.loads(self._run("read rate limit", ["api", "rate_limit"]))["resources"]["core"]["reset"]
-        except (GatewayError, ValueError, KeyError, TypeError):
-            return None
-        return reset if isinstance(reset, int) else None
+            core = json.loads(self._run("read rate limit", ["api", "rate_limit"]))["resources"]["core"]
+            remaining, reset = core.get("remaining"), core.get("reset")
+        except (GatewayError, ValueError, KeyError, TypeError, AttributeError):
+            return None, None
+        return (remaining if type(remaining) is int else None), (reset if type(reset) is int else None)
 
     def list_open_issues(self) -> list[dict[str, Any]]:
         return self._cached(("open_issues", None), self._list_open_issues)
@@ -394,8 +426,11 @@ class GhGateway:
         """Every open issue of the repository; pull requests (which the issues API also lists) are left out."""
 
         step = "read open issues"
-        output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/issues?state=open&per_page=100"])
-        return [item for item in self._pages(step, output) if "pull_request" not in item]
+        url = f"repos/{self.repo}/issues?state=open&per_page=100"
+        items = self._read_stored(step, url, "a list")
+        if items is None:
+            items = self._pages(step, self._run(step, ["api", "--paginate", url]))
+        return [item for item in items if "pull_request" not in item]
 
     def issue_state(self, number: int) -> str:
         step = f"read state of #{number}"
@@ -447,8 +482,11 @@ class GhGateway:
         """Every open pull request (all pages), as the pulls API returns it."""
 
         step = "read open pull requests"
-        output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/pulls?state=open&per_page=100"])
-        return self._pages(step, output, what="pull requests")
+        url = f"repos/{self.repo}/pulls?state=open&per_page=100"
+        stored = self._read_stored(step, url, "pull requests")
+        if stored is not None:
+            return stored
+        return self._pages(step, self._run(step, ["api", "--paginate", url]), what="pull requests")
 
     def pr_files(self, number: int) -> list[str]:
         """The paths a pull request changes."""
@@ -465,6 +503,14 @@ class GhGateway:
 
         step = "read closed issues"
         output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/issues?state=closed&per_page=100"])
+        return [item for item in self._pages(step, output) if "pull_request" not in item]
+
+    def issues_with_label(self, label: str) -> list[dict[str, Any]]:
+        """Every issue of the repository, open or closed, that carries ``label``; pull requests are left out."""
+
+        step = f"read the issues labelled {label}"
+        query = urllib.parse.quote(label, safe="")
+        output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/issues?state=all&labels={query}&per_page=100"])
         return [item for item in self._pages(step, output) if "pull_request" not in item]
 
     def list_issues_closed_since(self, since: str) -> list[dict[str, Any]]:
@@ -487,7 +533,13 @@ class GhGateway:
         gate, reason = _evaluate_gate(self.repo, number)
         if gate is None:
             raise GatewayError(f"evaluate merge gates of PR #{number}", reason)
+        self._gate_lines[(number, head)] = gate.line()
         return bool(decide_merge_gates(gate, head)["board_mergeable"])
+
+    def merge_gate_line(self, number: int, head: str) -> str | None:
+        """The ``Merge gate:`` line of the read ``merge_gates_pass`` made for ``(number, head)``; ``None`` when it made none. No new read."""
+
+        return self._gate_lines.get((number, head))
 
     def board_item(self, issue: int) -> BoardItem:
         step = "read board"
@@ -551,7 +603,7 @@ class GhGateway:
             repository = (payload.get("data") or {}).get("repository") or {}
             projects = ((repository.get("projectsV2") or {}).get("nodes")) or []
             if not projects or not isinstance(projects[0], dict) or not projects[0].get("id"):
-                raise GatewayError(step, f"no Projects v2 board is visible on {self.repo}; the token needs the 'project' scope")
+                raise BoardMissingError(step, f"no Projects v2 board is visible on {self.repo}; the token needs the 'project' scope")
             project = projects[0]
             status_field = next((f for f in ((project.get("fields") or {}).get("nodes") or [])
                                  if isinstance(f, dict) and f.get("name") == "Status"), None)  # fmt: skip
@@ -573,6 +625,7 @@ class GhGateway:
                     item_id=str(node["id"]), number=content["number"] if is_issue else None,
                     state=str(content.get("state") or "").lower() or None if is_issue else None, labels=labels,
                     status=(node.get("fieldValueByName") or {}).get("name"),
+                    body=str(content.get("body") or "") if is_issue else "",
                 ))  # fmt: skip
             info = page.get("pageInfo") or {}
             if not info.get("hasNextPage"):
@@ -580,7 +633,7 @@ class GhGateway:
             cursor = info.get("endCursor")
             if not cursor:
                 raise GatewayError(step, "GitHub returned a board page without a cursor")
-        raise GatewayError(step, f"the board has more than {BOARD_ITEMS_MAX_PAGES} pages of items")
+        raise BoardPageCapError(step, f"the board has more than {BOARD_ITEMS_MAX_PAGES} pages of items")
 
     def issue_body(self, number: int) -> str:
         step = f"read body of #{number}"
@@ -588,6 +641,24 @@ class GhGateway:
         if not isinstance(payload, dict):
             raise GatewayError(step, "GitHub returned an issue that could not be parsed")
         return str(payload.get("body") or "")
+
+    def issue_native_type(self, number: int) -> str:
+        """The name of the native GitHub issue type of one issue, ``""`` when it has none (issue #1087)."""
+
+        step = f"read native type of #{number}"
+        payload = self._json(step, ["api", f"repos/{self.repo}/issues/{number}"])
+        if not isinstance(payload, dict):
+            raise GatewayError(step, "GitHub returned an issue that could not be parsed")
+        from .admission import native_type  # admission imports facts, which imports this module
+
+        return native_type(payload)
+
+    def issue_title(self, number: int) -> str:
+        step = f"read title of #{number}"
+        payload = self._json(step, ["api", f"repos/{self.repo}/issues/{number}"])
+        if not isinstance(payload, dict):
+            raise GatewayError(step, "GitHub returned an issue that could not be parsed")
+        return str(payload.get("title") or "")
 
     def pull_request(self, number: int) -> dict[str, Any]:
         """The pulls API object of PR ``number``; raises with ``not_found`` for an unknown PR."""
@@ -604,6 +675,29 @@ class GhGateway:
         step = f"read reviews of PR #{number}"
         output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/pulls/{number}/reviews?per_page=100"])
         return self._pages(step, output, what="reviews")
+
+    def pr_draft_events(self, number: int) -> list[dict[str, Any]]:
+        """The ``ready_for_review`` and ``convert_to_draft`` events of PR ``number`` (all pages, issue #823).
+
+        Each as ``{"event", "created_at"}``, in the order of the issue events API.
+        """
+
+        step = f"read draft events of PR #{number}"
+        output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/issues/{number}/events?per_page=100"])
+        return [
+            {"event": event["event"], "created_at": str(event.get("created_at") or "")}
+            for event in self._pages(step, output, what="issue events")
+            if event.get("event") in ("ready_for_review", "convert_to_draft")
+        ]
+
+    def check_runs(self, sha: str) -> dict[str, Any]:
+        """The check-runs document of commit ``sha`` (``{"check_runs": [...]}``, the first 100 runs)."""
+
+        step = f"read check runs of {sha[:7]}"
+        payload = self._json(step, ["api", f"repos/{self.repo}/commits/{sha}/check-runs?per_page=100"])
+        if not isinstance(payload, dict) or not isinstance(payload.get("check_runs"), list):
+            raise GatewayError(step, "GitHub returned check runs that could not be parsed")
+        return payload
 
     def matching_branches(self, prefix: str) -> dict[str, str]:
         """``{branch: head sha}`` of every branch whose name starts with ``prefix``."""
@@ -690,6 +784,50 @@ class GhGateway:
             items.extend(item for item in page if isinstance(item, dict))
         return items
 
+    def _read_stored(self, step: str, url: str, what: str) -> list[dict[str, Any]] | None:
+        """A list read through the conditional-read store (issue #801); ``None`` when ``HPW_READ_STORE_DIR`` is unset.
+
+        Each page is asked for with ``If-None-Match`` when an entry exists; ``gh`` exits ``1`` with status 304 on
+        stdout for an unchanged page, which uses the stored body. The next page is read when the answer links to
+        it or the page is full, so a page added behind a full unchanged page is never missed.
+        """
+
+        directory = (os.environ.get(READ_STORE_ENV) or "").strip()
+        if not directory:
+            return None
+        from . import state  # imported here: state.py imports this module
+
+        items: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            page_url = f"{url}&page={page}"
+            entry = state.read_store_entry(directory, page_url)
+            arguments = ["api", "-i"]
+            if entry is not None:
+                arguments += ["-H", f"If-None-Match: {entry['etag']}"]
+            arguments.append(page_url)
+            output = self._run(step, arguments, accept_not_modified=entry is not None)
+            status, headers, text = _split_response(output)
+            if status == 304 and entry is not None:
+                body, has_next = entry["body"], entry["next"]
+                state.touch_store_entry(directory, page_url)
+            else:
+                try:
+                    payload = json.loads(text)
+                except json.JSONDecodeError:
+                    raise GatewayError(step, f"GitHub returned {what} that could not be parsed") from None
+                if status != 200 or not isinstance(payload, list):
+                    raise GatewayError(step, f"GitHub returned {what} that could not be parsed")
+                body = [item for item in payload if isinstance(item, dict)]
+                has_next = 'rel="next"' in headers.get("link", "")
+                etag = headers.get("etag", "")
+                if etag:
+                    state.write_store_entry(directory, page_url, etag, has_next, body)
+            items.extend(body)
+            if not (has_next or len(body) >= 100):
+                return items
+            page += 1
+
     def _json(self, step: str, arguments: list[str], *, board: bool = False) -> Any:
         output = self._run(step, arguments, board=board)
         try:
@@ -710,7 +848,10 @@ class GhGateway:
         except OSError:
             pass  # a count that cannot be written never fails the call
 
-    def _run(self, step: str, arguments: list[str], *, stdin: str | None = None, board: bool = False) -> str:
+    def _run(
+        self, step: str, arguments: list[str], *, stdin: str | None = None, board: bool = False,
+        accept_not_modified: bool = False,
+    ) -> str:  # fmt: skip
         self._count_call(arguments)
         try:
             result = subprocess.run(
@@ -721,8 +862,32 @@ class GhGateway:
             raise GatewayError(step, f"GitHub CLI executable not found: {self.gh_command[0]}") from None
         if result.returncode != 0:
             stderr = (result.stderr or "").strip()
+            if accept_not_modified and _is_not_modified(result.stdout or "", stderr):
+                return result.stdout or ""
             lines = stderr.splitlines()
             reason = _missing_scope(stderr) or (lines[-1] if lines else f"gh exited with code {result.returncode}")
             not_found = "404" in stderr or "Not Found" in stderr
             raise GatewayError(step, mask_tokens(reason[:300]), not_found=not_found)
+        if accept_not_modified and _split_response(result.stdout or "")[0] == 304:
+            raise GatewayError(step, "GitHub answered 304 with a success exit code")
         return result.stdout or ""
+
+
+def _split_response(output: str) -> tuple[int, dict[str, str], str]:
+    """The status code, lower-cased headers and body of a ``gh api -i`` answer (status 0 when unreadable)."""
+
+    parts = re.split(r"\r?\n\r?\n", output, maxsplit=1)
+    head, body = parts[0], parts[1] if len(parts) > 1 else ""
+    lines = head.splitlines()
+    match = re.match(r"HTTP/\S+\s+(\d{3})", lines[0]) if lines else None
+    headers: dict[str, str] = {}
+    for line in lines[1:]:
+        name, _, value = line.partition(":")
+        headers[name.strip().lower()] = value.strip()
+    return (int(match.group(1)) if match else 0), headers, body
+
+
+def _is_not_modified(stdout: str, stderr: str) -> bool:
+    """``gh api`` exits 1 on a 304: status 304 on stdout and ``gh: HTTP 304`` on stderr."""
+
+    return _split_response(stdout)[0] == 304 and "HTTP 304" in stderr

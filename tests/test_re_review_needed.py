@@ -1,3 +1,5 @@
+"""Tests of the re-review-needed check: whether the latest review still covers the current head."""
+
 from headless_pr_workflow.re_review_needed import summarize_re_review_needed
 
 from tests.github_scenarios import (

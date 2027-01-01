@@ -1,3 +1,5 @@
+"""Tests of the merge-owner check: the session that owns a PR may merge it, another needs a takeover."""
+
 import json
 
 from headless_pr_workflow import cli

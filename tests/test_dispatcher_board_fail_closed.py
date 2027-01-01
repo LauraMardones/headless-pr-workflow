@@ -1,14 +1,14 @@
 """The steps that wrote a board status reach their end state without one (issue #478, AC 3).
-
-Until #478 these steps wrote a status through the verified-write block and
-failed closed when the board refused it (issue #432, AC 5). Since #478 the
-dispatcher writes no board status at all: the workflow's "Write the board
-status" step (``hpw dispatcher status sync``) is the only writer. Each case
-drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in
-``tests/dispatcher_fakes.py``, makes the fake board refuse the status the step
-used to write, and checks the step's real outcome and that no status was
-written.
 """
+
+# Until #478 these steps wrote a status through the verified-write block and
+# failed closed when the board refused it (issue #432, AC 5). Since #478 the
+# dispatcher writes no board status at all: the workflow's "Write the board
+# status" step (``hpw dispatcher status sync``) is the only writer. Each case
+# drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in
+# ``tests/dispatcher_fakes.py``, makes the fake board refuse the status the step
+# used to write, and checks the step's real outcome and that no status was
+# written.
 
 from __future__ import annotations
 

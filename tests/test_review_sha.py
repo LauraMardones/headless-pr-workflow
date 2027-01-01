@@ -1,3 +1,5 @@
+"""Tests of the review SHA check: which head the latest approval covers (current, stale, missing)."""
+
 from headless_pr_workflow.review_sha import summarize_review_sha
 
 from tests.github_scenarios import (

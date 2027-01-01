@@ -1,10 +1,10 @@
 """The dispatcher workflow gives the facts readers the PO login (issue #546).
-
-`hpw dispatcher scheduler next` and `hpw dispatcher status sync` build their
-facts from `os.environ`; `facts.py` falls back to `DEFAULT_PO_LOGIN`. The other
-readers' constants and the workflow envs are pinned to that default here. The workflow is read as text, the way
-tests/test_dispatcher_workflow_checkout.py does.
 """
+
+# `hpw dispatcher scheduler next` and `hpw dispatcher status sync` build their
+# facts from `os.environ`; `facts.py` falls back to `DEFAULT_PO_LOGIN`. The other
+# readers' constants and the workflow envs are pinned to that default here. The workflow is read as text, the way
+# tests/test_dispatcher_workflow_checkout.py does.
 
 from __future__ import annotations
 
@@ -76,6 +76,9 @@ READERS = (
     "scripts/dispatcher-notify-retry.sh",
     "src/headless_pr_workflow/codex_review_bookkeeping.py",
     "src/headless_pr_workflow/dispatcher/facts.py",
+    "src/headless_pr_workflow/dispatcher/failure_stop.py",
+    "src/headless_pr_workflow/dispatcher/implement_answer.py",
+    "src/headless_pr_workflow/dispatcher/notify.py",
 )
 
 

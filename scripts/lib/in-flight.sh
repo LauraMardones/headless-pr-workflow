@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lib/in-flight.sh
+# Finds the work in flight from GitHub facts, never from a board status.
 #
 # Finds the work in flight from GitHub facts, never from a board status (issue
 # #475, ADR-010). scripts/dispatcher-poll.sh and the resume pass of
@@ -37,8 +37,8 @@
 #                CODEX_REVIEW_LOOP_ROUTING row) whose PR head has the
 #                bookkeeping job's findings marker (`due` of the one fix-round
 #                rule, in_flight.py decide_fix_round, issue #652); a tried
-#                round stays here; resume_fix_round then decides on an
-#                attempt already made, the round maximum and a pending hand-off
+#                round stays here; the entry's branch (in_flight.py
+#                fix_round_branch, #775) is over-max, attempted or start
 #   hand_off     review-loop story, non-draft linked PR, hand-off-pending marker
 #                without hand-off-done
 #   review       any other story with a non-draft linked PR (not in the merge step)
@@ -46,7 +46,7 @@
 #                `Type: external` blocker lifted by the PO's /unblock) or a silent stop
 #                (green `pytest` check older than CONTINUE_DRAFT_AFTER_MINUTES), no open
 #                blocker, no continue-attempt marker for the head (issue #578); the entry
-#                also has `reason` (failed|silent) and `minutes`
+#                also has `reason` (failed|silent), `minutes` and its branch (continue_branch, #775)
 #   in_implementation  numbers for `scheduler next --in-implementation`: a `continue`
 #                entry or a fix round due (a draft PR with no session at work is in_flight)
 #   in_flight    numbers for `scheduler next --in-flight`: every other story
@@ -54,8 +54,10 @@
 #                dependency, external, conflict or resource blocker that no
 #                later PO /unblock line resolves, and every one with no PR whose
 #                comments could not be read (fail closed, issue #708)
+#   resume       the resume pass's rows in its order, {step, command, number, args}
+#                (in_flight.py resume_rows, issue #774)
 # Each step entry is {number, title, executors, pr, head} (pr and head are
-# null when there is no PR); the two number lists are plain arrays.
+# null when there is no PR; a finish entry adds merged_pr); the two number lists are plain arrays.
 #
 # inflight_compute decides no step itself (issue #708): it reads the facts, and
 # the step, the finish and the draft/ready signal are the plan's answer.
@@ -96,48 +98,33 @@ inflight_gates_pass() {
     jq -e 'select(.result == "read") | .merge_step == true' <<< "$out" >/dev/null 2>&1
 }
 
-# inflight_green_completed_at <head> — prints the JSON string of `completed_at` of the newest
-# `pytest` check run on <head> when it completed with success (the choice of pytest_green_on_head:
-# newest by started_at), else `null`. 1 when the check runs cannot be read. Issue #578.
-inflight_green_completed_at() {
-    local runs
+# inflight_check_runs <head> — prints the check-runs document of <head> for the plan (`{check_runs: [...]}`),
+# or `null` when there is no reader. The green time is selected in Python (`in_flight.green_completed_at`,
+# issue #745): the newest `pytest` run by started_at, when it succeeded. 1 when the check runs cannot be read.
+inflight_check_runs() {
     # A caller without the reader never continues a silent stop (the check is then unknown).
     [[ -n "$1" ]] && declare -F inflight_get_check_runs >/dev/null || { echo null; return 0; }
-    runs=$(inflight_get_check_runs "$1") || return 1
-    jq -c '[.check_runs[]? | select(.name == "pytest")] | sort_by(.started_at // "") | last
-           | if . != null and .status == "completed" and .conclusion == "success" then (.completed_at // null) else null end' \
-        <<< "$runs"
+    inflight_get_check_runs "$1"
 }
 
-# inflight_report_rate_limit <step> <path> — after a failed read, prints one `[RATE LIMIT]` line when the
-# failure is a used-up GitHub rate limit (issue #660); nothing otherwise. Needs the poll's
-# `inflight_get_rate_limit` (GET /rate_limit, which does not count against the limit) and
-# `inflight_get_status` (the HTTP status of a read); a caller without them prints nothing.
-# `resets unknown` when /rate_limit cannot be read but the failed read answered 403 or 429.
-inflight_report_rate_limit() {
-    local step="$1" path="$2" doc remaining reset status
-    declare -F inflight_get_rate_limit >/dev/null || return 0
-    if doc=$(inflight_get_rate_limit 2>/dev/null) && remaining=$(jq -r '.resources.core.remaining' <<< "$doc" 2>/dev/null); then
-        [[ "$remaining" == "0" ]] || return 0
-        reset=$(jq -r '.resources.core.reset | todate' <<< "$doc" 2>/dev/null) || reset=unknown
-    else
-        status=$(inflight_get_status "$path" 2>/dev/null || true)
-        [[ "$status" == "403" || "$status" == "429" ]] || return 0
-        reset=unknown
-    fi
-    echo "[RATE LIMIT] $step: GitHub API rate limit used up; resets ${reset:-unknown}" >&2
+# inflight_read <step> <command...> — the command's output and exit code. Its error text goes to the log and
+# to `hpw dispatcher rate-limit report` (issue #838), which prints one `[RATE LIMIT]` line for a quota failure.
+inflight_read() {
+    local err out rc=0
+    err=$(mktemp) || return 1
+    out=$("${@:2}" 2>"$err") || rc=$?
+    [[ $rc -eq 0 ]] || { cat "$err" >&2; "$HPW_BIN" dispatcher rate-limit report --step "$1" < "$err" >&2 || true; }
+    rm -f "$err"; printf '%s\n' "$out"; return "$rc"
 }
 
 inflight_compute() {
     local prs issues closed stories row n comments_count executors review_loop
     local pr_json pr_number pr_head pr_draft merged gates story_comments pr_comments
-    local tmp rows out links rc=0 green_at unreadable
+    local tmp rows out links rc=0 check_runs unreadable
     INFLIGHT_JSON=""
-    prs=$(inflight_get_all "repos/$REPO/pulls?state=open") || {
-        inflight_report_rate_limit "read open pull requests" "repos/$REPO/pulls?state=open"
+    prs=$(inflight_read "read open pull requests" inflight_get_all "repos/$REPO/pulls?state=open") || {
         echo "[IN-FLIGHT] unreadable: the open pull requests could not be read" >&2; return 1; }
-    issues=$(inflight_get_all "repos/$REPO/issues?state=open") || {
-        inflight_report_rate_limit "read open issues" "repos/$REPO/issues?state=open"
+    issues=$(inflight_read "read open issues" inflight_get_all "repos/$REPO/issues?state=open") || {
         echo "[IN-FLIGHT] unreadable: the open issues could not be read" >&2; return 1; }
     closed=$(inflight_get_page "repos/$REPO/pulls?state=closed&sort=updated&direction=desc&per_page=100") || {
         echo "[IN-FLIGHT] Warning: the closed pull requests could not be read; no merged PR is finished in this run" >&2
@@ -164,10 +151,10 @@ inflight_compute() {
         pr_number=$(jq -r '.number // empty' <<< "$pr_json" 2>/dev/null || true)
         pr_head=$(jq -r '.head.sha // empty' <<< "$pr_json" 2>/dev/null || true)
         pr_draft=$(jq -r '.draft // false' <<< "$pr_json" 2>/dev/null || echo false)
-        merged=false gates=false story_comments=null pr_comments=null green_at=null unreadable=false
+        merged=null gates=false story_comments=null pr_comments=null check_runs=null unreadable=false
 
         if [[ -z "$pr_number" ]]; then
-            merged=$(jq -r --arg n "$n" '.merged[$n] != null' <<< "$links") || merged=false
+            merged=$(jq -c --arg n "$n" '.merged[$n]' <<< "$links") || merged=null
             # A story with comments may carry an open blocker: it is in flight until /unblock.
             if [[ "$comments_count" -gt 0 ]]; then
                 story_comments=$(inflight_get_all "repos/$REPO/issues/$n/comments") || {
@@ -189,7 +176,7 @@ inflight_compute() {
                     story_comments=null unreadable=true; }
             fi
             if [[ "$pr_draft" == "true" && "$story_comments" != "null" ]]; then
-                green_at=$(inflight_green_completed_at "$pr_head") || green_at=null
+                check_runs=$(inflight_check_runs "$pr_head") || check_runs=null
             fi
             if [[ "$pr_draft" != "true" ]] && inflight_gates_pass "$pr_number" "$pr_head"; then
                 gates=true
@@ -198,11 +185,11 @@ inflight_compute() {
         # Comment lists go through stdin, not the argument list, so a long thread fits.
         printf '%s\n%s\n' "$story_comments" "$pr_comments" | jq -sc --argjson base "$row" \
             --argjson rl "$review_loop" --argjson merged "$merged" --argjson gates "$gates" \
-            --arg pr "$pr_number" --arg head "$pr_head" --argjson draft "${pr_draft:-false}" --argjson green "$green_at" \
+            --arg pr "$pr_number" --arg head "$pr_head" --argjson draft "${pr_draft:-false}" --argjson runs "$check_runs" \
             --argjson unreadable "$unreadable" '
             {number: $base.number, title: $base.title, executors: $base.executors, review_loop: $rl,
              pr: (if $pr == "" then null else {number: ($pr | tonumber), draft: $draft, head: $head} end),
-             merged: $merged, gates_pass: $gates, green_completed_at: $green, story_comments: .[0], pr_comments: .[1],
+             merged: ($merged != null), merged_pr: $merged, gates_pass: $gates, check_runs: $runs, story_comments: .[0], pr_comments: .[1],
              comments_unreadable: $unreadable}' >> "$rows" \
             || { echo "[IN-FLIGHT] unreadable: the facts of #$n could not be put together" >&2; rm -rf "$tmp"; return 1; }
     done <<< "$stories"
@@ -210,13 +197,13 @@ inflight_compute() {
     jq -s '.' "$rows" > "$tmp/rows.json" || { rm -rf "$tmp"; return 1; }
     out=$(DECISION_BLOCKER_PO_LOGIN="$INFLIGHT_PO" "$HPW_BIN" dispatcher in-flight plan --repo "$REPO" \
         --input "$tmp/rows.json" --dispatcher "$INFLIGHT_BOT" --bookkeeping "$INFLIGHT_BK" \
-        --continue-after-minutes "${CONTINUE_DRAFT_AFTER_MINUTES:-60}") || rc=$?
+        --continue-after-minutes "${CONTINUE_DRAFT_AFTER_MINUTES:-60}" --fix-round-max "${CODEX_FIX_ROUND_MAX:-}") || rc=$?
     rm -rf "$tmp"
     if [[ $rc -ne 0 ]] || ! jq -e '.result == "read"' <<< "$out" >/dev/null 2>&1; then
         echo "[IN-FLIGHT] unreadable: hpw dispatcher in-flight plan exited $rc ($(jq -r '.error // "no result"' <<< "$out" 2>/dev/null || echo "no result"))" >&2
         return 1
     fi
-    INFLIGHT_JSON=$(jq -c '{merge, finish, fix_round, hand_off, review, continue, in_implementation, in_flight}' <<< "$out") || return 1
+    INFLIGHT_JSON=$(jq -c '{merge, finish, fix_round, hand_off, review, continue, resume, in_implementation, in_flight}' <<< "$out") || return 1
 }
 
 # inflight_scheduler_lists — sets IN_IMPLEMENTATION_LIST and IN_FLIGHT_LIST (comma-separated

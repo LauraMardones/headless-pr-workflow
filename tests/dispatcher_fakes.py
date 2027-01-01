@@ -1,38 +1,38 @@
-"""Fakes for tests that drive the real ``scripts/dispatcher-invoke.sh`` end to end.
+"""Fakes for tests that drive the real ``scripts/dispatcher-invoke.sh`` end to end."""
 
-A fake ``gh`` (board, issues, pull requests, comments), a fake ``claude``
-on ``CLAUDE_BIN`` (Claude sessions, issue #314), a fake ``curl`` (the Slack
-webhook) and a stub allowance script on
-``ALLOWANCE_SCRIPT``. A fake ``hpw`` on ``HPW_BIN`` runs the real verified-write
-block (``hpw dispatcher write``, issue #432) with ``gh`` started as ``bash <fake gh>``
-(``tests/hpw_dispatcher_route.py``), so the block reads and writes the same fake
-state on Linux and Windows. All state lives in files under ``MOCK_DIR``, so a test
-can run the dispatcher several times against the same GitHub state. Issues and
-PRs carry a fixed old activity date, so a story "In implementation" is always
-past the stale threshold.
-
-The fake ``claude`` reads the command a session was started for from the task
-prompt (the first line of ``.claude/commands/<command>.md``) and logs it to
-``sessions.log`` with the provider (``claude-code``). A test can
-make a command fail (``fail``) or give it a side effect on the fake GitHub
-state (``on_session``), such as a new PR head. The fake ``claude`` also keeps
-the argv, stdin and environment of every call (``claude_calls``), and
-``claude_stream`` replaces its default stream-json output.
-
-The fake ``hpw`` answers ``hpw dispatcher scheduler next`` itself (issue #474): it
-logs each call's arguments to ``scheduler.log`` (``scheduler_calls``) and ``scheduler``
-to ``seq.log``, and prints the decisions a test set with ``schedule``, one per call,
-then ``idle``. A decision is printed with the scheduler's own ``[SCHEDULER] ...``
-stderr lines and exit code.
-
-An opt-in fake ``git`` (``fake_git``, issue #439) keeps the pause path off the real
-checkout: it logs every call (argv, one line each) to ``git.log`` (``git_calls``),
-answers only ``rev-parse --abbrev-ref HEAD``, ``rev-list --count`` and
-``status --porcelain`` with the configured unpushed count and dirty state, and fails
-any other subcommand. ``destructive_calls`` is the guard over ``git.log`` and
-``gh.log``: it lists every call that could delete, reset or move a story branch, or
-close or re-point its PR.
-"""
+# A fake ``gh`` (board, issues, pull requests, comments), a fake ``claude``
+# on ``CLAUDE_BIN`` (Claude sessions, issue #314), a fake ``curl`` (the Slack
+# webhook) and a stub allowance script on
+# ``ALLOWANCE_SCRIPT``. A fake ``hpw`` on ``HPW_BIN`` runs the real verified-write
+# block (``hpw dispatcher write``, issue #432) with ``gh`` started as ``bash <fake gh>``
+# (``tests/hpw_dispatcher_route.py``), so the block reads and writes the same fake
+# state on Linux and Windows. All state lives in files under ``MOCK_DIR``, so a test
+# can run the dispatcher several times against the same GitHub state. Issues and
+# PRs carry a fixed old activity date, so a story "In implementation" is always
+# past the stale threshold.
+#
+# The fake ``claude`` reads the command a session was started for from the task
+# prompt (the first line of ``.claude/commands/<command>.md``) and logs it to
+# ``sessions.log`` with the provider (``claude-code``). A test can
+# make a command fail (``fail``) or give it a side effect on the fake GitHub
+# state (``on_session``), such as a new PR head. The fake ``claude`` also keeps
+# the argv, stdin and environment of every call (``claude_calls``), and
+# ``claude_stream`` replaces its default stream-json output.
+#
+# The fake ``hpw`` answers ``hpw dispatcher scheduler next`` itself (issue #474): it
+# logs each call's arguments to ``scheduler.log`` (``scheduler_calls``) and ``scheduler``
+# to ``seq.log``, and prints the decisions a test set with ``schedule``, one per call,
+# then ``idle``. A decision is printed with the scheduler's own ``[SCHEDULER] ...``
+# stderr lines and exit code.
+#
+# An opt-in fake ``git`` (``fake_git``, issue #439) keeps the pause path off the real
+# checkout: it logs every call (argv, one line each) to ``git.log`` (``git_calls``),
+# answers only ``rev-parse --abbrev-ref HEAD``, ``rev-list --count`` and
+# ``status --porcelain`` with the configured unpushed count and dirty state, and fails
+# any other subcommand. ``destructive_calls`` is the guard over ``git.log`` and
+# ``gh.log``: it lists every call that could delete, reset or move a story branch, or
+# close or re-point its PR.
+#
 
 from __future__ import annotations
 
@@ -244,8 +244,10 @@ if [[ "$endpoint" == "graphql" ]]; then
                 nodes: [$b.items[] | {
                     id: .id,
                     updatedAt: (.updatedAt // "2026-09-27T00:00:00Z"),
-                    content: {number: .number, title: .title, body: (.body // ""),
+                    content: {__typename: "Issue", number: .number, title: .title, body: (.body // ""), state: "OPEN",
+                              repository: {nameWithOwner: "o/r"}, labels: {nodes: []},
                               updatedAt: (.updatedAt // "2026-09-27T00:00:00Z")},
+                    fieldValueByName: {name: ($st[0][.id] // .status)},
                     fieldValues: {nodes: [{name: ($st[0][.id] // .status),
                                            field: {name: "Status"}}]}
                 }]
@@ -327,6 +329,9 @@ case "$path" in
         fi
         echo "$label_value" >> "$MOCK_DIR/repo_labels"
         echo '{}' ;;
+    repos/*/issues/*/events)  # a PR's draft events (#1051): events_<n>.json, none unless the test wrote them
+        n="${path#*/issues/}"; n="${n%%/*}"
+        if [[ -f "$MOCK_DIR/events_$n.json" ]]; then cat "$MOCK_DIR/events_$n.json"; else echo '[]'; fi ;;
     repos/*/issues/*)
         n="${path##*/}"
         [[ -f "$MOCK_DIR/issue_$n.json" ]] || { echo "fake gh: no issue $n" >&2; exit 1; }
@@ -448,6 +453,12 @@ n=$(cat "$MOCK_DIR/claude.count" 2>/dev/null || echo 0)
 n=$((n + 1))
 echo "$n" > "$MOCK_DIR/claude.count"
 printf '%s\n' "$@" > "$MOCK_DIR/claude_$n.argv"
+prev=; for arg in "$@"; do [[ "$prev" == --settings ]] && cp "$arg" "$MOCK_DIR/claude_$n.settings"; prev=$arg; done
+# claude_hook_input (#1059): run the PostToolUse hook of --settings once per line of that file, as Claude Code does.
+if [[ -f "$MOCK_DIR/claude_$n.settings" && -f "$MOCK_DIR/claude_hook_input" ]]; then
+    hook_cmd=$(jq -r '.hooks.PostToolUse[0].hooks[0].command' "$MOCK_DIR/claude_$n.settings")
+    while IFS= read -r hook_line; do printf '%s\n' "$hook_line" | bash -c "$hook_cmd" >> "$MOCK_DIR/claude_$n.hook_out"; done < "$MOCK_DIR/claude_hook_input"
+fi
 cat > "$MOCK_DIR/claude_$n.stdin"
 env > "$MOCK_DIR/claude_$n.env"
 first_line=$(head -n 1 "$MOCK_DIR/claude_$n.stdin")
@@ -494,6 +505,10 @@ fi
 [[ -f "$MOCK_DIR/on_$command.sh" ]] && bash "$MOCK_DIR/on_$command.sh"
 if [[ -f "$MOCK_DIR/claude_stream.jsonl" ]]; then
     cat "$MOCK_DIR/claude_stream.jsonl"
+    # claude_hold (#717): the session stays running until the test creates claude_release.
+    if [[ -f "$MOCK_DIR/claude_hold" ]]; then
+        while [[ ! -f "$MOCK_DIR/claude_release" ]]; do sleep 0.1; done
+    fi
     exit "$(cat "$MOCK_DIR/claude_exit" 2>/dev/null || echo 0)"
 fi
 echo '{"type":"system","subtype":"init","apiKeySource":"none","model":"fake"}'
@@ -773,12 +788,26 @@ class Dispatcher:
                                                        encoding="utf-8", newline="\n")
         (self.mock / "claude_exit").write_text(str(exit_code))
 
+    def claude_holds(self) -> None:
+        """Keep the fake session running after its stream until ``claude_release`` exists."""
+        (self.mock / "claude_hold").write_text("1")
+
+    def claude_release(self) -> None:
+        (self.mock / "claude_release").write_text("1")
+
     def claude_sleeps(self, seconds: int) -> None:
         (self.mock / "claude_sleep").write_text(str(seconds))
 
     # ── running ─────────────────────────────────────────────────────────────
 
     def run(self, *args: str, seq: str = "0", env: dict[str, str] | None = None):
+        full_env = self.run_env(seq=seq, env=env)
+        return run_tree(
+            [BASH, INVOKE.as_posix(), "--repo", "o/r", *args],
+            env=full_env, encoding="utf-8", timeout=300,
+        )
+
+    def run_env(self, seq: str = "0", env: dict[str, str] | None = None) -> dict[str, str]:
         full_env = {
             "HOME": self.tmp.as_posix(),
             "PATH": script_path(self.bin.as_posix()),
@@ -795,7 +824,7 @@ class Dispatcher:
             "USAGE_LIMIT_SESSIONS_PER_DAY": "1000",
             "FAILED_SESSIONS_STOP_THRESHOLD": "1000",  # the failure stop (#503) needs a set value; high enough to never stop
             "WIP_LIMIT_IMPLEMENTATION": "2", "READY_BUFFER_MIN": "3", "READY_BUFFER_MAX": "5",
-            "AGENT_MAX_TURNS": "3", "AGENT_MAX_WALLCLOCK_SECONDS": "600",
+            "AGENT_MAX_TURNS": "61", "AGENT_MAX_WALLCLOCK_SECONDS": "600",
             "ALLOWANCE_SCRIPT": (self.bin / "allowance.sh").as_posix(),
             "ALLOWANCE_SEQ": seq,
             "MERGE_SCRIPT": (self.bin / "merge.sh").as_posix(),
@@ -810,10 +839,7 @@ class Dispatcher:
         full_env.update(windows_env())
         full_env.update(env or {})
         (self.mock / "allowance.count").unlink(missing_ok=True)  # ALLOWANCE_SEQ counts per run
-        return run_tree(
-            [BASH, INVOKE.as_posix(), "--repo", "o/r", *args],
-            env=full_env, encoding="utf-8", timeout=300,
-        )
+        return full_env
 
     def run_issue(self, number: int, *args: str, **kwargs):
         return self.run("--issue", str(number), *args, **kwargs)
@@ -885,8 +911,14 @@ class Dispatcher:
                 "argv": (self.mock / f"claude_{n}.argv").read_text(encoding="utf-8").splitlines(),
                 "stdin": (self.mock / f"claude_{n}.stdin").read_bytes().decode("utf-8"),
                 "env": env,
+                "settings": self._read_optional(f"claude_{n}.settings"),
+                "hook_out": self._read_optional(f"claude_{n}.hook_out"),
             })
         return calls
+
+    def _read_optional(self, name: str) -> str | None:
+        path = self.mock / name
+        return path.read_text(encoding="utf-8") if path.exists() else None
 
     @property
     def queued_events(self) -> list[dict]:

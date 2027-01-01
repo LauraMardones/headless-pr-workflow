@@ -1,10 +1,10 @@
-"""``docs/PROJECT-STATUS.md`` and ``docs/ADAPTERS.md`` describe the board as a display of facts (issue #479).
+"""``docs/PROJECT-STATUS.md`` and ``docs/ADAPTERS.md`` describe the board as a display of facts (issue #479)."""
 
-The status names, their order and the precedence are copied from ``STATUSES`` in
-``src/headless_pr_workflow/dispatcher/status.py``; these tests keep the document in step with
-that tuple, and keep the removed statuses, the intent-signal table and the transition table out
-of the statuses and the executor routing text.
-"""
+# The status names, their order and the precedence are copied from ``STATUSES`` in
+# ``src/headless_pr_workflow/dispatcher/status.py``; these tests keep the document in step with
+# that tuple, and keep the removed statuses, the intent-signal table and the transition table out
+# of the statuses and the executor routing text.
+#
 
 from __future__ import annotations
 
@@ -109,3 +109,26 @@ def test_the_executor_label_is_set_in_refinement_and_no_executor_pulls_from_a_st
     assert "The `executor:` label is set in refinement" in routing
     assert "no executor pulls from a status" in routing
     assert 'Executors pull only from "Ready for implementation"' not in routing
+
+
+def test_a_stale_issue_with_an_open_pr_shows_the_pr_status_in_both_docs() -> None:
+    project = read("docs/PROJECT-STATUS.md")
+    command = read("docs/commands/dispatcher-status.md")
+
+    assert "A stale issue shows Not refined even with an open linked PR" not in project
+    assert "shows Not refined even with an open PR" not in project
+    assert "Also with an open PR" not in command
+    assert "shows the PR's status (Mergeable, In review or In implementation), not Not refined" in project
+    assert "no implementation session starts for it until it is re-refined" in project
+    assert "A stale issue with an open PR shows the PR's status" in command
+    assert "Stale spec record" in project and "Stale spec record" in command
+
+
+def test_the_stale_spec_record_references_point_to_the_review_loop_doc() -> None:
+    project = read("docs/PROJECT-STATUS.md")
+    command = read("docs/commands/dispatcher-status.md")
+
+    assert project.count("`docs/DISPATCHER-REVIEW-LOOP.md` → Stale spec record") == 2
+    assert "`docs/DISPATCHER-CONFIG.md` → Stale spec record" not in project
+    assert "[Stale spec record](../DISPATCHER-REVIEW-LOOP.md#work-in-flight-from-pr-facts)" in command
+    assert "[Stale spec record](../DISPATCHER-CONFIG.md)" not in command

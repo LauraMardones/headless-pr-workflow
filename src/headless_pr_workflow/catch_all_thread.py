@@ -1,11 +1,10 @@
-"""Resolve the review thread of a finding in code the PR did not change (issue #517).
+"""Resolve the review thread of a finding in code the PR did not change (issue #517)."""
 
-The session that classified the finding replies in its thread with the two
-reply lines below and calls this helper. It reads the PR, the thread and the
-catch-all issue fresh, makes one `resolveReviewThread` mutation and re-reads the
-thread. It decides nothing about the finding itself: the classification is the
-session's (Feature #513 → Assumptions).
-"""
+# The session that classified the finding replies in its thread with the two
+# reply lines below and calls this helper. It reads the PR, the thread and the
+# catch-all issue fresh, makes one `resolveReviewThread` mutation and re-reads the
+# thread. It decides nothing about the finding itself: the classification is the
+# session's (Feature #513 → Assumptions).
 
 from __future__ import annotations
 

@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 from headless_pr_workflow.approval_check import summarize_approval_check
+from headless_pr_workflow.dispatcher.conflict_round import checks_value
 from headless_pr_workflow.github import (
     GHCommandError,
     fetch_pr_context,
@@ -125,34 +126,8 @@ def _policy_for_branch(branch: str | None, *, repo_root: Path = REPO_ROOT) -> tu
 
 
 def _checks_value(context, required_checks, policy_kind: str | None) -> str:
-    deciding = context.status_checks
-    if policy_kind == REQUIRED_POLICY_VALUE and required_checks.status != "unavailable" and required_checks.names:
-        # A required policy defers to the required checks; other checks do not decide the gate.
-        deciding = tuple(check for check in context.status_checks if check.name in required_checks.names)
-    buckets = {check.bucket for check in deciding}
-    if "failure" in buckets:
-        return "fail(failing)"
-    if "pending" in buckets:
-        return "fail(pending)"
-    if "unknown" in buckets:
-        return "warn(unknown)"
-
-    reported_names = {check.name for check in context.status_checks if check.name}
-    if required_checks.status != "unavailable":
-        if policy_kind == REQUIRED_POLICY_VALUE and not required_checks.names:
-            return "fail(required-unconfigured)"
-        if any(name not in reported_names for name in required_checks.names):
-            return "fail(missing-required)"
-    elif policy_kind == REQUIRED_POLICY_VALUE:
-        return "fail(required-unavailable)"
-    elif policy_kind is None:
-        return "warn(unavailable)"
-
-    if context.status_checks:
-        return "pass"
-    if policy_kind in ABSENT_OK_POLICY_VALUES:
-        return "absent-ok"
-    return "fail(missing-required)"
+    # The one checks evaluation, shared with the dispatcher's pytest check on a head (issue #683).
+    return checks_value(context.status_checks, required_checks, policy_kind)
 
 
 def _approval_value(context) -> str:

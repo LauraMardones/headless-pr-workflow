@@ -235,9 +235,10 @@ def test_installation_token_is_created_in_its_own_step():
 
     assert len(holders) == 1
     assert "uses: actions/create-github-app-token@v" in holders[0]
-    assert "secrets.APP_ID" in holders[0]
+    assert "secrets.APP_CLIENT_ID" in holders[0]
     assert "secrets.APP_PRIVATE_KEY" in holders[0]
-    assert _code().count("secrets.APP_ID") == 1
+    assert _code().count("secrets.APP_CLIENT_ID") == 1
+    assert "app-id" not in WORKFLOW.read_text(encoding="utf-8")
     assert _code().count("secrets.APP_PRIVATE_KEY") == 1
 
 

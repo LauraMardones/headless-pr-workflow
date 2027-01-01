@@ -1,18 +1,18 @@
-"""Status rule: ``hpw dispatcher status read`` (issue #258, ADR-010, ADR-014).
+"""Status rule: ``hpw dispatcher status read`` (issue #258, ADR-010, ADR-014)."""
 
-Derives exactly one board status for every open issue with a known ``type:``
-label, and counts each Feature's and Epic's closed and remaining implementation
-issues, from GitHub facts alone. ``derive_status`` and ``count_progress`` are
-pure: they get no gateway, use no model and write nothing. ``read_status``
-collects the facts with read calls only: the facts of ``read_facts`` (#283) plus
-linked PRs and their merge gates, spec PRs, other Blocked Declarations and
-closed issues.
-
-Result words and exit codes: ``read`` (0), ``unreadable`` (3: the open-issue
-list, the open-PR list or the facts could not be read). A fact that cannot be
-read for one item gives that item the status ``unknown`` with the reason; the
-rule never guesses one.
-"""
+# Derives exactly one board status for every open issue with a known type
+# (``admission.issue_type``: its one ``type:`` label, else its native type,
+# issue #1086), and counts each Feature's and Epic's closed and remaining implementation
+# issues, from GitHub facts alone. ``derive_status`` and ``count_progress`` are
+# pure: they get no gateway, use no model and write nothing. ``read_status``
+# collects the facts with read calls only: the facts of ``read_facts`` (#283) plus
+# linked PRs and their merge gates, spec PRs, other Blocked Declarations and
+# closed issues.
+#
+# Result words and exit codes: ``read`` (0), ``unreadable`` (3: the open-issue
+# list, the open-PR list or the facts could not be read). A fact that cannot be
+# read for one item gives that item the status ``unknown`` with the reason; the
+# rule never guesses one.
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import os
 import re
 from typing import Any, Mapping
 
-from .admission import known_type
+from . import admission
 from .facts import KNOWN_TYPES, STORY_TYPES, _FEATURE_GROUP, _PARENT_EPIC, _Facts, _labels, linked_pr, read_facts
 from .gateway import Gateway, GatewayError
 from .scheduler import _refine_gate
@@ -46,7 +46,7 @@ def derive_status(facts: Mapping[str, Any]) -> tuple[str, str]:
 
     Keys of ``facts``: ``type`` (``epic``, ``feature``, ``story``, ``task``, ``bug`` or ``None``), ``state``
     (``open`` or ``closed``), ``unreadable`` (a reason, or ``None``), ``blocked``, ``refined``, ``ready``,
-    ``parent_open_epic`` (the item has an open parent Epic; always true for an Epic), ``spec_merged`` and
+    ``stale`` (the facts' stale spec record flag), ``parent_open_epic`` (the item has an open parent Epic; always true for an Epic), ``spec_merged`` and
     ``spec_pr`` (for the item's Epic: spec merged on main; an open PR adds or changes the spec), ``refinement_failed``
     (the scheduler's ``last-refinement-failed`` fact, #476), and ``prs`` (open linked PRs, each
     ``{"number", "draft", "gates_pass"}``).
@@ -72,6 +72,10 @@ def derive_status(facts: Mapping[str, Any]) -> tuple[str, str]:
     parented = bool(facts.get("parent_open_epic"))
     # An issue outside any open Epic has no spec to wait for; an open PR still shows its own status (gap 2).
     own_pr = not parented and bool(prs)
+    # A stale spec record (the facts' ``stale`` flag, the one the in-flight gate reads) keeps the open PR's status on
+    # the board while no session starts until re-refinement (E8, #698).
+    stale_pr = parented and spec_merged and not refined and bool(facts.get("stale")) and bool(prs)
+    own_pr = own_pr or stale_pr
 
     if facts.get("spec_pr") and (kind == "epic" or (not refined and not spec_merged)):
         return _decided("In specification", "an open PR adds or changes the Epic's spec")
@@ -90,11 +94,12 @@ def derive_status(facts: Mapping[str, Any]) -> tuple[str, str]:
         return _decided("In progress", "refined and not closed")
     if prs:
         number, step = prs[0]["number"], _pr_step(prs[0])
+        note = "; the spec record is stale, so no session starts until it is re-refined" if stale_pr else ""
         if step == "merge":
-            return _decided("Mergeable", f"the merge gates pass on the current head of PR #{number}")
+            return _decided("Mergeable", f"the merge gates pass on the current head of PR #{number}{note}")
         if step == "review":
-            return _decided("In review", f"PR #{number} is not draft and its merge gates do not all pass")
-        return _decided("In implementation", f"PR #{number} is open in draft")
+            return _decided("In review", f"PR #{number} is not draft and its merge gates do not all pass{note}")
+        return _decided("In implementation", f"PR #{number} is open in draft{note}")
     if facts.get("ready"):
         return _decided("Ready to implement", "refined, every hard dependency closed, no open linked PR")
     return _decided("Refined", "refined and a hard dependency is open, unresolved or unreadable")
@@ -149,7 +154,7 @@ def count_progress(items: list[Mapping[str, Any]]) -> dict[str, dict[int, dict[s
 
 
 def _kind(issue: Mapping[str, Any]) -> str | None:
-    return known_type(_labels(dict(issue)))
+    return admission.issue_type(_labels(dict(issue)), admission.native_type(issue))
 
 
 def other_blocker_open(facts: _Facts, comments: list[dict[str, Any]], *, po_unblock: bool = False) -> bool:
@@ -175,7 +180,10 @@ def _epic_refined(entry: Mapping[str, Any]) -> bool:
 
 
 def _refinement_failed(entry: Mapping[str, Any], spec: Mapping[str, Any]) -> bool:
-    """The scheduler's ``last-refinement-failed`` gate, with the Epic's spec merged (the rule is the scheduler's)."""
+    """The scheduler's ``last-refinement-failed`` gate, with the Epic's spec merged (the rule is the scheduler's).
+
+    The gate also reads ``refinement.waits_for_spec``, so the merge of the spec a summary waits for lifts both (#872).
+    """
 
     return spec.get("state") == "merged" and _refine_gate(dict(entry), dict(spec)) == "last-refinement-failed"
 
@@ -216,6 +224,17 @@ def _read(gateway: Gateway, only_epic: int | None, env: Mapping[str, str]) -> Re
 
     gates: dict[tuple[int, str], bool] = {}
 
+    def log_gate_failure(number: int, head: str) -> None:
+        # The line of the read just made: no second read, which would spend the rate limit behind a wait.
+        line = gateway.merge_gate_line(number, head)
+        if not line:
+            return
+        unavailable = [f"{name}=warn(unavailable)" for name in ("checks", "threads") if f"{name}=warn(unavailable)" in line]
+        if unavailable:
+            log(f"[STATUS] merge gates of PR #{number} at {head} unreadable: {unavailable[0]}; {line}")
+        else:
+            log(f"[STATUS] merge gates of PR #{number} at {head} do not pass: {line}")
+
     def gates_pass(pr: Mapping[str, Any]) -> bool:
         head = str((pr.get("head") or {}).get("sha") or "")
         key = (int(pr["number"]), head)
@@ -223,8 +242,11 @@ def _read(gateway: Gateway, only_epic: int | None, env: Mapping[str, str]) -> Re
             try:
                 gates[key] = gateway.merge_gates_pass(key[0], head)
             except GatewayError as exc:
-                log(f"[STATUS] merge gates of PR #{key[0]} unreadable, counted as not passing: {exc.step}")
+                log(f"[STATUS] merge gates of PR #{key[0]} at {head} unreadable: {exc.step}: {exc.reason}")
                 gates[key] = False
+            else:
+                if not gates[key]:
+                    log_gate_failure(key[0], head)
         return gates[key]
 
     def linked(number: int) -> list[dict[str, Any]]:
@@ -275,7 +297,7 @@ def _read(gateway: Gateway, only_epic: int | None, env: Mapping[str, str]) -> Re
         items.append(_item(number, kind, {
             "type": kind, "state": "open", "unreadable": unreadable, "blocked": blocked,
             "refined": bool(entry["refined"]), "ready": bool(entry["ready"]), "parent_open_epic": in_epic,
-            "spec_merged": in_epic and epics[parent]["spec"]["state"] == "merged",
+            "stale": bool(entry.get("stale")), "spec_merged": in_epic and epics[parent]["spec"]["state"] == "merged",
             "spec_pr": bool(in_epic and spec_pr[parent]), "prs": linked(number) if unreadable is None else [],
             "refinement_failed": in_epic and _refinement_failed(entry, epics[parent]["spec"])}))  # fmt: skip
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/lib/claude-session.sh
+# Shared helper that starts every Claude Code process on the PO's subscription token.
 #
 # Shared helper for every Claude Code process the dispatcher starts on the
 # PO's subscription token (ADR-012, issue #314): the allowance probe in
@@ -19,16 +19,16 @@
 #       removed, so Claude Code can only sign in with the subscription token:
 #       no metered key, no other auth token and no redirected base URL. Also
 #       removes the App's private key (APP_PRIVATE_KEY) and the board-only
-#       PROJECT_TOKEN variable (HPW_BOARD_TOKEN), which no session may hold
-#       (issue #666, ADR-017); the session's GitHub token is the App's.
+#       PROJECT_TOKEN variable (HPW_BOARD_TOKEN) and DISPATCH_HPW_PIN_DIR (#723),
+#       which no session may hold (issue #666, ADR-017); the GitHub token is the App's.
 #       Returns the command's exit code.
 #
 # The scrub works on the name prefix, so no key name is written in scripts/
 # (the F308.2 test in tests/test_dispatcher_metered_path_removed.py checks that).
 
 # Never in a session's environment (issue #666): the App's private key and the
-# board-only PROJECT_TOKEN variable.
-CLAUDE_SESSION_DENIED_VARS=(APP_PRIVATE_KEY HPW_BOARD_TOKEN)
+# board-only PROJECT_TOKEN variable; the run's pinned hpw directory (#723), checkout root and state folders (#1038).
+CLAUDE_SESSION_DENIED_VARS=(APP_PRIVATE_KEY HPW_BOARD_TOKEN DISPATCH_HPW_PIN_DIR DISPATCH_CHECKOUT_ROOT DISPATCHER_STATE_DIR USAGE_LIMIT_STATE_DIR ALLOWANCE_STATE_DIR)
 
 claude_clean_token() {
     printf '%s' "${1:-}" | tr -d '[:space:]'
@@ -47,6 +47,25 @@ claude_scrubbed_exec() {
     env "${unset_args[@]}" CLAUDE_CODE_OAUTH_TOKEN="$token" "$@"
 }
 
+#   claude_turn_hook_args <work-dir> <slash-command> <limit> <handoff>
+#       For an /implement session (issue #1059) writes <work-dir>/turn-settings.json, which runs
+#       scripts/lib/turn-count-hook.sh after every tool call (PostToolUse and PostToolUseFailure), and prints
+#       "--settings <file>"; prints nothing for any other session. claude_turn_hook_log <work-dir> prints the
+#       hook's [TURN HOOK] lines.
+claude_turn_hook_args() {
+    [[ "$2" == implement ]] || return 0
+    local hook cmd
+    hook="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/turn-count-hook.sh"
+    printf -v cmd '%q %q %q %q' "$hook" "$3" "$4" "$1"
+    jq -n --arg c "$cmd" '{hooks: {PostToolUse: [{hooks: [{type: "command", command: $c}]}], PostToolUseFailure: [{hooks: [{type: "command", command: $c}]}]}}' > "$1/turn-settings.json" || return 0
+    printf '%s\n' "--settings $1/turn-settings.json"
+}
+
+claude_turn_hook_log() {
+    [[ -f "$1/turn-hook.log" ]] && cat "$1/turn-hook.log"
+    return 0
+}
+
 #   claude_limit_stop <events.jsonl>
 #       Decides whether a finished session was stopped by a provider usage
 #       limit (issue #316). <events.jsonl> holds one stream-json object per
@@ -63,30 +82,10 @@ claude_scrubbed_exec() {
 #       refinement sessions (#319) reuse it.
 
 claude_limit_stop() {
-    jq -rs '
-        (map(select(.type == "result")) | last) as $res
-        | (map(select(.type == "rate_limit_event")) ) as $events
-        | ($events | map(select(.rate_limit_info.status? == "rejected")) | last) as $rej
-        | (($res != null)
-           and ($res.is_error == true or $res.subtype != "success")
-           and (([$res.error, $res.subtype, $res.error_type, $res.error_category]
-                  | any(. == "rate_limit" or . == "rate_limit_error"))
-                or $res.api_error_status == 429)) as $by_result
-        | (($rej != null)
-           and (($res == null) or ($res.is_error == true or $res.subtype != "success"))) as $by_event
-        | if ($by_result or $by_event) then
-            ( ( [$rej.rate_limit_info.resetsAt?] | map(select(type == "number")) )
-              + ( ($events | last | .rate_limit_info.unifiedWindows? // {})
-                  | [.[]? | select(type == "object" and (.utilization | type) == "number" and .utilization >= 1)
-                          | .resetsAt | select(type == "number")] | (if length > 0 then [max] else [] end) )
-            ) as $r
-            | "limit:\($r | first // "")"
-          else "none" end' "$1" 2>/dev/null | {
-        local out
-        read -r out
-        case "$out" in
-            "limit:"*) printf '%s\n' "${out#limit:}" | sed 's/\.[0-9]*$//'; return 0 ;;
-            *) return 1 ;;
-        esac
-    }
+    local out
+    out=$("${HPW_BIN:-$(dirname "${BASH_SOURCE[0]}")/../hpw}" dispatcher usage-gate limit-stop --events "$1" 2>/dev/null) || return 1
+    case "$out" in
+        "limit:"*) printf '%s\n' "${out#limit:}"; return 0 ;;
+        *) return 1 ;;
+    esac
 }

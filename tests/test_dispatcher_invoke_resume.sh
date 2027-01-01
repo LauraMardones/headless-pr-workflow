@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test_dispatcher_invoke_resume.sh
+# Checks how the dispatcher resumes a decision blocker after the PO's /unblock.
 #
 # The resume of a decision blocker after the PO's `/unblock` (issue #262,
 # Epic #160 Success Criterion #7), as it works since issue #478.

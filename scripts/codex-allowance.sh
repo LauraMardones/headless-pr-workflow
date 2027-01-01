@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# scripts/codex-allowance.sh
+# Reads the Codex allowance outside the sandbox and prints it for the allowance hook.
 #
 # The Codex allowance reader and the CODEX_ALLOWANCE_COMMAND hook (issue #639). `read` runs
 # outside the Codex sandbox and writes the allowance file; `print` prints that file.
-# Setup: docs/DISPATCHER-CONFIG.md → "Local Codex worker" → "Codex allowance file".
+# Setup: docs/DISPATCHER-CODEX-WORKER.md → "Local Codex worker" → "Codex allowance file".
 #
 # Usage:
 #   scripts/codex-allowance.sh read|print

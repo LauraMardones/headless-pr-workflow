@@ -1,16 +1,16 @@
 """The dispatch job's App installation token (issue #666, ADR-016, ADR-017).
-
-Runs the real token broker (``scripts/lib/app_token.py``), the real shell library
-(``scripts/lib/app-token.sh``), the ``gh`` shim and the real ``dispatcher-workflow-step.sh``
-against a fake token source, a fake clock and a fake ``gh`` that records the token of each
-call. The fake ``gh`` rejects an App token older than 60 minutes, as GitHub does.
-
-AC 2 (every non-board call on a token the source issued, every board call on the board token),
-AC 3 (valid at 61, 125 and 179 minutes), AC 4 (a call made inside a session that started
-earlier), AC 6 (creation and renewal refused). Residual: the broker runs as the session's OS
-user, so a session could ask it for a token; only its environment and the logs are checked
-(F3.5, docs/DISPATCHER-CONFIG.md → GitHub App).
 """
+
+# Runs the real token broker (``scripts/lib/app_token.py``), the real shell library
+# (``scripts/lib/app-token.sh``), the ``gh`` shim and the real ``dispatcher-workflow-step.sh``
+# against a fake token source, a fake clock and a fake ``gh`` that records the token of each
+# call. The fake ``gh`` rejects an App token older than 60 minutes, as GitHub does.
+#
+# AC 2 (every non-board call on a token the source issued, every board call on the board token),
+# AC 3 (valid at 61, 125 and 179 minutes), AC 4 (a call made inside a session that started
+# earlier), AC 6 (creation and renewal refused). Residual: the broker runs as the session's OS
+# user, so a session could ask it for a token; only its environment and the logs are checked
+# (F3.5, docs/DISPATCHER-CONFIG.md → GitHub App).
 
 from __future__ import annotations
 

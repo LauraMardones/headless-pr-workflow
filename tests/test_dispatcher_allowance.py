@@ -1,10 +1,10 @@
 """Tests for scripts/dispatcher-allowance.sh (issue #317, ADR-012).
-
-A stub ``claude`` on ``CLAUDE_BIN`` prints fixture stream-json lines shaped
-like the trial's ``rate_limit_event`` and records how it was called. Every
-case also checks that stdout is exactly one JSON object with every field of
-the issue's Output Contract.
 """
+
+# A stub ``claude`` on ``CLAUDE_BIN`` prints fixture stream-json lines shaped
+# like the trial's ``rate_limit_event`` and records how it was called. Every
+# case also checks that stdout is exactly one JSON object with every field of
+# the issue's Output Contract.
 
 from __future__ import annotations
 

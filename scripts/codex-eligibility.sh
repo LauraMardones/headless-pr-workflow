@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# scripts/codex-eligibility.sh
+# Eligibility hook that tells the local Codex worker whether it may start a session.
 #
 # The eligibility hook of the local Codex worker (issue #542, ADR-012 → Codex Plus
 # amendment). Set CODEX_WORKER_ELIGIBILITY_COMMAND to this script's path; the worker
 # calls it before it starts a session. Setup and variables:
-# docs/DISPATCHER-CONFIG.md → "Local Codex worker" → "Eligibility command".
+# docs/DISPATCHER-CODEX-WORKER.md → "Local Codex worker" → "Eligibility command".
 #
 # Usage:
 #   scripts/codex-eligibility.sh --repo <owner/repo> --issue <n> --command refine|implement

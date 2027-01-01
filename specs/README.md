@@ -17,6 +17,7 @@ A spec PR is merged only when every item below holds. The aim is that refinement
 - [ ] **Checked against** names the ADRs, `docs/*.md` and parent-issue decisions the specification was checked against, and states any conflict found, resolved or intentionally superseded (a supersession comes with its own ADR PR).
 - [ ] **Delegated to the tech lead** lists what refinement may decide on its own, such as slicing, technical approach and ordering. Everything not listed and not already decided is a product question.
 - [ ] **Dependencies** on other Epics or external work are listed.
+- [ ] **Pre-mortem** names the risks that could make the Epic fail, each with a mitigation or the reason it is accepted, and the lesson files read. A mitigation that changes scope is a PO decision recorded under Decisions. Specs merged before this section existed are exempt from the heading (a fixed list in `scripts/spec-check`); every later spec needs it, and `scripts/spec-check` checks the heading. An exempt spec may gain a Pre-mortem without a code change, and the list takes no new entries.
 - [ ] **Open questions: none.** Every question is answered under Decisions or delegated.
 
 The section headings and an empty Open Questions section are checked by `scripts/spec-check`, which `/spec` runs on the pushed `spec.md`. The rest is checked by the PO and the Analyst in the spec session before the PR is opened.
@@ -29,7 +30,7 @@ The section headings and an empty Open Questions section are checked by `scripts
 | Feature (`F1.1`) | Refinement | Capability | At least one Epic criterion |
 | Story, Task, Bug | Refinement, just-in-time | Testable behavior | At least one Feature criterion |
 
-Every Epic criterion is covered by at least one Feature criterion. A criterion with no parent adds scope and is not allowed (ADR-009). `scripts/criteria-check --epic <n>` checks that every Epic criterion is covered and every Feature, Story, Task and Bug criterion names its parent.
+Every Epic criterion is covered by at least one Feature criterion. A criterion with no parent adds scope and is not allowed (ADR-009). `scripts/criteria-check --epic <n>` checks that every Epic criterion is covered and every Feature, Story, Task and Bug criterion names its parent. Closed issues created before 2026-11-07 that carry no criterion ids are skipped (ADR-019), and the Epic body's coverage table traces an Epic criterion that only those issues delivered (ADR-018).
 
 ## Changing a Spec
 

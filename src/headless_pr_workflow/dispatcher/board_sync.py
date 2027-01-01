@@ -1,22 +1,21 @@
-"""Board writer: ``hpw dispatcher status sync`` (issue #476, ADR-010, ADR-014).
+"""Board writer: ``hpw dispatcher status sync`` (issue #476, ADR-010, ADR-014)."""
 
-Writes the status that the rule of ``status.py`` derives to every board item whose Status differs, and keeps
-the progress section of each open Epic issue current. It is the only code that writes board status. Board
-writes go through ``write_board_status`` (write, read back, retry); the only other write is the Epic body edit,
-read back. No label, comment or other issue is written.
-
-Result words and exit codes: ``synced`` (0: every difference written and verified, or none), ``dry-run`` (0),
-``failed`` (1: at least one board or Epic-body write failed), ``unreadable`` (3: a read failed, nothing written).
-"""
+# Writes the status that the rule of ``status.py`` derives to every board item whose Status differs, and keeps
+# the progress section of each open Epic issue current. It is the only code that writes board status. Board
+# writes go through ``write_board_status`` (write, read back, retry); the only other write is the Epic body edit,
+# read back. No label, comment or other issue is written.
+#
+# Result words and exit codes: ``synced`` (0: every difference written and verified, or none), ``dry-run`` (0),
+# ``failed`` (1: at least one board or Epic-body write failed), ``unreadable`` (3: a read failed, nothing written).
 
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from .facts import KNOWN_TYPES, STORY_TYPES, _FEATURE_GROUP, _PARENT_EPIC
+from .facts import STORY_TYPES, _FEATURE_GROUP, _PARENT_EPIC
 from .gateway import Gateway, GatewayError, mask_tokens
+from .rate_limit import report as rate_limit_report
 from .status import _kind, derive_status, read_status
 from .write import DEFAULT_ATTEMPTS, Result, Settings, log, write_board_status
 
@@ -121,19 +120,10 @@ def sync_board(gateway: Gateway, repo: str, *, epic: int | None = None, attempts
 def _log_rate_limit(gateway: Gateway, exc: GatewayError) -> None:
     """One ``[RATE LIMIT]`` line when a read failed because the rate limit is used up (issue #660)."""
 
-    if "rate limit" not in str(exc).lower():
-        return
     step = re.search(r"read (?:open|closed) issues|read open pull requests", str(exc))
-    reset = "unknown"
-    reader = getattr(gateway, "rate_limit_reset", None)
-    if callable(reader):
-        try:
-            epoch = reader()
-            if isinstance(epoch, int):
-                reset = datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        except Exception:  # the reset time is a courtesy: a failed read must not hide the rate limit
-            pass
-    log(f"[RATE LIMIT] {step.group(0) if step else exc.step}: GitHub API rate limit used up; resets {reset}")
+    line = rate_limit_report(gateway, step.group(0) if step else exc.step, str(exc))
+    if line:
+        log(line)
 
 
 def _result(result: str, corrections: list, skipped: list, progress: list, dry_run: bool, error: str | None) -> Result:
@@ -162,8 +152,7 @@ def _sync(gateway: Gateway, only_epic: int | None, attempts: int, dry_run: bool,
         if card.number is None:
             continue  # a draft or a pull request: not touched
         on_board.add(card.number)
-        kinds = [label.split(":", 1)[1] for label in card.labels if label.startswith("type:")]
-        kind = next((k for k in kinds if k in KNOWN_TYPES), None)
+        kind = (by_number.get(card.number) or {}).get("type")  # the issue's type: a card carries no native type (#1086)
         if kind is None or card.number not in scope:
             continue
         if card.state == "closed":
