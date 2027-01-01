@@ -1,0 +1,36 @@
+{
+  "issue": 1200,
+  "epic": 735,
+  "spec_url": "https://github.com/LauraMardones/headless-pr-workflow/blob/f9a895012f11ec4ee429130deab11088838fdd9b/specs/735-code-atlas/spec.md",
+  "criterion": {
+    "id": "E2",
+    "wording": "A pull request cannot merge when a code, script or test file has no description at its top, or when a map does not match the files."
+  },
+  "covered_conditions": [
+    {
+      "id": "C1",
+      "text": "a pull request adds a code file under src/ with no description at its top"
+    }
+  ],
+  "required_behaviours": [
+    {
+      "id": "R1",
+      "condition": "C1",
+      "requires": "the required pytest check fails",
+      "observed": "the required pytest check passes"
+    }
+  ],
+  "requested_behaviours": [
+    {
+      "id": "Q1",
+      "behaviour": "the required pytest check fails",
+      "restores": "R1"
+    }
+  ],
+  "changed_paths": [
+    "src/headless_pr_workflow/atlas.py",
+    "tests/test_atlas.py"
+  ],
+  "home_epic": 735,
+  "working_title": "Atlas check for undescribed files"
+}
