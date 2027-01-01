@@ -112,7 +112,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_notify.py`](test_dispatcher_notify.py) — The decision-blocker and PO-blocker notification rule (issue #771, Epic #519, Feature #526). (595 lines)
 - [`test_dispatcher_notify_retry.sh`](test_dispatcher_notify_retry.sh) — Checks the retry of PO-action Slack notifications by dispatcher-notify-retry.sh. (641 lines)
 - [`test_dispatcher_notify_unblock_entry.py`](test_dispatcher_notify_unblock_entry.py) — The alert retry asks the one PO ``/unblock`` rule (issue #1121). (140 lines)
-- [`test_dispatcher_notify_weekly_delivery.py`](test_dispatcher_notify_weekly_delivery.py) — The ``Delivery:`` line of a catch-all sort blocker and the ``decision_blocker`` event (issue #1172, Feature #1162 → F18.1, F18.2). (268 lines)
+- [`test_dispatcher_notify_weekly_delivery.py`](test_dispatcher_notify_weekly_delivery.py) — The ``Delivery:`` line of a catch-all sort blocker and the ``decision_blocker`` event (issue #1172, Feature #1162 → F18.1, F18.2). (274 lines)
 - [`test_dispatcher_open_blocker_entries.py`](test_dispatcher_open_blocker_entries.py) — Every place reads a Blocked Declaration as the open-blocker rule does (issue #1122, Feature #525 → F1.2, F1.4). (220 lines)
 - [`test_dispatcher_orchestration_matrix.py`](test_dispatcher_orchestration_matrix.py) — Scenario matrix of the dispatcher's orchestration today (issue #680 AC 1 and AC 2, Feature #526). (616 lines)
 - [`test_dispatcher_parity_codex.py`](test_dispatcher_parity_codex.py) — Parity baseline for the Codex and usage rules (issue #583, Epic #519, Feature #525). (368 lines)
