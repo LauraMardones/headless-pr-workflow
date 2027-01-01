@@ -48,3 +48,10 @@ def test_find_command_returns_catalog_entry():
     assert command is not None
     assert command.layer == "core"
     assert command.command_type == "hard-gate"
+
+
+def test_catch_all_m1_is_a_registered_report():
+    command = find_command("catch-all-m1")
+
+    assert command is not None
+    assert (command.command_type, command.status) == ("report", "implemented")
