@@ -31,10 +31,11 @@ Out:
 
 ## Decisions
 
-### <Decision title>
+### Up to 3 fix rounds after the Tech Lead's choice — 2027-01-01 (PO)
 
-**Chosen:** <…>
-**Rejected:** <alternative> — <why>
+**Chosen:** After the Tech Lead session's choice, the PR gets up to as many new fix rounds as `CODEX_FIX_ROUND_MAX` (3 by default). The PR moves on as soon as its review is clean. The Tech Lead session runs once per PR. If Blocker findings remain after these rounds, the dispatcher stops and waits for the PO, as today. There is no new setting, and the default of `CODEX_FIX_ROUND_MAX` does not change.
+**Rejected:** One round, as #1083 proposes — of the 5 PRs that just continued after their first limit stop, only 1 was clean after one more round.
+**Rejected:** Up to 2 rounds — 2 of the same 5 PRs were clean by then, against 3 of 5 with up to 3 rounds.
 
 ## Checked Against
 
