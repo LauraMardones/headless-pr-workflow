@@ -242,6 +242,15 @@ def test_an_open_epic_is_a_decision(tmp_path, repo, github, capsys) -> None:
     assert output["reasons"] == ["Epic #735 is not closed (state: open)"]
 
 
+def test_a_failed_read_of_the_epic_state_is_a_decision(tmp_path, repo, github, capsys, monkeypatch) -> None:
+    def fail(self, repo_name, number):
+        raise RuntimeError("HTTP 502")
+
+    monkeypatch.setattr(catch_all_m1.LocalReaders, "epic_state", fail)
+    output = _decision(tmp_path, repo, _facts("restoring.json", repo["pin"]), capsys)
+    assert output["reasons"] == ["the state of Epic #735 is unreadable: HTTP 502"]
+
+
 def test_an_unreadable_pin_is_a_decision(tmp_path, repo, github, capsys) -> None:
     output = _decision(tmp_path, repo, _facts("restoring.json", "0" * 40), capsys)
     assert any(r.startswith(f"the spec at the pinned commit {'0' * 12} is unreadable") for r in output["reasons"])
