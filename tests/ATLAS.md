@@ -122,7 +122,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_parity_review_loop.py`](test_dispatcher_parity_review_loop.py) — Parity baseline for the review-loop, fix-round and marker rules (issue #582, Epic #519, Feature #525). (876 lines)
 - [`test_dispatcher_parity_review_loop_entries_fix_round.py`](test_dispatcher_parity_review_loop_entries_fix_round.py) — Entry-equivalence tests of the one fix-round rule (#652) and the conflict round (#683). (192 lines)
 - [`test_dispatcher_parity_review_loop_entries_hand_off_routing.py`](test_dispatcher_parity_review_loop_entries_hand_off_routing.py) — Entry-equivalence tests of the pending hand-off rule (#648) and the review-loop routing rules (#709). (193 lines)
-- [`test_dispatcher_placement.py`](test_dispatcher_placement.py) — The weekly placement rule (#1170, Feature #1162, Epic #530 E14): waiting rows, due, list text, replies and record texts. (476 lines)
+- [`test_dispatcher_placement.py`](test_dispatcher_placement.py) — The weekly placement rule (#1170, Feature #1162, Epic #530 E14): waiting rows, due, list text, replies and record texts. (479 lines)
 - [`test_dispatcher_po_blocker_notify.py`](test_dispatcher_po_blocker_notify.py) — The po_blocker actionable Slack event (issue #359). (447 lines)
 - [`test_dispatcher_po_login_env.py`](test_dispatcher_po_login_env.py) — The dispatcher workflow gives the facts readers the PO login (issue #546). (157 lines)
 - [`test_dispatcher_po_unblock_rule.py`](test_dispatcher_po_unblock_rule.py) — One reading of the PO's ``/unblock`` for every Python module (issue #1119, Feature #525 → F1.2, F1.4, F1.5). (273 lines)

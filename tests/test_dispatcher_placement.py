@@ -448,6 +448,9 @@ def test_module_opens_no_file_network_or_program_and_reads_no_clock():
     assert imported <= set(sys.stdlib_module_names), imported
 
 
+READ_ONLY_CALLERS = {"scripts/placement-replay"}  # the counting tool of #1174 applies the due rule and writes nothing
+
+
 def test_no_caller_in_src_scripts_or_workflows():
     pattern = re.compile(r"dispatcher[./]placement\b|from \.placement\b|from \. import .*\bplacement\b|import placement\b")
     callers = []
@@ -456,7 +459,7 @@ def test_no_caller_in_src_scripts_or_workflows():
             if path.is_file() and path != MODULE and path.suffix in suffixes and "__pycache__" not in path.parts:
                 if pattern.search(path.read_text(errors="ignore")):
                     callers.append(str(path.relative_to(ROOT)))
-    assert callers == []
+    assert sorted(set(callers) - READ_ONLY_CALLERS) == []
 
 
 def _untrusted(body: str):
