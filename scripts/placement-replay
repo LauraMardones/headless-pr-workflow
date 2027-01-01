@@ -25,7 +25,8 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from headless_pr_workflow.catch_all import CATCH_ALL_FEATURE  # noqa: E402
-from headless_pr_workflow.dispatcher import facts, implement_answer, placement  # noqa: E402
+from headless_pr_workflow.dispatcher import facts, implement_answer  # noqa: E402
+from headless_pr_workflow.dispatcher import placement  # noqa: E402
 from headless_pr_workflow.dispatcher.facts import _Facts  # noqa: E402
 from headless_pr_workflow.dispatcher.gateway import GatewayError, GhGateway  # noqa: E402
 from headless_pr_workflow.dispatcher.session_blocker import placement_answers  # noqa: E402
