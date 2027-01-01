@@ -1,0 +1,236 @@
+{
+  "repos/LauraMardones/headless-pr-workflow/issues/538/comments": [
+    {
+      "id": 1,
+      "user": {
+        "login": "hpw-automation[bot]",
+        "type": "Bot"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-08T06:00:00Z",
+      "body": "<!-- hpw:placement-list week=2021-W10 issues=101,102 -->\n## Placement questions, week 2021-W10\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-1"
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/issues?state=open": [
+    {
+      "number": 101,
+      "title": "Finding 101",
+      "state": "open",
+      "body": "Feature group: #538 Feature: Catch-all",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/101"
+    },
+    {
+      "number": 102,
+      "title": "Finding 102",
+      "state": "open",
+      "body": "Feature group: #538 Feature: Catch-all",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/102"
+    },
+    {
+      "number": 103,
+      "title": "Finding 103",
+      "state": "open",
+      "body": "Feature group: #900 Feature: placed elsewhere after its sort",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/103"
+    },
+    {
+      "number": 104,
+      "title": "Finding 104",
+      "state": "open",
+      "body": "### Catch-all sort \u2014 2021-03-07\nMaintenance: allowed, no question.\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/104",
+      "updated_at": "2021-03-07T10:00:00Z"
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/issues?state=closed": [
+    {
+      "number": 105,
+      "title": "Finding 105",
+      "state": "closed",
+      "body": "Feature group: #538 Feature: Catch-all",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/105"
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/issues/101/comments": [
+    {
+      "id": 4,
+      "user": {
+        "login": "hpw-automation[bot]",
+        "type": "Bot"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-05T10:00:00Z",
+      "body": "## Blocked Declaration\nType: decision\nDeclared by: Tech Lead (catch-all sort)\nBlocks: #101\nQuestion: Where does finding 101 belong?\nOptions:\na) Epic #504 \u2014 new Feature\nb) Close as not planned\nRecommendation: a\nDelivery: weekly list\nNext step a: run `/spec 504` in Claude Code or Codex; then the PO merges the spec PR and the next `/refine 101` resumes.\nNext step b: reply `/unblock` on #101 on GitHub; then the issue is closed.\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-4"
+    },
+    {
+      "id": 5,
+      "user": {
+        "login": "hpw-automation[bot]",
+        "type": "Bot"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-05T10:00:01Z",
+      "body": "## Session Summary\nCommand: catch-all-sort\nIssue / PR: #101\nCatch-all sort: decision general-line\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-5"
+    },
+    {
+      "id": 6,
+      "user": {
+        "login": "hpw-automation[bot]",
+        "type": "Bot"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-10T09:00:00Z",
+      "body": "## Session Summary\nCommand: refine\nIssue / PR: #101\nChecks run: refine-check \u2014 pass\nBlockers: none\nNext action: Ready for implementation\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-6"
+    },
+    {
+      "id": 2,
+      "user": {
+        "login": "hpw-automation[bot]",
+        "type": "Bot"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-09T08:00:00Z",
+      "body": "<!-- hpw:placement-answer reply=5 issue=101 -->\n## Placement answer\n\nReply: https://github.com/LauraMardones/headless-pr-workflow/issues/538#issuecomment-5\nAnswered by: @LauraMardones\nQuoted line: `#101: Decision a`\nDecision a\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-2"
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/issues/102/comments": [
+    {
+      "id": 7,
+      "user": {
+        "login": "hpw-automation[bot]",
+        "type": "Bot"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-05T11:00:00Z",
+      "body": "## Blocked Declaration\nType: decision\nDeclared by: Tech Lead (catch-all sort)\nBlocks: #102\nQuestion: Where does finding 102 belong?\nOptions:\na) Epic #504 \u2014 new Feature\nb) Close as not planned\nRecommendation: a\nDelivery: weekly list\nNext step a: run `/spec 504` in Claude Code or Codex; then the PO merges the spec PR and the next `/refine 102` resumes.\nNext step b: reply `/unblock` on #102 on GitHub; then the issue is closed.\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-7"
+    },
+    {
+      "id": 8,
+      "user": {
+        "login": "hpw-automation[bot]",
+        "type": "Bot"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-09T12:00:00Z",
+      "body": "## Session Summary\nCommand: refine\nIssue / PR: #102\nChecks run: refine-check \u2014 fail\nBlockers: waits for the spec\nNext action: review and merge the spec PR #9\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-8"
+    },
+    {
+      "id": 9,
+      "user": {
+        "login": "hpw-automation[bot]",
+        "type": "Bot"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-11T09:00:00Z",
+      "body": "## Session Summary\nCommand: refine\nIssue / PR: #102\nChecks run: refine-check \u2014 pass\nBlockers: none\nNext action: Ready for implementation\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-9"
+    },
+    {
+      "id": 3,
+      "user": {
+        "login": "hpw-automation[bot]",
+        "type": "Bot"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-09T08:05:00Z",
+      "body": "<!-- hpw:placement-answer reply=6 issue=102 -->\n## Placement answer\n\nReply: https://github.com/LauraMardones/headless-pr-workflow/issues/538#issuecomment-6\nAnswered by: @LauraMardones\nQuoted line: `#102: Decision a`\nDecision a\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-3"
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/issues/103/comments": [
+    {
+      "id": 10,
+      "user": {
+        "login": "hpw-automation[bot]",
+        "type": "Bot"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-06T10:00:00Z",
+      "body": "## Blocked Declaration\nType: decision\nDeclared by: Tech Lead (catch-all sort)\nBlocks: #103\nQuestion: Where does finding 103 belong?\nOptions:\na) Epic #504 \u2014 new Feature\nb) Close as not planned\nRecommendation: a\nDelivery: immediate\nNext step a: reply `/unblock`\nNext step b: reply `/unblock` on #103 on GitHub; then the issue is closed.\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-10"
+    },
+    {
+      "id": 11,
+      "user": {
+        "login": "LauraMardones",
+        "type": "User"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-12T10:00:00Z",
+      "body": "## Placement escalation\nDelivery: immediate\nThe question waited too long.\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-11"
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/issues/105/comments": [
+    {
+      "id": 12,
+      "user": {
+        "login": "hpw-automation[bot]",
+        "type": "Bot"
+      },
+      "author_association": "NONE",
+      "created_at": "2021-03-02T10:00:00Z",
+      "body": "## Blocked Declaration\nType: decision\nDeclared by: Tech Lead (catch-all sort)\nBlocks: #105\nQuestion: Where does finding 105 belong?\nOptions:\na) Epic #504 \u2014 new Feature\nb) Close as not planned\nRecommendation: a\nDelivery: weekly list\nNext step a: x\nNext step b: reply `/unblock` on #105 on GitHub; then the issue is closed.\n",
+      "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-12"
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/pulls/9": {
+    "number": 9,
+    "title": "spec: Epic #504 scope change",
+    "body": "Refs #504",
+    "state": "closed",
+    "merged_at": "2021-03-10T10:00:00Z",
+    "closed_at": "2021-03-10T10:00:00Z",
+    "head": {
+      "sha": "abc"
+    },
+    "merged_by": {
+      "login": "LauraMardones",
+      "type": "User"
+    }
+  },
+  "repos/LauraMardones/headless-pr-workflow/pulls/9/files": [
+    {
+      "filename": "specs/504-slask-out-of-scope-work/spec.md"
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/issues/104/comments": [],
+  "repos/LauraMardones/headless-pr-workflow/issues/101/timeline": [],
+  "repos/LauraMardones/headless-pr-workflow/issues/102/timeline": [],
+  "repos/LauraMardones/headless-pr-workflow/contents/specs": [
+    {
+      "name": "504-slask-out-of-scope-work",
+      "type": "dir"
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/commits?path=specs/504-slask-out-of-scope-work/spec.md": [
+    {
+      "sha": "c9",
+      "commit": {
+        "committer": {
+          "date": "2021-03-10T09:59:59Z"
+        }
+      }
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/commits/c9/pulls": [
+    {
+      "number": 9,
+      "title": "spec: Epic #504 scope change",
+      "body": "Refs #504",
+      "state": "closed",
+      "merged_at": "2021-03-10T10:00:00Z",
+      "closed_at": "2021-03-10T10:00:00Z",
+      "head": {
+        "sha": "abc"
+      }
+    }
+  ]
+}

@@ -1,0 +1,200 @@
+{
+  "description": "The 15 placement stops of 2026-12-24..31 (decision blockers 'where does the finding belong', found on GitHub: #1032 #1048 #1050 #1063 #1083 #1088 #1095 #1101 #1107 #1115 #1120 #1145 #1146 #1147 #1148). spec_versions is the last commit of specs/530-standing-slask-epic/spec.md before the blocker. scope_change marks an answer whose chosen option names /spec.",
+  "cases": [
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1032",
+      "blocker_at": "2026-12-25T12:36:48Z",
+      "spec_versions": {
+        "530": "3f7ea80"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": "2026-12-25T12:42:12Z",
+      "scope_change": true,
+      "refinement_passed_at": "2026-12-25T21:48:18Z",
+      "spec_pr_merged_at": "2026-12-25T20:54:15Z"
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1048",
+      "blocker_at": "2026-12-26T08:14:24Z",
+      "spec_versions": {
+        "530": "3f7ea80"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": "2026-12-26T19:59:02Z",
+      "scope_change": true,
+      "refinement_passed_at": "2026-12-28T11:33:44Z",
+      "spec_pr_merged_at": "2026-12-27T19:24:11Z"
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1050",
+      "blocker_at": "2026-12-26T12:38:14Z",
+      "spec_versions": {
+        "530": "3f7ea80"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": "2026-12-27T13:38:29Z",
+      "scope_change": true,
+      "refinement_passed_at": null,
+      "spec_pr_merged_at": null
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1063",
+      "blocker_at": "2026-12-27T13:42:32Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": "2026-12-27T13:44:50Z",
+      "scope_change": true,
+      "refinement_passed_at": "2026-12-27T22:58:34Z",
+      "spec_pr_merged_at": "2026-12-27T20:18:56Z"
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1083",
+      "blocker_at": "2026-12-27T20:24:36Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": null,
+      "scope_change": false,
+      "refinement_passed_at": null,
+      "spec_pr_merged_at": null
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1088",
+      "blocker_at": "2026-12-27T22:19:49Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": null,
+      "scope_change": false,
+      "refinement_passed_at": null,
+      "spec_pr_merged_at": null
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1095",
+      "blocker_at": "2026-12-28T08:03:45Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": "2026-12-28T08:18:06Z",
+      "scope_change": true,
+      "refinement_passed_at": "2026-12-28T10:45:45Z",
+      "spec_pr_merged_at": "2026-12-28T08:38:49Z"
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1101",
+      "blocker_at": "2026-12-28T08:51:26Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": "2026-12-28T08:52:38Z",
+      "scope_change": true,
+      "refinement_passed_at": "2026-12-31T13:14:08Z",
+      "spec_pr_merged_at": "2026-12-28T10:34:27Z"
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1107",
+      "blocker_at": "2026-12-28T09:58:38Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": "2026-12-28T10:38:13Z",
+      "scope_change": false,
+      "refinement_passed_at": "2026-12-28T17:07:06Z",
+      "spec_pr_merged_at": null
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1115",
+      "blocker_at": "2026-12-28T11:08:08Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": "2026-12-28T11:11:42Z",
+      "scope_change": false,
+      "refinement_passed_at": "2026-12-28T17:19:23Z",
+      "spec_pr_merged_at": null
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1120",
+      "blocker_at": "2026-12-28T17:13:25Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": null,
+      "scope_change": false,
+      "refinement_passed_at": null,
+      "spec_pr_merged_at": null
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1145",
+      "blocker_at": "2026-12-29T10:22:28Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": "2026-12-29T11:00:05Z",
+      "scope_change": false,
+      "refinement_passed_at": "2026-12-29T11:04:32Z",
+      "spec_pr_merged_at": null
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1146",
+      "blocker_at": "2026-12-31T12:51:44Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": "2026-12-31T16:32:50Z",
+      "scope_change": true,
+      "refinement_passed_at": null,
+      "spec_pr_merged_at": null
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1147",
+      "blocker_at": "2026-12-31T13:01:02Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": "2026-12-31T16:50:22Z",
+      "scope_change": true,
+      "refinement_passed_at": null,
+      "spec_pr_merged_at": null
+    },
+    {
+      "issue": "https://github.com/LauraMardones/headless-pr-workflow/issues/1148",
+      "blocker_at": "2026-12-31T13:06:54Z",
+      "spec_versions": {
+        "530": "cde1ab8"
+      },
+      "urgency": "routine",
+      "urgency_reason": "A placement question about where a finding belongs; no security risk, data loss, outage or stopped work is named in the blocker.",
+      "answered_at": null,
+      "scope_change": false,
+      "refinement_passed_at": null,
+      "spec_pr_merged_at": null
+    }
+  ]
+}

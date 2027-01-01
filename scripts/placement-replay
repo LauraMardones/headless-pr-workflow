@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""Count the PO's placement interruptions: replay the 15 stops of 24-31 December 2026, or report a period (issue #1174)."""
+
+# Usage:
+#   scripts/placement-replay --replay <fixture> [--json]
+#   scripts/placement-replay --since <YYYY-MM-DD> [--repo <owner/repo>] [--json]
+#
+# Read-only: it writes nothing to GitHub, the board or the repository, and queues no event. The delivery rules are read
+# from ``placement.py`` (``iso_week``, ``week_due_at``, ``is_due``), never copied. Exit 0 targets met, 1 a target missed
+# (more than seven interruptions in a replay, or a scope case), 2 unreadable input (nothing is guessed).
+# See docs/commands/placement-replay.md.
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from headless_pr_workflow.catch_all import CATCH_ALL_FEATURE  # noqa: E402
+from headless_pr_workflow.dispatcher import facts, implement_answer  # noqa: E402
+from headless_pr_workflow.dispatcher import placement  # noqa: E402
+from headless_pr_workflow.dispatcher.facts import _Facts  # noqa: E402
+from headless_pr_workflow.dispatcher.gateway import GatewayError, GhGateway  # noqa: E402
+from headless_pr_workflow.dispatcher.session_blocker import placement_answers  # noqa: E402
+
+DEFAULT_REPO = "LauraMardones/headless-pr-workflow"
+TARGET = 7
+CASES = 15
+REMINDER_AFTER = timedelta(hours=120)
+URGENT = ("security", "data-loss", "outage", "work-in-progress")
+REQUIRED = ("issue", "blocker_at", "spec_versions", "urgency", "urgency_reason", "answered_at", "scope_change",
+            "refinement_passed_at", "spec_pr_merged_at")
+TIME_FIELDS = ("blocker_at", "answered_at", "refinement_passed_at", "spec_pr_merged_at", "pr_closed_at")
+STAND_IN = ("reminder stand-in until #1163 delivers: a delivered row unanswered more than 120 hours after the first list "
+            "that named it is due; all rows due on one UTC day give one combined reminder")
+NOT_DELIVERED = "not delivered"
+_ISSUE_NUMBER = re.compile(r"/issues/(\d+)\b")
+_SORT_ENTRY = re.compile(r"^(?:###[ \t]+)?Catch-all sort\b", re.M)
+
+
+class Unreadable(Exception):
+    pass
+
+
+def _time(text: Any, what: str) -> datetime:
+    moment = placement.parse_time(text)
+    if moment is None:
+        raise Unreadable(f"{what} is not a time: {text!r}")
+    return moment.astimezone(timezone.utc)
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _number(link: str) -> int:
+    match = _ISSUE_NUMBER.search(link)
+    if not match:
+        raise Unreadable(f"issue is not an issue link: {link!r}")
+    return int(match.group(1))
+
+
+# ── replay ───────────────────────────────────────────────────────────────────
+
+
+def read_fixture(path: str) -> list[dict[str, Any]]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Unreadable(f"cannot read the fixture {path}: {exc}") from None
+    cases = data.get("cases") if isinstance(data, dict) else None
+    if not isinstance(cases, list) or len(cases) != CASES:
+        raise Unreadable(f"the fixture must hold exactly {CASES} cases, it holds {len(cases) if isinstance(cases, list) else 'none'}")
+    out = []
+    for index, case in enumerate(cases, 1):
+        if not isinstance(case, dict):
+            raise Unreadable(f"case {index} is not an object")
+        missing = [key for key in REQUIRED if key not in case]
+        if missing:
+            raise Unreadable(f"case {index} lacks the field(s) {', '.join(missing)}")
+        if case["urgency"] != "routine" and case["urgency"] not in URGENT:
+            raise Unreadable(f"case {index} has the urgency {case['urgency']!r}")
+        parsed = dict(case)
+        parsed["number"] = _number(str(case["issue"]))
+        for key in TIME_FIELDS:
+            parsed[key] = _time(case[key], f"case {index} {key}") if case.get(key) is not None else None
+        if parsed["blocker_at"] is None:
+            raise Unreadable(f"case {index} has no blocker_at")
+        out.append(parsed)
+    return out
+
+
+def _listing_time(sorted_at: datetime) -> datetime:
+    due = placement.week_due_at(sorted_at)
+    return due if sorted_at < due else placement.week_due_at(sorted_at + timedelta(days=7))
+
+
+def replay_timeline(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    groups: dict[datetime, list[dict[str, Any]]] = {}
+    for case in cases:
+        events.append({"at": case["blocker_at"], "kind": "sort", "issues": [case["number"]], "counted": False})
+        if case["urgency"] != "routine":
+            events.append({"at": case["blocker_at"], "kind": "immediate", "issues": [case["number"]], "counted": True,
+                           "reason": f"{case['urgency']}: {case['urgency_reason']}"})
+        else:
+            groups.setdefault(_listing_time(case["blocker_at"]), []).append(case)
+    lists: list[dict[str, Any]] = []
+    listed: dict[int, datetime] = {}
+    for at in sorted(groups):
+        rows = groups[at]  # the PO answers at the list, so a case answered earlier in history still counts in it
+        numbers = tuple(sorted(c["number"] for c in rows))
+        due = placement.is_due(at, rows, lists)  # type: ignore[arg-type]  # only the row count is read
+        if not due["due"]:
+            continue
+        lists.append({"week": due["week"], "issues": numbers, "created_at": at.isoformat()})
+        events.append({"at": at, "kind": "list", "issues": list(numbers), "counted": True, "week": due["week"]})
+        listed.update({n: at for n in numbers})
+    due_by_day: dict[Any, list[tuple[datetime, int]]] = {}
+    for case in cases:
+        first = listed.get(case["number"])
+        if first is None:
+            continue
+        due_at = first + REMINDER_AFTER
+        if case["answered_at"] is None or case["answered_at"] > due_at:
+            due_by_day.setdefault(due_at.date(), []).append((due_at, case["number"]))
+    for rows in due_by_day.values():
+        events.append({"at": min(at for at, _ in rows), "kind": "reminder", "issues": sorted(n for _, n in rows),
+                       "counted": True, "reason": STAND_IN})
+    return sorted(events, key=lambda e: (e["at"], e["kind"] != "sort", e["kind"]))
+
+
+def replay_scope(cases: list[dict[str, Any]]) -> list[str]:
+    out = []
+    for case in cases:
+        entered = [t for t in (case["refinement_passed_at"], case.get("pr_closed_at")) if t is not None]
+        merged = case["spec_pr_merged_at"]
+        if case["scope_change"] and entered and (merged is None or merged > min(entered)):
+            out.append(str(case["issue"]))
+    return out
+
+
+def run_replay(path: str) -> dict[str, Any]:
+    cases = read_fixture(path)
+    timeline = replay_timeline(cases)
+    counts = {kind: sum(1 for e in timeline if e["counted"] and e["kind"] == kind) for kind in ("list", "immediate", "reminder")}
+    counts["total"] = sum(counts.values())
+    scope = replay_scope(cases)
+    missed = ([f"{counts['total']} interruptions, more than {TARGET}"] if counts["total"] > TARGET else [])
+    missed += ["scope entered without a PO-merged spec PR"] if scope else []
+    return {"mode": "replay", "source_links": [str(c["issue"]) for c in cases], "stand_in": STAND_IN, "interruptions": counts,
+            "timeline": [{**e, "at": _stamp(e["at"])} for e in timeline], "scope_without_spec_pr": scope,
+            "result": "fail" if missed else "pass", "missed": missed}
+
+
+# ── report ───────────────────────────────────────────────────────────────────
+
+
+def _touched_since(issue: dict[str, Any], start: datetime) -> bool:
+    """An issue last updated before the period has no event in it; an issue with no ``updated_at`` is read."""
+
+    updated = placement.parse_time(issue.get("updated_at"))
+    return updated is None or updated >= start
+
+
+_SORT_ENTRY_DATE = re.compile(r"^###[ \t]+Catch-all sort[ \t]+[—-][ \t]+(\d{4}-\d{2}-\d{2})\b", re.M)
+
+
+def _body_sorted_in_period(body: str, start: datetime, now: datetime) -> bool:
+    """Whether the body carries a dated sort entry written in the period; an entry of any other date is earlier work."""
+
+    for day in _SORT_ENTRY_DATE.findall(body):
+        when = placement.parse_time(f"{day}T00:00:00Z")
+        if when is not None and start.replace(hour=0, minute=0, second=0, microsecond=0) <= when <= now:
+            return True
+    return False
+
+
+# Scope check. Each entry of scope is judged by the facts at that moment, so nothing that happens later changes the verdict:
+#   choice    the PO's answer to a sort blocker: a ``## Placement answer`` that lifts it, or the PO's own ``Decision <letter>``
+#             on the issue. It holds until the next different choice; the same choice given again is one choice.
+#   entry     the first passing refinement or merged closing PR while a choice whose next step names ``/spec`` holds.
+#   approval  a spec PR of the chosen Epic that the PO merged no later than the entry. A spec PR the refinement waits for by
+#             number decides alone unless it was closed without a merge; an unreadable fact ends the run (exit 2), it is never "no approval".
+
+
+@dataclass(frozen=True)
+class Choice:
+    at: datetime
+    blocker_at: datetime
+    letter: str
+    scope: bool
+    epic: int | None  # of ``/spec <epic>``; ``None`` for a new Epic, which the PO's ``Home: #<epic>`` names later
+
+
+_HOME = re.compile(r"^[ \t]*Home:[ \t]*#(\d+)\b", re.I | re.M)
+_LETTER = implement_answer._DECISION_LETTER
+# Automation text under the PO's account quotes decisions; it is no reply.
+_NOT_A_REPLY = re.compile(r"<!-- hpw:|^## (?:Blocked Declaration|Session Summary|Placement answer)\b", re.M)
+
+
+def _body(record: dict[str, Any]) -> str:
+    return str(record.get("body") or "")
+
+
+def _at(record: dict[str, Any], key: str = "created_at") -> datetime:
+    return _time(record.get(key), f"{key} of a GitHub record")
+
+
+class ScopeCheck:
+    def __init__(self, gw: GhGateway, trust: _Facts) -> None:
+        self.gw, self.trust = gw, trust
+        self._prs: dict[int, dict[str, Any]] = {}
+        self._epic_prs: dict[int, list[dict[str, Any]]] = {}
+
+    def _list(self, step: str, path: str) -> list[dict[str, Any]]:
+        return self.gw._pages(step, self.gw._run(step, ["api", "--paginate", f"repos/{self.gw.repo}/{path}"]))
+
+    def _by_po(self, comment: dict[str, Any]) -> bool:
+        login = str((comment.get("user") or {}).get("login") or "")
+        return bool(self.trust.po_login) and login == self.trust.po_login and not _NOT_A_REPLY.search(_body(comment))
+
+    def choices(self, comments: list[dict[str, Any]]) -> list[Choice]:
+        """The PO's choices on one issue in time order; ``comments`` are in time order."""
+
+        found: list[Choice] = []
+        for comment in comments:
+            before = [c for c in comments if _at(c) < _at(comment)]
+            letters = {letter.lower() for letter in _LETTER.findall(_body(comment))}
+            if len(letters) != 1:
+                continue  # no choice, or an ambiguous one: nothing applies
+            if self._by_po(comment):
+                blocker = implement_answer.newest_decision_declaration(self.trust, before)
+                if blocker is None or not placement._is_sort_blocker(_body(blocker)):
+                    continue  # the letter answers another decision
+            else:
+                blocker = implement_answer.newest_decision_declaration(
+                    self.trust, [c for c in before if placement._is_sort_blocker(_body(c))])
+                if blocker is None or not any(a is comment for a in placement_answers(comments, blocker)):
+                    continue
+            letter = letters.pop()
+            step = {k.lower(): v for k, v in implement_answer.next_steps(_body(blocker)).items()}.get(letter, "")
+            epic = facts._WAITS_FOR_EPIC.search(step)
+            choice = Choice(_at(comment), _at(dict(blocker)), letter, implement_answer._SPEC_COMMAND.search(step) is not None,
+                            int(epic.group(1)) if epic else None)
+            if not found or (found[-1].blocker_at, found[-1].letter) != (choice.blocker_at, choice.letter):
+                found.append(choice)
+        return found
+
+    def _entries(self, number: int, comments: list[dict[str, Any]]) -> list[datetime]:
+        """Every time the issue passed refinement or a merged PR closed it, in time order."""
+
+        out = []
+        for comment in comments:
+            check = facts._CHECK_RESULT.search(_body(comment)) if self._is_refine_summary(comment) else None
+            if check and check.group(1).lower() == "pass":
+                out.append(_at(comment))
+        # The timeline keeps a closing PR also after the issue is reopened; the issue itself loses ``closed_at`` then.
+        for event in self._list(f"read timeline of #{number}", f"issues/{number}/timeline?per_page=100"):
+            source = (event.get("source") or {}).get("issue") or {}
+            merged_at = (source.get("pull_request") or {}).get("merged_at")
+            repo = (source.get("repository") or {}).get("full_name") or self.gw.repo
+            if (event.get("event") == "cross-referenced" and merged_at and repo.lower() == self.gw.repo.lower()
+                    and facts.closes_issue(_body(source), number)):
+                out.append(_time(merged_at, "merged_at of a closing PR"))
+            elif event.get("event") == "closed" and event.get("commit_id"):  # closed by a commit on main
+                out.append(_at(event))
+        return sorted(out)
+
+    def _is_refine_summary(self, comment: dict[str, Any]) -> bool:
+        return (self.trust.trusted(comment) and "## Session Summary" in _body(comment)
+                and facts._REFINE_COMMAND.search(_body(comment)) is not None)
+
+    def _pr(self, number: int) -> dict[str, Any]:
+        if number not in self._prs:
+            self._prs[number] = self.gw.pull_request(number)
+        return self._prs[number]
+
+    def _merged_by_po(self, number: int) -> bool:
+        return str((self._pr(number).get("merged_by") or {}).get("login") or "") == self.trust.po_login
+
+    def _spec_prs(self, epic: int) -> list[dict[str, Any]]:
+        """The merged PRs that changed the Epic's ``spec.md`` on ``main``; a commit without a PR gives none."""
+
+        if epic not in self._epic_prs:
+            found = {}
+            for name in self.trust.spec_dirs():
+                if not name.startswith(f"{epic}-"):
+                    continue
+                path = f"specs/{name}/spec.md"
+                for commit in self._list(f"read history of {path}", f"commits?path={path}&sha=main&per_page=100"):
+                    for pr in self._list(f"read the PR of {commit['sha']}", f"commits/{commit['sha']}/pulls?per_page=100"):
+                        if pr.get("merged_at"):
+                            found[int(pr["number"])] = pr
+            self._epic_prs[epic] = list(found.values())
+        return self._epic_prs[epic]
+
+    def _approved(self, number: int, choice: Choice, entry: datetime, comments: list[dict[str, Any]]) -> bool:
+        between = [c for c in comments if choice.at <= _at(c) < entry]  # the choice itself may carry the ``Home:`` line
+        epic, home, awaited = choice.epic, None, None
+        for comment in between:
+            if self._by_po(comment) and (match := _HOME.search(_body(comment))):
+                home = int(match.group(1))
+            line = facts._NEXT_ACTION.search(_body(comment)) if self._is_refine_summary(comment) else None
+            if line is None:
+                continue
+            pr, named = facts._WAITS_FOR_PR.search(line.group(1)), facts._WAITS_FOR_EPIC.search(line.group(1))
+            if pr or named:  # a summary that names no spec leaves the wait as it was
+                awaited = int(pr.group(1)) if pr else None
+                epic = epic or (int(named.group(1)) if named else None)
+        epic = home or epic
+        if awaited is not None:
+            record = self._pr(awaited)
+            ended = record.get("merged_at") or record.get("closed_at")
+            if not ended or _time(ended, f"the end of PR #{awaited}") > entry:
+                return False  # still open when scope entered
+            if record.get("merged_at"):  # it decides alone; only one closed without a merge can be replaced below
+                folders = {int(m.group(1)) for f in self.gw.pr_files(awaited) if (m := facts._SPEC_FOLDER.match(f))}
+                return self._merged_by_po(awaited) and bool(folders) and (epic is None or epic in folders)
+        for pr in self._spec_prs(epic) if epic is not None else []:
+            merged = _at(pr, "merged_at")
+            # The PO may merge the spec PR before answering; between the question and the answer it must name the issue, since
+            # the Epic's spec can also change for another reason.
+            names_issue = re.search(rf"#{number}\b", f"{pr.get('title')}\n{_body(pr)}") is not None
+            if (merged <= entry and (merged >= choice.at or merged >= choice.blocker_at and names_issue)
+                    and self._merged_by_po(int(pr["number"]))):
+                return True
+        return False
+
+    def unapproved(self, number: int, comments: list[dict[str, Any]]) -> list[datetime]:
+        """When scope entered issue ``number`` without an approved spec, one time per choice."""
+
+        comments = sorted(comments, key=_at)
+        choices = self.choices(comments)
+        if not any(choice.scope for choice in choices):
+            return []
+        entries = self._entries(number, comments)
+        out = []
+        for index, choice in enumerate(choices):
+            until = choices[index + 1].at if index + 1 < len(choices) else None
+            entry = next((e for e in entries if e > choice.at and (until is None or e <= until)), None)
+            if choice.scope and entry is not None and not self._approved(number, choice, entry, comments):
+                out.append(entry)
+        return out
+
+
+def run_report(since: str, repo: str) -> dict[str, Any]:
+    start = _time(f"{since}T00:00:00Z", "--since")
+    now = datetime.now(timezone.utc)
+    gw = GhGateway(repo)
+    trust = placement._Trust(placement.po_login_of(os.environ), ())
+    trust.gw = gw  # type: ignore[assignment]  # the scope check reads the spec folders
+    in_period = lambda c: start <= (placement.parse_time(c.get("created_at")) or start - timedelta(days=1)) <= now  # noqa: E731
+    feature_comments = gw.list_comments(CATCH_ALL_FEATURE)
+    lists = [item for item in placement.list_comments(feature_comments, po_login=trust.po_login) if in_period(item["comment"])]
+    issues = {int(i["number"]): i for i in gw.list_open_issues() + gw.list_issues_closed_since(_stamp(start))}
+    timeline = [{"at": item["created_at"], "kind": "list", "issues": list(item["issues"])} for item in lists]
+    sorted_issues: set[int] = set()
+    check = ScopeCheck(gw, trust)
+    scope: list[str] = []
+    immediate = escalation = 0
+    # A placed finding no longer has the catch-all Feature as its group (the sort rewrites it), so an issue takes part by the
+    # evidence it keeps, never by a current membership: its events are read from its comments, its sort entry also from its body.
+    for number, issue in sorted(issues.items()):
+        if number == CATCH_ALL_FEATURE or not _touched_since(issue, start):
+            continue
+        if _body_sorted_in_period(str(issue.get("body") or ""), start, now):
+            sorted_issues.add(number)
+        comments = gw.list_comments(number)
+        # An answer may be older than the period; the time scope entered decides whether the case belongs to it.
+        scope += [f"#{number}" for at in check.unapproved(number, comments) if start <= at <= now]
+        for comment in comments:
+            body = str(comment.get("body") or "")
+            if not trust.trusted(comment):
+                continue
+            kind = None
+            if not in_period(comment):
+                continue
+            if re.search(rf"^{re.escape(placement.ESCALATION_HEADING)}\b", body, re.M):
+                kind, escalation = "escalation", escalation + 1
+            elif placement._is_sort_blocker(body) and placement._IMMEDIATE.search(body):
+                kind, immediate = "immediate", immediate + 1
+            if kind:
+                timeline.append({"at": comment["created_at"], "kind": kind, "issues": [number]})
+            if _SORT_ENTRY.search(body) or placement._is_sort_blocker(body):
+                sorted_issues.add(number)
+    counts: dict[str, Any] = {"list": len(lists), "immediate": immediate, "escalation": escalation, "reminder": NOT_DELIVERED}
+    counts["total"] = len(lists) + immediate + escalation
+    timeline.sort(key=lambda e: e["at"])
+    return {"mode": "report", "period": {"since": since, "until": _stamp(now)}, "interruptions": counts, "timeline": timeline,
+            "findings_sorted": len(sorted_issues), "scope_without_spec_pr": scope,
+            "result": "fail" if scope else "pass", "missed": ["scope entered without a PO-merged spec PR"] if scope else []}
+
+
+# ── output ───────────────────────────────────────────────────────────────────
+
+
+def render(result: dict[str, Any]) -> str:
+    lines = []
+    if result["mode"] == "replay":
+        lines.append(f"placement replay: {len(result['source_links'])} source cases, in order")
+        lines += [f"  {n}. {link}" for n, link in enumerate(result["source_links"], 1)]
+        lines.append(f"note: {result['stand_in']}")
+    else:
+        period = result["period"]
+        lines.append(f"placement report: {period['since']} to {period['until']}")
+        lines.append("note: kinds the later stories deliver (#1171-#1173) show 0 until they post their comments")
+    lines.append("timeline:")
+    for event in result["timeline"]:
+        issues = ", ".join(f"#{n}" for n in event["issues"])
+        lines.append(f"  {event['at']}  {event['kind']:<10} {issues}" + (f"  ({event['reason']})" if event.get("reason") and event["kind"] != "reminder" else ""))
+    counts = result["interruptions"]
+    by_kind = ", ".join(f"{k} {counts[k]}" for k in counts if k != "total")
+    lines.append(f"interruptions by kind: {by_kind}")
+    lines.append(f"interruptions total: {counts['total']}" + (f" (target at most {TARGET})" if result["mode"] == "replay" else ""))
+    if result["mode"] == "report":
+        lines.append(f"findings sorted: {result['findings_sorted']}")
+    scope = result["scope_without_spec_pr"]
+    lines.append(f"scope entered without a PO-merged spec PR: {len(scope)}")
+    lines += [f"  {item}" for item in scope]
+    lines.append(f"result: {result['result']}" + (f" ({'; '.join(result['missed'])})" if result["missed"] else ""))
+    return "\n".join(lines)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="placement-replay", description="Count the PO's placement interruptions (read-only).")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--replay", metavar="FIXTURE")
+    mode.add_argument("--since", metavar="YYYY-MM-DD")
+    parser.add_argument("--repo", default=DEFAULT_REPO)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
+            raise Unreadable(f"--since is not an ISO date: {args.since!r}")
+        result = run_replay(args.replay) if args.replay else run_report(args.since, args.repo)
+    except Unreadable as exc:
+        print(f"placement-replay: unreadable: {exc}", file=sys.stderr)
+        return 2
+    except GatewayError as exc:
+        print(f"placement-replay: unreadable: GitHub could not be read: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2, default=str) if args.json else render(result))
+    return 1 if result["result"] == "fail" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
