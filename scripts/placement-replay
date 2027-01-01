@@ -161,14 +161,16 @@ def run_replay(path: str) -> dict[str, Any]:
 # ── report ───────────────────────────────────────────────────────────────────
 
 
-def _under_feature(issue: dict[str, Any]) -> bool:
-    match = placement._FEATURE_GROUP.search(str(issue.get("body") or ""))
-    return bool(match) and int(match.group(1)) == CATCH_ALL_FEATURE
+def _touched_since(issue: dict[str, Any], start: datetime) -> bool:
+    """An issue last updated before the period has no event in it; an issue with no ``updated_at`` is read."""
+
+    updated = placement.parse_time(issue.get("updated_at"))
+    return updated is None or updated >= start
 
 
 def _scope_cases(gw: GhGateway, trust: _Facts, answers: list[dict[str, Any]]) -> list[str]:
     cases = []
-    for answer in answers:
+    for answer in sorted(answers, key=lambda c: str(c.get("created_at"))):
         marker = placement._ANSWER_MARKER.search(str(answer.get("body") or ""))
         letter = re.search(r"^Decision ([a-z])\s*$", str(answer.get("body") or ""), re.M | re.I)
         if not marker or not letter:
@@ -206,21 +208,26 @@ def run_report(since: str, repo: str) -> dict[str, Any]:
     in_period = lambda c: start <= (placement.parse_time(c.get("created_at")) or start - timedelta(days=1)) <= now  # noqa: E731
     feature_comments = gw.list_comments(CATCH_ALL_FEATURE)
     lists = [item for item in placement.list_comments(feature_comments, po_login=trust.po_login) if in_period(item["comment"])]
-    answers = [c for c in feature_comments if in_period(c) and trust.trusted(c)
-               and re.search(rf"^{re.escape(placement.ANSWER_HEADING)}\b", str(c.get("body") or ""), re.M)]
     issues = {int(i["number"]): i for i in gw.list_open_issues() + gw.list_issues_closed_since(_stamp(start))}
     timeline = [{"at": item["created_at"], "kind": "list", "issues": list(item["issues"])} for item in lists]
     sorted_issues: set[int] = set()
+    answers: list[dict[str, Any]] = []
     immediate = escalation = 0
+    # A placed finding no longer has the catch-all Feature as its group (the sort rewrites it), so an issue takes part by the
+    # evidence it keeps, never by a current membership: its events are read from its comments, its sort entry also from its body.
     for number, issue in sorted(issues.items()):
-        if not _under_feature(issue):
+        if number == CATCH_ALL_FEATURE or not _touched_since(issue, start):
             continue
+        if _SORT_ENTRY.search(str(issue.get("body") or "")):
+            sorted_issues.add(number)
         for comment in gw.list_comments(number):
             body = str(comment.get("body") or "")
             if not in_period(comment) or not trust.trusted(comment):
                 continue
             kind = None
-            if re.search(rf"^{re.escape(placement.ESCALATION_HEADING)}\b", body, re.M):
+            if re.search(rf"^{re.escape(placement.ANSWER_HEADING)}\b", body, re.M):
+                answers.append(comment)  # the answer record is written on the affected issue (read_replies keys it by issue)
+            elif re.search(rf"^{re.escape(placement.ESCALATION_HEADING)}\b", body, re.M):
                 kind, escalation = "escalation", escalation + 1
             elif placement._is_sort_blocker(body) and placement._IMMEDIATE.search(body):
                 kind, immediate = "immediate", immediate + 1

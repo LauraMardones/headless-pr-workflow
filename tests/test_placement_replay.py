@@ -235,14 +235,23 @@ def test_report_counts_by_kind_findings_sorted_and_the_scope_case(fake):
     result = json.loads(proc.stdout)
     assert proc.returncode == 1, proc.stderr
     assert result["interruptions"] == {"list": 1, "immediate": 1, "escalation": 1, "reminder": "not delivered", "total": 3}
-    assert result["findings_sorted"] == 3
+    assert result["findings_sorted"] == 4  # #104 has a sort entry in its body only; #103 was placed out of the catch-all Feature
     assert result["scope_without_spec_pr"] == ["#101"]  # #102 was refined after its spec PR #9 merged
+
+
+def test_report_reads_answers_from_the_affected_issue_and_counts_a_placed_finding():
+    data = json.loads(REPORT.read_text(encoding="utf-8"))
+    base = "repos/LauraMardones/headless-pr-workflow/"
+    assert not any("placement-answer" in c["body"] for c in data[base + "issues/538/comments"])  # answers live on #101/#102
+    assert any("placement-answer" in c["body"] for c in data[base + "issues/101/comments"])
+    placed = next(i for i in data[base + "issues?state=open"] if i["number"] == 103)
+    assert "#538" not in placed["body"]  # #103 left the catch-all Feature, yet its immediate request and escalation count
 
 
 def test_report_text_prints_not_delivered_and_the_scope_line(fake):
     env, _ = fake
     out = run("--since", "2021-03-03", env=env).stdout
-    assert "reminder not delivered" in out and "findings sorted: 3" in out
+    assert "reminder not delivered" in out and "findings sorted: 4" in out
     assert "scope entered without a PO-merged spec PR: 1" in out and "  #101" in out
 
 
