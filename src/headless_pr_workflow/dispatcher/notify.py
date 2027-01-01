@@ -1,4 +1,4 @@
-"""Whether a decision-blocker, PO-blocker or closure notification is due, and which queued events are drained (issues #771, #772)."""
+"""Whether a decision-blocker, PO-blocker or closure notification is due, and which queued events are drained (issues #771, #772); a weekly catch-all sort blocker is never due (#1172)."""
 
 # The one rule behind the Slack events ``decision_blocker`` and ``po_blocker`` (Epic #519 E1-E3, Feature #526). The Bash
 # shims in ``scripts/dispatcher-invoke.sh`` read the story's comments, ask ``hpw dispatcher notify`` and send only what it
