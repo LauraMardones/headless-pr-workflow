@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from dataclasses import asdict
@@ -12,6 +13,7 @@ from datetime import datetime, timezone
 
 from .approval_check import summarize_approval_check
 from .branch_cleanup import summarize_branch_cleanup
+from . import catch_all_m1
 from .catch_all_issue import CatchAllIssueError, create_catch_all_issue, link_catch_all_issue
 from .catch_all_thread import resolve_catch_all_thread
 from .catalog import COMMANDS, find_command
@@ -783,6 +785,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "next-step":
         return _print_next_step(args, parser)
 
+    if args.command == "catch-all-m1":
+        return _print_catch_all_m1(args)
+
     return _print_scaffold(args.command, args.target, args.json)
 
 
@@ -816,6 +821,26 @@ def _print_catch_all_issue(args: argparse.Namespace, parser: argparse.ArgumentPa
         return fail(str(exc), exc.exit_code)
 
     print(json.dumps(result.as_dict(), indent=2) if args.json else result.human())
+    return 0
+
+
+def _print_catch_all_m1(args: argparse.Namespace) -> int:
+    date = args.date or datetime.now().date().isoformat()
+    try:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+            raise catch_all_m1.FactsError("--date must be YYYY-MM-DD")
+        if not args.target:
+            raise catch_all_m1.FactsError("the facts file is required")
+        try:
+            with open(args.target, encoding="utf-8") as handle:
+                text = handle.read()
+        except OSError as exc:
+            raise catch_all_m1.FactsError(f"the facts file is unreadable: {exc}") from None
+        output = catch_all_m1.run(text, catch_all_m1.LocalReaders(args.repo_root), date, repo=args.repo)
+    except catch_all_m1.FactsError as exc:
+        print(f"catch-all-m1: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(output, indent=2) if args.json else catch_all_m1.human(output))
     return 0
 
 
