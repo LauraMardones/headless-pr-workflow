@@ -130,7 +130,7 @@ def test_parent_relative_path_fails(mod):
 def test_size_checks_skip_for_an_epic(mod):
     issue = make_issue(mod, labels=("type:epic",), title="Epic: x", files=None)
     checks = {c.id: c for c in mod.run_checks(issue, REPO, issue_reader=lambda r, n: issue, labels_reader=lambda r: set(),
-                                               spec_reader=lambda *a: True, test_reader=dict, list_reader=lambda r: [])[1]}
+                                               spec_reader=lambda *a: True, spec_current_reader=lambda *a: ("0" * 40, True), test_reader=dict, list_reader=lambda r: [])[1]}
     assert {checks[i].status for i in ("files_affected", "size_split", "haiku_limit")} == {"skip"}
 
 
@@ -139,6 +139,7 @@ def test_size_failure_reaches_the_exit_code_and_output(mod, monkeypatch, capsys)
     monkeypatch.setattr(mod, "read_issue", lambda repo, number: issue)
     monkeypatch.setattr(mod, "read_repo_labels", lambda repo: {"executor:claude-code-sonnet"})
     monkeypatch.setattr(mod, "spec_exists", lambda *a: True)
+    monkeypatch.setattr(mod, "read_spec_current", lambda repo, path, commit: ("0" * 40, True))
     assert mod.main(["--issue", "5", "--repo", REPO]) == 1
     out = capsys.readouterr().out
     assert "size_split: fail - 11 files exceed 10" in out
@@ -233,7 +234,7 @@ def child(mod, number, *, kind="story", group=None, parent=10, state="OPEN", rea
 def epic_children(mod, issues, *, number=10):
     epic = mod.Issue(number, "Epic: x", "", ("type:epic", "prio:P2"), "OPEN")
     _, checks = mod.run_checks(epic, REPO, issue_reader=lambda r, n: epic, labels_reader=lambda r: set(),
-                               spec_reader=lambda *a: True, test_reader=dict, list_reader=lambda r: issues)
+                               spec_reader=lambda *a: True, spec_current_reader=lambda *a: ("0" * 40, True), test_reader=dict, list_reader=lambda r: issues)
     return {c.id: c for c in checks}["epic_children_have_feature"]
 
 
@@ -266,7 +267,7 @@ def feature_seed(mod, seed):
     issue = mod.Issue(11, "Feature: x", body_text, ("type:feature", "prio:P2"), "OPEN")
     stories = {20: child(mod, 20, group=11), 21: child(mod, 21, group=12), 22: child(mod, 22)}
     _, checks = mod.run_checks(issue, REPO, issue_reader=lambda r, n: stories[n], labels_reader=lambda r: set(),
-                               spec_reader=lambda *a: True, test_reader=dict, list_reader=lambda r: pytest.fail("no list"))
+                               spec_reader=lambda *a: True, spec_current_reader=lambda *a: ("0" * 40, True), test_reader=dict, list_reader=lambda r: pytest.fail("no list"))
     return {c.id: c for c in checks}["epic_children_have_feature"]
 
 
