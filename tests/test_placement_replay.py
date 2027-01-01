@@ -474,7 +474,10 @@ def test_every_order_of_refinement_spec_merge_and_closing_after_an_answer(fake, 
     ([waits_for(8, 9)], [spec_pr(9)], CASE),  # it is still open
     ([waits_for(8, 9)], [spec_pr(9, 11)], CASE),  # it merged after scope entered
     ([waits_for(8, 9)], [spec_pr(9), spec_pr(12, 9)], CASE),  # another change of the spec does not stand in for it
+    ([waits_for(8, 9)], [spec_pr(9, 9, by=BOT), spec_pr(12, 9)], CASE),  # nor when another account merged the awaited one
+    ([waits_for(8, 9)], [spec_pr(9, 9, epic=600), spec_pr(12, 9)], CASE),  # nor when the awaited one changed another spec
     ([waits_for(8, 9)], [spec_pr(9, closed=8), spec_pr(12, 9)], CLEAN),  # closed unmerged and replaced
+    ([waits_for(8, 9)], [spec_pr(9, closed=8), spec_pr(12, 9, by=BOT)], CASE),  # the replacement needs the PO's merge too
     ([waits_for(8, 9)], [spec_pr(9, closed=8)], CASE),  # closed unmerged, no replacement
     ([refined(8, "fail", "run `/spec 504` in Claude Code or Codex")], [spec_pr(9, 9)], CLEAN),
     ([], [spec_pr(9, 8), spec_pr(12, 12)], CLEAN),  # a later change of the same spec never erases the approval

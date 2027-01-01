@@ -189,7 +189,7 @@ def _body_sorted_in_period(body: str, start: datetime, now: datetime) -> bool:
 #             on the issue. It holds until the next different choice; the same choice given again is one choice.
 #   entry     the first passing refinement or merged closing PR while a choice whose next step names ``/spec`` holds.
 #   approval  a spec PR of the chosen Epic that the PO merged no later than the entry. A spec PR the refinement waits for by
-#             number decides alone while it is open; an unreadable fact ends the run (exit 2), it is never "no approval".
+#             number decides alone unless it was closed without a merge; an unreadable fact ends the run (exit 2), it is never "no approval".
 
 
 @dataclass(frozen=True)
@@ -322,10 +322,9 @@ class ScopeCheck:
             ended = record.get("merged_at") or record.get("closed_at")
             if not ended or _time(ended, f"the end of PR #{awaited}") > entry:
                 return False  # still open when scope entered
-            if record.get("merged_at") and self._merged_by_po(awaited):
+            if record.get("merged_at"):  # it decides alone; only one closed without a merge can be replaced below
                 folders = {int(m.group(1)) for f in self.gw.pr_files(awaited) if (m := facts._SPEC_FOLDER.match(f))}
-                if epic in folders or epic is None and folders:
-                    return True
+                return self._merged_by_po(awaited) and bool(folders) and (epic is None or epic in folders)
         for pr in self._spec_prs(epic) if epic is not None else []:
             merged = _at(pr, "merged_at")
             # The PO may merge the spec PR before answering; between the question and the answer it must name the issue, since
