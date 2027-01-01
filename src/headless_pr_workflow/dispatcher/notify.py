@@ -1,4 +1,4 @@
-"""Whether a decision-blocker, PO-blocker or closure notification is due, and which queued events are drained (issues #771, #772)."""
+"""Whether a decision-blocker, PO-blocker or closure notification is due, and which queued events are drained (issues #771, #772); a weekly catch-all sort blocker is never due (#1172)."""
 
 # The one rule behind the Slack events ``decision_blocker`` and ``po_blocker`` (Epic #519 E1-E3, Feature #526). The Bash
 # shims in ``scripts/dispatcher-invoke.sh`` read the story's comments, ask ``hpw dispatcher notify`` and send only what it
@@ -7,6 +7,9 @@
 #
 # - ``scan``: after a failed executor session, the story's newest comment that is a ``## Blocked Declaration`` of
 #   ``Type: decision`` is due. Conflict and dependency blockers never are.
+# - weekly: in both modes, no event is due when the comment the mode picks is a trusted catch-all sort blocker with
+#   ``Delivery: weekly list`` (``placement.is_weekly_sort_blocker``, issue #1172): the weekly placement list delivers it. In
+#   ``scan`` an older declaration is never used instead. Every other decision blocker stays due.
 # - ``open``: after a session that exited 0, the story's latest decision blocker is due while it is open (no standalone PO
 #   ``/unblock`` line after it, the one open-blocker rule of ``session_blocker.py``); a lifted one is not announced again.
 #   The event state of ``dispatcher-notify-retry.sh`` de-duplicates a blocker already registered.
@@ -30,6 +33,7 @@ from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from ..next_step import CLAUDE_CODE, CODEX, LABEL as NEXT_STEP_LABEL, render as render_next_step
 from .facts import _FEATURE_GROUP, _PARENT_EPIC, _Facts
 from .gateway import BoardCard, Gateway, GatewayError, mask_tokens
+from .placement import is_weekly_sort_blocker
 from .session_blocker import decide_open_blocker, placement_answers, read_declaration
 from .write import Result, po_unblocks
 
@@ -87,11 +91,21 @@ def decision_blocker_due(comments: list[dict[str, Any]], mode: str, po_login: st
 
     if mode == "scan":
         matching = [c for c in comments if _is_decision_declaration(c)]
-        return matching[-1] if matching else None
-    blocker = latest_decision_blocker(comments, po_login)
-    if blocker is None or blocker["unblocked"]:
+        blocker = matching[-1] if matching else None
+    else:
+        blocker = latest_decision_blocker(comments, po_login)
+        if blocker is not None and blocker["unblocked"]:
+            blocker = None
+    if blocker is None or _waits_for_weekly_list(blocker, po_login):
         return None
     return blocker
+
+
+def _waits_for_weekly_list(comment: Mapping[str, Any], po_login: str) -> bool:
+    """A trusted catch-all sort blocker with ``Delivery: weekly list``: the weekly placement list delivers it (#1172)."""
+
+    facts = _Facts(None, {"DECISION_BLOCKER_PO_LOGIN": po_login})  # type: ignore[arg-type]  # trust needs no gateway
+    return facts.trusted(dict(comment)) and is_weekly_sort_blocker(_body(comment))
 
 
 def decision_blocker_result(comments: Any, mode: str, po_login: str) -> Result:
