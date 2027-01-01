@@ -20,8 +20,8 @@ Exit codes:
   2  the issue, its labels, the repository label list, a dependency or the
      recorded spec could not be read (a spec read that fails for a
      reason other than not found), the local shell-size inputs or the file-size
-     module, config or file list could not be read,
-     or the arguments are invalid. Never a pass.
+     module, config or file list, or the catch-all evidence module, could not
+     be read, or the arguments are invalid. Never a pass.
 """
 
 import argparse
@@ -73,11 +73,9 @@ TITLE_PREFIX = re.compile(r"^\s*(?:\[(epic|feature|story|task|bug)\]|(epic|featu
 CATCH_ALL_MODULE = Path(__file__).resolve().parent.parent / "src" / "headless_pr_workflow" / "catch_all.py"
 # Allowed maintenance classes of spec #530 (the general line).
 MAINTENANCE_CLASSES = ("M1", "M2", "M3", "M4", "M6", "M8", "M11")
-WRITE_MODULE = Path(__file__).resolve().parent.parent / "src" / "headless_pr_workflow" / "dispatcher" / "write.py"
-ONE_OFF_LINE = re.compile(r"^[ \t]*PO one-off:(.*)$", re.M)
-DECIDING_SPEC_LINE = re.compile(r"^[ \t]*Deciding spec:(.*)$", re.M)
-SPEC_PATH = re.compile(r"specs/\d+-[^/\s`]+/spec\.md")
-COMMENT_LINK = re.compile(r"https://github\.com/([^/\s]+/[^/\s]+)/issues/(\d+)#issuecomment-(\d+)")
+# A latest entry with any of these lines is judged by the evidence rule of #1165 (#1166): an entry with only a
+# `PO one-off:` line, or `Part:` lines and no `Deciding provision:` line, fails there as missing.
+EVIDENCE_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(?:Deciding provision|PO one-off|Part):", re.M)
 CLASS_TOKEN = re.compile(r"\bM\d+\b")
 SORT_HEADING = re.compile(r"^###\s+Catch-all sort\b.*$", re.M)
 
@@ -104,6 +102,7 @@ FILE_SIZE_ROOT = DISPATCHER_SCRIPTS.parent
 FILE_SIZE_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/file_size.py"
 FILE_SIZE_PLAN_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/refine_file_size_plan.py"
 RUN_ONLY_TESTS_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/refine_run_only_tests.py"
+EVIDENCE_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/catch_all_evidence.py"
 TEST_SOURCE_SUFFIXES = (".py", ".sh")
 
 
@@ -182,20 +181,40 @@ def read_repo_labels(repo: str) -> set[str]:
         raise ReadError(f"repository labels: payload could not be parsed ({error})") from error
 
 
-def read_issue_comment(repo: str, comment_id: int) -> dict:
-    out = _gh(["api", f"repos/{repo}/issues/comments/{comment_id}"], f"comment {comment_id}")
-    try:
-        raw = json.loads(out)
-    except ValueError as error:
-        raise ReadError(f"comment {comment_id}: payload could not be parsed ({error})") from error
-    if not isinstance(raw, dict):
-        raise ReadError(f"comment {comment_id}: payload is not an object")
-    return raw
-
-
 def read_spec_text(repo: str, path: str, ref: str) -> str:
     """The text of `path` at `ref`; a ReadError when it cannot be read."""
     return _gh(["api", f"repos/{repo}/contents/{path}?ref={ref}", "-H", "Accept: application/vnd.github.raw"], f"spec {path} at {ref}")
+
+
+def _gh_json_field(args: list[str], what: str, field: str) -> str:
+    try:
+        return str(json.loads(_gh(args, what))[field])
+    except (ValueError, KeyError, TypeError) as error:
+        raise ReadError(f"{what}: payload could not be parsed ({error})") from error
+
+
+def read_main_commit(repo: str) -> str:
+    """The full 40-hex SHA of `main`; a ReadError when it cannot be read."""
+    sha = _gh_json_field(["api", f"repos/{repo}/commits/main"], "main commit", "sha")
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ReadError(f"main commit: {sha[:60]!r} is not a 40-hex SHA")
+    return sha
+
+
+def read_reachable(repo: str, pinned: str, main: str) -> bool:
+    """True for compare status ahead or identical, False for behind or diverged; any other answer is a ReadError."""
+    what = f"compare {pinned[:12]}...main"
+    status = _gh_json_field(["api", f"repos/{repo}/compare/{pinned}...{main}"], what, "status")
+    if status not in ("ahead", "identical", "behind", "diverged"):
+        raise ReadError(f"{what}: unknown status {status[:60]!r}")
+    return status in ("ahead", "identical")
+
+
+class EvidenceReaders:
+    """The real readers the evidence rule is given; each raises ReadError on any failure."""
+    main_commit = staticmethod(lambda repo: read_main_commit(repo))
+    spec_text = staticmethod(lambda repo, path, ref: read_spec_text(repo, path, ref))
+    reachable = staticmethod(lambda repo, pinned, main: read_reachable(repo, pinned, main))
 
 
 def spec_exists(repo: str, path: str, ref: str) -> bool:
@@ -346,50 +365,14 @@ def catch_all_feature() -> int:
     return int(match.group(1))
 
 
-def po_login() -> str:
-    """The PO's account: DECISION_BLOCKER_PO_LOGIN when set and not blank, else DEFAULT_PO_LOGIN read from write.py."""
-    override = (os.environ.get("DECISION_BLOCKER_PO_LOGIN") or "").strip()
-    if override:
-        return override
+def evidence_check(entry: str, repo: str, readers) -> Check:
+    """A Decided-by-a-merged-spec entry: the rule's `(status, detail)` (#1165); it reads no comment."""
     try:
-        text = WRITE_MODULE.read_text(encoding="utf-8")
-    except OSError:
-        return ""
-    match = re.search(r"""^DEFAULT_PO_LOGIN\s*=\s*["']([^"']*)["']\s*$""", text, re.M)
-    return match.group(1).strip() if match else ""
-
-
-def one_off_check(issue: Issue, repo: str, entry: str, comment_reader) -> Check:
-    def fail(detail: str) -> Check:
-        return Check("catch_all_sort", "fail", detail)
-
-    line = ONE_OFF_LINE.search(entry).group(1)
-    links = COMMENT_LINK.findall(line)
-    if len(links) != 1 or len(re.findall(r"https?://", line)) != 1:
-        return fail("PO one-off line needs exactly one issue comment link")
-    link_repo, link_number, comment_id = links[0]
-    if link_repo.lower() != repo.lower() or int(link_number) != issue.number:
-        return fail("PO one-off link is not a comment on this issue of this repository")
-    spec_line = DECIDING_SPEC_LINE.search(entry)
-    if not spec_line or not SPEC_PATH.search(spec_line.group(1)):
-        return fail("no Deciding spec line naming specs/<number>-<slug>/spec.md")
-    login = po_login()
-    if not login:
-        return fail("the PO account is missing (no DECISION_BLOCKER_PO_LOGIN and no DEFAULT_PO_LOGIN)")
-    try:
-        comment = comment_reader(repo, int(comment_id))
-    except ReadError as error:
-        return fail(f"PO reply could not be read: {error}")
-    issue_url = str(comment.get("issue_url") or "")
-    if not re.search(rf"/issues/{issue.number}$", issue_url):
-        return fail("PO reply is a comment on another issue")
-    user = comment.get("user")
-    author = str(user.get("login") or "") if isinstance(user, dict) else ""
-    if author.lower() != login.lower():
-        return fail(f"PO reply was written by {author or 'an unknown account'}, not the PO ({login})")
-    if not str(comment.get("body") or "").lstrip().startswith("Decision"):
-        return fail("PO reply does not start with Decision")
-    return Check("catch_all_sort", "pass", f"PO one-off {COMMENT_LINK.search(line).group(0)}")
+        evaluate = runpy.run_path(str(EVIDENCE_MODULE))["evaluate"]
+    except Exception as error:  # a module that cannot be used is a read error, never a pass
+        raise ReadError(f"catch-all evidence module: {error}") from error
+    status, detail = evaluate(entry, repo, readers)
+    return Check("catch_all_sort", status, detail)
 
 
 COVERING_LINE = re.compile(r"^[ \t]*Covering spec section:\s*`([^`]+)`\s*\u2192\s*(.+?)\s*$", re.M)
@@ -434,7 +417,7 @@ def moved_check(issue: Issue, repo: str, group: int, entry: str, issue_reader, s
     return fail(f"target Feature #{group} has no criteria and the entry has no Covering spec section line")
 
 
-def catch_all_sort_check(issue: Issue, repo: str = "", comment_reader=None, issue_reader=None, spec_text_reader=None) -> Check:
+def catch_all_sort_check(issue: Issue, repo: str = "", issue_reader=None, spec_text_reader=None, evidence_readers=None) -> Check:
     feature = re.search(r"^[ \t]*Feature group:\s*#(\d+)\b", issue.body.replace("\r\n", "\n"), re.I | re.M)
     if not feature:
         return Check("catch_all_sort", "skip", "not under the catch-all Feature")
@@ -451,8 +434,8 @@ def catch_all_sort_check(issue: Issue, repo: str = "", comment_reader=None, issu
         return moved_check(issue, repo, int(feature.group(1)), entry, issue_reader or read_issue, spec_text_reader or read_spec_text)
     rest = decisions[starts[-1]:].split("\n", 1)[1] if "\n" in decisions[starts[-1]:] else ""
     entry = re.split(r"^###\s", rest, maxsplit=1, flags=re.M)[0]
-    if ONE_OFF_LINE.search(entry):
-        return one_off_check(issue, repo, entry, comment_reader or read_issue_comment)
+    if EVIDENCE_LINE.search(entry):
+        return evidence_check(entry, repo, evidence_readers or EvidenceReaders())
     classes = sorted(set(CLASS_TOKEN.findall(entry)))
     if len(classes) > 1:
         return Check("catch_all_sort", "fail", "entry names more than one class")
@@ -676,7 +659,7 @@ def decision_document_pr_check(issue: Issue, effective: str | None) -> Check:
 
 # --- checks --------------------------------------------------------------------------
 
-def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None, spec_reader=None, test_reader=None, list_reader=None, comment_reader=None, spec_text_reader=None) -> tuple[str | None, list[Check]]:
+def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None, spec_reader=None, test_reader=None, list_reader=None, spec_text_reader=None, evidence_readers=None) -> tuple[str | None, list[Check]]:
     issue_reader = issue_reader or read_issue
     labels_reader = labels_reader or read_repo_labels
     spec_reader = spec_reader or spec_exists
@@ -781,7 +764,7 @@ def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None
     checks.append(spec_record_check(issue, repo, effective, spec_reader))
     checks.append(feature_criteria_check(issue, effective))
     checks.append(epic_children_have_feature_check(issue, repo, effective, issue_reader, list_reader))
-    checks.append(catch_all_sort_check(issue, repo, comment_reader, issue_reader, spec_text_reader))
+    checks.append(catch_all_sort_check(issue, repo, issue_reader, spec_text_reader, evidence_readers))
     checks.extend(size_checks(issue, effective, test_reader))
     checks.append(decision_document_pr_check(issue, effective))
     return effective, checks

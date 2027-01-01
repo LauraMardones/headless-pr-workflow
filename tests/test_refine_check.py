@@ -1,6 +1,6 @@
 """refine-check tests for the story, task, bug, spec and feature rules and the CLI. Shared fixtures and helpers live
 here; the size, orchestration, epic-children and decision-document tests are in
-test_refine_check_size_and_dependencies.py, the catch-all sort, PO one-off and classification tests in
+test_refine_check_size_and_dependencies.py, the catch-all sort, Decided-by-a-merged-spec and classification tests in
 test_refine_check_catch_all_and_classification.py (#942).
 """
 
