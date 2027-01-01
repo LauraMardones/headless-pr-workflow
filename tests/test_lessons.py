@@ -178,14 +178,18 @@ def test_real_folder_checks_and_matches():
     ]
     assert run("match", "--tag", "refine").stdout.split() == [
         "docs/lessons/decision-states-across-the-workflow.md",
+        "docs/lessons/guard-settings-need-a-trusted-base.md",
         "docs/lessons/status-from-live-source.md",
     ]
     assert run("match", "--tag", "verify-closure").stdout.split() == [
         "docs/lessons/check-parent-before-counting.md",
         "docs/lessons/status-from-live-source.md",
     ]
-    for tag in ("spec", "lens-pre-mortem"):
-        assert run("match", "--tag", tag).stdout.split() == ["docs/lessons/run-the-real-chain-early.md"]
+    assert run("match", "--tag", "spec").stdout.split() == ["docs/lessons/run-the-real-chain-early.md"]
+    assert run("match", "--tag", "lens-pre-mortem").stdout.split() == [
+        "docs/lessons/guard-settings-need-a-trusted-base.md",
+        "docs/lessons/run-the-real-chain-early.md",
+    ]
 
 
 def test_real_readme_states_the_lessons_folder_rules():

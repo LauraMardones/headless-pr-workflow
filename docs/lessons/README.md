@@ -40,6 +40,7 @@ A lens uses the tag `lens-<lens file stem>`, added to the `Topic tags:` line by 
 - [`combined-check-hides-the-cause.md`](combined-check-hides-the-cause.md) — Read the parts behind a combined check before naming a cause — Tags: product, implement
 - [`credential-switch-covers-inheriting-scripts.md`](credential-switch-covers-inheriting-scripts.md) — A credential switch covers every script that inherits the credential — Tags: workflow, implement, dispatcher
 - [`decision-states-across-the-workflow.md`](decision-states-across-the-workflow.md) — Trace each new decision state through the whole workflow during refinement — Tags: workflow, refine, review, dispatcher
+- [`guard-settings-need-a-trusted-base.md`](guard-settings-need-a-trusted-base.md) — A guard whose settings a PR can edit needs a trusted base — Tags: workflow, refine, lens-pre-mortem
 - [`local-tests-focused-files.md`](local-tests-focused-files.md) — Name the focused test files; CI `pytest` on the PR head is their evidence — Tags: workflow, implement
 - [`next-step-names-an-accepted-command.md`](next-step-names-an-accepted-command.md) — A next step must name a command its target accepts — Tags: workflow, implement, review
 - [`partial-read-is-not-empty.md`](partial-read-is-not-empty.md) — A partial read failure is not an empty result — Tags: workflow, implement, dispatcher
