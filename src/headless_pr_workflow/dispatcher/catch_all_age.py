@@ -3,17 +3,24 @@
 # It reads the open issues under ``CATCH_ALL_FEATURE`` with ``read_facts`` and prints one ``[CATCH-ALL AGE]`` block,
 # oldest first. A wait is read from facts alone; the rule has no write, no board read and queues nothing:
 #   unsorted        more than 2 days since the issue's creation (the ``unsorted`` fact of #999);
-#   unanswered      more than 5 days since the open decision blocker's comment;
+#   awaiting-delivery  an open weekly sort blocker (``Delivery: weekly list``, not escalated) that no list names yet,
+#                   at any age, since the blocker (issue #1179, Feature #1163 → F19.1);
+#   missed-delivery the same row more than 7 days (168 hours) since the blocker;
+#   unanswered      more than 5 days since the open decision blocker's first delivery (``placement.first_delivery``): the
+#                   first list naming a weekly row, the escalation of a row escalated before any list, else the blocker;
 #   waits-for-spec  more than 5 days since the PO's ``/unblock``, when the refinement after it does not pass and the
 #                   spec it waits for is ``not-merged``. A spec that is ``unreadable`` is not listed as waiting.
 # The ends of a wait (the spec merges, a refinement passes, the issue closes or leaves the Feature) are not tests of
 # their own: the issue's facts stop showing the wait. A read failure prints ``unreadable: <reason>`` and exits 0.
 # ``--queue`` (issue #1014, F16.3) also registers one ``catch_all_wait`` event for each item more than 120 hours old,
-# through ``scripts/dispatcher-notify-retry.sh register`` (key ``catch_all_wait:<issue>:<since>``, so a later run adds none).
+# through ``scripts/dispatcher-notify-retry.sh register`` (key ``catch_all_wait:<issue>:<since>``, so a later run adds none);
+# an ``awaiting-delivery`` or ``missed-delivery`` item registers none. The comments of the Feature's issue are read once
+# per run and an issue's comments only when its facts show an open decision blocker, from GitHub at that moment.
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -22,6 +29,7 @@ from typing import Any
 
 from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from ..next_step import CLAUDE_CODE, CODEX, GITHUB_REPLY, LABEL, render as render_next_step
+from . import placement
 from .facts import read_facts
 from .gateway import Gateway, GatewayError
 from .notify import catch_all_wait_event
@@ -30,6 +38,8 @@ BLOCK = "catch-all-age"
 HEADER = "[CATCH-ALL AGE]"
 UNSORTED_AFTER = timedelta(hours=48)
 BLOCKER_AFTER = timedelta(hours=120)
+MISSED_AFTER = timedelta(hours=168)
+UNSENT = ("awaiting-delivery", "missed-delivery")
 EVENT = "catch_all_wait"
 RETRY_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "dispatcher-notify-retry.sh"
 
@@ -42,16 +52,32 @@ def _parse(text: Any) -> datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
-def _wait(entry: dict[str, Any], issue: dict[str, Any]) -> tuple[str, str, str, str] | None:
-    """``(kind, since, detail, threshold)`` of the wait of one issue, or ``None``; an issue is at most one kind."""
+def _unanswered(blocker: dict[str, Any], delivery: dict[str, Any] | None) -> tuple[str, str, str, timedelta | None]:
+    """The wait of an open decision blocker, from its first delivery (``placement.first_delivery``, ``None``: the facts')."""
+
+    if delivery is None:
+        return "unanswered", str(blocker.get("created_at") or ""), str(blocker.get("url") or "no comment URL"), BLOCKER_AFTER
+    via, at, url = delivery["via"], str(delivery["at"]), str(delivery["url"] or "no comment URL")
+    if via == "none":
+        return "awaiting-delivery", str(delivery["blocker_at"]), "no list yet", None
+    detail = {"list": f"list {delivery.get('week')} {url}", "escalation": f"escalated {url}"}.get(via, url)
+    return "unanswered", at, detail, BLOCKER_AFTER
+
+
+def _wait(entry: dict[str, Any], issue: dict[str, Any],
+          delivery: dict[str, Any] | None = None) -> tuple[str, str, str, timedelta | None] | None:  # fmt: skip
+    """``(kind, since, detail, threshold)`` of the wait of one issue, or ``None``; an issue is at most one kind.
+
+    ``threshold`` ``None`` lists the item at any age (``awaiting-delivery``).
+    """
 
     blocker, refinement = entry.get("decision_blocker"), entry.get("refinement")
     if not isinstance(blocker, dict) or not isinstance(refinement, dict):
         return None  # unreadable facts: not listed as waiting
     if entry.get("unsorted") is True:
-        return "unsorted", str(issue.get("created_at") or ""), "no sort entry", "unsorted"
+        return "unsorted", str(issue.get("created_at") or ""), "no sort entry", UNSORTED_AFTER
     if blocker.get("state") == "open":
-        return "unanswered", str(blocker.get("created_at") or ""), str(blocker.get("url") or "no comment URL"), "blocker"
+        return _unanswered(blocker, delivery)
     unblocked_at, waits = blocker.get("unblocked_at"), refinement.get("waits_for_spec")
     if blocker.get("state") != "unblocked" or not isinstance(waits, dict) or waits.get("state") != "not-merged":
         return None
@@ -64,7 +90,7 @@ def _wait(entry: dict[str, Any], issue: dict[str, Any]) -> tuple[str, str, str, 
         spec = f"spec PR #{waits['pr']}"
     else:
         spec = "/spec"
-    return "waits-for-spec", str(unblocked_at), f"{spec} not merged", "blocker"
+    return "waits-for-spec", str(unblocked_at), f"{spec} not merged", BLOCKER_AFTER
 
 
 def refinement_spec(entry: dict[str, Any]) -> dict[str, Any]:
@@ -100,6 +126,8 @@ def read_outcome(gateway: Gateway, repo: str, *, now: datetime | None = None) ->
     if result.result != "read":
         raise GatewayError("read catch-all facts", result.error or "facts unreadable")
     open_issues = {i["number"]: i for i in gateway.list_open_issues() if isinstance(i.get("number"), int)}
+    lists = gateway.list_comments(CATCH_ALL_FEATURE)  # a failure makes the whole read unreadable
+    po_login = placement.po_login_of(os.environ)
     items: list[dict[str, Any]] = []
     unreadable: list[int] = []
     for entry in result.fields["issues"]:
@@ -108,17 +136,27 @@ def read_outcome(gateway: Gateway, repo: str, *, now: datetime | None = None) ->
             unreadable.append(entry["number"])
         if issue is None or entry.get("feature") != CATCH_ALL_FEATURE:
             continue
-        wait = _wait(entry, issue)
+        delivery = None
+        if entry.get("unsorted") is not True and (entry.get("decision_blocker") or {}).get("state") == "open":
+            try:
+                comments = gateway.list_comments(entry["number"])
+            except GatewayError:
+                unreadable.append(entry["number"])
+                continue
+            delivery = placement.first_delivery(entry["number"], comments, lists, po_login=po_login)
+        wait = _wait(entry, issue, delivery)
         since = _parse(wait[1]) if wait else None
         if wait is None or since is None:
             continue
-        elapsed = now - since
-        if elapsed <= (UNSORTED_AFTER if wait[3] == "unsorted" else BLOCKER_AFTER):
+        kind, elapsed, detail = wait[0], now - since, wait[2]
+        if wait[3] is not None and elapsed <= wait[3]:
             continue
-        items.append({"issue": entry["number"], "kind": wait[0], "since": wait[1], "days": elapsed.days, "detail": wait[2],
+        if kind == "awaiting-delivery" and elapsed > MISSED_AFTER:
+            kind, detail = "missed-delivery", "no list within 168 hours"
+        items.append({"issue": entry["number"], "kind": kind, "since": wait[1], "days": elapsed.days, "detail": detail,
                       "url": issue.get("html_url"), "title": str(entry.get("title") or ""),
                       "spec": refinement_spec(entry)})  # fmt: skip
-    return sorted(items, key=lambda i: (_parse(i["since"]), i["issue"])), sorted(unreadable)
+    return sorted(items, key=lambda i: (_parse(i["since"]), i["issue"])), sorted(set(unreadable))
 
 
 def run(gateway: Gateway, repo: str, *, now: datetime | None = None) -> dict[str, Any]:
@@ -151,12 +189,15 @@ def next_step(item: dict[str, Any]) -> str:
 
 
 def queue(outcome: dict[str, Any], repo: str, *, dry_run: bool = False, now: datetime | None = None) -> None:
-    """Register one ``catch_all_wait`` event for each item more than 120 hours old; a failure only warns (the next cycle retries)."""
+    """Register one ``catch_all_wait`` event for each item more than 120 hours old; a failure only warns (the next cycle retries).
+
+    An unsent row (``awaiting-delivery``, ``missed-delivery``) registers none.
+    """
 
     now = now or datetime.now(timezone.utc)
     for item in outcome["items"] if outcome["result"] == "listed" else []:
         since = _parse(item["since"])
-        if since is None or now - since <= BLOCKER_AFTER:
+        if item["kind"] in UNSENT or since is None or now - since <= BLOCKER_AFTER:
             continue
         context = catch_all_wait_event(repo, item, next_step(item)).fields["context"]
         argv = ["bash", str(RETRY_SCRIPT), "register", "--repo", repo, "--event", EVENT, "--issue", str(item["issue"]),

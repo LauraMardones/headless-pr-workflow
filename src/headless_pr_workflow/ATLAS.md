@@ -14,7 +14,7 @@ Detailed map of the PR automation: [PR automation map](../../docs/PR-AUTOMATION-
 - [`catch_all.py`](catch_all.py) — The standing catch-all Epic and Feature numbers (issue #550), and the list of Epic criteria its spec may have (issue #996). (23 lines)
 - [`catch_all_evidence.py`](catch_all_evidence.py) — Evidence rule of the catch-all sort: a finding a merged spec decides is judged on pinned spec evidence (#1165, Epic #530 E2). (176 lines)
 - [`catch_all_issue.py`](catch_all_issue.py) — Create or check a catch-all issue for work found outside a session's scope (issue #516). (188 lines)
-- [`catch_all_m1.py`](catch_all_m1.py) — The closed-Epic M1 decision of the catch-all sort: one comparison from interpreted facts to proposed effects (#1190, Epic #530 E2). (361 lines)
+- [`catch_all_m1.py`](catch_all_m1.py) — The closed-Epic M1 decision of the catch-all sort: one comparison from interpreted facts to proposed effects (#1190, Epic #530 E2). (379 lines)
 - [`catch_all_thread.py`](catch_all_thread.py) — Resolve the review thread of a finding in code the PR did not change (issue #517). (226 lines)
 - [`ci_summary.py`](ci_summary.py) — CI/status-check reporting for the current PR head SHA. (162 lines)
 - [`cli.py`](cli.py) — CLI entrypoint for headless PR workflow automation. (897 lines)
