@@ -61,6 +61,11 @@ A Blocker finding is never waived.
 **Rejected:** Ask the PO at every split that touches an unresolved Blocker finding — a PR reaches the limit because it has unresolved findings, so most splits would still stop the PO.
 **Rejected:** Keep the code in the PR and move only the finding to the new story — in practice that waives a Blocker.
 
+### The follow-on stop for a missing merge owner is a criterion, not separate work — 2027-01-01 (PO)
+
+**Chosen:** A PR that continues after the Tech Lead session's choice, with fix rounds the dispatcher runs, must not stop because its merge owner is missing. The dispatcher already records the merge owner for heads it pushes, so the Epic checks this outcome and builds nothing special for it. The merge-owner rule does not change: a head pushed by hand still stops as today, and missing merge owners with other causes are out of scope.
+**Rejected:** Leave it out — nobody would then check that the follow-on stop is gone; it caused 2 of the 6 limit-related stops from 2026-12-25 to 2027-01-01.
+
 ## Checked Against
 
 - <ADR, `docs/*.md` section, or parent-issue decision> — <no conflict | conflict and how it is resolved>
