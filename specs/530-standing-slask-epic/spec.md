@@ -98,8 +98,9 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** #504's closure evidence: a catch-all issue under this Epic's catch-all Feature refined and implemented by the scheduler, and the scheduler log for it with no `no-feature` or `no-parent` skip.
 - **E2:** Apart from allowed maintenance (M1–M11), a finding can be refined under #538 without a PO reply only when the entire outcome follows from a current merged spec. The PO can trace every part to its authority on the issue. Uncertain cases wait for the PO. For a closed Epic, the production sort and offline replay must agree on whether a proposed fix only restores a violated criterion.
   - **Verified by:** At the delivering Feature's closure, show an allowed maintenance case and a case like #1107 or #1145 traced to #160 E8 with a pinned link and reasons. Show that a partial match, an unmerged change (as before #1114 merged for #1115) and a decision superseded before refinement cannot proceed on that basis. Show passing tests for `catch_all_sort` accepting current, complete evidence without a reply and refusing missing, unreadable or stale evidence.
-  - **M1 evidence for #504 E2:** Run the production decision offline in pytest on two unclassified findings. Hold provenance, the closed Epic, immutable spec link, criterion ID and exact text, observed failure, applicable rules, absence of a covering open Feature, other authority and PO replies fixed. Change only the requested behaviour. Capture proposed edits and questions locally without a live agent or GitHub writes.
+  - **M1 evidence for #504 E2:** Run the production decision offline in pytest on two unclassified findings. Use the same provenance, closed Epic, immutable spec URL, criterion ID and exact wording, observed failure and applicable rules. Establish that neither case has a covering open Feature, another approved basis or a PO reply. Change only the requested behaviour. Capture proposed edits and questions locally without a live agent or GitHub writes.
     - Restoring just the requirement produces M1 under #530 and #538, cites the violated criterion and allows refinement next without a PO question. Adding unsupported behaviour instead leaves the body and criteria intact, requests a PO decision explaining the gap and produces neither an M1 entry nor permission to refine.
+    - Exercise the command’s actual path from interpreted facts through the proposed effects. Show that bypassing the shared comparison in the production command fails the test even if the comparison still works in isolation. Only external effects may be simulated.
     - Show that removing the closed-Epic M1 rule fails the first case and admitting the extension as maintenance fails the second. Record the pytest path, node IDs, paired inputs, pinned criterion, observed results and passing CI run URL with its exact PR head SHA in the #1168 handoff. Rerun on verified main for #504. This evidence is separate from #1161’s closure.
 - **E3:** The PO never gets a closure request or a closure verification for this Epic or its catch-all Feature, even when the catch-all is empty.
   - **Verified by:** the closure evidence of Feature #539, recorded at one `main` SHA that contains the fix of #1045 (changed 2026-12-26):
@@ -136,6 +137,12 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** At the delivering Feature's closure, show log and Slack tests on both sides of each threshold. A missed list triggers a warning. Two overdue rows trigger one combined reminder, with no individual alerts or repeat on the next run. A later list does not reset their clocks. Keep the existing one-time five-day Slack signals for unsorted findings, immediate blockers and pending spec merges.
 
 ## Decisions
+
+### Detect a bypass of the M1 comparison (E2) — 2027-01-01
+
+**Chosen:** The production command must have an executable path from comparable facts to proposed issue edits, decision requests and the next step. Run that path offline. A change that disconnects the command from the comparison must break the test. The agent remains responsible for interpreting the source text before this path begins.
+
+**Rejected:** Calling just the comparison or checking that its name appears in the command would miss a bypass. Simulating the decision or translating its result into proposed actions in the test would hide production errors.
 
 ### Shared M1 decision (E2) — 2027-01-01
 
@@ -817,6 +824,13 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - The PO creates the GitHub App and stores its credential as a repository secret. An agent never holds or prints it.
 
 ## Pre-mortem
+
+### Shared M1 decision — 2027-01-01
+
+- **Risk** — The command goes back to deciding M1 in prose while an isolated test stays green. **Mitigation** — Exercise the production path early, including its connection to the command. Disconnect the comparison there and confirm the test fails. Capture external effects locally. This needs no new runtime, sandbox or account.
+- **Risk** — The inputs encode the answer or omit part of the request. **Mitigation** — Check the approved facts against the exact pinned wording. Keep the observed failure fixed and vary only the requested behaviour. Verify both rule changes in E2 independently. The replay cannot prove that the agent understood free text. Uncertainty goes to the PO.
+
+Lessons read: `docs/lessons/run-the-real-chain-early.md`
 
 ### Fewer interruptions — 2026-12-31
 
