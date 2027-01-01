@@ -124,6 +124,7 @@ A Blocker finding is never waived.
 - Spec #418 (the fix-round stop stays outside that Epic, 2026-12-31) — no conflict. This is the separate Epic it names.
 - Spec #306 (re-refinement after `/unblock` for a story in flight) — no conflict. A PO answer to the Tech Lead session's question follows that rule.
 - Spec #519 (E3, E4: the dispatcher's shell files shrink) and spec #733 (file size limits) — no conflict as long as the counted shell files do not grow (see Dependencies).
+- Spec #726 (dispatcher lanes), merged 2027-01-01 — no conflict. By its rule, a session that writes no code runs in the short lane, so the Tech Lead session belongs there once that lane runs model sessions; the extra fix rounds run in the long lane. Until then one model session runs at a time, as today. Both Epics amend ADR-012 (see Dependencies).
 - Issue #1083 — the proposal behind this Epic. This spec differs from it in one point: up to `CODEX_FIX_ROUND_MAX` extra rounds instead of one.
 
 ## Delegated to the Tech Lead
@@ -136,6 +137,7 @@ A Blocker finding is never waived.
 ## Dependencies
 
 - Hard: the update of ADR-009 and ADR-012, in a decision-document PR that the PO merges, before the dispatcher uses the new session.
+- Soft: Epic #726 changes the same dispatcher code and also amends ADR-012. Neither Epic waits for the other; the later ADR-012 change builds on the one already merged.
 - Soft: Epic #519 and Epic #733 change the same dispatcher code. They do not block this Epic, but the dispatcher's counted shell files may not grow.
 
 ## Pre-mortem
