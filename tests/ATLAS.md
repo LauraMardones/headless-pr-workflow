@@ -57,6 +57,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_codex_worker_resume.py`](test_codex_worker_resume.py) — Local Codex worker tests: an interrupted session resumes its pushed work, and unavailable, usage-limit (334 lines)
 - [`test_command_blocker_facts.py`](test_command_blocker_facts.py) — Command files tell a session to write the facts lines and the effect of each option (issue #1111, Feature #1104). (126 lines)
 - [`test_criteria_check.py`](test_criteria_check.py) — Tests of scripts/criteria-check: an Epic's or Feature's criteria are covered by its children. (701 lines)
+- [`test_criteria_writing_guide.py`](test_criteria_writing_guide.py) — The split rule and the fixed examples of docs/CRITERIA-WRITING.md (issue #1146, F8.1-F8.4). (100 lines)
 - [`test_delivery_baseline_doc.py`](test_delivery_baseline_doc.py) — Content assertions for the normative delivery-baseline contract (#240). (239 lines)
 - [`test_dispatcher_admission.py`](test_dispatcher_admission.py) — One implementation of the new-work admission rules (issue #557, Epic #519). (154 lines)
 - [`test_dispatcher_allowance.py`](test_dispatcher_allowance.py) — Tests for scripts/dispatcher-allowance.sh (issue #317, ADR-012). (505 lines)
