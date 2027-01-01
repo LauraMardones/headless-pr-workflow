@@ -100,6 +100,7 @@ class Env:
             self.issue, REPO, issue_reader=self.issue_reader,
             labels_reader=lambda repo: self.repo_labels,
             spec_reader=self.spec_reader,
+            spec_current_reader=lambda repo, path, commit: ("0" * 40, True),
             test_reader=lambda: self.test_sources,
             list_reader=lambda repo: [],
         )
@@ -275,6 +276,7 @@ def patch_reads(mod, monkeypatch, issue, *, fail=None):
     monkeypatch.setattr(mod, "read_issue", boom if fail == "issue" else lambda repo, n: issue if n == 5 else mod.Issue(n, "t", "", (), "CLOSED"))
     monkeypatch.setattr(mod, "read_repo_labels", boom if fail == "labels" else lambda repo: {"executor:claude-code-sonnet"})
     monkeypatch.setattr(mod, "spec_exists", boom if fail == "spec" else lambda repo, path, ref: True)
+    monkeypatch.setattr(mod, "read_spec_current", lambda repo, path, commit: ("0" * 40, True))
     monkeypatch.setattr(mod, "read_issue_list", boom if fail == "list" else lambda repo: [])
     monkeypatch.setattr(mod, "read_test_sources", lambda: {})  # the made-up changed file `scripts/a` is named in real tests
 

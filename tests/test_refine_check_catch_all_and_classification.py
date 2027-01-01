@@ -74,6 +74,7 @@ def test_catch_all_sort_is_in_the_verdict_and_fails_the_exit_code(mod, monkeypat
     monkeypatch.setattr(mod, "read_issue", lambda repo, n: issue)
     monkeypatch.setattr(mod, "read_repo_labels", lambda repo: {"executor:x"})
     monkeypatch.setattr(mod, "spec_exists", lambda repo, path, ref: True)
+    monkeypatch.setattr(mod, "read_spec_current", lambda repo, path, commit: ("0" * 40, True))
     assert mod.main(["--issue", "5", "--repo", REPO]) == 1
     out = capsys.readouterr().out
     assert "catch_all_sort: fail" in out and "catch_all_sort" in out.splitlines()[0]
@@ -154,7 +155,7 @@ def test_current_evidence_passes_with_no_comment_read(mod):
 def test_run_checks_passes_the_readers_through(mod):
     issue = catch_all_issue(mod, spec_entry(prov(), PART))
     _, checks = mod.run_checks(issue, REPO, issue_reader=lambda r, n: mod.Issue(n, "t", "", (), "OPEN"), labels_reader=lambda r: set(),
-                               spec_reader=lambda *a: True, test_reader=dict, list_reader=lambda r: [], evidence_readers=readers160())
+                               spec_reader=lambda *a: True, spec_current_reader=lambda *a: ("0" * 40, True), test_reader=dict, list_reader=lambda r: [], evidence_readers=readers160())
     assert [c.status for c in checks if c.id == "catch_all_sort"] == ["pass"]
 
 
@@ -199,6 +200,7 @@ def test_a_failing_reader_never_exits_2_or_passes(mod, monkeypatch, capsys):
     monkeypatch.setattr(mod, "read_issue", lambda repo, n: issue if n == 5 else mod.Issue(n, "t", "", (), "CLOSED"))
     monkeypatch.setattr(mod, "read_repo_labels", lambda repo: set())
     monkeypatch.setattr(mod, "spec_exists", lambda *a: True)
+    monkeypatch.setattr(mod, "read_spec_current", lambda repo, path, commit: ("0" * 40, True))
     monkeypatch.setattr(mod, "_gh", lambda args, what: (_ for _ in ()).throw(mod.ReadError(f"{what}: HTTP 403")))
     assert mod.main(["--issue", "5", "--repo", REPO]) == 1
     assert "catch_all_sort: fail - unreadable: main_commit: main commit: HTTP 403" in capsys.readouterr().out
