@@ -37,10 +37,20 @@ Out:
 
 ## Acceptance Criteria
 
-- **E1:** <An outcome the PO can verify at Epic closure.>
-  - **Verified by:** <How the PO checks it at closure, e.g. a usage scenario, a measurement, or a named test.>
-- **E2:** <…>
-  - **Verified by:** <…>
+"The 6 PRs" are the first 6 PRs that reach the fix-round limit after the change is live.
+
+- **E1:** Every PR that reaches the limit gets a recorded choice with its reason on the story, or a question to the PO. The PO gets a short message about each choice.
+  - **Verified by:** the story and the message for each of the 6 PRs.
+- **E2:** At least 3 of the 6 PRs go on to merge without the limit stopping the PO.
+  - **Verified by:** a count of the stops in the GitHub comments of the 6 PRs and their stories, by the rules under Decisions → The measure.
+- **E3:** When the PO is still stopped, the PO sees why. A question has options and a recommendation. A stop after the extra fix rounds lists the Blocker findings that remain.
+  - **Verified by:** reading every stop among the 6 PRs.
+- **E4:** No PR is merged with an unresolved or waived Blocker finding. After a split, the moved code is gone from the PR and the new story links the moved findings.
+  - **Verified by:** the review of the merged head of each of the 6 PRs that was merged. If none of them was split, a named test shows the split.
+- **E5:** No PR stops for a missing merge owner after fix rounds that the dispatcher ran.
+  - **Verified by:** the comments on the 6 PRs and their stories.
+- **E6:** When the Tech Lead session fails, the dispatcher stops for the PO and starts no new fix round.
+  - **Verified by:** a named test.
 
 ## Decisions
 
