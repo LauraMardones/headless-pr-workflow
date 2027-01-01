@@ -1,13 +1,13 @@
-"""The weekly placement list and the PO's one reply: a pure rule over injected comments (issue #1170, Feature #1162, Epic #530 E14)."""
+"""The weekly placement list and the PO's one reply: a pure rule over injected comments (issue #1170, Feature #1162)."""
 
 # It decides, from GitHub comments alone, which catch-all findings wait for the weekly list, whether the list is due, what it
-# says, and which choices a PO reply on #538 applies. It reads no file and no network, runs no program and reads no clock
+# says, and which choices a PO reply on the catch-all Feature's issue applies. It reads no file and no network, runs no program and reads no clock
 # ("now" is an argument); it has no caller yet, #1171 wires it. Nothing here writes: it returns texts.
 #
 # Inputs, all in the GitHub REST comment shape (``user.login``, ``user.type``, ``author_association``, ``created_at``,
 # ``html_url``, ``id``, ``body``):
 #   issues        records ``{number, title, state, html_url, body, comments}`` of the issues to consider;
-#   placement     the comments of #538 (``CATCH_ALL_FEATURE``), where lists, replies and acknowledgements live;
+#   placement     the comments of the catch-all Feature's issue (``CATCH_ALL_FEATURE``), where lists, replies and acknowledgements live;
 #   po_login      the PO's account (``po_login_of`` reads ``DECISION_BLOCKER_PO_LOGIN``); an empty login matches none;
 #   trusted       extra trusted logins, on top of the trust of ``facts._Facts.trusted`` (PO, owner/member/collaborator, bots).
 #
@@ -192,7 +192,7 @@ def _row_of(issue: Mapping[str, Any], trust: _Facts, *, before: str = "") -> Row
 
 
 def waiting_rows(issues: Iterable[Mapping[str, Any]], *, po_login: str, trusted: Iterable[str] = ()) -> list[Row]:
-    """The open issues under #538 whose newest open decision blocker is a sort blocker for the weekly list.
+    """The open issues under the catch-all Feature whose newest open decision blocker is a sort blocker for the weekly list.
 
     Oldest blocker first, ties by issue number. Excluded: a closed issue, an issue of another Feature, a lifted blocker, a
     blocker that is no sort blocker, ``Delivery: immediate`` and a trusted ``## Placement escalation`` comment after the
@@ -208,7 +208,7 @@ def waiting_rows(issues: Iterable[Mapping[str, Any]], *, po_login: str, trusted:
 
 
 def list_comments(placement: Iterable[Mapping[str, Any]], *, po_login: str, trusted: Iterable[str] = ()) -> list[dict[str, Any]]:
-    """The trusted list comments of #538 as ``{week, issues, created_at, comment}``, oldest first."""
+    """The trusted list comments of the Feature's issue as ``{week, issues, created_at, comment}``, oldest first."""
 
     trust = _Trust(po_login, trusted)
     found = []
@@ -251,7 +251,7 @@ REPLY_INSTRUCTIONS = (
 
 
 def list_text(week: str, rows: list[Row], lists: list[dict[str, Any]]) -> str:
-    """The list comment for #538: marker first, one row per waiting issue (oldest blocker first), then the reply instructions."""
+    """The list comment for the Feature's issue: marker first, one row per waiting issue (oldest blocker first), then the reply instructions."""
 
     numbers = ",".join(str(n) for n in sorted(r.issue for r in rows))
     parts = [f"<!-- {LIST_MARKER_PREFIX} week={week} issues={numbers} -->", f"## Placement questions, week {week}"]
@@ -324,7 +324,7 @@ def _ack_text(reply_id: int, url: str, applied: list[dict[str, Any]], pending: l
 
 def read_replies(issues: Iterable[Mapping[str, Any]], placement: Iterable[Mapping[str, Any]], *, po_login: str,
                  trusted: Iterable[str] = ()) -> list[Reply]:  # fmt: skip
-    """Each PO reply on #538 created after a list comment, read once, oldest first; replies that yield no text are left out.
+    """Each PO reply on the Feature's issue created after a list comment, read once, oldest first; replies that yield no text are left out.
 
     A line ``#<n>: Decision <letter>`` applies when ``#<n>`` was a waiting row of a delivered list at the reply (the issue's
     comments before the reply are read with the one open-blocker rule), the reply names one distinct letter for it, and the

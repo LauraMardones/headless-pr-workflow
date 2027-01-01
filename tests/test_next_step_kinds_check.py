@@ -505,8 +505,10 @@ def test_declaration_readers_do_not_read_the_changed_field(path: str) -> None:
         # scripts/dispatcher-notify-retry.sh reads the Next step line of a job
         # declaration into the po_blocker context (issue #606), and the
         # /implement answer rule reads the chosen option's Next step <letter>:
-        # line to leave out a /spec option (issue #823, Feature #878 → F4.1).
-        reads_next_step = file.name in ("dispatcher-notify-retry.sh", "implement_answer.py")
+        # line to leave out a /spec option (issue #823, Feature #878 → F4.1), and
+        # the placement rule copies every Next step <letter>: line into the weekly
+        # list and checks a reply's letter against them (issue #1170, Feature #1162).
+        reads_next_step = file.name in ("dispatcher-notify-retry.sh", "implement_answer.py", "placement.py")
         labels = ("Resume instruction",) if reads_next_step else ("Resume instruction", "Next step")
         for label in labels:
             assert label not in text, f"{file.relative_to(ROOT)} reads {label}"
