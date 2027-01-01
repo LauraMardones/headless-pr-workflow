@@ -34,6 +34,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_catch_all_evidence.py`](test_catch_all_evidence.py) — Evidence rule of the catch-all sort (#1165, Epic #530 E2): parse, pass, missing, unreadable and stale cases. (228 lines)
 - [`test_catch_all_issue.py`](test_catch_all_issue.py) — Tests for `hpw catch-all-issue` (issue #516), against a fake `gh` subprocess boundary. (471 lines)
 - [`test_catch_all_m1.py`](test_catch_all_m1.py) — The closed-Epic M1 decision of the catch-all sort runs offline through `hpw catch-all-m1` (issue #1190, Epic #530 E2). (347 lines)
+- [`test_catch_all_m1_sort.py`](test_catch_all_m1_sort.py) — Paired evidence for #504 E2: `hpw catch-all-m1` sorts a regression against closed Epic #518 as M1 and an extension as a PO decision (issue #1168). (190 lines)
 - [`test_catch_all_thread_resolve.py`](test_catch_all_thread_resolve.py) — Tests for `hpw resolve-catch-all-thread` (issue #517), against a fake `gh` subprocess boundary. (450 lines)
 - [`test_ci_summary.py`](test_ci_summary.py) — Tests of the CI summary: required checks that are satisfied, missing, failing, pending or unknown. (144 lines)
 - [`test_cli.py`](test_cli.py) — Tests of the ``hpw`` command line: each subcommand's JSON output and exit code against faked PR facts. (725 lines)
