@@ -21,7 +21,7 @@ Exactly one of the two is given.
 - `urgency`: `routine`, or one of `security`, `data-loss`, `outage`, `work-in-progress`; `urgency_reason` says why, from the facts at that time only.
 - `answered_at`: when the PO answered, or `null`.
 - `scope_change`: whether the answer's chosen option is a scope change (its `Next step` names `/spec`).
-- `refinement_passed_at`, `spec_pr_merged_at`: when a refinement passed and when the spec PR merged, each `null` when it did not happen. An optional `pr_closed_at` is the time a PR closed the issue.
+- `refinement_passed_at`, `spec_pr_merged_at`: when a refinement first passed after the answer and when the PO merged the spec PR, each `null` when it did not happen. An optional `pr_closed_at` is the time a PR first closed the issue after the answer.
 
 ## Combined reminder stand-in
 
@@ -29,7 +29,14 @@ F19 (#1163) is not delivered, so the replay counts a reminder by a stand-in: a d
 
 ## Scope without a spec PR
 
-An answer whose chosen option is a scope change counts when the issue is refined (or a PR closes it) before the PO merges the spec PR the answer waits for, or when no such spec PR exists. The replay reads the times from the fixture; the report reads the existing dispatcher facts (`refinement.waits_for_spec`). Zero cases prints `scope entered without a PO-merged spec PR: 0`.
+An answer whose chosen option is a scope change (its `Next step` names `/spec`) counts when scope enters before the PO merges the spec PR the answer waits for, or when no such spec PR exists. Scope enters at the first passing refinement or merged closing PR after the answer, whichever is earlier. Later events never change the verdict. The replay reads the times from the fixture. Zero cases prints `scope entered without a PO-merged spec PR: 0`.
+
+The report reads the facts from GitHub:
+
+- **Answer:** a `## Placement answer` that lifts the sort blocker, or the PO's own `Decision <letter>` reply on the issue. A later, different choice replaces an earlier one for what happens after it. A reply with more than one letter, or to another decision blocker, is no choice.
+- **Entry:** a refine Session Summary with `refine-check` pass, a merged PR that closes the issue (also when the issue was reopened later), or a commit that closed it. An issue closed by hand is no entry. The time of the entry, not of the answer, decides whether the case belongs to the period.
+- **Approval:** a spec PR of the chosen Epic that the PO merged at or before the entry. For a new Epic it is the Epic of the PO's `Home: #<epic>` reply. A spec PR merged after the question but before the answer counts only when its title or body names the issue. When the refinement waits for a named spec PR, another spec PR does not stand in for it unless the named one was closed without a merge. A merge by another account, or a commit without a PR, is no approval.
+- **Limit:** after the answer, any spec PR of the chosen Epic that the PO merged counts, as in the dispatcher (`refinement.waits_for_spec`), when no refinement named another one.
 
 ## Exit codes
 

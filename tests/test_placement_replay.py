@@ -37,9 +37,11 @@ url = urlsplit(args[-1])
 key = url.path.lstrip("/")
 if key.endswith("/issues"):
     key += "?state=" + parse_qs(url.query).get("state", ["open"])[0]
+if key.endswith("/commits"):
+    key += "?path=" + parse_qs(url.query)["path"][0]
 data = json.load(open(os.environ["FAKE_GH_DATA"]))
 if key not in data:
-    if key.endswith("/comments") or key.endswith("/files") or "?state=" in key:
+    if key.endswith("/comments") or key.endswith("/files") or key.endswith("/timeline") or "?state=" in key:
         data[key] = []
     else:
         sys.stderr.write("HTTP 404: Not Found\\n")
@@ -359,12 +361,187 @@ def test_report_ignores_scope_that_entered_before_the_period(fake, tmp_path):
     assert json.loads(run("--since", "2021-03-11", "--json", env=env).stdout)["scope_without_spec_pr"] == []
 
 
-def test_report_compares_the_closing_time_with_the_spec_merge(fake, tmp_path):
-    def edit(data, base):
-        comments = data[base + "issues/102/comments"]
-        data[base + "issues/102/comments"] = [c for c in comments if "Command: refine" not in c["body"]]  # no refinement at all
-        issue = next(i for i in data[base + "issues?state=open"] if i["number"] == 102)
-        issue.update(state="closed", closed_at="2021-03-05T12:00:00Z")  # closed by a PR before the spec PR merged
-        data[base + "issues/102"] = {"number": 102, "state": "closed"}
+# ── AC 6: every order of answer, refinement, spec merge and closing, report ──
+#
+# Each test places the events of one issue (#101, question on day 5, option a = `/spec 504`, b = a new Epic, c = close) on
+# days of March 2021 and reads the scope cases. Nothing that happens after scope entered may change the verdict.
 
-    assert "#102" in _report_with(fake, tmp_path, edit)["scope_without_spec_pr"]
+BASE = f"repos/{REPO}/"
+BOT = {"login": "hpw-automation[bot]", "type": "Bot"}
+PO = {"login": "LauraMardones", "type": "User"}
+
+
+def day(n):
+    return f"2021-03-{n:02d}T10:00:00Z"
+
+
+def comment(at, body, user=BOT):
+    return {"id": at * 100, "user": user, "author_association": "OWNER" if user is PO else "NONE", "created_at": day(at),
+            "html_url": f"https://github.com/{REPO}/issues/101#issuecomment-{at * 100}", "body": body}
+
+
+def question(at=5, declarer="Tech Lead (catch-all sort)", step_a="run `/spec 504` in Claude Code or Codex; then the next `/refine 101` resumes."):
+    return comment(at, f"## Blocked Declaration\nType: decision\nDeclared by: {declarer}\nBlocks: #101\nQuestion: Where?\n"
+                       f"Options:\na) Epic #504\nb) A new Epic\nc) Close\nRecommendation: a\nDelivery: weekly list\nNext step a: {step_a}\n"
+                       'Next step b: run `/spec "A title" 101` in Claude Code or Codex; then the PO replies `Home: #<epic>`.\n'
+                       "Next step c: reply `/unblock` on #101 on GitHub; then the issue is closed.\n")
+
+
+def answer(at, letter="a", user=BOT):
+    return comment(at, f"<!-- hpw:placement-answer reply={at} issue=101 -->\n## Placement answer\n\n"
+                       f"Reply: https://github.com/{REPO}/issues/538#issuecomment-{at}\nAnswered by: @LauraMardones\n"
+                       f"Quoted line: `#101: Decision {letter}`\nDecision {letter}\n", user)
+
+
+def direct(at, text="Decision A\n/unblock", user=PO):
+    return comment(at, text, user)
+
+
+def refined(at, check="pass", step="Ready for implementation"):
+    return comment(at, f"## Session Summary\nCommand: refine\nIssue / PR: #101\nChecks run: refine-check — {check}\n"
+                       f"Blockers: none\nNext action: {step}\n")
+
+
+def waits_for(at, pr):
+    return refined(at, "fail", f"reply `review and merge the spec PR` on #{pr} on GitHub; then the next `/refine 101` resumes.")
+
+
+def spec_pr(number, merged=None, *, by=PO, epic=504, closed=None, body="Refs #504"):
+    return {"number": number, "merged": merged, "by": by, "epic": epic, "closed": closed, "body": body}
+
+
+def closing(merged, body="Closes #101", repo=REPO):
+    return {"event": "cross-referenced", "created_at": day(6), "commit_id": None, "source": {"issue": {
+        "number": 70, "body": body, "repository": {"full_name": repo},
+        "pull_request": {"merged_at": day(merged) if merged else None}}}}
+
+
+def scope_of(fake, tmp_path, comments, prs=(), timeline=(), since="2021-03-01", issue=None, drop=(), code=None):
+    env, _ = fake
+    data = {BASE + "issues?state=open": [{"number": 101, "state": "open", "body": "", **(issue or {})}],
+            BASE + "issues/101/comments": list(comments), BASE + "issues/101/timeline": list(timeline),
+            BASE + "contents/specs": [{"name": f"{e}-x", "type": "dir"} for e in sorted({p["epic"] for p in prs})]}
+    for p in prs:
+        end = p["merged"] or p["closed"]
+        listed = {"number": p["number"], "title": "spec", "body": p["body"], "head": {"sha": "h"}, "state": "closed" if end else "open",
+                  "merged_at": day(p["merged"]) if p["merged"] else None, "closed_at": day(end) if end else None}
+        data[BASE + f"pulls/{p['number']}"] = {**listed, "merged_by": p["by"] if p["merged"] else None}
+        data[BASE + f"pulls/{p['number']}/files"] = [{"filename": f"specs/{p['epic']}-x/spec.md"}]
+        history = data.setdefault(BASE + f"commits?path=specs/{p['epic']}-x/spec.md", [])
+        if p["merged"]:
+            history.append({"sha": f"c{p['number']}"})
+            data[BASE + f"commits/c{p['number']}/pulls"] = [listed]  # no `merged_by`: the list API returns none
+    for key in drop:
+        del data[BASE + key]
+    path = tmp_path / "orders.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    proc = run("--since", since, "--json", env={**env, "FAKE_GH_DATA": str(path)})
+    if code is not None:
+        assert proc.returncode == code, proc.stderr
+        return proc
+    assert proc.returncode in (0, 1), proc.stderr
+    return json.loads(proc.stdout)["scope_without_spec_pr"]
+
+
+CASE, CLEAN = ["#101"], []
+
+
+@pytest.mark.parametrize("reply", [answer, direct], ids=["weekly-list-answer", "direct-reply"])
+@pytest.mark.parametrize("refine_at, merge_at, close_at, expected", [
+    (None, None, None, CLEAN), (None, 8, None, CLEAN),  # nothing entered yet
+    (9, None, None, CASE), (None, None, 9, CASE), (9, None, 10, CASE),  # no spec PR at all
+    (9, 8, None, CLEAN), (None, 8, 9, CLEAN), (9, 8, 10, CLEAN), (10, 8, 9, CLEAN),  # the merge came first
+    (9, 10, None, CASE), (None, 10, 9, CASE),  # the merge came too late
+    (9, 10, 11, CASE), (11, 10, 9, CASE),  # the earlier of refinement and closing decides
+    (9, 9, None, CLEAN),  # the same second
+])  # fmt: skip
+def test_every_order_of_refinement_spec_merge_and_closing_after_an_answer(fake, tmp_path, reply, refine_at, merge_at, close_at, expected):
+    comments = [question(), reply(7)] + ([refined(refine_at)] if refine_at else [])
+    assert scope_of(fake, tmp_path, comments, [spec_pr(9, merge_at)] if merge_at else [], [closing(close_at)] if close_at else []) == expected
+
+
+@pytest.mark.parametrize("extra, prs, expected", [
+    ([waits_for(8, 9)], [spec_pr(9, 9)], CLEAN),  # the awaited PR merged
+    ([waits_for(8, 9)], [spec_pr(9)], CASE),  # it is still open
+    ([waits_for(8, 9)], [spec_pr(9, 11)], CASE),  # it merged after scope entered
+    ([waits_for(8, 9)], [spec_pr(9), spec_pr(12, 9)], CASE),  # another change of the spec does not stand in for it
+    ([waits_for(8, 9)], [spec_pr(9, closed=8), spec_pr(12, 9)], CLEAN),  # closed unmerged and replaced
+    ([waits_for(8, 9)], [spec_pr(9, closed=8)], CASE),  # closed unmerged, no replacement
+    ([refined(8, "fail", "run `/spec 504` in Claude Code or Codex")], [spec_pr(9, 9)], CLEAN),
+    ([], [spec_pr(9, 8), spec_pr(12, 12)], CLEAN),  # a later change of the same spec never erases the approval
+    ([], [spec_pr(9, 8, by=BOT)], CASE),  # merged by another account than the PO
+    ([], [spec_pr(9, 8, epic=600)], CASE),  # another Epic's spec
+    ([], [spec_pr(9, 4)], CASE),  # merged before the question was asked
+    ([], [spec_pr(9, 6)], CASE),  # between question and answer, for another reason
+    ([], [spec_pr(9, 6, body="Refs #504. Places #101.")], CLEAN),  # the PO merged this finding's spec PR before answering
+    ([refined(12)], [spec_pr(9, 11)], CASE),  # a later passing refinement erases nothing
+])  # fmt: skip
+def test_which_spec_merge_approves_the_scope(fake, tmp_path, extra, prs, expected):
+    assert scope_of(fake, tmp_path, [question(), answer(7), *extra, refined(10)], prs) == expected
+
+
+@pytest.mark.parametrize("comments, prs, expected", [
+    ([question(), answer(7, "c"), refined(9)], [], CLEAN),  # no scope change
+    ([question(), refined(9)], [], CLEAN),  # no answer
+    ([question(), refined(6), answer(7)], [], CLEAN),  # refined before the answer, not after it
+    ([question(), answer(7, user=PO), refined(9)], [], CLEAN),  # a copy of an answer by another account answers nothing
+    ([question(), direct(7, user={"login": "someone", "type": "User"}), refined(9)], [], CLEAN),
+    ([question(), direct(7, "Decision a\nDecision b"), refined(9)], [], CLEAN),  # ambiguous: nothing applies
+    ([question(), answer(6), question(7, "claude (/implement 101)"), direct(8, "Decision c\n/unblock"), refined(9)], [], CASE),
+    ([question(), answer(6), direct(7, "Decision c\n/unblock"), refined(9)], [], CLEAN),  # the PO changed the choice
+    ([question(), answer(6), refined(7), direct(8, "Decision c\n/unblock")], [], CASE),  # too late: scope had entered
+    ([question(), answer(6), direct(7), refined(9)], [spec_pr(9, 6)], CLEAN),  # a repeated choice is the first choice
+    ([question(4), answer(5), question(7), answer(8), refined(10)], [spec_pr(9, 6)], CASE),  # asked again after the merge
+    ([question(4), answer(5), question(7), answer(8), refined(10)], [spec_pr(9, 9)], CLEAN),
+])  # fmt: skip
+def test_which_answer_decides(fake, tmp_path, comments, prs, expected):
+    assert scope_of(fake, tmp_path, comments, prs) == expected
+
+
+@pytest.mark.parametrize("extra, merged, expected", [
+    ([direct(9, "Home: #600\n/unblock")], 8, CLEAN),
+    ([direct(8, "Home: #600\n/unblock")], 9, CLEAN),
+    ([direct(8, "Home: #600\n/unblock")], 11, CASE),
+    ([], 8, CASE),  # the PO never named the new Epic
+    ([direct(9, "Home: #700\n/unblock")], 8, CASE),
+])
+def test_a_new_epic_is_approved_through_the_home_the_po_names(fake, tmp_path, extra, merged, expected):
+    comments = [question(), answer(7, "b"), *extra, refined(10)]
+    assert scope_of(fake, tmp_path, comments, [spec_pr(9, merged, epic=600)]) == expected
+
+
+def test_a_reopened_issue_keeps_its_closing_and_only_a_merged_closing_pr_of_this_repository_counts(fake, tmp_path):
+    comments = [question(), answer(7)]
+    reopened = {"state": "open", "closed_at": None}
+    assert scope_of(fake, tmp_path, comments, [spec_pr(9, 10)], [closing(9)], issue=reopened) == CASE
+    by_commit = {"event": "closed", "created_at": day(9), "commit_id": "abc"}
+    assert scope_of(fake, tmp_path, comments, [spec_pr(9, 10)], [by_commit], issue=reopened) == CASE
+    by_hand = {"event": "closed", "created_at": day(9), "commit_id": None}
+    others = [by_hand, closing(None), closing(9, "Refs #101"), closing(9, "Closes #1011"), closing(9, repo="other/repo")]
+    assert scope_of(fake, tmp_path, comments, timeline=others) == CLEAN
+
+
+def test_the_period_is_that_of_the_first_entry_of_scope(fake, tmp_path):
+    comments = [question(), answer(7), refined(9), refined(12)]
+    assert scope_of(fake, tmp_path, comments, since="2021-03-08") == CASE
+    assert scope_of(fake, tmp_path, comments, since="2021-03-11") == CLEAN  # entered earlier, reported for that period
+
+
+@pytest.mark.parametrize("drop", ["pulls/9", "commits?path=specs/504-x/spec.md", "commits/c9/pulls"])
+def test_an_unreadable_spec_fact_exits_2_and_is_no_scope_case(fake, tmp_path, drop):
+    proc = scope_of(fake, tmp_path, [question(), answer(7), refined(10)], [spec_pr(9, 8)], drop=[drop], code=2)
+    assert "unreadable:" in proc.stderr and proc.stdout == ""
+
+
+@pytest.mark.parametrize("refined_at, closed_at, merged_at, violates", [
+    (None, None, None, False), (None, None, 8, False), (9, None, None, True), (None, 9, None, True),
+    (9, None, 8, False), (None, 9, 8, False), (9, None, 10, True), (None, 9, 10, True),
+    (9, 11, 10, True), (11, 9, 10, True), (10, 11, 9, False), (11, 10, 9, False), (9, None, 9, False),
+])  # fmt: skip
+def test_replay_judges_every_order_of_refinement_closing_and_spec_merge(tmp_path, refined_at, closed_at, merged_at, violates):
+    def at(n):
+        return day(n) if n else None
+
+    one = {**case(1, day(5), answered=day(7), scope=True, refined=at(refined_at), merged=at(merged_at)), "pr_closed_at": at(closed_at)}
+    _, result = replay(tmp_path, padded([one]))
+    assert result["scope_without_spec_pr"] == ([f"{LINK}1"] if violates else [])

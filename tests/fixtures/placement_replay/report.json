@@ -38,7 +38,7 @@
       "number": 104,
       "title": "Finding 104",
       "state": "open",
-      "body": "### Catch-all sort — 2021-03-07\nMaintenance: allowed, no question.\n",
+      "body": "### Catch-all sort \u2014 2021-03-07\nMaintenance: allowed, no question.\n",
       "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/104",
       "updated_at": "2021-03-07T10:00:00Z"
     }
@@ -94,7 +94,7 @@
       },
       "author_association": "NONE",
       "created_at": "2021-03-09T08:00:00Z",
-      "body": "<!-- hpw:placement-answer reply=5 issue=101 -->\n## Placement answer\n\nReply: https://github.com/LauraMardones/headless-pr-workflow/issues/538#issuecomment-9\nAnswered by: @LauraMardones\nQuoted line: `#101: Decision a`\nDecision a\n",
+      "body": "<!-- hpw:placement-answer reply=5 issue=101 -->\n## Placement answer\n\nReply: https://github.com/LauraMardones/headless-pr-workflow/issues/538#issuecomment-5\nAnswered by: @LauraMardones\nQuoted line: `#101: Decision a`\nDecision a\n",
       "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-2"
     }
   ],
@@ -140,7 +140,7 @@
       },
       "author_association": "NONE",
       "created_at": "2021-03-09T08:05:00Z",
-      "body": "<!-- hpw:placement-answer reply=6 issue=102 -->\n## Placement answer\n\nReply: https://github.com/LauraMardones/headless-pr-workflow/issues/538#issuecomment-9\nAnswered by: @LauraMardones\nQuoted line: `#102: Decision a`\nDecision a\n",
+      "body": "<!-- hpw:placement-answer reply=6 issue=102 -->\n## Placement answer\n\nReply: https://github.com/LauraMardones/headless-pr-workflow/issues/538#issuecomment-6\nAnswered by: @LauraMardones\nQuoted line: `#102: Decision a`\nDecision a\n",
       "html_url": "https://github.com/LauraMardones/headless-pr-workflow/issues/1#issuecomment-3"
     }
   ],
@@ -183,9 +183,17 @@
   ],
   "repos/LauraMardones/headless-pr-workflow/pulls/9": {
     "number": 9,
+    "title": "spec: Epic #504 scope change",
+    "body": "Refs #504",
+    "state": "closed",
     "merged_at": "2021-03-10T10:00:00Z",
+    "closed_at": "2021-03-10T10:00:00Z",
     "head": {
       "sha": "abc"
+    },
+    "merged_by": {
+      "login": "LauraMardones",
+      "type": "User"
     }
   },
   "repos/LauraMardones/headless-pr-workflow/pulls/9/files": [
@@ -193,13 +201,36 @@
       "filename": "specs/504-slask-out-of-scope-work/spec.md"
     }
   ],
-  "repos/LauraMardones/headless-pr-workflow/issues/101": {
-    "number": 101,
-    "state": "open"
-  },
-  "repos/LauraMardones/headless-pr-workflow/issues/102": {
-    "number": 102,
-    "state": "open"
-  },
-  "repos/LauraMardones/headless-pr-workflow/issues/104/comments": []
+  "repos/LauraMardones/headless-pr-workflow/issues/104/comments": [],
+  "repos/LauraMardones/headless-pr-workflow/issues/101/timeline": [],
+  "repos/LauraMardones/headless-pr-workflow/issues/102/timeline": [],
+  "repos/LauraMardones/headless-pr-workflow/contents/specs": [
+    {
+      "name": "504-slask-out-of-scope-work",
+      "type": "dir"
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/commits?path=specs/504-slask-out-of-scope-work/spec.md": [
+    {
+      "sha": "c9",
+      "commit": {
+        "committer": {
+          "date": "2021-03-10T09:59:59Z"
+        }
+      }
+    }
+  ],
+  "repos/LauraMardones/headless-pr-workflow/commits/c9/pulls": [
+    {
+      "number": 9,
+      "title": "spec: Epic #504 scope change",
+      "body": "Refs #504",
+      "state": "closed",
+      "merged_at": "2021-03-10T10:00:00Z",
+      "closed_at": "2021-03-10T10:00:00Z",
+      "head": {
+        "sha": "abc"
+      }
+    }
+  ]
 }

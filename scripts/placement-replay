@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -24,9 +25,10 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from headless_pr_workflow.catch_all import CATCH_ALL_FEATURE  # noqa: E402
-from headless_pr_workflow.dispatcher import placement  # noqa: E402
+from headless_pr_workflow.dispatcher import facts, implement_answer, placement  # noqa: E402
 from headless_pr_workflow.dispatcher.facts import _Facts  # noqa: E402
 from headless_pr_workflow.dispatcher.gateway import GatewayError, GhGateway  # noqa: E402
+from headless_pr_workflow.dispatcher.session_blocker import placement_answers  # noqa: E402
 
 DEFAULT_REPO = "LauraMardones/headless-pr-workflow"
 TARGET = 7
@@ -181,48 +183,173 @@ def _body_sorted_in_period(body: str, start: datetime, now: datetime) -> bool:
     return False
 
 
-def _scope_cases(gw: GhGateway, trust: _Facts, answers: list[dict[str, Any]], issues: dict[int, dict[str, Any]],
-                 start: datetime, now: datetime) -> list[str]:
-    cases = []
-    for answer in sorted(answers, key=lambda c: str(c.get("created_at"))):
-        marker = placement._ANSWER_MARKER.search(str(answer.get("body") or ""))
-        letter = re.search(r"^Decision ([a-z])\s*$", str(answer.get("body") or ""), re.M | re.I)
-        if not marker or not letter:
-            continue
-        issue = int(marker.group(2))
-        comments = gw.list_comments(issue)
-        blockers = [c for c in comments if trust.trusted(c) and placement._is_sort_blocker(str(c.get("body") or ""))
-                    and str(c.get("created_at")) < str(answer.get("created_at"))]
-        if not blockers:
-            continue
-        step = placement._blocker_lines(str(blockers[-1].get("body") or ""))[3].get(letter.group(1).lower(), "")
-        if "/spec" not in step:
-            continue
-        after = [c for c in comments if str(c.get("created_at")) > str(answer.get("created_at"))]
-        # The first passing refinement after the answer is when scope entered; a later one never erases it.
-        passes = [c for c in after if trust.trusted(c) and "## Session Summary" in str(c.get("body") or "")
-                  and trust.refinement([c])["refine_check"] == "pass"]
-        entered = min((str(c.get("created_at")) for c in passes), default=None)
-        record = issues.get(issue, {})
-        closed_at = None
-        if gw.issue_state(issue) == "closed" and record.get("state_reason") != "not_planned":
-            closed_at = str(record.get("closed_at") or record.get("updated_at") or "") or None
-        # Scope entered at the earliest of the first passing refinement and the closing of the issue; it is compared with the
-        # spec merge, and it counts in a period only when that event lies in it (the answer itself may be older).
-        events = [t for t in (entered, closed_at) if t]
-        event = min(events) if events else None
-        when = placement.parse_time(event) if event else None
-        if event and (when is None or not start <= when <= now):
-            continue
-        wait: dict[str, Any] = {}  # the spec wait of the newest refinement summary that names one, also when a later one passes
-        for comment in after:
-            body = str(comment.get("body") or "")
-            if trust.trusted(comment) and "## Session Summary" in body and re.search(r"^Command:\s*refine\b", body, re.M):
-                wait = trust.waits_for_spec(body) or wait
-        merged = wait.get("merged_at")
-        if event and (not merged or str(merged) > event):
-            cases.append(f"#{issue}")
-    return cases
+# Scope check. Each entry of scope is judged by the facts at that moment, so nothing that happens later changes the verdict:
+#   choice    the PO's answer to a sort blocker: a ``## Placement answer`` that lifts it, or the PO's own ``Decision <letter>``
+#             on the issue. It holds until the next different choice; the same choice given again is one choice.
+#   entry     the first passing refinement or merged closing PR while a choice whose next step names ``/spec`` holds.
+#   approval  a spec PR of the chosen Epic that the PO merged no later than the entry. A spec PR the refinement waits for by
+#             number decides alone while it is open; an unreadable fact ends the run (exit 2), it is never "no approval".
+
+
+@dataclass(frozen=True)
+class Choice:
+    at: datetime
+    blocker_at: datetime
+    letter: str
+    scope: bool
+    epic: int | None  # of ``/spec <epic>``; ``None`` for a new Epic, which the PO's ``Home: #<epic>`` names later
+
+
+_HOME = re.compile(r"^[ \t]*Home:[ \t]*#(\d+)\b", re.I | re.M)
+_LETTER = implement_answer._DECISION_LETTER
+# Automation text under the PO's account quotes decisions; it is no reply.
+_NOT_A_REPLY = re.compile(r"<!-- hpw:|^## (?:Blocked Declaration|Session Summary|Placement answer)\b", re.M)
+
+
+def _body(record: dict[str, Any]) -> str:
+    return str(record.get("body") or "")
+
+
+def _at(record: dict[str, Any], key: str = "created_at") -> datetime:
+    return _time(record.get(key), f"{key} of a GitHub record")
+
+
+class ScopeCheck:
+    def __init__(self, gw: GhGateway, trust: _Facts) -> None:
+        self.gw, self.trust = gw, trust
+        self._prs: dict[int, dict[str, Any]] = {}
+        self._epic_prs: dict[int, list[dict[str, Any]]] = {}
+
+    def _list(self, step: str, path: str) -> list[dict[str, Any]]:
+        return self.gw._pages(step, self.gw._run(step, ["api", "--paginate", f"repos/{self.gw.repo}/{path}"]))
+
+    def _by_po(self, comment: dict[str, Any]) -> bool:
+        login = str((comment.get("user") or {}).get("login") or "")
+        return bool(self.trust.po_login) and login == self.trust.po_login and not _NOT_A_REPLY.search(_body(comment))
+
+    def choices(self, comments: list[dict[str, Any]]) -> list[Choice]:
+        """The PO's choices on one issue in time order; ``comments`` are in time order."""
+
+        found: list[Choice] = []
+        for comment in comments:
+            before = [c for c in comments if _at(c) < _at(comment)]
+            letters = {letter.lower() for letter in _LETTER.findall(_body(comment))}
+            if len(letters) != 1:
+                continue  # no choice, or an ambiguous one: nothing applies
+            if self._by_po(comment):
+                blocker = implement_answer.newest_decision_declaration(self.trust, before)
+                if blocker is None or not placement._is_sort_blocker(_body(blocker)):
+                    continue  # the letter answers another decision
+            else:
+                blocker = implement_answer.newest_decision_declaration(
+                    self.trust, [c for c in before if placement._is_sort_blocker(_body(c))])
+                if blocker is None or not any(a is comment for a in placement_answers(comments, blocker)):
+                    continue
+            letter = letters.pop()
+            step = {k.lower(): v for k, v in implement_answer.next_steps(_body(blocker)).items()}.get(letter, "")
+            epic = facts._WAITS_FOR_EPIC.search(step)
+            choice = Choice(_at(comment), _at(dict(blocker)), letter, implement_answer._SPEC_COMMAND.search(step) is not None,
+                            int(epic.group(1)) if epic else None)
+            if not found or (found[-1].blocker_at, found[-1].letter) != (choice.blocker_at, choice.letter):
+                found.append(choice)
+        return found
+
+    def _entries(self, number: int, comments: list[dict[str, Any]]) -> list[datetime]:
+        """Every time the issue passed refinement or a merged PR closed it, in time order."""
+
+        out = []
+        for comment in comments:
+            check = facts._CHECK_RESULT.search(_body(comment)) if self._is_refine_summary(comment) else None
+            if check and check.group(1).lower() == "pass":
+                out.append(_at(comment))
+        # The timeline keeps a closing PR also after the issue is reopened; the issue itself loses ``closed_at`` then.
+        for event in self._list(f"read timeline of #{number}", f"issues/{number}/timeline?per_page=100"):
+            source = (event.get("source") or {}).get("issue") or {}
+            merged_at = (source.get("pull_request") or {}).get("merged_at")
+            repo = (source.get("repository") or {}).get("full_name") or self.gw.repo
+            if (event.get("event") == "cross-referenced" and merged_at and repo.lower() == self.gw.repo.lower()
+                    and facts.closes_issue(_body(source), number)):
+                out.append(_time(merged_at, "merged_at of a closing PR"))
+            elif event.get("event") == "closed" and event.get("commit_id"):  # closed by a commit on main
+                out.append(_at(event))
+        return sorted(out)
+
+    def _is_refine_summary(self, comment: dict[str, Any]) -> bool:
+        return (self.trust.trusted(comment) and "## Session Summary" in _body(comment)
+                and facts._REFINE_COMMAND.search(_body(comment)) is not None)
+
+    def _pr(self, number: int) -> dict[str, Any]:
+        if number not in self._prs:
+            self._prs[number] = self.gw.pull_request(number)
+        return self._prs[number]
+
+    def _merged_by_po(self, number: int) -> bool:
+        return str((self._pr(number).get("merged_by") or {}).get("login") or "") == self.trust.po_login
+
+    def _spec_prs(self, epic: int) -> list[dict[str, Any]]:
+        """The merged PRs that changed the Epic's ``spec.md`` on ``main``; a commit without a PR gives none."""
+
+        if epic not in self._epic_prs:
+            found = {}
+            for name in self.trust.spec_dirs():
+                if not name.startswith(f"{epic}-"):
+                    continue
+                path = f"specs/{name}/spec.md"
+                for commit in self._list(f"read history of {path}", f"commits?path={path}&sha=main&per_page=100"):
+                    for pr in self._list(f"read the PR of {commit['sha']}", f"commits/{commit['sha']}/pulls?per_page=100"):
+                        if pr.get("merged_at"):
+                            found[int(pr["number"])] = pr
+            self._epic_prs[epic] = list(found.values())
+        return self._epic_prs[epic]
+
+    def _approved(self, number: int, choice: Choice, entry: datetime, comments: list[dict[str, Any]]) -> bool:
+        between = [c for c in comments if choice.at <= _at(c) < entry]  # the choice itself may carry the ``Home:`` line
+        epic, home, awaited = choice.epic, None, None
+        for comment in between:
+            if self._by_po(comment) and (match := _HOME.search(_body(comment))):
+                home = int(match.group(1))
+            line = facts._NEXT_ACTION.search(_body(comment)) if self._is_refine_summary(comment) else None
+            if line is None:
+                continue
+            pr, named = facts._WAITS_FOR_PR.search(line.group(1)), facts._WAITS_FOR_EPIC.search(line.group(1))
+            if pr or named:  # a summary that names no spec leaves the wait as it was
+                awaited = int(pr.group(1)) if pr else None
+                epic = epic or (int(named.group(1)) if named else None)
+        epic = home or epic
+        if awaited is not None:
+            record = self._pr(awaited)
+            ended = record.get("merged_at") or record.get("closed_at")
+            if not ended or _time(ended, f"the end of PR #{awaited}") > entry:
+                return False  # still open when scope entered
+            if record.get("merged_at") and self._merged_by_po(awaited):
+                folders = {int(m.group(1)) for f in self.gw.pr_files(awaited) if (m := facts._SPEC_FOLDER.match(f))}
+                if epic in folders or epic is None and folders:
+                    return True
+        for pr in self._spec_prs(epic) if epic is not None else []:
+            merged = _at(pr, "merged_at")
+            # The PO may merge the spec PR before answering; between the question and the answer it must name the issue, since
+            # the Epic's spec can also change for another reason.
+            names_issue = re.search(rf"#{number}\b", f"{pr.get('title')}\n{_body(pr)}") is not None
+            if (merged <= entry and (merged >= choice.at or merged >= choice.blocker_at and names_issue)
+                    and self._merged_by_po(int(pr["number"]))):
+                return True
+        return False
+
+    def unapproved(self, number: int, comments: list[dict[str, Any]]) -> list[datetime]:
+        """When scope entered issue ``number`` without an approved spec, one time per choice."""
+
+        comments = sorted(comments, key=_at)
+        choices = self.choices(comments)
+        if not any(choice.scope for choice in choices):
+            return []
+        entries = self._entries(number, comments)
+        out = []
+        for index, choice in enumerate(choices):
+            until = choices[index + 1].at if index + 1 < len(choices) else None
+            entry = next((e for e in entries if e > choice.at and (until is None or e <= until)), None)
+            if choice.scope and entry is not None and not self._approved(number, choice, entry, comments):
+                out.append(entry)
+        return out
 
 
 def run_report(since: str, repo: str) -> dict[str, Any]:
@@ -230,14 +357,15 @@ def run_report(since: str, repo: str) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     gw = GhGateway(repo)
     trust = placement._Trust(placement.po_login_of(os.environ), ())
-    trust.gw = gw  # type: ignore[assignment]  # waits_for_spec reads the waited-for spec PR
+    trust.gw = gw  # type: ignore[assignment]  # the scope check reads the spec folders
     in_period = lambda c: start <= (placement.parse_time(c.get("created_at")) or start - timedelta(days=1)) <= now  # noqa: E731
     feature_comments = gw.list_comments(CATCH_ALL_FEATURE)
     lists = [item for item in placement.list_comments(feature_comments, po_login=trust.po_login) if in_period(item["comment"])]
     issues = {int(i["number"]): i for i in gw.list_open_issues() + gw.list_issues_closed_since(_stamp(start))}
     timeline = [{"at": item["created_at"], "kind": "list", "issues": list(item["issues"])} for item in lists]
     sorted_issues: set[int] = set()
-    answers: list[dict[str, Any]] = []
+    check = ScopeCheck(gw, trust)
+    scope: list[str] = []
     immediate = escalation = 0
     # A placed finding no longer has the catch-all Feature as its group (the sort rewrites it), so an issue takes part by the
     # evidence it keeps, never by a current membership: its events are read from its comments, its sort entry also from its body.
@@ -246,14 +374,14 @@ def run_report(since: str, repo: str) -> dict[str, Any]:
             continue
         if _body_sorted_in_period(str(issue.get("body") or ""), start, now):
             sorted_issues.add(number)
-        for comment in gw.list_comments(number):
+        comments = gw.list_comments(number)
+        # An answer may be older than the period; the time scope entered decides whether the case belongs to it.
+        scope += [f"#{number}" for at in check.unapproved(number, comments) if start <= at <= now]
+        for comment in comments:
             body = str(comment.get("body") or "")
             if not trust.trusted(comment):
                 continue
             kind = None
-            if re.search(rf"^{re.escape(placement.ANSWER_HEADING)}\b", body, re.M):
-                answers.append(comment)  # on the affected issue (read_replies keys it by issue); an older answer still counts
-                continue
             if not in_period(comment):
                 continue
             if re.search(rf"^{re.escape(placement.ESCALATION_HEADING)}\b", body, re.M):
@@ -266,7 +394,6 @@ def run_report(since: str, repo: str) -> dict[str, Any]:
                 sorted_issues.add(number)
     counts: dict[str, Any] = {"list": len(lists), "immediate": immediate, "escalation": escalation, "reminder": NOT_DELIVERED}
     counts["total"] = len(lists) + immediate + escalation
-    scope = _scope_cases(gw, trust, answers, issues, start, now)
     timeline.sort(key=lambda e: e["at"])
     return {"mode": "report", "period": {"since": since, "until": _stamp(now)}, "interruptions": counts, "timeline": timeline,
             "findings_sorted": len(sorted_issues), "scope_without_spec_pr": scope,
