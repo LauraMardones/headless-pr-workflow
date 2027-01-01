@@ -113,24 +113,49 @@ A Blocker finding is never waived.
 
 ## Checked Against
 
-- <ADR, `docs/*.md` section, or parent-issue decision> — <no conflict | conflict and how it is resolved>
+- ADR-009 (the Tech Lead has two parts, a scheduler and refinement sessions), ADR-012 (the Claude session kinds the dispatcher starts) and `docs/ROLES.md` → Tech Lead — conflict: a Tech Lead session at the fix-round limit is a new session kind. Resolved: both ADRs and the role text are updated in a decision-document PR that the PO merges before the dispatcher uses the new session (see Dependencies).
+- ADR-009 items 4 and 5 (no product decisions; an answer that changes scope goes into a spec PR) — no conflict. The session asks the PO when the spec or the meaning of a criterion would change.
+- ADR-006, ADR-007 and `docs/MERGE-POLICY.md` (Blocker never waived, only the PO waives an Out of scope finding, review threads, approval on the current head) — no conflict. None of these rules changes.
+- ADR-012 and `docs/DISPATCHER-CONFIG.md` (subscription, allowance reserve, usage limit) — no conflict. The new session follows the same limits; a pause at a usage limit is a wait, not a failed session.
+- ADR-014 (dispatcher rules in tested Python, Bash for running order and session start) — no conflict. The new rules follow it.
+- `docs/DISPATCHER-REVIEW-LOOP.md` → Fix round (Maximum fix rounds) — conflict: it says the dispatcher posts a blocker at once above the limit. Resolved: the Epic changes that step and the text with it.
+- `docs/DISPATCHER-REVIEW-LOOP.md` → A head left without an owner, and `docs/TAKEOVER-RULES.md` → Merge Takeover — no conflict. The merge-owner rule stays.
+- `docs/DISPATCHER-CODEX-WORKER.md` → Fix-round maximum — no conflict. It is a separate limit and stays as it is.
+- Spec #418 (the fix-round stop stays outside that Epic, 2026-12-31) — no conflict. This is the separate Epic it names.
+- Spec #306 (re-refinement after `/unblock` for a story in flight) — no conflict. A PO answer to the Tech Lead session's question follows that rule.
+- Spec #519 (E3, E4: the dispatcher's shell files shrink) and spec #733 (file size limits) — no conflict as long as the counted shell files do not grow (see Dependencies).
+- Issue #1083 — the proposal behind this Epic. This spec differs from it in one point: up to `CODEX_FIX_ROUND_MAX` extra rounds instead of one.
 
 ## Delegated to the Tech Lead
 
-- <Choices refinement may make on its own, e.g. slicing, technical approach, ordering.>
+- How the work is split into Features and stories, and their order, within the pre-mortem's rule that one early story runs the whole chain on a real PR before the split is built.
+- Which Claude model the session uses.
+- The form of the message to the PO and where it is shown.
+- How the choice is recorded on GitHub and how the extra rounds are counted.
 
 ## Dependencies
 
-- <Other Epics or external work this depends on, or "None".>
+- Hard: the update of ADR-009 and ADR-012, in a decision-document PR that the PO merges, before the dispatcher uses the new session.
+- Soft: Epic #519 and Epic #733 change the same dispatcher code. They do not block this Epic, but the dispatcher's counted shell files may not grow.
 
 ## Pre-mortem
 
 Assume the Epic failed. Name each risk that could make it fail, with its mitigation (or the reason it is accepted).
 
-- **Risk:** <what could make the Epic fail.>
-  **Mitigation:** <what prevents or limits it, or why it is accepted.>
+- **Risk:** The session always picks "continue", and fix rounds are spent for nothing.
+  **Mitigation:** It runs once per PR and must give its reason, and the PO sees every choice.
+- **Risk:** "Set a boundary" becomes a way to lower the requirement.
+  **Mitigation:** The session must ask the PO when the meaning of a criterion would change. Codex reviews every new head as usual.
+- **Risk:** The new session works in tests but not in the real environment.
+  **Mitigation:** One early story runs the whole chain on a real PR, from the limit through the choice and a fix round to merge, before the split is built.
+- **Risk:** The part that was split off is forgotten.
+  **Mitigation:** The new story belongs to the same Feature, which cannot close before the story is done.
+- **Risk:** The Claude allowance runs out faster.
+  **Mitigation:** Today's reserve and limits apply to the new session and the extra rounds. When the allowance is used up, the PR waits.
+- **Risk:** It takes a long time before 6 PRs have reached the limit.
+  **Mitigation:** Accepted. The Epic stays open until then.
 
-Lessons read: <paths from scripts/lessons match --tag spec | none matched | unreadable: <reason>>
+Lessons read: docs/lessons/run-the-real-chain-early.md
 
 ## Open Questions
 
