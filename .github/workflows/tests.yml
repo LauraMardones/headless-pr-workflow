@@ -1,6 +1,6 @@
 # GitHub Actions workflow: run the pytest suite on every PR targeting main and on every push to main.
-# Thin wrapper around `python -m pytest` (3 parts, each run in parallel, joined by the `pytest` job)
-# so it can be re-expressed for a non-GitHub CI system. See issues #290 and #783.
+# Thin wrapper around `python -m pytest` (6 parts, each run in parallel, joined by the `pytest` job)
+# so it can be re-expressed for a non-GitHub CI system. See issues #290, #783 and #1209.
 # pytest also runs every tests/test_*.sh file, through tests/test_shell_tests.py (issue #412).
 # The push run gives /verify-closure a CI result for the exact merged main commit (issue #421).
 #
@@ -27,8 +27,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The suite runs as 3 parts on 3 runners (issue #783). Each test id goes to part
-  # crc32(nodeid) % 3 (conftest.py); every test, including each tests/test_*.sh
+  # The suite runs as 6 parts on 6 runners (issues #783, #1209). Each test id goes to part
+  # crc32(nodeid) % 6 (conftest.py); every test, including each tests/test_*.sh
   # through tests/test_shell_tests.py, runs in exactly one part. No part is named
   # `pytest`: that name belongs to the summary job below.
   pytest-part:
@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2]
+        part: [0, 1, 2, 3, 4, 5]
 
     steps:
       - uses: actions/checkout@v4
@@ -55,7 +55,7 @@ jobs:
         env:
           # The merge commit's first parent is the base the PR was tested against (issue #929).
           HPW_FILE_SIZE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
-        run: python -m pytest -n auto --shard-index ${{ matrix.part }} --shard-count 3 --durations=30
+        run: python -m pytest -n auto --shard-index ${{ matrix.part }} --shard-count 6 --durations=30
 
   # The one check the merge gate reads. It must never be skipped (a skipped run
   # passes the gate), so it runs always and fails unless every part succeeded.
@@ -70,5 +70,5 @@ jobs:
         env:
           PART_RESULT: ${{ needs.pytest-part.result }}
         run: |
-          echo "pytest-part (all 3 parts): ${PART_RESULT}"
+          echo "pytest-part (all 6 parts): ${PART_RESULT}"
           [ "${PART_RESULT}" = "success" ]
