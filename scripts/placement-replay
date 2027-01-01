@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Count the PO's placement interruptions: replay the 15 stops of 24-31 December 2026, or report a period (issue #1174)."""
+
+# Usage:
+#   scripts/placement-replay --replay <fixture> [--json]
+#   scripts/placement-replay --since <YYYY-MM-DD> [--repo <owner/repo>] [--json]
+#
+# Read-only: it writes nothing to GitHub, the board or the repository, and queues no event. The delivery rules are read
+# from ``placement.py`` (``iso_week``, ``week_due_at``, ``is_due``), never copied. Exit 0 targets met, 1 a target missed
+# (more than seven interruptions in a replay, or a scope case), 2 unreadable input (nothing is guessed).
+# See docs/commands/placement-replay.md.
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from headless_pr_workflow.catch_all import CATCH_ALL_FEATURE  # noqa: E402
+from headless_pr_workflow.dispatcher import placement  # noqa: E402
+from headless_pr_workflow.dispatcher.facts import _Facts  # noqa: E402
+from headless_pr_workflow.dispatcher.gateway import GatewayError, GhGateway  # noqa: E402
+
+DEFAULT_REPO = "LauraMardones/headless-pr-workflow"
+TARGET = 7
+CASES = 15
+REMINDER_AFTER = timedelta(hours=120)
+URGENT = ("security", "data-loss", "outage", "work-in-progress")
+REQUIRED = ("issue", "blocker_at", "spec_versions", "urgency", "urgency_reason", "answered_at", "scope_change",
+            "refinement_passed_at", "spec_pr_merged_at")
+TIME_FIELDS = ("blocker_at", "answered_at", "refinement_passed_at", "spec_pr_merged_at", "pr_closed_at")
+STAND_IN = ("reminder stand-in until #1163 delivers: a delivered row unanswered more than 120 hours after the first list "
+            "that named it is due; all rows due on one UTC day give one combined reminder")
+NOT_DELIVERED = "not delivered"
+_ISSUE_NUMBER = re.compile(r"/issues/(\d+)\b")
+_SORT_ENTRY = re.compile(r"^(?:###[ \t]+)?Catch-all sort\b", re.M)
+
+
+class Unreadable(Exception):
+    pass
+
+
+def _time(text: Any, what: str) -> datetime:
+    moment = placement.parse_time(text)
+    if moment is None:
+        raise Unreadable(f"{what} is not a time: {text!r}")
+    return moment.astimezone(timezone.utc)
+
+
+def _stamp(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _number(link: str) -> int:
+    match = _ISSUE_NUMBER.search(link)
+    if not match:
+        raise Unreadable(f"issue is not an issue link: {link!r}")
+    return int(match.group(1))
+
+
+# ── replay ───────────────────────────────────────────────────────────────────
+
+
+def read_fixture(path: str) -> list[dict[str, Any]]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise Unreadable(f"cannot read the fixture {path}: {exc}") from None
+    cases = data.get("cases") if isinstance(data, dict) else None
+    if not isinstance(cases, list) or len(cases) != CASES:
+        raise Unreadable(f"the fixture must hold exactly {CASES} cases, it holds {len(cases) if isinstance(cases, list) else 'none'}")
+    out = []
+    for index, case in enumerate(cases, 1):
+        if not isinstance(case, dict):
+            raise Unreadable(f"case {index} is not an object")
+        missing = [key for key in REQUIRED if key not in case]
+        if missing:
+            raise Unreadable(f"case {index} lacks the field(s) {', '.join(missing)}")
+        if case["urgency"] != "routine" and case["urgency"] not in URGENT:
+            raise Unreadable(f"case {index} has the urgency {case['urgency']!r}")
+        parsed = dict(case)
+        parsed["number"] = _number(str(case["issue"]))
+        for key in TIME_FIELDS:
+            parsed[key] = _time(case[key], f"case {index} {key}") if case.get(key) is not None else None
+        if parsed["blocker_at"] is None:
+            raise Unreadable(f"case {index} has no blocker_at")
+        out.append(parsed)
+    return out
+
+
+def _listing_time(sorted_at: datetime) -> datetime:
+    due = placement.week_due_at(sorted_at)
+    return due if sorted_at < due else placement.week_due_at(sorted_at + timedelta(days=7))
+
+
+def replay_timeline(cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    groups: dict[datetime, list[dict[str, Any]]] = {}
+    for case in cases:
+        events.append({"at": case["blocker_at"], "kind": "sort", "issues": [case["number"]], "counted": False})
+        if case["urgency"] != "routine":
+            events.append({"at": case["blocker_at"], "kind": "immediate", "issues": [case["number"]], "counted": True,
+                           "reason": f"{case['urgency']}: {case['urgency_reason']}"})
+        else:
+            groups.setdefault(_listing_time(case["blocker_at"]), []).append(case)
+    lists: list[dict[str, Any]] = []
+    listed: dict[int, datetime] = {}
+    for at in sorted(groups):
+        rows = groups[at]  # the PO answers at the list, so a case answered earlier in history still counts in it
+        numbers = tuple(sorted(c["number"] for c in rows))
+        due = placement.is_due(at, rows, lists)  # type: ignore[arg-type]  # only the row count is read
+        if not due["due"]:
+            continue
+        lists.append({"week": due["week"], "issues": numbers, "created_at": at.isoformat()})
+        events.append({"at": at, "kind": "list", "issues": list(numbers), "counted": True, "week": due["week"]})
+        listed.update({n: at for n in numbers})
+    due_by_day: dict[Any, list[tuple[datetime, int]]] = {}
+    for case in cases:
+        first = listed.get(case["number"])
+        if first is None:
+            continue
+        due_at = first + REMINDER_AFTER
+        if case["answered_at"] is None or case["answered_at"] > due_at:
+            due_by_day.setdefault(due_at.date(), []).append((due_at, case["number"]))
+    for rows in due_by_day.values():
+        events.append({"at": min(at for at, _ in rows), "kind": "reminder", "issues": sorted(n for _, n in rows),
+                       "counted": True, "reason": STAND_IN})
+    return sorted(events, key=lambda e: (e["at"], e["kind"] != "sort", e["kind"]))
+
+
+def replay_scope(cases: list[dict[str, Any]]) -> list[str]:
+    out = []
+    for case in cases:
+        entered = [t for t in (case["refinement_passed_at"], case.get("pr_closed_at")) if t is not None]
+        merged = case["spec_pr_merged_at"]
+        if case["scope_change"] and entered and (merged is None or merged > min(entered)):
+            out.append(str(case["issue"]))
+    return out
+
+
+def run_replay(path: str) -> dict[str, Any]:
+    cases = read_fixture(path)
+    timeline = replay_timeline(cases)
+    counts = {kind: sum(1 for e in timeline if e["counted"] and e["kind"] == kind) for kind in ("list", "immediate", "reminder")}
+    counts["total"] = sum(counts.values())
+    scope = replay_scope(cases)
+    missed = ([f"{counts['total']} interruptions, more than {TARGET}"] if counts["total"] > TARGET else [])
+    missed += ["scope entered without a PO-merged spec PR"] if scope else []
+    return {"mode": "replay", "source_links": [str(c["issue"]) for c in cases], "stand_in": STAND_IN, "interruptions": counts,
+            "timeline": [{**e, "at": _stamp(e["at"])} for e in timeline], "scope_without_spec_pr": scope,
+            "result": "fail" if missed else "pass", "missed": missed}
+
+
+# ── report ───────────────────────────────────────────────────────────────────
+
+
+def _under_feature(issue: dict[str, Any]) -> bool:
+    match = placement._FEATURE_GROUP.search(str(issue.get("body") or ""))
+    return bool(match) and int(match.group(1)) == CATCH_ALL_FEATURE
+
+
+def _scope_cases(gw: GhGateway, trust: _Facts, answers: list[dict[str, Any]]) -> list[str]:
+    cases = []
+    for answer in answers:
+        marker = placement._ANSWER_MARKER.search(str(answer.get("body") or ""))
+        letter = re.search(r"^Decision ([a-z])\s*$", str(answer.get("body") or ""), re.M | re.I)
+        if not marker or not letter:
+            continue
+        issue = int(marker.group(2))
+        comments = gw.list_comments(issue)
+        blockers = [c for c in comments if trust.trusted(c) and placement._is_sort_blocker(str(c.get("body") or ""))
+                    and str(c.get("created_at")) < str(answer.get("created_at"))]
+        if not blockers:
+            continue
+        step = placement._blocker_lines(str(blockers[-1].get("body") or ""))[3].get(letter.group(1).lower(), "")
+        if "/spec" not in step:
+            continue
+        after = [c for c in comments if str(c.get("created_at")) > str(answer.get("created_at"))]
+        refined = trust.refinement(after)
+        entered = refined["created_at"] if refined["refine_check"] == "pass" else None
+        closed = gw.issue_state(issue) == "closed"
+        wait: dict[str, Any] = {}  # the spec wait of the newest refinement summary that names one, also when a later one passes
+        for comment in after:
+            body = str(comment.get("body") or "")
+            if trust.trusted(comment) and "## Session Summary" in body and re.search(r"^Command:\s*refine\b", body, re.M):
+                wait = trust.waits_for_spec(body) or wait
+        merged = wait.get("merged_at")
+        if (entered or closed) and (not merged or (entered and str(merged) > str(entered))):
+            cases.append(f"#{issue}")
+    return cases
+
+
+def run_report(since: str, repo: str) -> dict[str, Any]:
+    start = _time(f"{since}T00:00:00Z", "--since")
+    now = datetime.now(timezone.utc)
+    gw = GhGateway(repo)
+    trust = placement._Trust(placement.po_login_of(os.environ), ())
+    trust.gw = gw  # type: ignore[assignment]  # waits_for_spec reads the waited-for spec PR
+    in_period = lambda c: start <= (placement.parse_time(c.get("created_at")) or start - timedelta(days=1)) <= now  # noqa: E731
+    feature_comments = gw.list_comments(CATCH_ALL_FEATURE)
+    lists = [item for item in placement.list_comments(feature_comments, po_login=trust.po_login) if in_period(item["comment"])]
+    answers = [c for c in feature_comments if in_period(c) and trust.trusted(c)
+               and re.search(rf"^{re.escape(placement.ANSWER_HEADING)}\b", str(c.get("body") or ""), re.M)]
+    issues = {int(i["number"]): i for i in gw.list_open_issues() + gw.list_issues_closed_since(_stamp(start))}
+    timeline = [{"at": item["created_at"], "kind": "list", "issues": list(item["issues"])} for item in lists]
+    sorted_issues: set[int] = set()
+    immediate = escalation = 0
+    for number, issue in sorted(issues.items()):
+        if not _under_feature(issue):
+            continue
+        for comment in gw.list_comments(number):
+            body = str(comment.get("body") or "")
+            if not in_period(comment) or not trust.trusted(comment):
+                continue
+            kind = None
+            if re.search(rf"^{re.escape(placement.ESCALATION_HEADING)}\b", body, re.M):
+                kind, escalation = "escalation", escalation + 1
+            elif placement._is_sort_blocker(body) and placement._IMMEDIATE.search(body):
+                kind, immediate = "immediate", immediate + 1
+            if kind:
+                timeline.append({"at": comment["created_at"], "kind": kind, "issues": [number]})
+            if _SORT_ENTRY.search(body) or placement._is_sort_blocker(body):
+                sorted_issues.add(number)
+    counts: dict[str, Any] = {"list": len(lists), "immediate": immediate, "escalation": escalation, "reminder": NOT_DELIVERED}
+    counts["total"] = len(lists) + immediate + escalation
+    scope = _scope_cases(gw, trust, answers)
+    timeline.sort(key=lambda e: e["at"])
+    return {"mode": "report", "period": {"since": since, "until": _stamp(now)}, "interruptions": counts, "timeline": timeline,
+            "findings_sorted": len(sorted_issues), "scope_without_spec_pr": scope,
+            "result": "fail" if scope else "pass", "missed": ["scope entered without a PO-merged spec PR"] if scope else []}
+
+
+# ── output ───────────────────────────────────────────────────────────────────
+
+
+def render(result: dict[str, Any]) -> str:
+    lines = []
+    if result["mode"] == "replay":
+        lines.append(f"placement replay: {len(result['source_links'])} source cases, in order")
+        lines += [f"  {n}. {link}" for n, link in enumerate(result["source_links"], 1)]
+        lines.append(f"note: {result['stand_in']}")
+    else:
+        period = result["period"]
+        lines.append(f"placement report: {period['since']} to {period['until']}")
+        lines.append("note: kinds the later stories deliver (#1171-#1173) show 0 until they post their comments")
+    lines.append("timeline:")
+    for event in result["timeline"]:
+        issues = ", ".join(f"#{n}" for n in event["issues"])
+        lines.append(f"  {event['at']}  {event['kind']:<10} {issues}" + (f"  ({event['reason']})" if event.get("reason") and event["kind"] != "reminder" else ""))
+    counts = result["interruptions"]
+    by_kind = ", ".join(f"{k} {counts[k]}" for k in counts if k != "total")
+    lines.append(f"interruptions by kind: {by_kind}")
+    lines.append(f"interruptions total: {counts['total']}" + (f" (target at most {TARGET})" if result["mode"] == "replay" else ""))
+    if result["mode"] == "report":
+        lines.append(f"findings sorted: {result['findings_sorted']}")
+    scope = result["scope_without_spec_pr"]
+    lines.append(f"scope entered without a PO-merged spec PR: {len(scope)}")
+    lines += [f"  {item}" for item in scope]
+    lines.append(f"result: {result['result']}" + (f" ({'; '.join(result['missed'])})" if result["missed"] else ""))
+    return "\n".join(lines)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="placement-replay", description="Count the PO's placement interruptions (read-only).")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--replay", metavar="FIXTURE")
+    mode.add_argument("--since", metavar="YYYY-MM-DD")
+    parser.add_argument("--repo", default=DEFAULT_REPO)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        if args.since and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.since):
+            raise Unreadable(f"--since is not an ISO date: {args.since!r}")
+        result = run_replay(args.replay) if args.replay else run_report(args.since, args.repo)
+    except Unreadable as exc:
+        print(f"placement-replay: unreadable: {exc}", file=sys.stderr)
+        return 2
+    except GatewayError as exc:
+        print(f"placement-replay: unreadable: GitHub could not be read: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2, default=str) if args.json else render(result))
+    return 1 if result["result"] == "fail" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
