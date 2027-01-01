@@ -181,7 +181,8 @@ def _body_sorted_in_period(body: str, start: datetime, now: datetime) -> bool:
     return False
 
 
-def _scope_cases(gw: GhGateway, trust: _Facts, answers: list[dict[str, Any]]) -> list[str]:
+def _scope_cases(gw: GhGateway, trust: _Facts, answers: list[dict[str, Any]], issues: dict[int, dict[str, Any]],
+                 start: datetime, now: datetime) -> list[str]:
     cases = []
     for answer in sorted(answers, key=lambda c: str(c.get("created_at"))):
         marker = placement._ANSWER_MARKER.search(str(answer.get("body") or ""))
@@ -202,14 +203,24 @@ def _scope_cases(gw: GhGateway, trust: _Facts, answers: list[dict[str, Any]]) ->
         passes = [c for c in after if trust.trusted(c) and "## Session Summary" in str(c.get("body") or "")
                   and trust.refinement([c])["refine_check"] == "pass"]
         entered = min((str(c.get("created_at")) for c in passes), default=None)
-        closed = gw.issue_state(issue) == "closed"
+        record = issues.get(issue, {})
+        closed_at = None
+        if gw.issue_state(issue) == "closed" and record.get("state_reason") != "not_planned":
+            closed_at = str(record.get("closed_at") or record.get("updated_at") or "") or None
+        # Scope entered at the earliest of the first passing refinement and the closing of the issue; it is compared with the
+        # spec merge, and it counts in a period only when that event lies in it (the answer itself may be older).
+        events = [t for t in (entered, closed_at) if t]
+        event = min(events) if events else None
+        when = placement.parse_time(event) if event else None
+        if event and (when is None or not start <= when <= now):
+            continue
         wait: dict[str, Any] = {}  # the spec wait of the newest refinement summary that names one, also when a later one passes
         for comment in after:
             body = str(comment.get("body") or "")
             if trust.trusted(comment) and "## Session Summary" in body and re.search(r"^Command:\s*refine\b", body, re.M):
                 wait = trust.waits_for_spec(body) or wait
         merged = wait.get("merged_at")
-        if (entered or closed) and (not merged or (entered and str(merged) > str(entered))):
+        if event and (not merged or str(merged) > event):
             cases.append(f"#{issue}")
     return cases
 
@@ -237,12 +248,15 @@ def run_report(since: str, repo: str) -> dict[str, Any]:
             sorted_issues.add(number)
         for comment in gw.list_comments(number):
             body = str(comment.get("body") or "")
-            if not in_period(comment) or not trust.trusted(comment):
+            if not trust.trusted(comment):
                 continue
             kind = None
             if re.search(rf"^{re.escape(placement.ANSWER_HEADING)}\b", body, re.M):
-                answers.append(comment)  # the answer record is written on the affected issue (read_replies keys it by issue)
-            elif re.search(rf"^{re.escape(placement.ESCALATION_HEADING)}\b", body, re.M):
+                answers.append(comment)  # on the affected issue (read_replies keys it by issue); an older answer still counts
+                continue
+            if not in_period(comment):
+                continue
+            if re.search(rf"^{re.escape(placement.ESCALATION_HEADING)}\b", body, re.M):
                 kind, escalation = "escalation", escalation + 1
             elif placement._is_sort_blocker(body) and placement._IMMEDIATE.search(body):
                 kind, immediate = "immediate", immediate + 1
@@ -252,7 +266,7 @@ def run_report(since: str, repo: str) -> dict[str, Any]:
                 sorted_issues.add(number)
     counts: dict[str, Any] = {"list": len(lists), "immediate": immediate, "escalation": escalation, "reminder": NOT_DELIVERED}
     counts["total"] = len(lists) + immediate + escalation
-    scope = _scope_cases(gw, trust, answers)
+    scope = _scope_cases(gw, trust, answers, issues, start, now)
     timeline.sort(key=lambda e: e["at"])
     return {"mode": "report", "period": {"since": since, "until": _stamp(now)}, "interruptions": counts, "timeline": timeline,
             "findings_sorted": len(sorted_issues), "scope_without_spec_pr": scope,

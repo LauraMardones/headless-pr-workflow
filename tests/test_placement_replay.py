@@ -346,3 +346,25 @@ def test_report_counts_a_body_sort_entry_only_when_dated_in_the_period(fake, tmp
         issue["updated_at"] = "2021-03-09T10:00:00Z"  # touched in the period by something else
 
     assert _report_with(fake, tmp_path, edit)["findings_sorted"] == 3
+
+
+def test_report_keeps_an_answer_older_than_the_period_when_the_scope_event_is_inside_it(fake, tmp_path):
+    env, _ = fake
+    proc = run("--since", "2021-03-10", "--json", env=env)  # #101 answered 03-09, its passing refinement is 03-10
+    assert json.loads(proc.stdout)["scope_without_spec_pr"] == ["#101"]
+
+
+def test_report_ignores_scope_that_entered_before_the_period(fake, tmp_path):
+    env, _ = fake
+    assert json.loads(run("--since", "2021-03-11", "--json", env=env).stdout)["scope_without_spec_pr"] == []
+
+
+def test_report_compares_the_closing_time_with_the_spec_merge(fake, tmp_path):
+    def edit(data, base):
+        comments = data[base + "issues/102/comments"]
+        data[base + "issues/102/comments"] = [c for c in comments if "Command: refine" not in c["body"]]  # no refinement at all
+        issue = next(i for i in data[base + "issues?state=open"] if i["number"] == 102)
+        issue.update(state="closed", closed_at="2021-03-05T12:00:00Z")  # closed by a PR before the spec PR merged
+        data[base + "issues/102"] = {"number": 102, "state": "closed"}
+
+    assert "#102" in _report_with(fake, tmp_path, edit)["scope_without_spec_pr"]
