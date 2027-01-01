@@ -14,7 +14,7 @@ In:
 
 - **Work in flight before every new story.** The dispatcher looks for all work in flight before each new story in a run, not only when the run starts: merge and cleanup first, then fix rounds and reviews, then a new story.
 - **A short lane for merge and cleanup.** They run beside a running model session. They start no model session, so there is still one model session at a time.
-- **A merge hold the PO can set and remove** without a code change. While it is set, the dispatcher merges nothing and its other work goes on. It gives `/verify-closure` a `main` that the dispatcher does not move.
+- **A merge hold the PO can set and remove** without a code change. While it is set, the dispatcher merges nothing and its other work goes on. It gives `/verify-closure` a `main` that the dispatcher does not move. A Slack reminder tells the PO about a hold that has been left on.
 - **A check of Anthropic's terms** for two unattended sessions at once, recorded as an amendment to ADR-012 that the PO merges. No second model session runs at the same time before that merge.
 - **Refinement and review in the short lane**, after that merge. The long lane runs implementation and fix rounds. Each lane runs at most one model session.
 - One writer at a time of the dispatcher's saved state, also while two lanes run.
@@ -41,7 +41,7 @@ Out:
 - **E3:** Ready PRs no longer wait long. Of the first 20 PRs the dispatcher merges after the short lane is on, at least 18 are merged within 15 minutes of being ready, and none waits more than 30 minutes.
   - **Verified by:** A list of the 20 PRs with the time each was ready, the time it was merged and the wait. A PR is ready when its required checks are green and its approval holds for the current head. Time under the PO's merge hold, and time when a stale spec record holds the PR, is not counted; the list shows that time separately.
 - **E4:** The PO can hold the dispatcher's merges, close a Feature or Epic with `/verify-closure`, and release the hold, while the dispatcher's other work goes on.
-  - **Verified by:** One real closure: with the hold set, a ready PR stays unmerged and other dispatcher work runs; the closure completes on an unchanged `main`; after the release the PR is merged without further PO action.
+  - **Verified by:** One real closure: with the hold set, a ready PR stays unmerged and other dispatcher work runs; the closure completes on an unchanged `main`; after the release the PR is merged without further PO action. In addition, a test where a hold that has been on for 4 hours with a ready PR waiting sends one Slack reminder and stays on.
 - **E5:** After the PO has merged the ADR-012 amendment, a refinement or a review runs while an implementation session is running, and the dispatcher never has more than two model sessions at once.
   - **Verified by:** The merged amendment, run logs where a refinement or review overlaps an implementation in time, and a test that refuses a third session.
 - **E6:** Two lanes at once lose or double nothing and weaken no check.
@@ -113,6 +113,11 @@ Replaced in part on 2027-01-01 by "Weekly pacing becomes its own Epic".
 **Chosen:** Nine of ten of the first 20 PRs are merged within 15 minutes of being ready, and none waits more than 30. Time under the PO's merge hold is not counted. Time when a stale spec record holds the PR is not counted either: the longest wait measured, 200 minutes for PR #1182, had that cause and no lane can shorten it.
 **Rejected:** All 20 within 15 minutes — one late run at GitHub could block the closure. One example of a merge during an implementation — it does not show that the everyday wait is shorter. Counting stale-spec time — a spec change during the measurement could fail the target although the lanes work.
 
+### A Slack reminder for a hold that is left on — 2027-01-01
+
+**Chosen:** The PO gets a Slack reminder when the hold has been on for 4 hours and a PR is waiting. The hold stays until the PO removes it, so `main` never moves in the middle of a closure.
+**Rejected:** A hold that ends by itself after 4 hours — a closure that takes longer could need a new check and a new `yes`. Only a line in the run log — the PO would notice the hold only after wondering why nothing is merged.
+
 ## Checked Against
 
 - ADR-012 (session start mechanism) — conflict for two model sessions: its Consequences say "One session at a time keeps to a fair reading". Resolved by order: the amendment is its own decision-document PR, and no second model session runs before the PO merges it. The first two steps keep one model session and have no conflict.
@@ -147,8 +152,20 @@ Replaced in part on 2027-01-01 by "Weekly pacing becomes its own Epic".
 
 Assume the Epic failed. Name each risk that could make it fail, with its mitigation (or the reason it is accepted).
 
-- **Risk:** <what could make the Epic fail.>
-  **Mitigation:** <what prevents or limits it, or why it is accepted.>
+- **Risk:** Two lanes write the saved state at the same time, so a notification, a session count or an allowance stop is lost.
+  **Mitigation:** One writer at a time is a requirement with its own tests (E6), and it is in place before the short lane is turned on.
+- **Risk:** The lanes work in tests but not on GitHub, and the basic faults are found last.
+  **Mitigation:** An early story takes one small real PR through merge and cleanup beside a running session. The stories that build on the lane depend on it.
+- **Risk:** More merges during an implementation move `main`, so the story branch gets a conflict and needs an extra round.
+  **Mitigation:** The file-overlap check and today's conflict round stay. The remaining risk is accepted, because finished work reaches `main` sooner.
+- **Risk:** The PO forgets the merge hold, and ready PRs pile up unseen.
+  **Mitigation:** The Slack reminder after 4 hours.
+- **Risk:** Two model sessions use up the allowance early in the week, and the PO's own work is affected.
+  **Mitigation:** The reserve and the daily session limit apply in both lanes. An early end of the week's allowance is accepted until weekly pacing has its own Epic.
+- **Risk:** The PO does not accept the terms check.
+  **Mitigation:** The first two steps do not depend on it and stay. E5 then returns to the PO as a scope change.
+- **Risk:** Two lanes read GitHub more often and reach its request limit, so both stop.
+  **Mitigation:** The stories that turn on a lane compare the requests per hour before and after, from the API usage each run already reports. Today's stop at the request limit stays.
 
 Lessons read: docs/lessons/run-the-real-chain-early.md
 
