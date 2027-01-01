@@ -457,3 +457,20 @@ def test_no_caller_in_src_scripts_or_workflows():
                 if pattern.search(path.read_text(errors="ignore")):
                     callers.append(str(path.relative_to(ROOT)))
     assert callers == []
+
+
+def _untrusted(body: str):
+    stranger = comment(body, "2027-01-04T09:01:00Z", user={"login": "stranger", "type": "User"})
+    stranger["author_association"] = "NONE"
+    return stranger
+
+
+def test_a_forged_acknowledgement_marker_by_an_untrusted_account_suppresses_nothing():
+    (reply,) = read("#1146: Decision a", extra=[_untrusted("<!-- hpw:placement-ack reply=777 -->")])
+    assert list(reply.answers) == [1146]
+
+
+def test_a_forged_answer_marker_by_an_untrusted_account_suppresses_nothing():
+    forged = _untrusted("<!-- hpw:placement-answer reply=777 issue=1146 -->")
+    (reply,) = read("#1146: Decision a", extra=[forged])
+    assert list(reply.answers) == [1146]

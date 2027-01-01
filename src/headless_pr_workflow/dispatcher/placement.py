@@ -336,8 +336,9 @@ def read_replies(issues: Iterable[Mapping[str, Any]], placement: Iterable[Mappin
     placement = [c for c in placement if isinstance(c, Mapping)]
     trust = _Trust(po_login, trusted)
     lists = list_comments(placement, po_login=po_login, trusted=trusted)
-    acked = {int(m.group(1)) for c in placement for m in [_ACK_MARKER.search(str(c.get("body") or ""))] if m}
-    answered = {(int(m.group(1)), int(m.group(2))) for c in placement for m in [_ANSWER_MARKER.search(str(c.get("body") or ""))] if m}
+    written = [c for c in placement if trust.trusted(dict(c))]  # a marker counts as a completed write only from a trusted account
+    acked = {int(m.group(1)) for c in written for m in [_ACK_MARKER.search(str(c.get("body") or ""))] if m}
+    answered = {(int(m.group(1)), int(m.group(2))) for c in written for m in [_ANSWER_MARKER.search(str(c.get("body") or ""))] if m}
     by_number = {int(i["number"]): i for i in issues}
     replies: list[Reply] = []
     for comment in sorted(placement, key=_at):
