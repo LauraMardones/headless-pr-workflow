@@ -377,6 +377,7 @@ class _Facts:
         if found["state"] != "unblocked":
             return found
         since = str(found["created_at"] or "")
+        blocker = self._newest(comments, "decision")
         later = [
             str(c.get("created_at") or "") for c in comments
             if self.trusted(c) and str(c.get("created_at") or "") > since
@@ -385,7 +386,7 @@ class _Facts:
         if not later:
             return found
         end = min(later)
-        times = self._unblock_times(comments, since)
+        times = self._unblock_times(comments, since, blocker)
         window = [t for t in times if t < end]
         return {**found, "unblocked_at": max(window) if window else min(times)}
 
@@ -437,12 +438,17 @@ class _Facts:
                 found = {**found, "state": "unblocked", "unblocked_at": max(lifted)}
         return found
 
-    def _unblock_times(self, comments: list[dict[str, Any]], since: str) -> list[str]:
-        """Every time the PO's ``/unblock`` came after ``since``, in time order (``write.po_unblocks``)."""
+    def _unblock_times(self, comments: list[dict[str, Any]], since: str,
+                       blocker: dict[str, Any] | None = None) -> list[str]:
+        """Every time the PO's ``/unblock`` (``write.po_unblocks``) or, for a catch-all sort blocker, the automation's
+        placement answer (``session_blocker.placement_answers``, #1177) came after ``since``, in time order."""
 
-        return [str(c.get("created_at") or "") for c in po_unblocks(comments, self.po_login, since)]
+        from .session_blocker import placement_answers
 
-    def _blocker(self, comments: list[dict[str, Any]], *kinds: str) -> dict[str, Any]:
+        lifts = [*po_unblocks(comments, self.po_login, since), *placement_answers(comments, blocker or {})]
+        return sorted(str(c.get("created_at") or "") for c in lifts)
+
+    def _newest(self, comments: list[dict[str, Any]], *kinds: str) -> dict[str, Any] | None:
         """The newest trusted declaration of one of ``kinds``, read by ``session_blocker.read_declaration`` (#1122)."""
 
         from .session_blocker import read_declaration
@@ -453,10 +459,16 @@ class _Facts:
             if self.trusted(comment) and declared is not None and declared["type"] in kinds:
                 if blocker is None or str(comment.get("created_at") or "") >= str(blocker.get("created_at") or ""):
                     blocker = comment
+        return blocker
+
+    def _blocker(self, comments: list[dict[str, Any]], *kinds: str) -> dict[str, Any]:
+        """The newest trusted declaration of one of ``kinds`` (``_newest``) with its state from the lift times."""
+
+        blocker = self._newest(comments, *kinds)
         if blocker is None:
             return {"state": "none", "created_at": None, "unblocked_at": None, "url": None}
         since = str(blocker.get("created_at") or "")
-        times = self._unblock_times(comments, since)
+        times = self._unblock_times(comments, since, blocker)
         unblocked_at = max(times) if times else None
         return {"state": "unblocked" if unblocked_at else "open", "created_at": since or None,
                 "unblocked_at": unblocked_at, "url": blocker.get("html_url")}  # fmt: skip

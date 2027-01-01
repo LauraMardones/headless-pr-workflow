@@ -188,6 +188,12 @@ def _by(comment: Mapping[str, Any], login: str) -> bool:
     return _author(comment) in logins_of(login)
 
 
+def by_app(comment: Mapping[str, Any]) -> bool:
+    """The comment's author is the automation App itself (``APP_LOGIN``) and no other account (#1177)."""
+
+    return _author(comment) == APP_LOGIN
+
+
 def trusted_logins(login: str, env: Mapping[str, str] | None = None) -> str:
     """The accounts whose markers count as the dispatcher's: ``login``, the App and the ``PROJECT_TOKEN`` account.
 
