@@ -5,6 +5,8 @@
 
 ## Goal
 
+The PO needs reproducible evidence for spec #504 E2. Today a recorded M1 entry shows what the Tech Lead chose. It cannot show whether the sort would also admit new behaviour. The same M1 decision used in production must be observable offline before #1168 can supply that evidence.
+
 Reduce interruptions for the PO while keeping new scope under the PO's control. From 24 to 31 December 2026 the PO counted 25 stops. Of 16 decision stops, 15 asked where a finding belonged. The PO answered ten decision stops and followed the recommendation nine times. Agreement in past cases gives no authority to decide new scope.
 
 Work found outside an Epic's scope needs a home that outlives every Epic. Epic #504 delivers the mechanism that files such work as catch-all issues; this Epic is where they land. It holds the catch-all Feature, lists the maintenance the Tech Lead refines there without asking the PO, and never closes. Until it exists, #504's F1 (#513) and F2 (#514) cannot start: every catch-all issue needs this Epic's and its catch-all Feature's numbers, and the sort needs the maintenance list. For the PO, technical debt that is maintenance is paid as it is found, ahead of other Epic work, and only a finding that needs a new criterion reaches the PO.
@@ -26,6 +28,8 @@ The scheduler still sorts each new issue first. The PO receives routine placemen
 ## Scope
 
 In:
+
+- One executable comparison for the M1 boundary in the catch-all sort. After checking for a move, the Tech Lead supplies the applicable criterion of a closed Epic’s merged spec, the conditions it covers, what it requires, what happened and everything requested. The sort compares those facts under the existing maintenance rules. It must use the result wherever the command makes this M1 decision.
 
 - The catch-all Feature: the one Feature under this Epic where catch-all issues land, with the lines and labels decided in spec #504 (2026-11-08). Its number and this Epic's number are constants in `src/headless_pr_workflow/catch_all.py`.
 - The allowed-maintenance list: which kinds of catch-all finding the Tech Lead may refine without the PO, and where the line goes.
@@ -52,6 +56,8 @@ In:
 - Every dispatcher run logs unsent questions with their age since sorting. Warn if delivery takes more than seven days. The five-day response clock starts at first delivery. Group overdue reminders for unanswered rows. Keep the two-day unsorted threshold and the five-day threshold from the PO's answer to a merged spec PR.
 
 Out:
+
+- Automating interpretation of free text, changing any other sort rule or its owner, or changing the order, refinement checks, scheduling or delivery of PO questions. #1161 keeps the separate merged-spec route and its evidence checks.
 
 - The Claude allowance reading (`scripts/dispatcher-allowance.sh`) getting the same file-and-schedule treatment (scope change, 2026-11-29): it becomes its own finding if it is needed.
 - Calling `account/rateLimitResetCredit/consume` or any call that spends a reset credit (scope change, 2026-11-29).
@@ -90,8 +96,11 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
 
 - **E1:** A catch-all issue filed with the lines spec #504 decides is scheduled like any other issue. It is never skipped as `no-feature` or `no-parent`.
   - **Verified by:** #504's closure evidence: a catch-all issue under this Epic's catch-all Feature refined and implemented by the scheduler, and the scheduler log for it with no `no-feature` or `no-parent` skip.
-- **E2:** Apart from allowed maintenance (M1–M11), a finding can be refined under #538 without a PO reply only when the entire outcome follows from a current merged spec. The PO can trace every part to its authority on the issue. Uncertain cases wait for the PO.
+- **E2:** Apart from allowed maintenance (M1–M11), a finding can be refined under #538 without a PO reply only when the entire outcome follows from a current merged spec. The PO can trace every part to its authority on the issue. Uncertain cases wait for the PO. For a closed Epic, the production sort and offline replay must agree on whether a proposed fix only restores a violated criterion.
   - **Verified by:** At the delivering Feature's closure, show an allowed maintenance case and a case like #1107 or #1145 traced to #160 E8 with a pinned link and reasons. Show that a partial match, an unmerged change (as before #1114 merged for #1115) and a decision superseded before refinement cannot proceed on that basis. Show passing tests for `catch_all_sort` accepting current, complete evidence without a reply and refusing missing, unreadable or stale evidence.
+  - **M1 evidence for #504 E2:** Run the production decision offline in pytest on two unclassified findings. Hold provenance, the closed Epic, immutable spec link, criterion ID and exact text, observed failure, applicable rules, absence of a covering open Feature, other authority and PO replies fixed. Change only the requested behaviour. Capture proposed edits and questions locally without a live agent or GitHub writes.
+    - Restoring just the requirement produces M1 under #530 and #538, cites the violated criterion and allows refinement next without a PO question. Adding unsupported behaviour instead leaves the body and criteria intact, requests a PO decision explaining the gap and produces neither an M1 entry nor permission to refine.
+    - Show that removing the closed-Epic M1 rule fails the first case and admitting the extension as maintenance fails the second. Record the pytest path, node IDs, paired inputs, pinned criterion, observed results and passing CI run URL with its exact PR head SHA in the #1168 handoff. Rerun on verified main for #504. This evidence is separate from #1161’s closure.
 - **E3:** The PO never gets a closure request or a closure verification for this Epic or its catch-all Feature, even when the catch-all is empty.
   - **Verified by:** the closure evidence of Feature #539, recorded at one `main` SHA that contains the fix of #1045 (changed 2026-12-26):
     1. The required `pytest` check on that SHA is green. Its regression tests show that the catch-all Feature never gets `feature_closure_confirmation` and this Epic never gets `epic_closure_approval`, also when every catch-all story is Done, and that the log names each skip.
@@ -127,6 +136,12 @@ This Epic never closes, so its criteria are standing outcomes. Each is verified 
   - **Verified by:** At the delivering Feature's closure, show log and Slack tests on both sides of each threshold. A missed list triggers a warning. Two overdue rows trigger one combined reminder, with no individual alerts or repeat on the next run. A later list does not reset their clocks. Keep the existing one-time five-day Slack signals for unsorted findings, immediate blockers and pending spec merges.
 
 ## Decisions
+
+### Shared M1 decision (E2) — 2027-01-01
+
+**Chosen:** Option A of the [#1168 blocker](https://github.com/LauraMardones/headless-pr-workflow/issues/1168#issuecomment-8267355114). Deliver the executable M1 comparison separately. The Tech Lead interprets the text and identifies comparable facts. The comparison must establish a breach under the covered conditions and check the whole request against the approved behaviour. Only a breach with a request confined to restoring it qualifies for M1, subject to the general line and M9. A difference in wording alone proves nothing. The existing sort still considers any other applicable authority. Any uncertainty goes to the PO.
+
+**Rejected:** Option B would lose repeatable evidence. A test-only classifier, keyword match or validator of an existing entry could pass after the production rule broke. Neither the agent nor the fixture may supply the comparison result as a class, entry, blocker or flag such as “restores only”. Extending automation to other outcomes would duplicate existing responsibilities.
 
 ### Test partial replies and changing urgency (E14) — 2026-12-31
 
@@ -602,6 +617,12 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 
 ## Checked Against
 
+### Shared M1 decision — 2027-01-01
+
+- ADR-008 through ADR-011, `docs/ROLES.md` and `docs/PROJECT-STATUS.md` agree with a PO-merged scope change, criteria traced to E2 and no change to status or unblock rules.
+- Spec #504 E2, Epic #530’s delegation of classification, the maintenance decision of 2026-11-13, the container and sort decisions of 2026-12-13 and the evidence decisions of 2026-12-31 agree with #538 F1.2–F1.4 and #1161 F17.1–F17.5. Interpretation stays with the Tech Lead. No new criterion or evidence duty for #1161.
+- `docs/REFINEMENT-PIPELINE.md`, `.claude/commands/catch-all-sort.md` and `scripts/refine-check` preserve the required order but currently provide no executable M1 comparison. The separate delivery fills this gap at sort time. Checking an entry remains downstream.
+
 ### Fewer interruptions — 2026-12-31
 
 - Epic #530 and its 2026-12-06 and 2026-12-13 decisions — the new entries above supersede the individual approval, delivery and reminder rules. E13 keeps its separate step. E15 and M1–M11 still take precedence. E12 permits changes to the existing sort criteria.
@@ -728,6 +749,8 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 
 ## Delegated to the Tech Lead
 
+- Choose how to express comparable facts and invoke the shared M1 comparison. Keep the approved behaviour grounded in the cited criterion and independent of the requested change.
+
 - Slicing the catch-all Feature and the second Feature, their Feature criteria, titles and criterion prefixes, and the order of their stories.
 - Classifying each catch-all finding against M1–M10 by the line under Decisions.
 - The `prio:` and `executor:` labels of each catch-all issue; `prio:` orders only among catch-all issues.
@@ -754,6 +777,8 @@ Scope change. Reconfirms and extends the PO's answer on #626 (option b, `/unbloc
 - Re-refining the Features of E4 and E6–E10 in place after this spec merges.
 
 ## Dependencies
+
+- #1168 remains blocked until the production comparison is on `main` and the existing PO unblock procedure is followed. Merging this spec alone does not unblock it. Spec #504 E2 consumes the paired test evidence.
 
 - The E14 replay needs the 15 original placement questions, their timestamps and the spec versions in force at each point. The four-week follow-up needs actual delivery and sort counts.
 
