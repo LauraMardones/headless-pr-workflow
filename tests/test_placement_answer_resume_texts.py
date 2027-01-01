@@ -52,3 +52,13 @@ def test_a_scope_change_still_waits_for_the_pos_merge_of_the_spec_pr(command):
 def test_the_catch_all_resume_follows_the_existing_paths_after_the_check():
     text = RESUME["catch-all-sort"]
     assert "Only then does it record `### Home decision`" in text and "follow the a), b) or c) path below" in text
+
+
+def test_the_facts_page_names_the_answer_as_a_second_lift_with_its_conditions():
+    # AC 7: docs/commands/dispatcher-facts.md → decision_blocker.
+    text = _section("docs/commands/dispatcher-facts.md", "**`decision_blocker`**", "\n\n")
+    for part in ("second lift (#1177)", "`## Placement answer`", "`hpw-automation[bot]`", "lifts nothing",
+                 "<!-- hpw:placement-answer reply=<id> issue=<n> -->", "`Reply: <url>`", "`CATCH_ALL_FEATURE`",
+                 "the marker's `reply=`", "`Decision <letter>`", "`unblocked_at` the answer's `created_at`",
+                 "An answer older than the blocker lifts nothing"):  # fmt: skip
+        assert part in text, part
