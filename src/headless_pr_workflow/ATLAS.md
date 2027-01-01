@@ -12,6 +12,7 @@ Detailed map of the PR automation: [PR automation map](../../docs/PR-AUTOMATION-
 - [`branch_cleanup.py`](branch_cleanup.py) — Conservative branch cleanup: identify and optionally delete stale merged branches. (564 lines)
 - [`catalog.py`](catalog.py) — Command catalog for the headless PR workflow CLI. (56 lines)
 - [`catch_all.py`](catch_all.py) — The standing catch-all Epic and Feature numbers (issue #550), and the list of Epic criteria its spec may have (issue #996). (23 lines)
+- [`catch_all_evidence.py`](catch_all_evidence.py) — Evidence rule of the catch-all sort: a finding a merged spec decides is judged on pinned spec evidence (#1165, Epic #530 E2). (176 lines)
 - [`catch_all_issue.py`](catch_all_issue.py) — Create or check a catch-all issue for work found outside a session's scope (issue #516). (188 lines)
 - [`catch_all_thread.py`](catch_all_thread.py) — Resolve the review thread of a finding in code the PR did not change (issue #517). (226 lines)
 - [`ci_summary.py`](ci_summary.py) — CI/status-check reporting for the current PR head SHA. (162 lines)
