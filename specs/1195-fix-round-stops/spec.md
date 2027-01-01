@@ -42,6 +42,11 @@ Out:
 **Chosen:** The dispatcher starts the Tech Lead session with Claude. It is a new session that neither wrote nor reviewed the code. It changes no code and cannot approve or merge. Codex reviews every new PR head, as today.
 **Rejected:** Codex — its sessions run on the PO's computer, so the PR would wait until that computer is awake, and the Actions dispatcher starts no Codex sessions today. Accepted trade-off: Claude shares the author's model family.
 
+### Codex-implemented stories stay outside this Epic — 2027-01-01 (PO)
+
+**Chosen:** The new rule covers only the dispatcher's own limit for Claude-implemented stories. `executor:codex` stories keep their separate limit and stop as today.
+**Rejected:** The same rule for both — the Codex worker counts its rounds separately and runs on the PO's computer, so it needs a second solution. No limit stop from it was found in the issue and PR conversation comments since 2026-10-14; all 16 came from the dispatcher.
+
 ## Checked Against
 
 - <ADR, `docs/*.md` section, or parent-issue decision> — <no conflict | conflict and how it is resolved>
