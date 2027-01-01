@@ -318,3 +318,31 @@ def test_the_command_page_names_the_options_exit_codes_schema_and_stand_in():
                   "refinement_passed_at", "spec_pr_merged_at"):
         assert f"`{field}`" in page
     assert "120 hours" in page and "#1163" in page and "spec PR" in page
+
+
+def _report_with(fake, tmp_path, edit):
+    env, _ = fake
+    data = json.loads(REPORT.read_text(encoding="utf-8"))
+    edit(data, "repos/LauraMardones/headless-pr-workflow/")
+    path = tmp_path / "report-edited.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return json.loads(run("--since", "2021-03-03", "--json", env={**env, "FAKE_GH_DATA": str(path)}).stdout)
+
+
+def test_report_scope_uses_the_first_passing_refinement_not_the_latest(fake, tmp_path):
+    def edit(data, base):
+        data[base + "issues/101/comments"].append({
+            "id": 99, "user": {"login": "hpw-automation[bot]", "type": "Bot"}, "author_association": "NONE",
+            "created_at": "2021-03-11T09:00:00Z", "html_url": "https://github.com/x/y/issues/1#issuecomment-99",
+            "body": "## Session Summary\nCommand: refine\nIssue / PR: #101\nChecks run: refine-check — pass\nBlockers: none\nNext action: Ready for implementation\n"})
+
+    assert _report_with(fake, tmp_path, edit)["scope_without_spec_pr"] == ["#101"]  # a later passing refinement does not erase it
+
+
+def test_report_counts_a_body_sort_entry_only_when_dated_in_the_period(fake, tmp_path):
+    def edit(data, base):
+        issue = next(i for i in data[base + "issues?state=open"] if i["number"] == 104)
+        issue["body"] = "### Catch-all sort — 2020-01-01\nMaintenance: allowed, no question.\n"
+        issue["updated_at"] = "2021-03-09T10:00:00Z"  # touched in the period by something else
+
+    assert _report_with(fake, tmp_path, edit)["findings_sorted"] == 3

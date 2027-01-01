@@ -168,6 +168,19 @@ def _touched_since(issue: dict[str, Any], start: datetime) -> bool:
     return updated is None or updated >= start
 
 
+_SORT_ENTRY_DATE = re.compile(r"^###[ \t]+Catch-all sort[ \t]+[—-][ \t]+(\d{4}-\d{2}-\d{2})\b", re.M)
+
+
+def _body_sorted_in_period(body: str, start: datetime, now: datetime) -> bool:
+    """Whether the body carries a dated sort entry written in the period; an entry of any other date is earlier work."""
+
+    for day in _SORT_ENTRY_DATE.findall(body):
+        when = placement.parse_time(f"{day}T00:00:00Z")
+        if when is not None and start.replace(hour=0, minute=0, second=0, microsecond=0) <= when <= now:
+            return True
+    return False
+
+
 def _scope_cases(gw: GhGateway, trust: _Facts, answers: list[dict[str, Any]]) -> list[str]:
     cases = []
     for answer in sorted(answers, key=lambda c: str(c.get("created_at"))):
@@ -185,8 +198,10 @@ def _scope_cases(gw: GhGateway, trust: _Facts, answers: list[dict[str, Any]]) ->
         if "/spec" not in step:
             continue
         after = [c for c in comments if str(c.get("created_at")) > str(answer.get("created_at"))]
-        refined = trust.refinement(after)
-        entered = refined["created_at"] if refined["refine_check"] == "pass" else None
+        # The first passing refinement after the answer is when scope entered; a later one never erases it.
+        passes = [c for c in after if trust.trusted(c) and "## Session Summary" in str(c.get("body") or "")
+                  and trust.refinement([c])["refine_check"] == "pass"]
+        entered = min((str(c.get("created_at")) for c in passes), default=None)
         closed = gw.issue_state(issue) == "closed"
         wait: dict[str, Any] = {}  # the spec wait of the newest refinement summary that names one, also when a later one passes
         for comment in after:
@@ -218,7 +233,7 @@ def run_report(since: str, repo: str) -> dict[str, Any]:
     for number, issue in sorted(issues.items()):
         if number == CATCH_ALL_FEATURE or not _touched_since(issue, start):
             continue
-        if _SORT_ENTRY.search(str(issue.get("body") or "")):
+        if _body_sorted_in_period(str(issue.get("body") or ""), start, now):
             sorted_issues.add(number)
         for comment in gw.list_comments(number):
             body = str(comment.get("body") or "")
