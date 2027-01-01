@@ -451,7 +451,8 @@ def test_module_opens_no_file_network_or_program_and_reads_no_clock():
 
 READ_ONLY_CALLERS = {
     "scripts/placement-replay",  # the counting tool of #1174 applies the due rule and writes nothing
-    "src/headless_pr_workflow/dispatcher/notify.py",  # reads is_weekly_sort_blocker to hold a weekly blocker's event (#1172)
+    "src/headless_pr_workflow/dispatcher/notify.py",  # reads is_weekly_sort_blocker (#1172) and escalation_due (#1173)
+    "src/headless_pr_workflow/dispatcher/facts.py",  # reads urgency_recheck for the fact of the same name (#1173)
 }
 WRITING_CALLER = {"src/headless_pr_workflow/dispatcher/placement_step.py"}  # the one caller that posts what the plan returns (#1171)
 
