@@ -36,7 +36,7 @@ from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from ..next_step import CLAUDE_CODE, CODEX, LABEL as NEXT_STEP_LABEL, render as render_next_step
 from .facts import _FEATURE_GROUP, _PARENT_EPIC, _Facts
 from .gateway import BoardCard, Gateway, GatewayError, mask_tokens
-from .placement import escalation_due, is_weekly_sort_blocker
+from .placement import is_weekly_sort_blocker, escalation_due
 from .session_blocker import decide_open_blocker, placement_answers, read_declaration
 from .write import Result, po_unblocks
 

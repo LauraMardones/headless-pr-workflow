@@ -42,8 +42,7 @@ The rule chooses the sort step and steps 2 to 6 of #460 → "Order of actions in
 
 | Step | Candidates, in this order | `reason` |
 |---|---|---|
-| sort (`step` 1), after work in flight and before step 2 | each unsorted catch-all issue (see "Catch-all issues"), lowest issue number first; `kind` is `sort` | `unsorted` |
-| sort (`step` 1), after the unsorted issues | each waiting catch-all issue whose facts carry `urgency_recheck` (see "Catch-all issues"), lowest issue number first; `kind` is `sort` | `urgency-recheck` |
+| sort (`step` 1), after work in flight and before step 2 | each unsorted catch-all issue (see "Catch-all issues"), then each waiting catch-all issue whose facts carry `urgency_recheck` (see "Urgency re-check"), each group lowest issue number first; `kind` is `sort` | `unsorted`, then `urgency-recheck` |
 | 2 — re-refinement and resume | a stale Epic (record `stale` or `invalid`); stale Features; stale stories in `--in-implementation` or `--in-flight`; any Epic, Feature or story resumed after `/unblock`, also a story in `--in-implementation` or `--in-flight`; a story in either list whose refinement after the `/unblock` waited for a spec that has merged since | `scope-change`, `stale-record`, `unblocked`, `spec-merged` |
 | 3 — Epic refinement after a new spec | an Epic with spec `merged` and record `missing` | `new-spec` |
 | 4 — Feature refinement | a Feature that is not refined and not stale, only when the ready buffer is open and no story is left to refine (see "Just-in-time Feature breakdown"); a Feature that holds an unrefined hard dependency of a waiting story also when the buffer is full or a story is left (see "Ready buffer") | `not-refined`, `dependency-of-waiting #<n>` |
