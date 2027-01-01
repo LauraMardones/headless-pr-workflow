@@ -73,8 +73,9 @@ TITLE_PREFIX = re.compile(r"^\s*(?:\[(epic|feature|story|task|bug)\]|(epic|featu
 CATCH_ALL_MODULE = Path(__file__).resolve().parent.parent / "src" / "headless_pr_workflow" / "catch_all.py"
 # Allowed maintenance classes of spec #530 (the general line).
 MAINTENANCE_CLASSES = ("M1", "M2", "M3", "M4", "M6", "M8", "M11")
-# A latest entry with either line is judged by the evidence rule of #1165; a `PO one-off:` line alone fails as missing.
-EVIDENCE_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(?:Deciding provision|PO one-off):", re.M)
+# A latest entry with any of these lines is judged by the evidence rule of #1165 (#1166): an entry with only a
+# `PO one-off:` line, or `Part:` lines and no `Deciding provision:` line, fails there as missing.
+EVIDENCE_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(?:Deciding provision|PO one-off|Part):", re.M)
 CLASS_TOKEN = re.compile(r"\bM\d+\b")
 SORT_HEADING = re.compile(r"^###\s+Catch-all sort\b.*$", re.M)
 

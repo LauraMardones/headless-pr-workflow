@@ -1,4 +1,4 @@
-"""refine-check tests for the catch-all sort, the PO one-off and M11 rule, and workflow classification with the
+"""refine-check tests for the catch-all sort, the Decided-by-a-merged-spec wiring (#1166) and M11 rule, and workflow classification with the
 shell size gate (#551, #842, #791). Split from test_refine_check.py (#942).
 """
 
@@ -79,110 +79,204 @@ def test_catch_all_sort_is_in_the_verdict_and_fails_the_exit_code(mod, monkeypat
     assert "catch_all_sort: fail" in out and "catch_all_sort" in out.splitlines()[0]
 
 
-# --- PO one-off and M11 (#842) -----------------------------------------------------
+# --- Decided by a merged spec (#1166) and M11 (#842) --------------------------------
+# Fixtures are quoted from specs/160-*/spec.md E8 and specs/530-standing-slask-epic/spec.md; the spec files change.
 
-ONE_OFF_LINK = f"https://github.com/{REPO}/issues/5#issuecomment-99"
-
-
-def one_off_entry(link=ONE_OFF_LINK, spec="`specs/530-standing-slask-epic/spec.md` \u2192 Decisions \"x\""):
-    text = "### Catch-all sort \u2014 2026-12-09\n"
-    if link is not None:
-        text += f"PO one-off: {link}\n"
-    if spec is not None:
-        text += f"Deciding spec: {spec}\n"
-    return text
-
-
-def fake_comment(login="LauraMardones", body="Decision a\n/unblock", issue_url=f"https://api.github.com/repos/{REPO}/issues/5"):
-    return lambda repo, comment_id: {"user": {"login": login}, "body": body, "issue_url": issue_url}
+PINNED160 = "e71baaa5ae45fd4cd43f945ca2bcc60210662f33"
+PINNED530 = "0ba1fe7af49f4dc5da005dd13ef49e6ad8508f77"
+MAIN = "dd9ef49" + "0" * 33
+P160 = "specs/160-autonomous-story-execution/spec.md"
+P530 = "specs/530-standing-slask-epic/spec.md"
+E8 = "- **E8:** After repeated failed sessions, the dispatcher starts no new session and sends the PO one Slack message that names the failed sessions, their stories and links to their runs. It starts again only after a PO action, and never on its own, also not when its saved state is lost. The PO can change how many failures stop it without a code change. A session stopped by a provider usage limit does not count as a failure."
+ONE_OFF_TITLE = "A PO one-off for a finding whose content a merged spec decides (E2) — 2026-12-06"
+ONE_OFF_DECISION = f"### {ONE_OFF_TITLE}\n\n**Chosen:**\n- A fourth sort outcome, **PO one-off**, for a catch-all finding that is not allowed maintenance and whose content a merged Epic spec already decides."
+SUPERSEDING = "### Evidence for a finding already decided by a merged spec (E2) — 2026-12-31\n\n**Chosen:** This replaces the per-issue PO approval and linked reply requirement in “A PO one-off for a finding whose content a merged spec decides (E2) — 2026-12-06”."
 
 
-def one_off(mod, entry, reader, monkeypatch=None):
-    return mod.catch_all_sort_check(catch_all_issue(mod, entry), REPO, reader)
+def spec160(e8=E8):
+    return f"# Spec\n\n## Acceptance Criteria\n\n{e8}\n- **E9:** other\n\n## Decisions\n\n### Other — 2026-01-01\n\nx\n"
 
 
-def test_one_off_passes_with_the_po_reply(mod):
-    c = one_off(mod, one_off_entry(), fake_comment())
-    assert (c.status, c.detail) == ("pass", f"PO one-off {ONE_OFF_LINK}")
+def spec530(*entries):
+    return "# Spec\n\n## Acceptance Criteria\n\n- **E2:** x\n\n## Decisions\n\n" + "\n\n".join(entries) + "\n"
 
 
-def test_one_off_does_not_judge_class_tokens(mod):
-    c = one_off(mod, one_off_entry() + "Mentions M5.\n", fake_comment())
-    assert c.status == "pass"
+class Readers:
+    def __init__(self, texts=None, reachable=True, fail=None):
+        self.texts, self._reachable, self.fail, self.calls = texts or {}, reachable, fail, []
+
+    def main_commit(self, repo):
+        self.calls.append("main_commit")
+        if self.fail == "main_commit":
+            raise RuntimeError("no main")
+        return MAIN
+
+    def spec_text(self, repo, path, ref):
+        self.calls.append(f"spec_text {ref}")
+        if self.fail == ("spec_text main" if ref == MAIN else "spec_text pinned"):
+            raise RuntimeError("no text")
+        return self.texts[(path, ref)]
+
+    def reachable(self, repo, pinned, main):
+        self.calls.append("reachable")
+        if self.fail == "reachable":
+            raise RuntimeError("no compare")
+        return self._reachable
 
 
-def test_one_off_fails_without_a_link(mod):
-    c = one_off(mod, one_off_entry(link=""), fake_comment())
-    assert c.status == "fail" and "exactly one" in c.detail
+def readers160(main_text=None, **kw):
+    return Readers({(P160, PINNED160): spec160(), (P160, MAIN): main_text or spec160()}, **kw)
 
 
-@pytest.mark.parametrize("link", [
-    f"https://github.com/{REPO}/issues/6#issuecomment-99",
-    "https://github.com/other/repo/issues/5#issuecomment-99",
-    f"{ONE_OFF_LINK} and {ONE_OFF_LINK}",
+def prov(provision="E8", path=P160, sha=PINNED160, repo=REPO):
+    return f"Deciding provision: [`{path}`](https://github.com/{repo}/blob/{sha}/{path}) at `{sha}` → {provision}"
+
+
+PART = "Part: no new session after repeated failures (#1145) — E8: E8 requires the stop and the PO action"
+
+
+def spec_entry(*lines, date="2026-12-31"):
+    return f"### Catch-all sort — {date}\nOutcome: Decided by a merged spec\n" + "\n".join(lines) + "\n"
+
+
+def decided(mod, entry, readers):
+    return mod.catch_all_sort_check(catch_all_issue(mod, entry), REPO, evidence_readers=readers)
+
+
+def test_current_evidence_passes_with_no_comment_read(mod):
+    readers = readers160()
+    c = decided(mod, spec_entry(prov(), PART), readers)
+    assert (c.status, c.detail) == ("pass", f"evidence current: {P160} E8; compared against main {MAIN}")
+    assert "comment_reader" not in mod.catch_all_sort_check.__code__.co_varnames
+    assert not any("comment" in call for call in readers.calls)
+
+
+def test_run_checks_passes_the_readers_through(mod):
+    issue = catch_all_issue(mod, spec_entry(prov(), PART))
+    _, checks = mod.run_checks(issue, REPO, issue_reader=lambda r, n: mod.Issue(n, "t", "", (), "OPEN"), labels_reader=lambda r: set(),
+                               spec_reader=lambda *a: True, test_reader=dict, list_reader=lambda r: [], evidence_readers=readers160())
+    assert [c.status for c in checks if c.id == "catch_all_sort"] == ["pass"]
+
+
+@pytest.mark.parametrize("case, entry, words", [
+    ("no provision line", spec_entry(PART), ("missing", "Deciding provision")),
+    ("no part line", spec_entry(prov()), ("missing", "Part:")),
+    ("part with no reason", spec_entry(prov(), "Part: the stop — E8:"), ("missing", "no reason")),
+    ("part naming no cited provision", spec_entry(prov(), "Part: the stop — E9: because"), ("missing", "names no cited provision")),
+    ("link to another repository", spec_entry(prov(repo="Other/repo"), PART), ("missing", "Other/repo")),
+    ("short commit", spec_entry(prov(sha="e71baaa"), PART), ("missing", "40 lowercase hex")),
+    ("non-commit ref", spec_entry(prov(sha="main"), PART), ("missing", "40 lowercase hex")),
+    ("path is not a spec", spec_entry(prov(path="docs/x.md"), PART), ("missing", "specs/<n>-<slug>/spec.md")),
 ])
-def test_one_off_fails_for_a_wrong_link(mod, link):
-    assert one_off(mod, one_off_entry(link=link), fake_comment()).status == "fail"
+def test_missing_evidence_fails(mod, case, entry, words):
+    c = decided(mod, entry, readers160())
+    assert c.status == "fail" and c.detail.startswith(words[0] + ":") and words[1] in c.detail, (case, c.detail)
 
 
-def test_one_off_link_repository_ignores_case(mod):
-    link = ONE_OFF_LINK.replace(REPO, REPO.upper())
-    assert one_off(mod, one_off_entry(link=link), fake_comment()).status == "pass"
+def test_only_a_po_one_off_line_fails_as_missing_even_after_a_valid_entry_and_a_po_reply(mod):
+    one_off = "### Catch-all sort — 2027-01-01\nPO one-off: https://github.com/" + REPO + "/issues/5#issuecomment-99\nDeciding spec: `" + P530 + "`\n"
+    c = decided(mod, spec_entry(prov(), PART) + "\n" + one_off, readers160())
+    assert c.status == "fail" and c.detail.startswith("missing:") and "Deciding provision" in c.detail
+    # No comment reader exists, so a PO `Decision` reply on the issue cannot change the result.
+    assert not hasattr(mod, "read_issue_comment")
 
 
-def test_one_off_fails_without_a_deciding_spec(mod):
-    c = one_off(mod, one_off_entry(spec=None), fake_comment())
-    assert c.status == "fail" and "Deciding spec" in c.detail
-    assert one_off(mod, one_off_entry(spec="nothing"), fake_comment()).status == "fail"
+def test_latest_entry_wins_over_an_earlier_evidence_entry(mod):
+    text = spec_entry(PART, date="2026-12-30") + "\n" + spec_entry(prov(), PART)
+    assert decided(mod, text, readers160()).status == "pass"
+    text = spec_entry(prov(), PART, date="2026-12-30") + "\n### Catch-all sort — 2026-12-31\nM5.\n"
+    assert decided(mod, text, readers160()).detail == "class M5 is not allowed maintenance"
 
 
-def test_one_off_fails_for_a_comment_on_another_issue(mod):
-    c = one_off(mod, one_off_entry(), fake_comment(issue_url=f"https://api.github.com/repos/{REPO}/issues/55"))
-    assert c.status == "fail" and "another issue" in c.detail
+@pytest.mark.parametrize("fail", ["main_commit", "spec_text pinned", "spec_text main", "reachable"])
+def test_a_failing_reader_is_an_unreadable_fail(mod, fail):
+    c = decided(mod, spec_entry(prov(), PART), readers160(fail=fail))
+    assert c.status == "fail" and c.detail.startswith("unreadable:") and fail.split()[0] in c.detail
 
 
-def test_one_off_fails_for_a_comment_by_the_bot(mod):
-    c = one_off(mod, one_off_entry(), fake_comment(login="hpw-automation[bot]"))
-    assert c.status == "fail" and "hpw-automation[bot]" in c.detail
+def test_a_failing_reader_never_exits_2_or_passes(mod, monkeypatch, capsys):
+    issue = catch_all_issue(mod, spec_entry(prov(), PART))
+    monkeypatch.setattr(mod, "read_issue", lambda repo, n: issue if n == 5 else mod.Issue(n, "t", "", (), "CLOSED"))
+    monkeypatch.setattr(mod, "read_repo_labels", lambda repo: set())
+    monkeypatch.setattr(mod, "spec_exists", lambda *a: True)
+    monkeypatch.setattr(mod, "_gh", lambda args, what: (_ for _ in ()).throw(mod.ReadError(f"{what}: HTTP 403")))
+    assert mod.main(["--issue", "5", "--repo", REPO]) == 1
+    assert "catch_all_sort: fail - unreadable: main_commit: main commit: HTTP 403" in capsys.readouterr().out
 
 
-def test_one_off_fails_for_a_body_not_starting_with_decision(mod):
-    c = one_off(mod, one_off_entry(), fake_comment(body="Looks fine"))
-    assert c.status == "fail" and "Decision" in c.detail
-    assert one_off(mod, one_off_entry(), fake_comment(body="  \nDecision b")).status == "pass"
+def test_a_commit_not_reachable_from_main_is_stale(mod):
+    c = decided(mod, spec_entry(prov(), PART), readers160(reachable=False))
+    assert c.status == "fail" and c.detail.startswith("stale:") and "not reachable from main" in c.detail
 
 
-def test_one_off_fails_when_the_comment_cannot_be_read(mod):
-    def reader(repo, comment_id):
-        raise mod.ReadError("comment 99: HTTP 404")
-    c = one_off(mod, one_off_entry(), reader)
-    assert (c.status, c.detail) == ("fail", "PO reply could not be read: comment 99: HTTP 404")
+@pytest.mark.parametrize("main_text, word", [
+    (spec160(e8="- **E7:** renumbered"), "absent at main"),
+    (spec160(e8=E8.replace("one Slack message", "two Slack messages")), "text differs"),
+])
+def test_a_provision_absent_or_changed_on_main_is_stale(mod, main_text, word):
+    c = decided(mod, spec_entry(prov(), PART), readers160(main_text=main_text))
+    assert c.status == "fail" and c.detail.startswith("stale:") and word in c.detail
 
 
-def test_read_issue_comment_fails_on_unparseable_json(mod, monkeypatch):
-    monkeypatch.setattr(mod, "_gh", lambda args, what: "not json")
+def test_a_superseded_decision_is_stale(mod):
+    quoted = f'Decisions "{ONE_OFF_TITLE}"'
+    readers = Readers({(P530, PINNED530): spec530(ONE_OFF_DECISION), (P530, MAIN): spec530(ONE_OFF_DECISION, SUPERSEDING)})
+    c = decided(mod, spec_entry(prov(quoted, path=P530, sha=PINNED530), f"Part: the one-off — {quoted}: it decided it"), readers)
+    assert c.status == "fail" and c.detail.startswith("stale:") and "superseded" in c.detail
+
+
+def test_the_po_one_off_names_are_gone_from_the_script():
+    text = (ROOT / "scripts/refine-check").read_text(encoding="utf-8")
+    for name in ("one_off_check", "po_login", "read_issue_comment", "comment_reader", "DECISION_BLOCKER_PO_LOGIN"):
+        assert name not in text, name
+
+
+def fake_gh(mod, monkeypatch, payload):
+    calls = []
+    monkeypatch.setattr(mod, "_gh", lambda args, what: calls.append(args) or payload)
+    return calls
+
+
+def test_real_main_commit_reads_the_sha(mod, monkeypatch):
+    # Shape of `gh api repos/<repo>/commits/main` (trimmed).
+    calls = fake_gh(mod, monkeypatch, json.dumps({"sha": MAIN, "commit": {"message": "x"}, "parents": []}))
+    assert mod.EvidenceReaders().main_commit(REPO) == MAIN
+    assert calls == [["api", f"repos/{REPO}/commits/main"]]
+
+
+@pytest.mark.parametrize("status, expected", [("ahead", True), ("identical", True), ("behind", False), ("diverged", False)])
+def test_real_reachable_reads_the_compare_status(mod, monkeypatch, status, expected):
+    # Shape of `gh api repos/<repo>/compare/<base>...<head>` (trimmed).
+    payload = {"status": status, "ahead_by": 3, "behind_by": 0, "merge_base_commit": {"sha": PINNED160}, "commits": []}
+    calls = fake_gh(mod, monkeypatch, json.dumps(payload))
+    assert mod.EvidenceReaders().reachable(REPO, PINNED160, MAIN) is expected
+    assert calls == [["api", f"repos/{REPO}/compare/{PINNED160}...{MAIN}"]]
+
+
+def test_real_spec_text_is_read_spec_text(mod, monkeypatch):
+    fake_gh(mod, monkeypatch, "# Spec\n")
+    assert mod.EvidenceReaders().spec_text(REPO, P160, MAIN) == "# Spec\n"
+
+
+@pytest.mark.parametrize("reader, payload", [
+    ("main_commit", "not json"), ("main_commit", json.dumps([])), ("main_commit", json.dumps({"sha": "main"})),
+    ("reachable", "not json"), ("reachable", json.dumps({"status": "weird"})),
+])
+def test_real_readers_raise_read_error_on_a_bad_payload(mod, monkeypatch, reader, payload):
+    fake_gh(mod, monkeypatch, payload)
+    args = (REPO,) if reader == "main_commit" else (REPO, PINNED160, MAIN)
     with pytest.raises(mod.ReadError):
-        mod.read_issue_comment(REPO, 99)
+        getattr(mod.EvidenceReaders(), reader)(*args)
 
 
-def test_po_login_override_and_default(mod, monkeypatch):
-    assert mod.po_login() == write_module().DEFAULT_PO_LOGIN
-    monkeypatch.setenv("DECISION_BLOCKER_PO_LOGIN", " other-po ")
-    assert mod.po_login() == "other-po"
-    assert one_off(mod, one_off_entry(), fake_comment(login="OTHER-PO")).status == "pass"
-    monkeypatch.setenv("DECISION_BLOCKER_PO_LOGIN", "   ")
-    assert mod.po_login() == write_module().DEFAULT_PO_LOGIN
-
-
-def write_module():
-    from headless_pr_workflow.dispatcher import write
-    return write
-
-
-def test_one_off_fails_when_no_po_account_is_known(mod, monkeypatch):
-    monkeypatch.setattr(mod, "WRITE_MODULE", Path("/nonexistent/write.py"))
-    c = one_off(mod, one_off_entry(), fake_comment())
-    assert c.status == "fail" and "PO account is missing" in c.detail
+@pytest.mark.parametrize("reader", ["main_commit", "spec_text", "reachable"])
+def test_real_readers_raise_read_error_when_gh_fails(mod, monkeypatch, reader):
+    def boom(args, what):
+        raise mod.ReadError(f"{what}: HTTP 500")
+    monkeypatch.setattr(mod, "_gh", boom)
+    args = {"main_commit": (REPO,), "spec_text": (REPO, P160, MAIN), "reachable": (REPO, PINNED160, MAIN)}[reader]
+    with pytest.raises(mod.ReadError):
+        getattr(mod.EvidenceReaders(), reader)(*args)
 
 
 def test_maintenance_m11_passes_and_m9_fails(mod):
@@ -473,7 +567,7 @@ def moved(mod, entry, criteria=(), spec_text=SPEC_TEXT, feature_reader=None):
             raise spec_text
         return spec_text
 
-    return mod.catch_all_sort_check(issue, REPO, None, read_feature, read_text), record.group(1)
+    return mod.catch_all_sort_check(issue, REPO, issue_reader=read_feature, spec_text_reader=read_text), record.group(1)
 
 
 def sort_entry(*lines):
