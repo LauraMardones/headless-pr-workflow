@@ -66,6 +66,18 @@ A Blocker finding is never waived.
 **Chosen:** A PR that continues after the Tech Lead session's choice, with fix rounds the dispatcher runs, must not stop because its merge owner is missing. The dispatcher already records the merge owner for heads it pushes, so the Epic checks this outcome and builds nothing special for it. The merge-owner rule does not change: a head pushed by hand still stops as today, and missing merge owners with other causes are out of scope.
 **Rejected:** Leave it out — nobody would then check that the follow-on stop is gone; it caused 2 of the 6 limit-related stops from 2026-12-25 to 2027-01-01.
 
+### The measure: at least 3 of the first 6 PRs go on without stopping the PO — 2027-01-01 (PO)
+
+**Chosen:** Count PRs, not weeks. Of the first 6 PRs that reach the limit after the change is live, at least 3 go on to merge without the limit stopping the PO.
+
+- Counts as a stop: a question from the Tech Lead session, a new stop after the extra fix rounds, or a missing merge owner after those rounds.
+- Does not count: a question about waiving an Out of scope finding; that rule exists already and does not change.
+- Source: the comments on GitHub, where the stops are recorded today.
+- Baseline: since 2026-10-14, all 10 PRs that reached the limit stopped the PO at least once.
+
+**Rejected:** Stops per week — that number also depends on how much is being built.
+**Rejected:** A higher target — 5 of the 10 earlier PRs continued with no visible PO decision, and a higher target could push the session to guess when it should ask.
+
 ## Checked Against
 
 - <ADR, `docs/*.md` section, or parent-issue decision> — <no conflict | conflict and how it is resolved>
