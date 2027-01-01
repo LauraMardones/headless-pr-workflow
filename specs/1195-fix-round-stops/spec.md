@@ -47,6 +47,20 @@ Out:
 **Chosen:** The new rule covers only the dispatcher's own limit for Claude-implemented stories. `executor:codex` stories keep their separate limit and stop as today.
 **Rejected:** The same rule for both — the Codex worker counts its rounds separately and runs on the PO's computer, so it needs a second solution. No limit stop from it was found in the issue and PR conversation comments since 2026-10-14; all 16 came from the dispatcher.
 
+### On a split, the code leaves the PR together with its Blocker findings — 2027-01-01 (PO)
+
+**Chosen:** When the Tech Lead session splits a story:
+
+- the new story gets the moved criterion and a link to every unresolved Blocker finding that belongs to it;
+- the code for the moved part is removed from the PR, so the defect cannot reach `main`;
+- Blocker findings in the part that stays are fixed in the PR as usual;
+- Codex reviews the new head, and an older Codex thread is resolved only on that clean result, as today;
+- if the code cannot be removed without breaking something, the session may not split: it picks another way forward or asks the PO.
+
+A Blocker finding is never waived.
+**Rejected:** Ask the PO at every split that touches an unresolved Blocker finding — a PR reaches the limit because it has unresolved findings, so most splits would still stop the PO.
+**Rejected:** Keep the code in the PR and move only the finding to the new story — in practice that waives a Blocker.
+
 ## Checked Against
 
 - <ADR, `docs/*.md` section, or parent-issue decision> — <no conflict | conflict and how it is resolved>
