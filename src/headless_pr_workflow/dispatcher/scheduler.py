@@ -257,14 +257,19 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
     # ── Catch-all sort: after step 1, before step 2 (issue #999) ─────────────
     # Held only by unreadable facts, --exclude (below) and an open Blocked Declaration of another type; not by the
     # ready buffer, the WIP limit, the Epic or Feature order or the executor: label. Never a step-6 candidate.
+    # A waiting weekly row with a newer counting comment (``urgency_recheck``, #1173) is sorted again for urgency, after
+    # the unsorted issues and under the same holds; not by ``open-decision-blocker``.
     unsorted = {n for n, i in issues.items() if i.get("type") in STORY_TYPES and i.get("unsorted") is True}
-    for number in sorted(unsorted):
+    recheck = {n for n, i in issues.items() if i.get("type") in STORY_TYPES and i.get("urgency_recheck") and n not in unsorted}
+    for number in sorted(unsorted | recheck):
         entry = issues[number]
         held = spec_record_gate(entry)
         if held and held.startswith("unreadable:"):
             skip(number, held)
         elif any((entry.get(name) or {}).get("state") == "open" for name in ("dependency_blocker", "other_blocker")):
             skip(number, "sort-held: open blocker")
+        elif number in recheck:
+            add(entry, "sort", entry.get("epic"), 1, 1, "urgency-recheck", (number,))
         else:
             add(entry, "sort", entry.get("epic"), 1, 0, "unsorted", (number,))
 
@@ -322,7 +327,7 @@ def choose_next(facts: Mapping[str, Any], *, in_implementation: Sequence[int], l
             feature_dependency_of[holder] = min(feature_dependency_of.get(holder, waiting_number), waiting_number)
 
     for number, entry in sorted(issues.items()):
-        if number in unsorted:
+        if number in unsorted or number in recheck:
             continue  # the sort step's
         kind = entry.get("type")
         held = spec_record_gate(entry)

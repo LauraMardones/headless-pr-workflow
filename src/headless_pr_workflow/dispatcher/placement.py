@@ -53,6 +53,9 @@ _NEXT_STEP = re.compile(r"^[ \t]*Next step ([a-z]):.*$", re.M)
 _DECLARED_BY_SORT = re.compile(r"catch-all[ -]sort", re.I)
 _OTHER_DECLARER = re.compile(r"/implement\b|/refine\b", re.I)
 _CHOICE = re.compile(r"\A#(\d+): Decision ([a-z])\Z", re.I)
+_ROUTINE = re.compile(r"^[ \t]*Urgency check:[ \t]*routine\b", re.I | re.M)
+_ESCALATION = re.compile(rf"^{re.escape(ESCALATION_HEADING)}\b", re.M)
+_PO_ANSWER_LINE = re.compile(r"\A(?:Decision [a-z]|/unblock)\Z", re.I)
 
 
 def po_login_of(env: Mapping[str, str]) -> str:
@@ -173,12 +176,27 @@ def is_weekly_sort_blocker(body: str) -> bool:
     return delivery is not None and delivery.group(1).strip().lower().startswith("weekly list") and _is_sort_blocker(body)
 
 
+def _escalation(comments: list[dict[str, Any]], trust: _Facts, since: str) -> dict[str, Any] | None:
+    """The oldest trusted ``## Placement escalation`` with a ``Delivery: immediate`` line created after ``since``."""
+
+    found = [c for c in comments if trust.trusted(c) and _at(c) > since and _ESCALATION.search(str(c.get("body") or ""))
+             and _IMMEDIATE.search(str(c.get("body") or ""))]  # fmt: skip
+    return min(found, key=_at) if found else None
+
+
 def _escalated(comments: list[dict[str, Any]], trust: _Facts, since: str) -> bool:
-    return any(
-        trust.trusted(c) and _at(c) > since and re.search(rf"^{re.escape(ESCALATION_HEADING)}\b", str(c.get("body") or ""), re.M)
-        and _IMMEDIATE.search(str(c.get("body") or ""))
-        for c in comments
-    )  # fmt: skip
+    return _escalation(comments, trust, since) is not None
+
+
+def _weekly_blocker(comments: list[dict[str, Any]], trust: _Facts) -> dict[str, Any] | None:
+    """The open decision blocker (``decide_open_blocker``) when it is a sort blocker for the weekly list, or ``None``."""
+
+    found = decide_open_blocker(trust, comments, types=("decision",))
+    if found is None:
+        return None
+    chosen = [c for c in comments if c.get("html_url") == found["url"] and _at(c) == found["created_at"]]
+    body = str(chosen[-1].get("body") or "") if chosen else ""
+    return chosen[-1] if chosen and _is_sort_blocker(body) and _is_weekly(body) else None
 
 
 def _row_of(issue: Mapping[str, Any], trust: _Facts, *, before: str = "") -> Row | None:
@@ -190,16 +208,12 @@ def _row_of(issue: Mapping[str, Any], trust: _Facts, *, before: str = "") -> Row
     if not feature or int(feature.group(1)) != CATCH_ALL_FEATURE:
         return None
     comments = [c for c in issue.get("comments") or [] if isinstance(c, dict) and (not before or _at(c) < before)]
-    found = decide_open_blocker(trust, comments, types=("decision",))
-    if found is None:
+    blocker = _weekly_blocker(comments, trust)
+    if blocker is None or _escalated(comments, trust, _at(blocker)):
         return None
-    chosen = [c for c in comments if c.get("html_url") == found["url"] and _at(c) == found["created_at"]]
-    body = str(chosen[-1].get("body") or "") if chosen else ""
-    if not chosen or not _is_sort_blocker(body) or not _is_weekly(body) or _escalated(comments, trust, found["created_at"]):
-        return None
-    question, options, recommendation, steps = _blocker_lines(body)
+    question, options, recommendation, steps = _blocker_lines(str(blocker.get("body") or ""))
     return Row(issue=int(issue["number"]), title=str(issue.get("title") or ""), url=str(issue.get("html_url") or ""),
-               blocker_url=str(found["url"] or ""), blocker_at=found["created_at"], question=question, options=options,
+               blocker_url=str(blocker.get("html_url") or ""), blocker_at=_at(blocker), question=question, options=options,
                recommendation=recommendation, next_steps=steps)  # fmt: skip
 
 
@@ -214,6 +228,61 @@ def waiting_rows(issues: Iterable[Mapping[str, Any]], *, po_login: str, trusted:
     trust = _Trust(po_login, trusted)
     rows = [row for issue in issues if (row := _row_of(issue, trust)) is not None]
     return sorted(rows, key=lambda r: (parse_time(r.blocker_at) or datetime.min.replace(tzinfo=timezone.utc), r.issue))
+
+
+# ── urgency re-check (issue #1173, F18.3) ───────────────────────────────────
+
+
+def _placement_record(body: str) -> bool:
+    """The automation's own placement texts and summaries, which never ask for a re-check."""
+
+    return bool(_ESCALATION.search(body) or ANSWER_HEADING in body or _ANSWER_MARKER.search(body) or _LIST_MARKER.match(body)
+                or _ACK_MARKER.search(body) or _ROUTINE.search(body) or "## Session Summary" in body)  # fmt: skip
+
+
+def _po_answer(body: str) -> bool:
+    lines = [line.strip() for line in body.replace("\r\n", "\n").split("\n") if line.strip()]
+    return bool(lines) and all(_PO_ANSWER_LINE.match(line) for line in lines)
+
+
+def urgency_recheck(issue: Mapping[str, Any], *, po_login: str, trusted: Iterable[str] = ()) -> dict[str, str] | None:
+    """The waiting row's newest counting comment as ``{comment, created_at}``, or ``None`` (the ``urgency_recheck`` fact).
+
+    Only a waiting row (``_row_of``: open, under the catch-all Feature, an open weekly sort blocker, no escalation) has
+    one. A counting comment is trusted, created after the blocker and after the latest urgency record (an ``Urgency
+    check: routine`` comment; an escalation ends the wait), and is no placement record, Session Summary or PO answer.
+    """
+
+    trust = _Trust(po_login, trusted)
+    if _row_of(issue, trust) is None:
+        return None
+    comments = [c for c in issue.get("comments") or [] if isinstance(c, dict)]
+    blocker = _weekly_blocker(comments, trust)
+    since = _at(blocker) if blocker is not None else ""
+    records = [_at(c) for c in comments if trust.trusted(c) and _at(c) > since and _ROUTINE.search(str(c.get("body") or ""))]
+    since = max([since, *records])
+    counting = [c for c in comments if trust.trusted(c) and _at(c) > since and not _placement_record(str(c.get("body") or ""))
+                and not _po_answer(str(c.get("body") or ""))]  # fmt: skip
+    if not counting:
+        return None
+    newest = max(counting, key=_at)
+    return {"comment": str(newest.get("html_url") or ""), "created_at": _at(newest)}
+
+
+def escalation_due(comments: Iterable[Mapping[str, Any]], *, po_login: str, trusted: Iterable[str] = ()) -> dict[str, Any] | None:
+    """``{blocker, escalation}`` when the open weekly sort blocker has a trusted escalation after it, or ``None``.
+
+    The ``decision_blocker`` exception of ``notify.py`` (#1173): a lifted blocker, a routine record and an escalation by
+    another account or before the blocker give ``None``. ``escalation`` is the oldest one, so the event's ``since`` holds.
+    """
+
+    trust = _Trust(po_login, trusted)
+    comments = [dict(c) for c in comments if isinstance(c, Mapping)]
+    blocker = _weekly_blocker(comments, trust)
+    if blocker is None:
+        return None
+    found = _escalation(comments, trust, _at(blocker))
+    return {"blocker": blocker, "escalation": found} if found is not None else None
 
 
 # ── list comments and due ────────────────────────────────────────────────────

@@ -10,6 +10,9 @@
 # - weekly: in both modes, no event is due when the comment the mode picks is a trusted catch-all sort blocker with
 #   ``Delivery: weekly list`` (``placement.is_weekly_sort_blocker``, issue #1172): the weekly placement list delivers it. In
 #   ``scan`` an older declaration is never used instead. Every other decision blocker stays due.
+# - escalation: a weekly sort blocker that is still open and has a trusted ``## Placement escalation`` with a
+#   ``Delivery: immediate`` line after it (``placement.escalation_due``, issue #1173) is due in both modes, with the
+#   oldest escalation's ``created_at`` as ``since`` and the blocker's body, so the event state sends it once.
 # - ``open``: after a session that exited 0, the story's latest decision blocker is due while it is open (no standalone PO
 #   ``/unblock`` line after it, the one open-blocker rule of ``session_blocker.py``); a lifted one is not announced again.
 #   The event state of ``dispatcher-notify-retry.sh`` de-duplicates a blocker already registered.
@@ -33,7 +36,7 @@ from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from ..next_step import CLAUDE_CODE, CODEX, LABEL as NEXT_STEP_LABEL, render as render_next_step
 from .facts import _FEATURE_GROUP, _PARENT_EPIC, _Facts
 from .gateway import BoardCard, Gateway, GatewayError, mask_tokens
-from .placement import is_weekly_sort_blocker
+from .placement import escalation_due, is_weekly_sort_blocker
 from .session_blocker import decide_open_blocker, placement_answers, read_declaration
 from .write import Result, po_unblocks
 
@@ -96,8 +99,13 @@ def decision_blocker_due(comments: list[dict[str, Any]], mode: str, po_login: st
         blocker = latest_decision_blocker(comments, po_login)
         if blocker is not None and blocker["unblocked"]:
             blocker = None
-    if blocker is None or _waits_for_weekly_list(blocker, po_login):
+    if blocker is None:
         return None
+    if _waits_for_weekly_list(blocker, po_login):
+        found = escalation_due(comments, po_login=po_login)
+        if found is None or found["blocker"].get("html_url") != blocker.get("html_url"):
+            return None
+        return {**blocker, "created_at": found["escalation"].get("created_at")}  # the escalation asks at once (#1173)
     return blocker
 
 

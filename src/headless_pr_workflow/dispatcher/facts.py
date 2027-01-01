@@ -549,7 +549,7 @@ def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, 
         "number": number, "title": issue.get("title"), "type": kind, "prio": _label(_labels(issue), "prio:"),
         "executor": _executor(_labels(issue)), "epic": parent, "feature": None, "criterion_prefix": None, "record": None, "refinement": None,
         "decision_blocker": None, "dependency_blocker": None, "other_blocker": None, "dependencies": None, "files_affected": None, "refined": False, "ready": False,
-        "stale": False, "unsorted": None, "reasons": [],
+        "stale": False, "unsorted": None, "urgency_recheck": None, "reasons": [],
     }  # fmt: skip
     if "body" not in issue:
         entry["reasons"] = ["unreadable: body"]
@@ -580,6 +580,10 @@ def _evaluate(facts: _Facts, issue: dict[str, Any], kind: str, epics: dict[int, 
     entry["decision_blocker"] = facts.decision_blocker(comments)
     if kind in STORY_TYPES and entry["feature"] == CATCH_ALL_FEATURE:  # the scheduler's sort step (#999)
         entry["unsorted"] = not has_sort_entry(body) and entry["decision_blocker"]["state"] == "none"
+        from .placement import urgency_recheck  # placement.py imports this module
+
+        # A waiting weekly row with a newer counting comment: the scheduler's urgency re-check (#1173)
+        entry["urgency_recheck"] = urgency_recheck({**issue, "body": body, "comments": comments}, po_login=facts.po_login)
     reasons: list[str] = []
     merged = spec["state"] == "merged"
     record = entry["record"]
