@@ -18,6 +18,7 @@ from headless_pr_workflow.dispatcher import placement as p
 
 ROOT = Path(__file__).resolve().parent.parent
 MODULE = ROOT / "src/headless_pr_workflow/dispatcher/placement.py"
+RULE = ROOT / "src/headless_pr_workflow/dispatcher/session_blocker.py"  # the one wired caller: the lift of #1177
 PO = "LauraMardones"
 BOT = {"login": "hpw-automation[bot]", "type": "Bot"}
 PO_USER = {"login": PO, "type": "User"}
@@ -456,7 +457,7 @@ def test_no_caller_in_src_scripts_or_workflows():
     callers = []
     for base, suffixes in (("src", {".py"}), ("scripts", {".py", ".sh", ""}), (".github", {".yml", ".yaml"})):
         for path in (ROOT / base).rglob("*"):
-            if path.is_file() and path != MODULE and path.suffix in suffixes and "__pycache__" not in path.parts:
+            if path.is_file() and path not in (MODULE, RULE) and path.suffix in suffixes and "__pycache__" not in path.parts:
                 if pattern.search(path.read_text(errors="ignore")):
                     callers.append(str(path.relative_to(ROOT)))
     assert sorted(set(callers) - READ_ONLY_CALLERS) == []

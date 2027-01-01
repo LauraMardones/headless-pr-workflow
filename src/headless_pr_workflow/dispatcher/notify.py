@@ -30,7 +30,7 @@ from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from ..next_step import CLAUDE_CODE, CODEX, LABEL as NEXT_STEP_LABEL, render as render_next_step
 from .facts import _FEATURE_GROUP, _PARENT_EPIC, _Facts
 from .gateway import BoardCard, Gateway, GatewayError, mask_tokens
-from .session_blocker import decide_open_blocker, read_declaration
+from .session_blocker import decide_open_blocker, placement_answers, read_declaration
 from .write import Result, po_unblocks
 
 BLOCK = "notify"
@@ -51,11 +51,13 @@ def _is_decision_declaration(comment: Mapping[str, Any]) -> bool:
     return declared is not None and declared["type"] == "decision"
 
 
-def _po_unblock_after(comments: list[dict[str, Any]], po_login: str, since: str) -> str:
-    """The time of the PO's latest ``/unblock`` after ``since`` (``write.po_unblocks``), ``""`` when there is none."""
+def _po_unblock_after(comments: list[dict[str, Any]], po_login: str, since: str,
+                      blocker: Mapping[str, Any] | None = None) -> str:
+    """The time of the latest lift after ``since``: the PO's ``/unblock`` (``write.po_unblocks``) or, after a catch-all
+    sort ``blocker``, the automation's placement answer (``session_blocker.placement_answers``, #1177); ``""`` without one."""
 
-    found = po_unblocks(comments, po_login, since)
-    return str(found[-1].get("created_at") or "") if found else ""
+    found = [*po_unblocks(comments, po_login, since), *placement_answers(comments, blocker or {})]
+    return max(str(c.get("created_at") or "") for c in found) if found else ""
 
 
 def latest_decision_blocker(comments: list[dict[str, Any]], po_login: str) -> dict[str, Any] | None:
@@ -76,7 +78,7 @@ def latest_decision_blocker(comments: list[dict[str, Any]], po_login: str) -> di
         chosen = trusted[-1] if trusted else None
     if chosen is None:
         return None
-    unblocked_at = _po_unblock_after(comments, facts.po_login, str(chosen.get("created_at") or ""))
+    unblocked_at = _po_unblock_after(comments, facts.po_login, str(chosen.get("created_at") or ""), chosen)
     return {**chosen, "unblocked": open_one is None, "unblocked_at": unblocked_at}
 
 

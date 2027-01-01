@@ -32,6 +32,9 @@
 # over the story's comments read from GitHub. Both give ``read`` (0; ``outcome``
 # ``open`` or ``none``) or ``unreadable`` (3; ``outcome`` ``unreadable``: the
 # input or the comments could not be read, so the caller fails closed).
+# Issue #1177: ``placement_answers`` is the second lift of a catch-all sort decision blocker: the automation account's
+# ``## Placement answer`` that links the PO's reply on the catch-all Feature's issue. ``decide_open_blocker``,
+# ``facts._Facts._unblock_times`` and ``notify._po_unblock_after`` read it, so the state and the time of the lift agree.
 # ``read_declaration`` (issue #1122) is the one reading of whether a comment is a declaration and of which
 # type; those callers, ``notify``'s ``scan`` and ``in_flight.failed_session_unblocked`` use it.
 #
@@ -56,13 +59,14 @@ import os
 import re
 from typing import Any, Iterable, Mapping
 
+from ..catch_all import CATCH_ALL_FEATURE
 from ..github.pr_context import TimelineEvent
 from ..next_step import NextStepError, render
 from ..review_policy import is_codex_review_request
 from .facts import _Facts
 from .gateway import Gateway, GatewayError
 from .story_too_large import build_record, record_marker, record_text, unreadable_record
-from .write import Result, _by, _po_unblocked_after, log
+from .write import Result, _by, _po_unblocked_after, by_app, log
 
 BLOCK = "session-blocker"
 OPERATION = "read"
@@ -79,6 +83,9 @@ _SUMMARY_NEXT = re.compile(r"^[ \t]*Next:[ \t]*([A-Za-z]+)[ \t]*$", re.M | re.I)
 _TURN_BUDGET = re.compile(r"turn limit\s+(\d+),\s*hand-off at\s+(\d+)", re.I)
 _MARKER_HEAD = re.compile(r"<!-- hpw:dispatcher [^>]*\bhead=([0-9a-fA-F]+)")
 # implement.md step 17's waiver blocker; ``implement_answer.implement_declaration`` is its one reader (#1065)
+_ANSWER_REPLY = re.compile(
+    rf"^[ \t]*Reply:[ \t]*https://github\.com/[^/\s]+/[^/\s]+/issues/{CATCH_ALL_FEATURE}#issuecomment-(\d+)[ \t]*$", re.M)
+_ANSWER_DECISION = re.compile(r"^[ \t]*Decision[ \t]+[A-Za-z][ \t]*$", re.M)
 _WAIVER_QUESTION = re.compile(r"^[ \t]*Question:.*\bwaiv", re.M | re.I)
 
 
@@ -102,6 +109,32 @@ def _lifts(body: str) -> bool:
     """A trusted ``Unblocked`` comment that is not itself a declaration (its ``Unblocked when:`` field is no resolution)."""
 
     return "## Blocked Declaration" not in body and _UNBLOCKED_LINE.search(body) is not None
+
+
+def placement_answers(comments: Iterable[Mapping[str, Any]], blocker: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The ``## Placement answer`` comments that lift ``blocker`` as a PO ``/unblock`` does, in time order (issue #1177).
+
+    Only a catch-all sort decision blocker (``placement._is_sort_blocker``) is lifted. An answer counts when it is by
+    the automation account (``write.by_app``: ``APP_LOGIN``, no other login), comes strictly after the blocker, has the
+    ``## Placement answer`` heading line, the ``placement`` answer marker, a ``Reply:`` line that links a comment on the
+    catch-all Feature's issue whose id is the marker's ``reply=``, and a ``Decision <letter>`` line. Pure: the PO's
+    reply is not read again here; the resumed session does that.
+    """
+
+    from .placement import _ANSWER_MARKER, ANSWER_HEADING, _is_sort_blocker  # placement imports this module
+
+    if not _is_sort_blocker(str(blocker.get("body") or "")):
+        return []
+    since = str(blocker.get("created_at") or "")
+    heading = re.compile(rf"^{re.escape(ANSWER_HEADING)}[ \t]*$", re.M)
+    found = []
+    for comment in comments:
+        body = str(comment.get("body") or "")
+        marker, reply = _ANSWER_MARKER.search(body), _ANSWER_REPLY.search(body)
+        if (by_app(comment) and str(comment.get("created_at") or "") > since and heading.search(body)
+                and marker and reply and marker.group(1) == reply.group(1) and _ANSWER_DECISION.search(body)):
+            found.append(comment)
+    return sorted(found, key=lambda c: str(c.get("created_at") or ""))
 
 
 def open_session_blocker(facts: _Facts, comments: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -257,6 +290,7 @@ def decide_open_blocker(
 
     It stays open until a later standalone PO ``/unblock`` line lifts it (every type), or, for every
     type except ``decision``, a later trusted ``Unblocked`` comment (``PROJECT-STATUS.md`` → Resolution).
+    A catch-all sort decision blocker is also lifted by the automation's ``placement_answers`` (#1177).
     ``refine_pass_at``: the time of a passing refine Session Summary, which lifts an earlier
     ``dependency`` declaration (#529). Pure: no gateway, no model, no write.
     """
@@ -276,7 +310,8 @@ def decide_open_blocker(
         if (declared_by and excluded and _declared_by_any(declared_by, excluded)) or _stale_for_head(comment, bot, head):
             continue
         since = str(comment.get("created_at") or "")
-        if po_unblock and facts.po_login and _po_unblocked_after(comments, facts.po_login, since):
+        if po_unblock and (facts.po_login and _po_unblocked_after(comments, facts.po_login, since)
+                           or kind == "decision" and placement_answers(comments, comment)):
             continue
         if kind != "decision" and any(
             facts.trusted(c) and str(c.get("created_at") or "") > since and _lifts(str(c.get("body") or ""))

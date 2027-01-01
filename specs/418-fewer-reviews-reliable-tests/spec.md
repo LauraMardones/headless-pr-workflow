@@ -14,6 +14,8 @@ A story costs less to deliver. Today the PO's subscription allowance and time go
 - a test result that cannot be trusted: local Windows runs fail for reasons unrelated to the change, and the shell tests in `tests/*.sh` never run in CI, so a broken test merged green after #390;
 - process text that asks for a local test run that agents no longer make: `/implement` and `AGENTS.md` → Running Tests require focused tests before the push and a `--deviation` when they are skipped, so every implementation handoff carries a deviation line that only says the text is out of date (#799).
 
+A reviewer can miss a failed outcome when it shares a verdict with one that passed. In [the original E4 of #306](https://github.com/LauraMardones/headless-pr-workflow/blob/d6c65adc2719928f4cad4050dc3255c10b9e2493/specs/306-spec-merge-to-ready-stories/spec.md#acceptance-criteria), the scheduler could refill the buffer correctly and still admit an unrefined story. Reviewers need to know what proves each result before work starts (#1146, #1147).
+
 For whom: the PO, whose allowance is the binding resource. Why now: Epic #160 closes on its proof, and this work left it on 2026-11-01. It is not pulled until it has an Epic.
 
 ## Scope
@@ -30,11 +32,13 @@ In:
 - A size rule in `/refine-story`, `/refine-bug` and `/refine-task`, enforced by `scripts/refine-check`: an issue that is too large for one session is split, or keeps a recorded reason and at least `executor:claude-code-sonnet`; `executor:claude-code-haiku` only for small changes that no test reads word for word (#545).
 - `/implement` and `AGENTS.md` → Running Tests take the focused test evidence from the required CI `pytest` run on the exact PR head. A local focused run is allowed but never required, and a skipped local run is no `--deviation`. Every local-test step of `/implement` changes: before the final push, in a conflict round and after a red CI run (#799).
 - The size rule counts the test files that import or run a file the story changes. `## Files affected` lists them, `scripts/refine-check` finds a missing one, and they count toward the 10-file, 5-test-file and 3-file Haiku limits (#738 for test files that import a changed module, #1097 for test files that run a changed file).
+- One new Feature for #1146 and #1147. During specification and refinement, apply the rules to new or changed Epic, Feature, Story, Task and Bug criteria, including scope changes. Keep the Definition of Ready, templates and command guidance consistent with these rules.
 
 Out:
 
+- Reviewing the backlog (#1148) or applying the rules to unchanged criteria.
 - WSJF ordering and allowance cost per issue (#400, #399): Epic #306.
-- The refinement and `/implement` contract changes from the same analysis (#364, #365, #366, #416): Epic #272. The size rule (#545) is the one refinement change in this Epic (Decisions → "The size rule belongs to this Epic").
+- The refinement and `/implement` contract changes from the same analysis (#364, #365, #366, #416): Epic #272. The exceptions are the size rule (#545) and the rules for writing criteria (#1146, #1147).
 - Re-checking issues refined before the size rule merges, such as #479. A wrong label on such an issue is corrected as its own issue. The same holds for the run-only test count (#738).
 - Changing the dispatcher's file overlap check. Run-only test files in `## Files affected` count as overlap like any other file.
 - Requiring a test file that only names a changed file or reads its text, except the false alarms E9 allows. The Haiku limit's word-for-word check stays as it is.
@@ -70,6 +74,24 @@ Out:
 
 - **E9:** The size of a story, bug or task includes the test files that run its change. Refinement cannot report `Refined` when a test file imports or runs a file the issue changes and `## Files affected` does not list that test file. Listed run-only test files count toward the 10-file, 5-test-file and 3-file Haiku limits of E7. A test file that only names a changed file, or reads its text, is not required in the two ordinary cases: the path is only text in a test file that starts no program and loads no file, or the test reads the file with one of Python's ordinary read calls. The ordinary read calls are exactly `read_text`, `read_bytes` and `open`; this list is complete. In any other case the check may require such a test file; that false alarm is allowed. Every test file that is in the repository when #1097 merges and that imports or runs a changed file is found.
   - **Verified by:** the `scripts/refine-check` tests pass for each case: a missing test file that imports a changed module, a missing test file that runs a changed script, a missing test file that runs a changed module through its own fake (the #712 case), all run-only test files listed, run-only test files that bring the count over 10 files, over 5 test files and over the Haiku limit of 3, a test file that starts no program, loads no file and only has a changed file's path as text, and a test file that only reads a changed file with Python's ordinary read calls. A test also runs the check against the repository's real test files and shows that known test files that run a changed file are found, including the ones the reviews of PR #1068 named. In addition, the first 5 stories, bugs or tasks refined after the change follow the rule.
+
+- **E10:** A reviewer can record a separate verdict for each independently verifiable outcome, even when one run supplies the evidence.
+  - **Verified by:** Compare the original #306 E4 linked in Goal with a split example. Replay a run that refills the buffer correctly but admits an unrefined story. The two criteria must show pass for refill and fail for admission.
+
+- **E11:** Several inputs to one rule can share a criterion, including the rule's preconditions and genuine exceptions.
+  - **Verified by:** Apply the guidance to a single buffer rule with different queue sizes and the exception for hard dependencies. Check that the example keeps one criterion for the rule.
+
+- **E12:** A split preserves traceability through existing criterion IDs and parent links.
+  - **Verified by:** Compare the IDs and mappings in a fixed Epic, Feature and implementation example before and after a split. Trace each child to the intended outcome. Check for lost or reused IDs and dangling references.
+
+- **E13:** Before work starts, a reviewer can tell from each criterion what to set up, what counts as a pass and where to find the evidence.
+  - **Verified by:** Use the templates and guidance at each level to inspect three worked examples. Look for a repeatable scheduler test with an expected ready set, a board update within two minutes measured from the source event to the visible change in a dated event history, and a product choice with a recorded PO judgment. Each example must identify all three parts of its evidence plan.
+
+- **E14:** A criterion whose required event never occurs remains unverified unless its plan names equivalent evidence in advance and that evidence proves the outcome.
+  - **Verified by:** Replay the same missing event with a documented equivalent result and without it. Only the first case can pass. A substitute proposed after the event was missed cannot establish a pass.
+
+- **E15:** A missing or blank verification line blocks a new or changed criterion. This check leaves unchanged criteria alone.
+  - **Verified by:** Run repeatable cases through `scripts/spec-check` for Epics and `scripts/refine-check` for Features, Stories, Tasks and Bugs. For each level, omit the line, leave it empty or whitespace-only, then supply text. Expect rejection only for the missing or blank line on a new or changed criterion. Include an untouched neighbour without a line.
 
 ## Decisions
 
@@ -263,6 +285,41 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 **Chosen:** A `scripts/refine-check` test runs the check against the repository's real test files, besides the made-up examples. This is the mitigation the PO confirmed in the pre-mortem.
 **Rejected:** Made-up examples only — in PR #1068 they passed while real test files were missed, such as `tests/test_dispatcher_merge_script.py`.
 
+### One Feature for separate verdicts and evidence — 2026-12-31 (PO)
+
+**Chosen:** Put #1146 and #1147 in one new Feature under #418. A reviewer needs a separate verdict for each outcome that can pass or fail independently and a way to know in advance what proves it. This confirms [the answer on #1146](https://github.com/LauraMardones/headless-pr-workflow/issues/1146#issuecomment-8259692834).
+**Rejected:** A separate Epic for #1146 or putting #1147 in the learning loop (#617). Both rules apply when the same criterion is written. The review of open issues (#1148) stays separate.
+
+### The fix-round stop stays outside this Epic — 2026-12-31 (PO)
+
+**Chosen:** Leave #1083 for a separate Epic later. The turn-count message in #1059 remains the only exception for new dispatcher behaviour.
+**Rejected:** Adding a Tech Lead session and another fix round here. That would change what the dispatcher does at the limit and make this Epic wait for that change.
+
+### When to split a criterion — 2026-12-31 (PO)
+
+**Chosen:** Extend the exception in “The size rule belongs to this Epic” only to writing new or changed criteria at all five levels. Split outcomes that can pass or fail independently. Keep preconditions and genuine exceptions with their rule. Several inputs can test one rule. Preserve existing IDs and valid parent links.
+**Rejected:** Applying the rule at only some levels leaves the same ambiguity elsewhere. Splitting every input would duplicate a single verdict.
+
+### Evidence before work starts — 2026-12-31 (PO)
+
+**Chosen:** For each criterion, state the setup, observable pass condition and evidence source in advance. If a required event might never happen, state what to do in that case. Only equivalent evidence specified in advance can substitute for the event. Without evidence the criterion remains unverified.
+**Rejected:** Always waiting for the event even when an agreed substitute proves the same outcome, or treating the absence of an event as proof of success.
+
+### A mechanical check for an evidence line — 2026-12-31 (PO)
+
+**Chosen:** For new or changed criteria, `scripts/spec-check` and `scripts/refine-check` reject a missing or blank verification line at their respective levels. The author and reviewer judge whether the evidence is adequate and the outcomes independent.
+**Rejected:** Relying on manual inspection for missing lines or asking a text check to judge meaning.
+
+### Proof of the rules at closure — 2026-12-31 (PO)
+
+**Chosen:** Verify E10–E15 with fixed examples and repeatable tests across the five levels. Use the historical version of #306 E4 because the current spec already separates those outcomes.
+**Rejected:** Making closure wait for new issues or a rare live event to demonstrate how criteria are written.
+
+### Exercise the checks early — 2026-12-31 (PO)
+
+**Chosen:** Try a mix of changed and untouched criteria through the real checks early and have a reviewer assess a non-empty but uninformative line.
+**Rejected:** Relying on isolated examples of well-formed criteria alone.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
@@ -323,6 +380,9 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 - 2026-12-28 (run detection) — `docs/REFINEMENT-PIPELINE.md` → Size gate and executor by size: no conflict. It does not describe the run-only check yet; #1018 adds that text.
 - 2026-12-28 (run detection) — `AGENTS.md` → Review Guidelines: no conflict. A finding is a `Blocker` when it breaks the acceptance criteria. An allowed false alarm does not break E9.
 - 2026-12-28 (run detection) — ADR-008 item 5: the change comes as a spec PR.
+- 2026-12-31 — #418, “The size rule belongs to this Epic” conflicted with changing refinement. “When to split a criterion” adds the narrow exception above. The existing delegation on Feature grouping is subject to the one Feature chosen for #1146 and #1147.
+- 2026-12-31 — ADR-008 through ADR-011, `docs/ROLES.md`, `docs/REFINEMENT-PIPELINE.md` and `specs/README.md`. The PO decides scope by merging the spec. Refinement still maps child criteria to their parents. Board, approval and closure rules stay in force.
+- 2026-12-31 — `docs/DISPATCHER-CONFIG.md` and `scripts/dispatcher-invoke.sh`. The extra session in #1083 conflicts with Scope → Out and stays outside this Epic. E3 and #488 F4.3 keep the same measure and window, from 2026-12-27 15:08 UTC to 2027-01-24 15:08 UTC. No session is excluded. Epic verification also needs the new Feature to pass.
 
 ## Delegated to the Tech Lead
 
@@ -376,6 +436,13 @@ Assume #1097 is built, but it fails anyway.
 - **Risk:** The review argues about when a path is only text. **Mitigation:** The case covers only a test file that starts no program and loads no file (Decisions → "'Only text' means a test file that runs nothing").
 - **Risk:** The check passes its made-up examples but misses a real test file. **Mitigation:** A test runs the check against the repository's real test files (Decisions → "E9 is also verified against the real test files").
 - **Risk:** False alarms make a story look too large. **Accepted:** The story can be kept together with a written reason and at least `executor:claude-code-sonnet` (`Split decision: keep together because …`).
+
+Lessons read: `docs/lessons/run-the-real-chain-early.md`
+
+### Separate verdicts and evidence — 2026-12-31
+
+- **Risk:** A small edit blocks an entire spec or issue because older criteria lack evidence lines. **Mitigation:** Early on, run the mixed example from E15 through both real checks. Edit one criterion and leave its neighbour untouched. This uses the existing runtime and account.
+- **Risk:** A line saying “tested” passes the text check and a reviewer accepts it as proof. **Mitigation:** Have the reviewer explain which setup, expected result and source are missing in that example. The mechanical check cannot make that judgment.
 
 Lessons read: `docs/lessons/run-the-real-chain-early.md`
 
