@@ -8,13 +8,15 @@ from __future__ import annotations
 import json
 
 import pytest
+from pathlib import Path
 
 from headless_pr_workflow.catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
-from headless_pr_workflow.dispatcher import catch_all_age, cli
+from headless_pr_workflow.dispatcher import catch_all_age, cli, placement_step
 from headless_pr_workflow.dispatcher.facts import read_facts
 from tests.test_dispatcher_facts_block import PO, FakeGateway, summary
 
 H = "[CATCH-ALL AGE]"
+ROOT = Path(__file__).resolve().parent.parent
 NOW = "2026-12-21T12:00:00Z"
 BODY = f"Parent epic: #{CATCH_ALL_EPIC} Epic: x\nFeature group: #{CATCH_ALL_FEATURE} Feature: y\n\n## Goal\n\nx\n"
 BLOCKER = "## Blocked Declaration\nType: decision\nQuestion: x"
@@ -196,3 +198,54 @@ def test_the_rule_only_reads(gw, capsys):
     three_kinds(gw)
     block(gw, capsys)
     assert not any(c.startswith("WRITE") for c in gw.calls)
+
+
+# ── the placement step (#1171, AC 4) ─────────────────────────────────────────
+
+
+@pytest.fixture
+def steps(monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr(placement_step, "run", lambda g, repo, **kw: calls.append({"repo": repo, **kw}))
+    monkeypatch.setattr(catch_all_age, "queue", lambda *a, **kw: None)
+    return calls
+
+
+def test_queue_runs_the_placement_step_also_when_the_age_list_is_empty(gw, capsys, steps):
+    add(gw, 960, "2026-12-20T00:00:00Z")
+    assert block(gw, capsys, "--queue") == (0, [f"{H} none"])
+    assert steps == [{"repo": "o/r", "dry_run": False}]
+
+
+def test_a_run_without_queue_runs_no_placement_step(gw, capsys, steps):
+    three_kinds(gw)
+    block(gw, capsys)
+    block(gw, capsys, "--json")
+    assert steps == []
+
+
+def test_dry_run_reaches_the_placement_step(gw, capsys, steps):
+    block(gw, capsys, "--queue", "--dry-run")
+    assert steps == [{"repo": "o/r", "dry_run": True}]
+
+
+def test_a_failing_placement_step_leaves_exit_zero_and_the_age_block(gw, capsys, monkeypatch):
+    three_kinds(gw)
+    monkeypatch.setattr(catch_all_age, "queue", lambda *a, **kw: None)
+
+    def boom(*a, **kw):
+        raise RuntimeError("step broke")
+
+    monkeypatch.setattr(placement_step, "run", boom)
+    now = catch_all_age.datetime.fromisoformat(NOW.replace("Z", "+00:00"))
+    real = catch_all_age.run
+    monkeypatch.setattr(catch_all_age, "run", lambda g, r: real(g, r, now=now))
+    rc = cli.main(["catch-all-age", "--repo", "o/r", "--queue"], gateway_factory=lambda repo: gw)
+    out, err = capsys.readouterr()
+    assert rc == 0 and out.splitlines()[0].startswith(f"{H} 3 catch-all issues wait too long")
+    assert "[PLACEMENT] Error: step broke" in err
+
+
+def test_the_placement_step_changes_no_counted_dispatcher_shell_file():
+    step = (ROOT / "scripts" / "dispatcher-workflow-step.sh").read_text(encoding="utf-8")
+    assert "dispatcher catch-all-age --queue" in step and "placement" not in step
