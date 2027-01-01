@@ -110,12 +110,40 @@ def test_a_week_with_no_waiting_row_posts_and_registers_nothing(capsys):
     assert "no waiting row in 2027-W01" in capsys.readouterr().err
 
 
-def test_a_week_that_has_its_list_posts_and_registers_nothing_again():
+def key_of(argv):
+    return ":".join(argv[argv.index(flag) + 1] for flag in ("--event", "--issue", "--since"))
+
+
+def test_a_week_that_has_its_list_posts_nothing_again_and_registers_only_the_same_key():
     gw = Gateway()
     registered: list = []
     step(gw, registered=registered)
     step(gw, MONDAY + timedelta(hours=5), registered=registered)
-    assert len(lists_on_538(gw)) == 1 and len(registered) == 1
+    assert len(lists_on_538(gw)) == 1
+    assert [key_of(argv) for argv in registered] == ["placement_list:538:2027-W01"] * 2
+
+
+def test_a_failed_registration_after_the_post_is_tried_again_by_the_next_cycle(capsys):
+    gw = Gateway()
+    first: list = []
+    step(gw, registered=first, register_ok=False)
+    assert len(lists_on_538(gw)) == 1 and len(first) == 1
+    assert "[PLACEMENT] Warning: could not register placement_list:538:2027-W01" in capsys.readouterr().err
+    again: list = []
+    step(gw, MONDAY + timedelta(hours=1), registered=again)
+    assert len(lists_on_538(gw)) == 1 and [key_of(argv) for argv in again] == ["placement_list:538:2027-W01"]
+    context = json.loads(again[0][again[0].index("--context") + 1])
+    posted = json.loads(first[0][first[0].index("--context") + 1])
+    assert context == posted
+
+
+def test_a_list_of_an_earlier_week_is_not_registered_again():
+    gw = Gateway()
+    step(gw)
+    gw.issues = []
+    registered: list = []
+    step(gw, MONDAY + timedelta(days=7), registered=registered)
+    assert registered == []
 
 
 def test_a_failed_list_post_registers_no_event_and_the_next_run_posts_it(capsys):
@@ -154,8 +182,9 @@ def test_the_real_register_keys_the_event_by_the_week(tmp_path, monkeypatch):
     monkeypatch.setenv("HPW_BIN", str(REPO_ROOT / "scripts" / "hpw"))
     gw = Gateway()
     placement_step.run(gw, "o/r", now=MONDAY, env=ENV, settings=Settings(sleep=lambda _: None))
+    placement_step.run(gw, "o/r", now=MONDAY + timedelta(hours=1), env=ENV, settings=Settings(sleep=lambda _: None))
     state = tmp_path / "o" / "r" / "actionable-events"
-    (record,) = [json.loads(line) for line in state.read_text().splitlines()]
+    (record,) = [json.loads(line) for line in state.read_text().splitlines()]  # the second run queues no second event
     assert record["key"] == "placement_list:538:2027-W01" and record["event"] == "placement_list"
     assert json.loads(record["context"])["count"] == 3
 

@@ -9,7 +9,9 @@
 # plan's input, so their markers keep a later cycle from writing a second copy.
 #
 # Fail closed: a read that fails, or a plan that cannot run, writes nothing. A failed write is left to the next cycle (the
-# marker of the text is then still missing); a failed list post registers no event. Every line goes to stderr as
+# marker of the text is then still missing); a failed list post registers no event. A failed registration after a posted
+# list is tried again by every later cycle of that week: the week's list comment is registered again (the retry script's
+# ``register`` is idempotent per key, so a registered event is queued once). Every line goes to stderr as
 # ``[PLACEMENT] ...``; under ``--dry-run`` it prints what it would post and posts and registers nothing.
 
 from __future__ import annotations
@@ -69,8 +71,12 @@ def next_step() -> str:
 def event_context(week: str, rows: list[placement.Row], url: str) -> dict[str, Any]:
     """The ``placement_list`` event context: week, count, the list comment's URL, one row per issue and the next step."""
 
-    return {"week": week, "count": len(rows), "url": url, "rows": [{"issue": r.issue, "title": r.title} for r in rows],
-            "instructions": placement.REPLY_INSTRUCTIONS, "next_step": next_step()}  # fmt: skip
+    return _context(week, [{"issue": r.issue, "title": r.title} for r in rows], url)
+
+
+def _context(week: str, rows: list[dict[str, Any]], url: str) -> dict[str, Any]:
+    return {"week": week, "count": len(rows), "url": url, "rows": rows, "instructions": placement.REPLY_INSTRUCTIONS,
+            "next_step": next_step()}  # fmt: skip
 
 
 def _register(argv: list[str]) -> bool:
@@ -78,6 +84,29 @@ def _register(argv: list[str]) -> bool:
         return subprocess.run(argv, stdout=subprocess.DEVNULL, check=False).returncode == 0
     except OSError:
         return False
+
+
+def _queue(repo: str, week: str, context: dict[str, Any], register: Register | None) -> None:
+    """Register the week's ``placement_list`` event, keyed ``placement_list:<feature>:<week>``; a failure only warns."""
+
+    argv = ["bash", str(RETRY_SCRIPT), "register", "--repo", repo, "--event", EVENT, "--issue", str(CATCH_ALL_FEATURE),
+            "--since", week, "--context", json.dumps(context)]  # fmt: skip
+    if not (register or _register)(argv):
+        _say(f"Warning: could not register {EVENT}:{CATCH_ALL_FEATURE}:{week}")
+
+
+def posted_list(week: str, issues: list[dict[str, Any]], comments: list[dict[str, Any]], po_login: str) -> dict[str, Any] | None:
+    """The event context of the week's list comment already on the Feature's issue, or ``None`` when there is none.
+
+    The rows are the issues its marker names, with the titles of this read; a later cycle registers it again, so a
+    registration that failed after the post is retried (issue #1171, review of PR #1189)."""
+
+    found = [item for item in placement.list_comments(comments, po_login=po_login) if item["week"] == week]
+    if not found:
+        return None
+    titles = {i["number"]: i["title"] for i in issues}
+    listed = [{"issue": n, "title": titles.get(n, "")} for n in found[-1]["issues"]]
+    return _context(week, listed, str(found[-1]["comment"].get("html_url") or ""))
 
 
 def _post(gateway: Gateway, number: int, body: str, what: str, settings: Settings | None) -> str | None:
@@ -113,17 +142,16 @@ def run(gateway: Gateway, repo: str, *, dry_run: bool = False, now: datetime | N
     due, rows = planned["due"], planned["rows"]
     if not due["due"]:
         _say(f"nothing due: {due['reason']}")
+        context = posted_list(due["week"], issues, comments, po_login)
+        if context is not None and not dry_run:
+            _queue(repo, due["week"], context, register)
     elif dry_run:
         _say(f"[DRY RUN] would post the list for {due['week']} on #{CATCH_ALL_FEATURE} and register {EVENT}:\n{planned['list']}")
     else:
         url = _post(gateway, CATCH_ALL_FEATURE, planned["list"], f"list for {due['week']}", settings)
         if url is not None:
             posted.append(url)
-            context = event_context(due["week"], rows, url)
-            argv = ["bash", str(RETRY_SCRIPT), "register", "--repo", repo, "--event", EVENT, "--issue", str(CATCH_ALL_FEATURE),
-                    "--since", due["week"], "--context", json.dumps(context)]  # fmt: skip
-            if not (register or _register)(argv):
-                _say(f"Warning: could not register {EVENT}:{CATCH_ALL_FEATURE}:{due['week']}")
+            _queue(repo, due["week"], event_context(due["week"], rows, url), register)
 
     for reply in planned["replies"]:
         if dry_run:
