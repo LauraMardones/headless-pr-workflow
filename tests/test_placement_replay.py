@@ -100,6 +100,15 @@ def test_real_fixture_has_15_cases_in_order_and_at_most_seven_interruptions():
     assert "scope entered without a PO-merged spec PR: 0" in proc.stdout
 
 
+def test_real_fixture_marks_every_answer_that_chose_a_spec_step_as_a_scope_change():
+    cases = {int(c["issue"].rsplit("/", 1)[1]): c for c in json.loads(REAL.read_text(encoding="utf-8"))["cases"]}
+    scope = {n for n, c in cases.items() if c["scope_change"]}
+    assert scope == {1032, 1048, 1050, 1063, 1095, 1101, 1146, 1147}  # the PO's letter names a `/spec` step in the blocker
+    refined_after = {n for n in scope if cases[n]["refinement_passed_at"]}
+    assert refined_after == {1032, 1048, 1063, 1095, 1101}  # a case marked `false` would be left out of the check unseen
+    assert all(cases[n]["spec_pr_merged_at"] < cases[n]["refinement_passed_at"] for n in refined_after)
+
+
 # ── AC 2: the delivery rules of placement.py ─────────────────────────────────
 
 
