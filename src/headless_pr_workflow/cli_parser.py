@@ -124,6 +124,9 @@ def build_parser() -> argparse.ArgumentParser:
             command_parser.add_argument("--thread", help="Review thread node id.")
             command_parser.add_argument("--issue", type=int, help="Catch-all issue number named in the thread reply.")
             command_parser.add_argument("--head", help="PR head SHA the session classified; refused when the PR head differs.")
+        if command.name == "catch-all-m1":
+            command_parser.add_argument("--date", help="Date of the sort entry, YYYY-MM-DD; defaults to today.")
+            command_parser.add_argument("--repo-root", default=".", help="Local repository whose git object store holds the pinned spec.")
         if command.name == "next-step":
             command_parser.add_argument("--command", dest="step_command", help="The PO's command, for example `/spec` (render).")
             command_parser.add_argument("--number", help="Issue or PR number the command names; omit it only with `a terminal` (render).")
