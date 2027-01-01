@@ -202,7 +202,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_re_review_needed.py`](test_re_review_needed.py) — Tests of the re-review-needed check: whether the latest review still covers the current head. (143 lines)
 - [`test_re_review_needed_cli.py`](test_re_review_needed_cli.py) — Tests of the ``hpw re-review-needed`` subcommand: its catalog entry, JSON output and exit code. (134 lines)
 - [`test_refine_check.py`](test_refine_check.py) — refine-check tests for the story, task, bug, spec and feature rules and the CLI. Shared fixtures and helpers live (510 lines)
-- [`test_refine_check_catch_all_and_classification.py`](test_refine_check_catch_all_and_classification.py) — refine-check tests for the catch-all sort, the PO one-off and M11 rule, and workflow classification with the (541 lines)
+- [`test_refine_check_catch_all_and_classification.py`](test_refine_check_catch_all_and_classification.py) — refine-check tests for the catch-all sort, the Decided-by-a-merged-spec wiring and M11 rule, and workflow classification with the (541 lines)
 - [`test_refine_check_file_size_plan.py`](test_refine_check_file_size_plan.py) — refine-check `file_size_plan` tests: line counts of the listed files, the size plan and its three forms (#731). (232 lines)
 - [`test_refine_check_size_and_dependencies.py`](test_refine_check_size_and_dependencies.py) — refine-check tests for the size gate and Haiku limit, the orchestration executor rule, the epic-children (358 lines)
 - [`test_refine_decision_document_pr.py`](test_refine_decision_document_pr.py) — The refine commands, the decision-document path rule (`docs/lessons/` is its only difference from `/merge`) and the pipeline doc. (102 lines)
