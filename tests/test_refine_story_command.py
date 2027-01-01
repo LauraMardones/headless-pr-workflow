@@ -1,5 +1,6 @@
 """Content assertions on .claude/commands/refine-story.md: mapping, follow-ups and catch-all issue rules."""
 
+import re
 from pathlib import Path
 import pytest
 
@@ -110,7 +111,7 @@ def test_catch_all_sort_command_carries_the_sort_rules() -> None:
     assert "## Catch-all sort" in text
     step = text.split("## Catch-all sort", 1)[1].split("\n## ", 1)[0]
     assert "CATCH_ALL_FEATURE" in step and "src/headless_pr_workflow/catch_all.py" in step
-    assert step.index("**Moved:**") < step.index("**Maintenance:**") < step.index("**PO one-off:**") < step.index("**Decision:**")
+    assert step.index("**Moved:**") < step.index("**Maintenance:**") < step.index("**Decided by a merged spec:**") < step.index("**Decision:**")
     assert "Moved adds no criterion" in step and "Keep `Found under:` and `Origin:`" in step
     assert "open Feature" in step and "open Epic with a merged spec" in step
     assert "Rewrite `Parent epic:`, `Feature group:` and the spec record" in step
@@ -120,9 +121,7 @@ def test_catch_all_sort_command_carries_the_sort_rules() -> None:
     for line in ("Catch-all sort: moved to #<feature> (F<k>.<m>)", "Catch-all sort: maintenance M<n>",
                  "Catch-all sort: decision M<n>", "decision general-line"):
         assert line in step
-    assert "Catch-all sort: PO one-off <link to the PO's reply>" in step
-    assert "PO one-off: <https link to the PO's comment>" in step
-    assert "Deciding spec: `specs/<number>-<slug>/spec.md` → Decisions \"<decision title>\"" in step
+    assert "Catch-all sort: decided by spec <path> → <provision>" in step
     assert "M8 or M11" in step and "`M8`, `M11`" in step and "the allowed seven" in step
     assert "Decision-document PR: PO merge (ADR-011 item 5)" in step
     assert "Refinement continues as a story, task or bug of that Feature" in step
@@ -160,14 +159,13 @@ def test_catch_all_sort_decision_offers_the_homes_in_order() -> None:
     options = [
         "- a) an existing open Epic with a merged spec, never the catch-all Epic:",
         "- b) a new Epic: a working title and a goal paragraph of at most five sentences;",
-        "- c) close the issue as not planned;",
-        "- d) the PO one-off, listed only when a merged spec decides the content, naming that spec and its decision.",
+        "- c) close the issue as not planned.",
     ]
     positions = [text.index(option) for option in options]
     assert positions == sorted(positions)
     assert "an open `type:epic` issue other than the catch-all Epic (`CATCH_ALL_EPIC` in `src/headless_pr_workflow/catch_all.py`) whose merged spec passes `scripts/spec-check`" in text
     assert "a proposed Feature title and 1–3 draft Feature criteria, each one testable sentence with no `F<k>.<m>` id" in text
-    assert "So a blocker has 3 or 4 options." in text
+    assert "So a blocker has 3 options." in text and not re.search(r"\bd\)", text)
     assert "No option names spec #530 as a home." in text
     assert "`Recommendation:` names exactly one letter." in text
     assert "`docs/PROJECT-STATUS.md` → Declaration format (2–4 options, one line each in `Options:`)" in text
@@ -182,7 +180,7 @@ def test_catch_all_sort_decision_renders_a_next_step_per_option() -> None:
     assert '- a) `--command /spec --number <epic> --where "Claude Code or Codex"`' in steps
     assert "- b) `--command '/spec \"<working title>\"' --number <n> --where \"Claude Code or Codex\"`" in steps
     assert "then the PO replies `Home: #<epic>` with `/unblock` on #<n>" in steps
-    assert '- c) and d) `--command /unblock --number <n> --where "a reply on GitHub"`' in steps
+    assert '- c) `--command /unblock --number <n> --where "a reply on GitHub"`' in steps and not re.search(r"\bd\)", steps)
     assert "`<n>` is the catch-all issue's number." in steps
 
 
@@ -193,8 +191,8 @@ def test_catch_all_sort_decision_states_the_pick_and_recommendation_rules() -> N
     assert "names the most of the finding's files, commands or docs, lowest number on a tie" in pick
     assert "option a) is still listed with the closest Epic, and b) is recommended" in pick
     rec = text.split("**How the recommendation is chosen.**", 1)[1].split("\n\n", 1)[0]
-    assert rec.index("d) when a merged spec decides the content") < rec.index(
-        "Otherwise a) when the picked Epic's spec names the finding's area") < rec.index("Otherwise b).")
+    assert rec.startswith(" a) when the picked Epic's spec names the finding's area") and rec.index("Otherwise b).") > 0
+    assert not re.search(r"\bd\)", rec)
     assert "c) when the finding no longer reproduces on `main` or another issue already covers it" in rec
     drafts = text.split("**Draft criteria and goal paragraph.**", 1)[1].split("\n\n", 1)[0]
     assert "only from the issue's `Reason`/Goal, its `Origin:` link and the picked spec's Goal" in drafts
@@ -206,7 +204,8 @@ def test_pipeline_doc_describes_the_catch_all_decision_options() -> None:
     doc = (Path(__file__).resolve().parents[1] / "docs" / "REFINEMENT-PIPELINE.md").read_text(encoding="utf-8")
     sort = doc.split("### Catch-all sort", 1)[1].split("\n### ", 1)[0]
     assert "The Decision declaration offers homes for the finding, in this order: a) an existing open Epic" in sort
-    assert sort.index("b) a new Epic") < sort.index("c) closing the issue as not planned") < sort.index("d) the PO one-off")
+    assert sort.index("b) a new Epic") < sort.index("c) closing the issue as not planned, so a blocker has 3 options")
+    assert not re.search(r"\bd\)|\bDecision d\b", sort)
     assert "never #530" in sort and "`Recommendation:` names exactly one letter" in sort
     assert '`/spec "<working title>" <n>` in `Claude Code or Codex`' in sort
 
@@ -234,10 +233,53 @@ def test_pipeline_doc_names_the_catch_all_sort_and_check() -> None:
     assert "docs/commands/dispatcher-scheduler.md" in doc.split("### Catch-all sort", 1)[1]
     assert "`/refine-task`" in sched.split("Catch-all issues", 1)[1]
     for text in (doc.split("### Catch-all sort", 1)[1], sched):
-        assert "Moved, Maintenance, PO one-off" in text or "Moved**" in text
+        assert "Moved, Maintenance, Decided by a merged spec" in text or "Moved**" in text
     section = doc.split("### Catch-all sort", 1)[1]
-    assert "**PO one-off**" in section and "M11" in section
-    assert "`PO one-off:` line" in section and "`Deciding spec:` line" in section
+    assert "**Decided by a merged spec**" in section and "M11" in section
+    assert "`Deciding provision:`" in section and "`Part:`" in section
+
+
+def _sort_texts() -> dict[str, str]:
+    root = Path(__file__).resolve().parents[1]
+    command = _command("catch-all-sort.md")
+    pipeline = (root / "docs" / "REFINEMENT-PIPELINE.md").read_text(encoding="utf-8").split("### Catch-all sort", 1)[1].split("\n### ", 1)[0]
+    return {"catch-all-sort.md": command.split("## Catch-all sort", 1)[1].split("\n## Applies to", 1)[0], "REFINEMENT-PIPELINE.md": pipeline}
+
+
+@pytest.mark.parametrize("name", ["catch-all-sort.md", "REFINEMENT-PIPELINE.md"])
+def test_sort_texts_name_decided_by_a_merged_spec_with_no_po_reply(name: str) -> None:
+    # Issue #1166 AC 1, AC 4 and AC 6: outcome 3 is Decided by a merged spec, on pinned evidence, with no PO one-off.
+    text = _sort_texts()[name]
+    assert text.index("**Moved") < text.index("**Maintenance") < text.index("**Decided by a merged spec") < text.index("**Decision")
+    assert "not allowed maintenance" in text and "whose every part a current criterion or decision of a merged Epic spec requires" in text
+    assert "Deciding provision: [`specs/<n>-<slug>/spec.md`](https://github.com/<owner>/<repo>/blob/<40-hex commit>/specs/<n>-<slug>/spec.md) at `<commit>` → <provision>" in text
+    assert "`E<n>` or `Decisions \"<decision heading>\"`" in text
+    assert "Part: <part of the finding> — <provision>: <how it requires this part>" in text
+    assert "F1.4 of the catch-all Feature" in text and "Decision-document PR: PO merge (ADR-011 item 5)" in text
+    assert "Catch-all sort: decided by spec <path> → <provision>" in text
+    assert "a partial match" in text and "a change not merged yet" in text and "a decision superseded before refinement" in text
+    assert "a part no provision requires" in text and "ends in Decision" in text
+    for gone in ("one-off", "One-off", "PO one-off:", "Deciding spec:", "issuecomment", "DECISION_BLOCKER_PO_LOGIN"):
+        assert gone not in text, gone
+    assert not re.search(r"\bDecision d\b|\bd\)", text)
+    assert "The check reads no comment and no PO reply." in text
+    assert "`missing`" in text or "`missing: …`" in text
+
+
+def test_scheduler_names_the_new_sort_outcome() -> None:
+    sched = read("docs/commands/dispatcher-scheduler.md")
+    assert "Moved, Maintenance, Decided by a merged spec or Decision" in sched and "PO one-off" not in sched
+
+
+@pytest.mark.parametrize("name", ["refine-story.md", "refine-bug.md", "refine-task.md"])
+def test_refine_commands_recheck_the_cited_provisions(name: str) -> None:
+    # Issue #1166 AC 5: the three refine commands reread each cited provision on main and sort again on any change.
+    step = _command(name).split("## Catch-all sort", 1)[1].split("\n## ", 1)[0]
+    assert "When that latest entry is Decided by a merged spec (it has `Deciding provision:` lines), reread each cited provision in the current `main` spec before any issue body write" in step
+    assert "when a provision changed, was removed or superseded, or no longer requires a part, sort again with `.claude/commands/catch-all-sort.md` and never refine on the old entry" in step
+    assert "PO one-off" not in step and "PO reply" not in step
+    paragraphs = {_command(n).split("## Catch-all sort", 1)[1].split("\n## ", 1)[0] for n in ("refine-story.md", "refine-bug.md", "refine-task.md")}
+    assert len(paragraphs) == 1
 
 
 @pytest.mark.parametrize("name", ("refine-story", "refine-bug", "refine-task"))
@@ -342,13 +384,13 @@ def test_catch_all_sort_resume_of_an_answered_home_blocker() -> None:
     assert "No answer is written as a scope change of spec #530" in record
     steps = resume.split("**Next action per option.**", 1)[1].split("\n- **", 1)[0]
     assert "made by `hpw next-step render`, never by hand" in steps and 'never reads "Needs PO decision"' in steps
-    a, b, c, d = (steps.split(f"`Decision {x}`:", 1)[1].split("\n", 1)[0] for x in "abcd")
+    a, b, c = (steps.split(f"`Decision {x}`:", 1)[1].split("\n", 1)[0] for x in "abc")
+    assert "`Decision d`" not in resume
     assert '`--command /spec --number <epic> --where "Claude Code or Codex"' in a
     assert '`--command "review and merge the spec PR" --number <pr> --where "a reply on GitHub"' in a
     assert "`--command '/spec \"<working title>\"' --number <n>" in b and "`Home: #<epic>` with `/unblock`" in b
     assert "while that Epic's spec PR is open, the review and merge of the spec PR" in b
     assert "closes the issue as not planned" in c and "Session Summary" in c
-    assert "PO one-off path" in d and "unchanged" in d
     move = resume.split("**Move after the home spec merges.**", 1)[1]
     assert "has merged since the answer" in move and "record is `current`" in move and "sorts the issue Moved" in move
     assert "rewrites `Parent epic:`, `Feature group:` and the spec record, keeps `Found under:` and `Origin:`" in move
