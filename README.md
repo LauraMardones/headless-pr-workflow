@@ -1,5 +1,19 @@
 # Headless PR Workflow
 
+## Purpose
+
+HPW is a self-running agentic software factory. The product owner describes and approves what is to be built. HPW delivers it safely to `main`, without the product owner having to drive the steps in between.
+
+HPW is meant for three use cases:
+
+1. **New apps** (greenfield): from an idea to a repository that HPW builds in.
+2. **Your own existing apps** (brownfield): HPW works with the code, rules and tests that are already there.
+3. **Other people's open source projects, adapted for your own use**: HPW works in your own copy, and the copy can still take in updates from the original.
+
+**Where it stands:** these use cases are the goal. Today the full flow, from issue to merge, runs only in HPW's own repository. Some parts are built for use in other repositories, such as `hpw pre-merge` and the checks in [docs/ADAPTERS.md](docs/ADAPTERS.md).
+
+## Overview
+
 Reusable, assistant-agnostic workflow policy and automation patterns for GitHub-centered pull request work.
 
 This repository treats GitHub as the system of record for issues, pull requests, reviews, approvals, CI status, blockers, and merge state. Local branches, worktrees, and assistant sessions are temporary execution contexts.

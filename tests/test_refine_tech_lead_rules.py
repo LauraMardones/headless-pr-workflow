@@ -102,6 +102,14 @@ def test_ac7_body_format_carries_the_spec_record(name: str) -> None:
     assert "7–40 hex characters" in rules()
 
 
+def test_every_refinement_moves_the_spec_record() -> None:
+    # Issue #1184: a re-refinement that left the old commit in place was started again and again.
+    text = rules()
+    assert "Every refinement, also a re-refinement that changes no criterion, moves this line to the `main` commit the spec was read and checked at" in text
+    assert "in both the link and the commit field" in text
+    assert "Never leave the body unchanged while its record is older than the newest commit on `main` that changed the spec" in text
+
+
 def test_ac9_feature_criterion_format_and_prefix() -> None:
     text = read("refine-feature")
     body = text[text.index("## Issue Body Format") :]

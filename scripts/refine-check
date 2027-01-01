@@ -19,7 +19,8 @@ Exit codes:
   1  one or more checks fail; each failure is named.
   2  the issue, its labels, the repository label list, a dependency or the
      recorded spec could not be read (a spec read that fails for a
-     reason other than not found), the local shell-size inputs or the file-size
+     reason other than not found), the newest spec commit on main or its
+     comparison with the recorded commit could not be read, the local shell-size inputs or the file-size
      module, config or file list, or the catch-all evidence module, could not
      be read, or the arguments are invalid. Never a pass.
 """
@@ -201,10 +202,10 @@ def read_main_commit(repo: str) -> str:
     return sha
 
 
-def read_reachable(repo: str, pinned: str, main: str) -> bool:
+def read_reachable(repo: str, base: str, head: str) -> bool:
     """True for compare status ahead or identical, False for behind or diverged; any other answer is a ReadError."""
-    what = f"compare {pinned[:12]}...main"
-    status = _gh_json_field(["api", f"repos/{repo}/compare/{pinned}...{main}"], what, "status")
+    what = f"compare {base[:12]}...{head[:12]}"
+    status = _gh_json_field(["api", f"repos/{repo}/compare/{base}...{head}"], what, "status")
     if status not in ("ahead", "identical", "behind", "diverged"):
         raise ReadError(f"{what}: unknown status {status[:60]!r}")
     return status in ("ahead", "identical")
@@ -227,6 +228,22 @@ def spec_exists(repo: str, path: str, ref: str) -> bool:
             return False
         raise
     return True
+
+
+def read_spec_current(repo: str, path: str, commit: str) -> tuple[str, bool]:
+    """The newest commit on `main` that changed `path`, and whether `commit` is it or descends from it.
+
+    The same rule as `record` in src/headless_pr_workflow/dispatcher/facts.py (#1184); any failed read is a ReadError.
+    """
+    what = f"newest commit of {path}"
+    out = _gh(["api", f"repos/{repo}/commits?path={path}&sha=main&per_page=1"], what)
+    try:
+        newest = str(json.loads(out)[0]["sha"])
+    except (ValueError, LookupError, TypeError) as error:
+        raise ReadError(f"{what}: payload could not be parsed ({error})") from error
+    if not re.fullmatch(r"[0-9a-f]{40}", newest):
+        raise ReadError(f"{what}: {newest[:60]!r} is not a 40-hex SHA")
+    return newest, read_reachable(repo, newest, commit)
 
 
 # --- body parsing --------------------------------------------------------------------
@@ -659,10 +676,11 @@ def decision_document_pr_check(issue: Issue, effective: str | None) -> Check:
 
 # --- checks --------------------------------------------------------------------------
 
-def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None, spec_reader=None, test_reader=None, list_reader=None, spec_text_reader=None, evidence_readers=None) -> tuple[str | None, list[Check]]:
+def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None, spec_reader=None, spec_current_reader=None, test_reader=None, list_reader=None, spec_text_reader=None, evidence_readers=None) -> tuple[str | None, list[Check]]:
     issue_reader = issue_reader or read_issue
     labels_reader = labels_reader or read_repo_labels
     spec_reader = spec_reader or spec_exists
+    spec_current_reader = spec_current_reader or read_spec_current
     test_reader = test_reader or read_test_sources
     list_reader = list_reader or read_issue_list
     checks: list[Check] = []
@@ -761,7 +779,7 @@ def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None
                     raise
         checks.append(Check("parent_refs", "fail", "; ".join(problems)) if problems else Check("parent_refs", "pass", "parent references resolve"))
 
-    checks.append(spec_record_check(issue, repo, effective, spec_reader))
+    checks.append(spec_record_check(issue, repo, effective, spec_reader, spec_current_reader))
     checks.append(feature_criteria_check(issue, effective))
     checks.append(epic_children_have_feature_check(issue, repo, effective, issue_reader, list_reader))
     checks.append(catch_all_sort_check(issue, repo, issue_reader, spec_text_reader, evidence_readers))
@@ -770,7 +788,7 @@ def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None
     return effective, checks
 
 
-def spec_record_check(issue: Issue, repo: str, effective: str | None, spec_reader) -> Check:
+def spec_record_check(issue: Issue, repo: str, effective: str | None, spec_reader, spec_current_reader) -> Check:
     body = issue.body.replace("\r\n", "\n")
     match = SPEC_LINE.search(body)
     if effective is None:
@@ -790,6 +808,10 @@ def spec_record_check(issue: Issue, repo: str, effective: str | None, spec_reade
         return Check("spec_record", "fail", f"path '{path}' is not specs/{epic}-*/spec.md")
     if not spec_reader(repo, path, commit):
         return Check("spec_record", "fail", f"{path} does not exist at {commit}")
+    newest, current = spec_current_reader(repo, path, commit)
+    if not current:
+        return Check("spec_record", "fail", f"recorded commit {commit} is older than or not based on {newest}, the newest commit on main that changed {path}; "
+                     "check the issue against the spec on main and move the 'Spec:' line to that main commit")
     return Check("spec_record", "pass", f"{path} at {commit}")
 
 

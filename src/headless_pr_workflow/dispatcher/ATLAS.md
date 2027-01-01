@@ -36,7 +36,7 @@ Detailed maps of the dispatcher:
 - [`merge_step.py`](merge_step.py) — The merge-step outcome (issue #681, Epic #519, Feature #526). (406 lines)
 - [`missing_parent_note.py`](missing_parent_note.py) — The comment on a story, task or bug that has no ``Parent epic:`` or ``Feature group:`` line (issue #699, Feature #856, F4). (96 lines)
 - [`no_feature_note.py`](no_feature_note.py) — The note on a story the scheduler skips with ``no-feature`` (issue #616, Feature #460, F2.11). (101 lines)
-- [`notify.py`](notify.py) — Whether a decision-blocker, PO-blocker or closure notification is due, and which queued events are drained (issues #771, #772). (235 lines)
+- [`notify.py`](notify.py) — Whether a decision-blocker, PO-blocker or closure notification is due, and which queued events are drained (issues #771, #772). (237 lines)
 - [`placement.py`](placement.py) — The weekly placement list and the PO's one reply: a pure rule over injected comments (issue #1170, Feature #1162). (396 lines)
 - [`rate_limit.py`](rate_limit.py) — The GitHub-quota stop line: ``hpw dispatcher rate-limit report`` (issue #812, spec #160 → E12). (63 lines)
 - [`rule_guard.py`](rule_guard.py) — Guard against a second implementation of a registered dispatcher rule (issue #570). (160 lines)
