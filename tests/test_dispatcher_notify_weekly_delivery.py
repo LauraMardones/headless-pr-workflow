@@ -198,7 +198,7 @@ REQUIRED = [
     "`outage` an outage",
     "`work-in-progress` work in progress that cannot safely continue without the PO's decision",
     "a doubt is `weekly list`",
-    '--command "#<n>: Decision <letter>" --number 538 --where "a reply on GitHub" --then "the dispatcher applies the choice and the next run resumes"',
+    '--command "#<n>: Decision <letter>" --number <CATCH_ALL_FEATURE> --where "a reply on GitHub" --then "the dispatcher applies the choice and the next run resumes"',
     "the body stays unchanged and no sort entry is written",
     "Declared by: claude-code (/catch-all-sort)",
 ]
@@ -231,6 +231,12 @@ def test_ac1_the_weekly_next_action_is_a_reply_the_placement_rule_reads():
     assert CATCH_ALL_FEATURE == 538 and f"on #{CATCH_ALL_FEATURE}" in step
     assert placement._CHOICE.match(reply) is not None
 
+
+def test_ac1_the_weekly_next_action_names_the_catch_all_feature_on_538():
+    sort = " ".join(SORT_TEXTS["catch-all-sort.md"].split())
+    pipeline = " ".join(SORT_TEXTS["REFINEMENT-PIPELINE.md → Catch-all sort"].split())
+    assert "`<CATCH_ALL_FEATURE>` the number read from `src/headless_pr_workflow/catch_all.py`" in sort
+    assert f"weekly placement list on #{CATCH_ALL_FEATURE} (the catch-all Feature)" in pipeline
 
 # ── AC 5: one reading of a catch-all sort blocker ─────────────────────────────
 
