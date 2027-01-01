@@ -306,9 +306,10 @@ def test_a_reply_that_answers_two_of_three_applies_those_two_and_lists_no_third(
     assert "#1147" not in reply.ack
 
 
-def test_the_reply_may_carry_a_separate_unblock_line_and_blank_lines():
+def test_a_blank_line_is_skipped_and_an_unblock_line_is_free_text():
     (reply,) = read("#1147: Decision b\n\n/unblock\n")
-    assert [(a["issue"], a["letter"]) for a in reply.applied] == [(1147, "b")] and reply.pending == []
+    assert [(a["issue"], a["letter"]) for a in reply.applied] == [(1147, "b")]
+    assert [x["line"] for x in reply.pending] == ["/unblock"]
 
 
 def test_two_different_letters_for_one_issue_are_pending_and_nothing_applies_to_it():

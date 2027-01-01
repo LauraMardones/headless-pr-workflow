@@ -53,7 +53,6 @@ _NEXT_STEP = re.compile(r"^[ \t]*Next step ([a-z]):.*$", re.M)
 _DECLARED_BY_SORT = re.compile(r"catch-all[ -]sort", re.I)
 _OTHER_DECLARER = re.compile(r"/implement\b|/refine\b", re.I)
 _CHOICE = re.compile(r"\A#(\d+): Decision ([a-z])\Z", re.I)
-_UNBLOCK_LINE = "/unblock"
 
 
 def po_login_of(env: Mapping[str, str]) -> str:
@@ -300,7 +299,7 @@ def _read_lines(body: str) -> list[tuple[int | None, str, str]]:
     lines = []
     for raw in body.replace("\r\n", "\n").split("\n"):
         line = raw.strip()
-        if not line or line == _UNBLOCK_LINE:
+        if not line:
             continue
         match = _CHOICE.match(line)
         lines.append((int(match.group(1)), match.group(2).lower(), line) if match else (None, "", line))
