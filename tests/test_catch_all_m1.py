@@ -193,13 +193,29 @@ def _decision(tmp_path, repo, facts, capsys) -> dict:
 @pytest.mark.parametrize(
     "path",
     ["docs/MERGE-POLICY.md", "docs/required-check-policy.json", "docs/decisions/ADR-006.md", "specs/735-code-atlas/spec.md",
-     "src/headless_pr_workflow/approval_check.py"],
+     "src/headless_pr_workflow/approval_check.py", "scripts/merge-gate-summary", "scripts/dispatcher-merge.sh",
+     "src/headless_pr_workflow/pre_merge.py", "src/headless_pr_workflow/merge_pr.py", "src/headless_pr_workflow/cli_pr_review.py",
+     "src/headless_pr_workflow/codex_review_bookkeeping.py", ".claude/commands/merge.md"],
 )
 def test_an_m9_path_is_never_m1(tmp_path, repo, github, capsys, path) -> None:
     facts = _facts("restoring.json", repo["pin"], changed_paths=["src/headless_pr_workflow/atlas.py", path])
     output = _decision(tmp_path, repo, facts, capsys)
     assert output["reasons"] == [f"M9: the fix changes `{path}`"]
     assert output["session_summary_line"] == "Catch-all sort: decision M9"
+
+
+def test_every_approval_gate_entry_point_is_an_m9_path() -> None:
+    """Each file that evaluates or enforces the approval gate falls under M9, not only the policy modules (PR #1191 review)."""
+    root = Path(__file__).resolve().parent.parent
+    gate = subprocess.run(
+        ["git", "grep", "-l", "-E", "hard_gate_passed|approval_gate_passed", "--", "src", "scripts"],
+        cwd=root, capture_output=True, text=True,
+    )
+    if gate.returncode not in (0, 1):
+        pytest.skip(f"git grep failed: {gate.stderr.strip()}")
+    readers = {p for p in gate.stdout.split() if p != "src/headless_pr_workflow/catch_all_m1.py"}
+    assert readers, "no file names the approval gate result"
+    assert sorted(p for p in readers if not catch_all_m1._m9_paths([p])) == []
 
 
 def test_a_request_beyond_the_required_behaviour_fails_the_general_line(tmp_path, repo, github, capsys) -> None:

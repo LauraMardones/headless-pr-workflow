@@ -40,14 +40,32 @@ VERDICT_KEYS = frozenset(
     {"class", "m_class", "entry", "blocker", "outcome", "result", "verdict", "next_action", "restores_only", "maintenance", "decision"}
 )
 # M9: a change to these paths is never allowed maintenance, judged from the changed paths.
+# The approval gate counts with every file that evaluates, enforces or reports its result, not only its policy modules;
+# tests/test_catch_all_m1.py fails when a file that reads the gate result is missing here.
 M9_FILES = (
     "docs/MERGE-POLICY.md",
     "docs/required-check-policy.json",
     "src/headless_pr_workflow/approval_check.py",
     "src/headless_pr_workflow/review_sha.py",
     "src/headless_pr_workflow/review_policy.py",
+    "src/headless_pr_workflow/re_review_needed.py",
+    "src/headless_pr_workflow/required_check_policy.py",
+    "src/headless_pr_workflow/pre_merge.py",
+    "src/headless_pr_workflow/merge_pr.py",
+    "src/headless_pr_workflow/merge_owner.py",
+    "src/headless_pr_workflow/cli_pr_merge.py",
+    "src/headless_pr_workflow/cli_pr_review.py",
+    "src/headless_pr_workflow/github/review_threads.py",
+    "src/headless_pr_workflow/cli.py",
+    "src/headless_pr_workflow/pr_takeover.py",
+    "src/headless_pr_workflow/target_branch.py",
+    "src/headless_pr_workflow/workflow_status.py",
+    "scripts/merge-gate-summary",
+    "scripts/dispatcher-merge.sh",
+    ".claude/commands/merge.md",
+    ".claude/commands/review.md",
 )
-M9_PREFIXES = ("docs/decisions/", "specs/")
+M9_PREFIXES = ("docs/decisions/", "specs/", "src/headless_pr_workflow/codex_review_bookkeeping")
 
 _SPEC_URL = re.compile(
     r"^https://github\.com/(?P<repo>[^/\s]+/[^/\s]+)/blob/(?P<commit>[0-9a-f]{40})/(?P<path>specs/(?P<epic>\d+)-[^/\s]+/spec\.md)$"
