@@ -249,3 +249,152 @@ def test_a_failing_placement_step_leaves_exit_zero_and_the_age_block(gw, capsys,
 def test_the_placement_step_changes_no_counted_dispatcher_shell_file():
     step = (ROOT / "scripts" / "dispatcher-workflow-step.sh").read_text(encoding="utf-8")
     assert "dispatcher catch-all-age --queue" in step and "placement" not in step
+
+
+# ── first delivery: the unsent and the delivered placement question (#1179, Feature #1163 → F19.1) ──────────────────
+
+WEEKLY = BLOCKER + "\nDelivery: weekly list"
+ESCALATION = "## Placement escalation\nDelivery: immediate — outage: the build is down\n"
+
+
+def weekly(gw, number, at, blocker=WEEKLY):
+    add(gw, number, "2026-12-01T00:00:00Z", body=BODY + SORT)
+    say(gw, number, at, blocker)
+
+
+def listed(gw, week, numbers, at):
+    say(gw, CATCH_ALL_FEATURE, at, f"<!-- hpw:placement-list week={week} issues={numbers} -->\n## Placement questions")
+    return f"https://x/{CATCH_ALL_FEATURE}#{at}"
+
+
+def items(gw, capsys, *args):
+    rc, lines = block(gw, capsys, "--json", *args)
+    data = json.loads(lines[0])
+    assert rc == 0 and len(lines) == 1
+    return data
+
+
+def test_an_unsent_weekly_row_is_awaiting_delivery_at_any_age_and_missed_after_168_hours(gw, capsys):
+    weekly(gw, 970, "2026-12-21T11:00:00Z")  # 1h: 0 days
+    weekly(gw, 971, "2026-12-15T12:00:00Z")  # 6 days
+    weekly(gw, 972, "2026-12-14T12:00:00Z")  # exactly 168 hours: still awaiting
+    weekly(gw, 973, "2026-12-14T11:00:00Z")  # 7 days and one hour
+    rc, lines = block(gw, capsys)
+    assert rc == 0 and lines == [
+        f"{H} 4 catch-all issues wait too long, oldest first:",
+        f"{H} #973 missed-delivery 7d since 2026-12-14T11:00:00Z: no list within 168 hours — Title 973",
+        f"{H} #972 awaiting-delivery 7d since 2026-12-14T12:00:00Z: no list yet — Title 972",
+        f"{H} #971 awaiting-delivery 6d since 2026-12-15T12:00:00Z: no list yet — Title 971",
+        f"{H} #970 awaiting-delivery 0d since 2026-12-21T11:00:00Z: no list yet — Title 970",
+    ]  # fmt: skip
+
+
+def test_a_listed_row_counts_120_hours_from_its_first_list_not_a_later_one(gw, capsys):
+    weekly(gw, 980, "2026-12-10T00:00:00Z")
+    first = listed(gw, "2026-W51", "980,981", "2026-12-14T06:00:00Z")  # 7d 6h before now
+    listed(gw, "2026-W52", "980,981", "2026-12-21T06:00:00Z")
+    weekly(gw, 981, "2026-12-11T00:00:00Z")
+    weekly(gw, 982, "2026-12-15T00:00:00Z")
+    listed(gw, "2026-W52", "982", "2026-12-16T11:00:00Z")  # 121h: over
+    weekly(gw, 983, "2026-12-15T00:00:00Z")
+    listed(gw, "2026-W52", "983", "2026-12-16T13:00:00Z")  # 119h: under, and no longer awaiting
+    _, lines = block(gw, capsys)
+    assert lines == [
+        f"{H} 3 catch-all issues wait too long, oldest first:",
+        f"{H} #980 unanswered 7d since 2026-12-14T06:00:00Z: list 2026-W51 {first} — Title 980",
+        f"{H} #981 unanswered 7d since 2026-12-14T06:00:00Z: list 2026-W51 {first} — Title 981",
+        f"{H} #982 unanswered 5d since 2026-12-16T11:00:00Z: list 2026-W52 https://x/538#2026-12-16T11:00:00Z — Title 982",
+    ]  # fmt: skip
+
+
+def test_a_list_before_the_blocker_is_no_delivery(gw, capsys):
+    listed(gw, "2026-W50", "984", "2026-12-07T06:00:00Z")
+    weekly(gw, 984, "2026-12-10T00:00:00Z")
+    assert [(i["issue"], i["kind"]) for i in items(gw, capsys)["items"]] == [(984, "missed-delivery")]
+
+
+def test_a_row_escalated_before_any_list_counts_from_the_escalation(gw, capsys):
+    weekly(gw, 985, "2026-12-10T00:00:00Z")
+    say(gw, 985, "2026-12-15T00:00:00Z", ESCALATION)
+    listed(gw, "2026-W52", "985", "2026-12-21T06:00:00Z")
+    weekly(gw, 986, "2026-12-10T00:00:00Z")
+    say(gw, 986, "2026-12-17T00:00:00Z", ESCALATION)  # 4d 12h: under, and no longer awaiting
+    _, lines = block(gw, capsys)
+    assert lines[1:] == [f"{H} #985 unanswered 6d since 2026-12-15T00:00:00Z: escalated https://x/985#2026-12-15T00:00:00Z"
+                         " — Title 985"]  # fmt: skip
+
+
+@pytest.mark.parametrize("blocker", [
+    BLOCKER,  # no Delivery: line
+    BLOCKER + "\nDelivery: immediate — outage: the build is down",
+    WEEKLY + "\nDeclared by: Claude Code (/implement 987)",  # a decision blocker that is no sort blocker
+])
+def test_a_blocker_that_is_no_weekly_sort_blocker_counts_from_itself_whatever_a_list_says(gw, capsys, blocker):
+    weekly(gw, 987, "2026-12-14T10:00:00Z", blocker)
+    listed(gw, "2026-W52", "987", "2026-12-21T06:00:00Z")
+    weekly(gw, 988, "2026-12-17T10:00:00Z", blocker)  # 4d 2h: under
+    _, lines = block(gw, capsys)
+    assert lines[1:] == [f"{H} #987 unanswered 7d since 2026-12-14T10:00:00Z: https://x/987#2026-12-14T10:00:00Z — Title 987"]
+
+
+def test_every_kind_in_one_block_oldest_first_ties_by_issue_number_and_in_json(gw, capsys):
+    add(gw, 990, "2026-12-10T00:00:00Z")  # unsorted
+    weekly(gw, 989, "2026-12-10T00:00:00Z")  # missed-delivery, same since as 990
+    weekly(gw, 991, "2026-12-20T00:00:00Z")  # awaiting-delivery
+    weekly(gw, 992, "2026-12-01T00:00:00Z")
+    listed(gw, "2026-W50", "992", "2026-12-07T06:00:00Z")  # unanswered from the list
+    waiting(gw, 993, "2026-12-04T00:00:00Z", "2026-12-05T09:12:00Z", "2026-12-05T10:00:00Z")  # waits-for-spec
+    data = items(gw, capsys)
+    assert data["result"] == "listed" and data["unreadable"] == []
+    assert [(i["issue"], i["kind"], i["days"]) for i in data["items"]] == [
+        (993, "waits-for-spec", 16), (992, "unanswered", 14), (989, "missed-delivery", 11), (990, "unsorted", 11),
+        (991, "awaiting-delivery", 1)]  # fmt: skip
+    assert all(set(i) == {"issue", "kind", "since", "days", "url", "title"} for i in data["items"])
+
+
+def test_an_unreadable_feature_comment_read_makes_the_whole_read_unreadable(gw, capsys):
+    weekly(gw, 970, "2026-12-15T12:00:00Z")
+    gw.fail.add(f"comments {CATCH_ALL_FEATURE}")
+    data = items(gw, capsys)
+    assert data["result"] == "unreadable" and data["items"] == [] and "HTTP 500" in data["error"]
+    rc, lines = block(gw, capsys)
+    assert rc == 0 and len(lines) == 1 and lines[0].startswith(f"{H} unreadable: ")
+
+
+def test_an_issue_whose_comments_fail_at_the_delivery_read_is_named_unreadable(gw, capsys, monkeypatch):
+    weekly(gw, 970, "2026-12-15T12:00:00Z")
+    weekly(gw, 971, "2026-12-15T13:00:00Z")
+    reads = {"n": 0}
+    real = gw.list_comments
+
+    def second_read_fails(number):
+        if number == 970:
+            reads["n"] += 1
+            if reads["n"] > 1:  # the facts read works, the age read of the same issue fails
+                raise catch_all_age.GatewayError("read comments on #970", "HTTP 500")
+        return real(number)
+
+    monkeypatch.setattr(gw, "list_comments", second_read_fails)
+    data = items(gw, capsys)
+    assert data["result"] == "listed" and data["unreadable"] == [970] and [i["issue"] for i in data["items"]] == [971]
+
+
+def test_the_feature_comments_are_read_once_and_issue_comments_only_for_an_open_blocker(gw, capsys):
+    add(gw, 950, "2026-12-18T08:00:00Z")  # unsorted: no second read
+    weekly(gw, 970, "2026-12-15T12:00:00Z")
+    gw.calls.clear()
+    items(gw, capsys)
+    assert gw.calls.count(f"comments {CATCH_ALL_FEATURE}") == 1
+    assert (gw.calls.count("comments 950"), gw.calls.count("comments 970")) == (1, 2)
+
+
+def test_a_list_the_queue_run_posts_counts_as_delivered_in_the_same_block(gw, capsys, monkeypatch):
+    weekly(gw, 970, "2026-12-15T12:00:00Z")
+    weekly(gw, 971, "2026-12-14T11:00:00Z")
+    monkeypatch.setattr(catch_all_age, "queue", lambda *a, **kw: None)
+    monkeypatch.setattr(placement_step, "run", lambda g, repo, **kw: listed(g, "2026-W52", "970,971", "2026-12-21T06:00:00Z"))
+    assert block(gw, capsys) == (0, [f"{H} 2 catch-all issues wait too long, oldest first:",
+                                     f"{H} #971 missed-delivery 7d since 2026-12-14T11:00:00Z: no list within 168 hours — Title 971",
+                                     f"{H} #970 awaiting-delivery 6d since 2026-12-15T12:00:00Z: no list yet — Title 970"])
+    rc, lines = block(gw, capsys, "--queue")
+    assert rc == 0 and lines == [f"{H} none"]  # both rows are named by the list the step posted: now unanswered, under 120h
