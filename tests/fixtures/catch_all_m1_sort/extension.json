@@ -1,0 +1,41 @@
+{
+  "issue": 1201,
+  "epic": 518,
+  "spec_url": "https://github.com/LauraMardones/headless-pr-workflow/blob/59ba7e9b96c0622e77a93a796272b1f4e9dedb4c/specs/518-codex-unattended-executor/spec.md",
+  "criterion": {
+    "id": "E1",
+    "wording": "Codex refines and implements at least two real eligible stories through the WSL 2 worker without the PO starting model sessions."
+  },
+  "covered_conditions": [
+    {
+      "id": "C1",
+      "text": "an eligible story waits for Codex implementation while the WSL 2 worker is available and its reserves allow a start"
+    }
+  ],
+  "required_behaviours": [
+    {
+      "id": "R1",
+      "condition": "C1",
+      "requires": "the WSL 2 worker starts the implementation session without the PO starting it",
+      "observed": "no implementation session starts until the PO starts one by hand"
+    }
+  ],
+  "requested_behaviours": [
+    {
+      "id": "Q1",
+      "behaviour": "the WSL 2 worker starts the implementation session without the PO starting it",
+      "restores": "R1"
+    },
+    {
+      "id": "Q2",
+      "behaviour": "a worker on a macOS computer also starts implementation sessions for eligible stories",
+      "restores": null
+    }
+  ],
+  "changed_paths": [
+    "scripts/codex-run.sh",
+    "tests/test_codex_run.py"
+  ],
+  "home_epic": 518,
+  "working_title": "Codex worker on a second platform"
+}
