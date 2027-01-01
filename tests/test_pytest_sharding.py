@@ -57,7 +57,11 @@ def test_workflow_summary_job_never_skipped_and_needs_every_part() -> None:
     assert "needs: [pytest-part]" in summary
     assert "if: always()" in summary
     assert '[ "${PART_RESULT}" = "success" ]' in summary
-    assert re.search(r"part: \[0, 1, 2\]", workflow)
-    assert "--shard-count 3" in workflow
+    matrix = re.search(r"part: \[([\d, ]+)\]", workflow)
+    count = re.search(r"--shard-count (\d+)", workflow)
+    assert matrix and count
+    assert int(count[1]) == 6
+    # A matrix that does not match the part count would skip tests and still report green.
+    assert [int(part) for part in matrix[1].split(",")] == list(range(int(count[1])))
     assert "continue-on-error" not in workflow
     assert "deselect" not in workflow and "--ignore" not in workflow

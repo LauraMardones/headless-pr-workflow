@@ -106,9 +106,9 @@ python -m pytest -n 4
 
 Locally, use 4 workers rather than `-n auto`. On a 16-core Windows machine, `-n 4`
 ran the suite about three times faster than serial with no new failures, while
-`-n auto` (16 workers) added failures. CI runs the suite as 3 parts on 3 runners
-(`--shard-index <i> --shard-count 3`, each with `-n auto`, 4 workers on its runner),
-and the `pytest` job succeeds only when all 3 parts do. Parallel execution is not a pytest default
+`-n auto` (16 workers) added failures. CI runs the suite as 6 parts on 6 runners
+(`--shard-index <i> --shard-count 6`, each with `-n auto`, 4 workers on its runner),
+and the `pytest` job succeeds only when all 6 parts do. Parallel execution is not a pytest default
 (no `addopts`), so targeted runs stay serial. On the Windows Codex fallback use
 `py -3.12 -m pytest` and `py -3.12 -m pytest -n 4`. Each xdist worker gets its own
 `popen-gwN` directory under the temp base below, so workers do not share temp trees.

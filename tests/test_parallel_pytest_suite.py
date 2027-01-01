@@ -27,7 +27,7 @@ def test_ci_runs_full_suite_in_parallel_under_pytest_check_name() -> None:
     assert workflow.count("name: pytest\n") == 1
     assert "needs: [pytest-part]" in workflow
     assert "if: always()" in workflow
-    assert "run: python -m pytest -n auto --shard-index ${{ matrix.part }} --shard-count 3 --durations=30" in workflow
+    assert "run: python -m pytest -n auto --shard-index ${{ matrix.part }} --shard-count 6 --durations=30" in workflow
     assert len(re.findall(r"-n auto", workflow)) == 1
 
 
