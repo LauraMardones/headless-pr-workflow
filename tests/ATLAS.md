@@ -163,6 +163,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_trigger_check.py`](test_dispatcher_trigger_check.py) — Stop alert for the dispatcher trigger (issue #339, ADR-013 → Decision 4). (391 lines)
 - [`test_dispatcher_turn_budget_handoff.py`](test_dispatcher_turn_budget_handoff.py) — A turn-budget hand-off names its cause, keeps its work and continues on the same PR after /unblock (issue #813). (118 lines)
 - [`test_dispatcher_unpushed_push.py`](test_dispatcher_unpushed_push.py) — A stopped dispatcher /implement session's unpushed commits reach the remote (issue #511). (391 lines)
+- [`test_dispatcher_urgency_recheck.py`](test_dispatcher_urgency_recheck.py) — The urgency re-check of a waiting weekly placement question (issue #1173, Feature #1162 → F18.3, spec #530 E14). (312 lines)
 - [`test_dispatcher_usage_gate.py`](test_dispatcher_usage_gate.py) — The usage-limit pause and the subscription allowance gate decided in Python (issue #682). (360 lines)
 - [`test_dispatcher_usage_limit.py`](test_dispatcher_usage_limit.py) — The usage limit: sessions per UTC day (issue #320, F308.5 and F308.6). (443 lines)
 - [`test_dispatcher_usage_limit_pause.py`](test_dispatcher_usage_limit_pause.py) — A session stopped by a provider usage limit pauses and starts again (issue #316, ADR-012). (578 lines)
