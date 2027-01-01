@@ -37,6 +37,11 @@ Out:
 **Rejected:** One round, as #1083 proposes — of the 5 PRs that just continued after their first limit stop, only 1 was clean after one more round.
 **Rejected:** Up to 2 rounds — 2 of the same 5 PRs were clean by then, against 3 of 5 with up to 3 rounds.
 
+### Claude runs the Tech Lead session — 2027-01-01 (PO)
+
+**Chosen:** The dispatcher starts the Tech Lead session with Claude. It is a new session that neither wrote nor reviewed the code. It changes no code and cannot approve or merge. Codex reviews every new PR head, as today.
+**Rejected:** Codex — its sessions run on the PO's computer, so the PR would wait until that computer is awake, and the Actions dispatcher starts no Codex sessions today. Accepted trade-off: Claude shares the author's model family.
+
 ## Checked Against
 
 - <ADR, `docs/*.md` section, or parent-issue decision> — <no conflict | conflict and how it is resolved>
