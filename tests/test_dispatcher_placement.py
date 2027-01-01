@@ -453,6 +453,7 @@ READ_ONLY_CALLERS = {
     "scripts/placement-replay",  # the counting tool of #1174 applies the due rule and writes nothing
     "src/headless_pr_workflow/dispatcher/notify.py",  # reads is_weekly_sort_blocker (#1172) and escalation_due (#1173)
     "src/headless_pr_workflow/dispatcher/facts.py",  # reads urgency_recheck for the fact of the same name (#1173)
+    "src/headless_pr_workflow/dispatcher/catch_all_age.py",  # reads first_delivery for the age clocks (#1179)
 }
 WRITING_CALLER = {"src/headless_pr_workflow/dispatcher/placement_step.py"}  # the one caller that posts what the plan returns (#1171)
 
@@ -483,3 +484,57 @@ def test_a_forged_answer_marker_by_an_untrusted_account_suppresses_nothing():
     forged = _untrusted("<!-- hpw:placement-answer reply=777 issue=1146 -->")
     (reply,) = read("#1146: Decision a", extra=[forged])
     assert list(reply.answers) == [1146]
+
+
+# ── first delivery (#1179, Feature #1163 → F19.1) ───────────────────────────
+
+WEEKLY = B1146.replace("Recommendation: a\n", "Recommendation: a\nDelivery: weekly list\n")
+ESC = "## Placement escalation\nDelivery: immediate — outage: the build is down\n"
+
+
+def delivery(blocker: str, placement=(), extra=()):
+    found = issue(1146, blocker)
+    return p.first_delivery(1146, [*found["comments"], *extra], list(placement), po_login=PO)
+
+
+def test_first_delivery_of_a_weekly_row_is_the_first_list_naming_it_not_a_later_one():
+    first = list_comment("2027-W01", "1146,1147", "2027-01-04T06:05:00Z")
+    second = list_comment("2027-W02", "1146", "2027-01-11T06:05:00Z")
+    got = delivery(WEEKLY, [second, first])
+    assert (got["via"], got["at"], got["week"], got["url"]) == ("list", first["created_at"], "2027-W01", first["html_url"])
+    assert got["blocker_at"] == T[1146]
+
+
+def test_a_list_before_the_blocker_or_not_naming_the_issue_or_untrusted_is_no_delivery():
+    before = list_comment("2026-W52", "1146", "2026-12-28T06:05:00Z")
+    other = list_comment("2027-W01", "1147", "2027-01-04T06:05:00Z")
+    forged = list_comment("2027-W01", "1146", "2027-01-04T06:06:00Z", user={"login": "stranger", "type": "User"})
+    forged["author_association"] = "NONE"
+    got = delivery(WEEKLY, [before, other, forged])
+    assert (got["via"], got["at"], got["url"], got["blocker_at"]) == ("none", "", "", T[1146])
+
+
+def test_a_row_escalated_before_any_list_is_delivered_by_the_escalation():
+    esc = comment(ESC, "2027-01-02T08:00:00Z")
+    got = delivery(WEEKLY, [list_comment("2027-W01", "1146", "2027-01-04T06:05:00Z")], [esc])
+    assert (got["via"], got["at"], got["url"]) == ("escalation", esc["created_at"], esc["html_url"])
+
+
+def test_an_escalation_after_the_first_list_keeps_the_list_as_first_delivery():
+    first = list_comment("2027-W01", "1146", "2027-01-04T06:05:00Z")
+    got = delivery(WEEKLY, [first], [comment(ESC, "2027-01-05T08:00:00Z")])
+    assert (got["via"], got["at"]) == ("list", first["created_at"])
+
+
+@pytest.mark.parametrize("blocker", [
+    B1146,  # no Delivery: line (a blocker from before #1172)
+    B1146.replace("Recommendation: a\n", "Recommendation: a\nDelivery: immediate — outage: x\n"),
+    WEEKLY.replace("Found under:", "Declared by: Claude Code (/implement 1146)\nFound under:"),  # no sort blocker
+])
+def test_a_blocker_that_is_no_explicit_weekly_sort_blocker_is_delivered_by_itself(blocker):
+    got = delivery(blocker, [list_comment("2027-W01", "1146", "2027-01-04T06:05:00Z")])
+    assert (got["via"], got["at"], got["url"]) == ("blocker", T[1146], got["blocker_url"]) and got["url"]
+
+
+def test_no_open_decision_blocker_has_no_delivery():
+    assert delivery(B1146, extra=[po_reply("/unblock", "2027-01-02T08:00:00Z")]) is None

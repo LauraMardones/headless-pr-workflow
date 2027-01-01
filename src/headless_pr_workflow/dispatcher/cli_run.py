@@ -296,8 +296,16 @@ def _run_no_feature_note(args: argparse.Namespace, gateway: Gateway, settings: S
 
 
 def _run_catch_all_age(args: argparse.Namespace, gateway: Gateway) -> int:
-    """Print the catch-all age block (#1013), with ``--queue`` also the placement step (#1171); exit 0 also when a read fails."""
+    """Print the catch-all age block (#1013), with ``--queue`` also the placement step (#1171); exit 0 also when a read fails.
 
+    The placement step runs first, so a list it posts counts as delivered in this run's block (#1179, AC 4).
+    """
+
+    if args.queue:
+        try:  # #1171: the weekly placement list and the PO's reply; its failure never changes the exit
+            placement_step.run(gateway, args.repo, dry_run=args.dry_run)
+        except Exception as exc:  # noqa: BLE001
+            print(mask_tokens(f"{placement_step.HEADER} Error: {exc}"), file=sys.stderr)
     outcome = catch_all_age.run(gateway, args.repo)
     if args.json:
         print(mask_tokens(json.dumps(catch_all_age.json_line(outcome))))
@@ -306,10 +314,6 @@ def _run_catch_all_age(args: argparse.Namespace, gateway: Gateway) -> int:
             print(mask_tokens(line))
     if args.queue:
         catch_all_age.queue(outcome, args.repo, dry_run=args.dry_run)  # #1014: exit 0 whatever a registration does
-        try:  # #1171: the weekly placement list and the PO's reply; its failure never changes the exit
-            placement_step.run(gateway, args.repo, dry_run=args.dry_run)
-        except Exception as exc:  # noqa: BLE001
-            print(mask_tokens(f"{placement_step.HEADER} Error: {exc}"), file=sys.stderr)
     return 0
 
 

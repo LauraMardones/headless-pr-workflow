@@ -301,6 +301,40 @@ def list_comments(placement: Iterable[Mapping[str, Any]], *, po_login: str, trus
     return sorted(found, key=lambda item: item["created_at"])
 
 
+def first_delivery(issue: int, comments: Iterable[Mapping[str, Any]], placement: Iterable[Mapping[str, Any]], *,
+                   po_login: str, trusted: Iterable[str] = ()) -> dict[str, Any] | None:  # fmt: skip
+    """When the issue's open decision blocker first reached the PO (issue #1179, Feature #1163 → F19.1), or ``None``.
+
+    ``None`` when the issue has no open decision blocker. Otherwise ``{via, at, url, week?, blocker_at, blocker_url}``:
+    ``blocker`` for a blocker that is no weekly sort blocker (``is_weekly_sort_blocker``: ``Delivery: immediate``, no
+    ``Delivery:`` line, or no sort blocker); for a weekly one the first trusted list comment created at or after the
+    blocker that names the issue (``list``, with its ``week``), or an escalation before any such list (``escalation``);
+    ``none`` with an empty ``at`` and ``url`` while neither exists. A later list never moves ``at``.
+    """
+
+    trust = _Trust(po_login, trusted)
+    comments = [dict(c) for c in comments if isinstance(c, Mapping)]
+    found = decide_open_blocker(trust, comments, types=("decision",))
+    if found is None:
+        return None
+    chosen = [c for c in comments if c.get("html_url") == found["url"] and _at(c) == found["created_at"]]
+    blocker = chosen[-1] if chosen else {"html_url": found["url"], "created_at": found["created_at"], "body": ""}
+    at, url = _at(blocker), str(blocker.get("html_url") or "")
+    out: dict[str, Any] = {"via": "blocker", "at": at, "url": url, "blocker_at": at, "blocker_url": url}
+    if not is_weekly_sort_blocker(str(blocker.get("body") or "")):
+        return out
+    listed = [item for item in list_comments(placement, po_login=po_login, trusted=trusted)
+              if item["created_at"] >= at and issue in item["issues"]]  # fmt: skip
+    escalation = _escalation(comments, trust, at)
+    if listed and (escalation is None or listed[0]["created_at"] <= _at(escalation)):
+        first = listed[0]
+        return {**out, "via": "list", "at": first["created_at"], "url": str(first["comment"].get("html_url") or ""),
+                "week": first["week"]}  # fmt: skip
+    if escalation is not None:
+        return {**out, "via": "escalation", "at": _at(escalation), "url": str(escalation.get("html_url") or "")}
+    return {**out, "via": "none", "at": "", "url": ""}
+
+
 def is_due(now: datetime, rows: list[Row], lists: list[dict[str, Any]]) -> dict[str, Any]:
     """``{due, week, at, reason}``: due at the first check on or after Monday 06:00 UTC of an ISO week with a waiting row
     and no list comment for that week; a week whose post failed has no list comment, so it is due again at the next check."""
