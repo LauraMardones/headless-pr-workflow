@@ -165,7 +165,7 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         if args.operation == "merge":
             return _emit(merge_step.read_merge(gateway, args.pr, args.merge_rc, issue=args.issue, head=args.head,
                                                files=merge_step.files_line(args.files_from), log_prefix=args.log_prefix,
-                                               hold=merge_step.hold_line(args.files_from)))  # fmt: skip
+                                               hold=merge_step.hold_line(args.files_from), repo=args.repo))  # fmt: skip
         if args.operation == "owner":
             return _emit(merge_step.read_owner(args.issue, args.pr, args.head, args.cause))
         if args.operation == "hold":

@@ -31,6 +31,7 @@ from .conflict_round import merge_owner_missing_marker
 from .facts import closes_issue
 from .gateway import Gateway, GatewayError
 from .marker import attempt_marker, list_markers, marker_holds
+from .merge_hold_reminder import remind
 from .write import Result, Settings, evidence_gave_up_marker
 
 BLOCK = "merge-step"
@@ -118,9 +119,13 @@ def read_decision_documents(raw: bytes) -> Result:
 
 def read_merge(
     gateway: Gateway, pr: int, merge_rc: int, *, issue: int = 0, head: str = "", files: str = "", log_prefix: str = "",
-    env: Mapping[str, str] | None = None, hold: tuple[str, str] = ("", ""),
+    env: Mapping[str, str] | None = None, hold: tuple[str, str] = ("", ""), repo: str = "", dry_run: bool = False,
 ) -> Result:
-    """``merge-step merge``: ``decide_merge``, reading the PR and its own comments only after a failure, with ``post``."""
+    """``merge-step merge``: ``decide_merge``, reading the PR and its own comments only after a failure, with ``post``.
+
+    A ``held`` outcome whose hold has been on for 4 hours also registers the one ``merge_hold_reminder`` of that hold
+    (``merge_hold_reminder.remind``, #1226); a failed registration only warns, and the outcome stays ``held``.
+    """
 
     facts: dict[str, Any] = {"merge_rc": merge_rc, "merged": None, "confirmation_pending": None}
     if merge_rc != 0:
@@ -134,6 +139,7 @@ def read_merge(
     decided = decide_merge(facts)
     post = merge_post(decided["outcome"], {"pr": pr, "issue": issue, "head": head, "files": files,
                                             "log_prefix": log_prefix, "hold": hold})  # fmt: skip
+    remind(gateway, repo, pr, decided["outcome"], hold, dry_run=dry_run)
     return Result("merge", "read", fields={**decided, "facts": facts, "post": post}, block=BLOCK)
 
 
