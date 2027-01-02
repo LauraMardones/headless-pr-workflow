@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -243,3 +244,66 @@ def test_facts_read_prints_the_same_with_the_store_off_empty_and_filled(fake, mo
         code = cli.main(["facts", "read", "--repo", "o/r"], gateway_factory=lambda repo: gateway)
         outputs.append((code, capsys.readouterr().out))
     assert outputs[0] == outputs[1] == outputs[2]
+
+
+# ── one writer at a time (issue #1220) ──────────────────────────────────────
+
+posix_only = pytest.mark.skipif(os.name == "nt", reason="fcntl.flock is POSIX only; the dispatcher runs on Linux runners")
+URL = "repos/o/r/issues/7/comments?per_page=100&page=1"
+WRITE_ENTRY = r"""
+import sys
+from headless_pr_workflow.dispatcher import state
+print(state.write_store_entry(sys.argv[1], sys.argv[2], sys.argv[3], False, [{"id": int(sys.argv[4])}]))
+"""
+
+
+@posix_only
+def test_two_writers_of_one_entry_at_once_leave_a_valid_entry_and_no_temp_file(tmp_path):
+    from headless_pr_workflow.dispatcher import state
+
+    store = tmp_path / "store"
+    env = {**os.environ, "PYTHONPATH": str(REPO_ROOT / "src")}
+    # The test holds the store lock, so both writers wait and then write one after the other.
+    with state.file_lock(store / ".lock", 0) as taken:
+        assert taken
+        writers = [subprocess.Popen([sys.executable, "-c", WRITE_ENTRY, str(store), URL, f"v{i}", str(i)], env=env,
+                                    stdout=subprocess.PIPE, text=True) for i in (1, 2)]  # fmt: skip
+    assert [writer.communicate(timeout=60)[0] for writer in writers] == ["True\n", "True\n"]
+    entry = state.read_store_entry(store, URL)
+    assert entry is not None and (entry["etag"], entry["body"]) in (("v1", [{"id": 1}]), ("v2", [{"id": 2}]))
+    assert not list(store.glob("*.tmp")) and sorted(p.name for p in store.iterdir() if p.suffix != ".json") == [".lock"]
+
+
+def test_each_entry_write_uses_its_own_temp_name(tmp_path, monkeypatch):
+    from headless_pr_workflow.dispatcher import state
+
+    temps = []
+    real_replace = os.replace
+    monkeypatch.setattr(state.os, "replace", lambda src, dst: (temps.append(Path(src).name), real_replace(src, dst)))
+    assert state.write_store_entry(tmp_path, URL, "v1", False, [])
+    assert state.write_store_entry(tmp_path, URL, "v2", False, [])
+    assert len(set(temps)) == 2 and all(f".{os.getpid()}." in name and name.endswith(".tmp") for name in temps)
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+@posix_only
+def test_a_writer_that_cannot_take_the_store_lock_in_5_seconds_writes_nothing(tmp_path):
+    from headless_pr_workflow.dispatcher import state
+
+    assert state.READ_STORE_LOCK_WAIT_SECONDS == 5
+    with state.file_lock(tmp_path / ".lock", 0) as taken:
+        assert taken
+        started = time.monotonic()
+        assert state.write_store_entry(tmp_path, URL, "v1", False, []) is False
+        assert time.monotonic() - started >= 4.9
+    assert state.read_store_entry(tmp_path, URL) is None and not list(tmp_path.glob("*.tmp"))
+
+
+def test_the_prune_ignores_the_lock_file(tmp_path):
+    from headless_pr_workflow.dispatcher import state
+
+    lock = tmp_path / ".lock"
+    lock.write_text("")
+    os.utime(lock, (0, 0))
+    state.prune_read_store(tmp_path)
+    assert lock.exists()

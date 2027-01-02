@@ -27,7 +27,7 @@ from .marker import decide_marker, decide_po_unblock, decide_merge_owner_result,
 from .rate_limit import report as report_rate_limit
 from .scheduler import InvalidLimits, load_limits, next_action
 from .session_blocker import BLOCKED_TYPES, decide_open_blocker_result
-from .state import read_pending, read_state, write_state
+from .state import lock_state, read_pending, read_state, write_state
 from .write import EXIT_INVALID, EXIT_UNREADABLE, Result, Settings
 from .cli_common import _emit, GatewayFactory
 from .cli_validate import _fields
@@ -334,6 +334,8 @@ def _run_missing_parent_note(args: argparse.Namespace, gateway: Gateway, setting
 def _run_state(args: argparse.Namespace, gateway: Gateway) -> int:
     if args.operation == "read":
         return _emit(read_state(args.name, args.repo))
+    if args.operation == "lock":
+        return lock_state(args.name, args.repo, args.command)
     if args.operation == "read-pending":
         return _emit(read_pending(gateway, args.number, args.item, expected_head=args.expected_head))
     try:

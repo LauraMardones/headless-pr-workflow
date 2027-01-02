@@ -18,6 +18,7 @@ import pytest
 
 from tests.dispatcher_fakes import BASH, Dispatcher, needs_tools
 from tests.script_tools import host_env
+from tests.test_dispatcher_state_block import finish, hold, posix_only, release, wait_for
 from tests.test_dispatcher_review_loop import new_head_on_implement_once
 from tests.test_dispatcher_workflow_allowance import step, step_if
 
@@ -441,3 +442,40 @@ def test_a_malformed_counter_starts_no_session_in_the_dispatcher(d):
     proc = d.run_issue(ISSUE, seq="0,0,0,0")
     assert d.sessions == []
     assert "[USAGE LIMIT ERROR]" in proc.stderr
+
+
+# ── one writer at a time (issue #1220) ──────────────────────────────────────
+
+
+def _record_process(tmp_path, **extra):
+    env = {**host_env(), "USAGE_LIMIT_STATE_DIR": str(tmp_path / "state"), "USAGE_LIMIT_TODAY": TODAY, **extra}
+    return subprocess.Popen([BASH, SCRIPT.as_posix(), "record"], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+@posix_only
+def test_two_records_at_once_leave_a_count_two_higher(tmp_path):
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "sessions").write_text(f"{TODAY}:3\n")
+    # The holder keeps both records waiting, so they read the count at the same moment it lets go.
+    holder, out = hold(tmp_path, "usage-sessions", "a", USAGE_LIMIT_STATE_DIR=str(tmp_path / "state"))
+    wait_for(out.with_suffix(".start"), holder)
+    records = [_record_process(tmp_path) for _ in range(2)]
+    release(tmp_path, "a")
+    finish(holder)
+    assert [finish(proc)[0] for proc in records] == [0, 0]
+    assert (tmp_path / "state" / "sessions").read_text() == f"{TODAY}:5\n"
+
+
+@posix_only
+def test_a_record_that_cannot_take_the_lock_exits_1_and_counts_nothing(tmp_path):
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "sessions").write_text(f"{TODAY}:3\n")
+    holder, out = hold(tmp_path, "usage-sessions", "a", USAGE_LIMIT_STATE_DIR=str(tmp_path / "state"))
+    wait_for(out.with_suffix(".start"), holder)
+    rc, stdout, stderr = finish(_record_process(tmp_path, HPW_STATE_LOCK_WAIT_SECONDS="1"))
+    release(tmp_path, "a")
+    finish(holder)
+    assert rc == 1 and stdout == ""
+    assert "[STATE] Error: cannot take the usage-sessions state lock within 1 seconds" in stderr
+    assert "[USAGE LIMIT ERROR]" in stderr
+    assert (tmp_path / "state" / "sessions").read_text() == f"{TODAY}:3\n"
