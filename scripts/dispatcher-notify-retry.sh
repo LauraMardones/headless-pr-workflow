@@ -14,22 +14,22 @@
 #   bash scripts/dispatcher-notify-retry.sh run --repo <owner/repo> [--dry-run] [--drain]
 #   bash scripts/dispatcher-notify-retry.sh scan-job-blockers --repo <owner/repo> [--dry-run]
 #
-# register Records an actionable event as pending (idempotent per event key). Called by dispatcher-invoke.sh where it
-#           used to send directly.
-# run One delivery cycle: drops resolved events, sends every undelivered one, records the result. Run by the workflow
-#           on every cycle, also when no story is ready or resumable.
+# register  Records an actionable event as pending (idempotent per event key). Called by dispatcher-invoke.sh where
+#   it used to send directly.
+# run  One delivery cycle: drops resolved events, sends every undelivered one, records the result. Run by the workflow
+#   on every cycle, also when no story is ready or resumable.
 #
-# scan-job-blockers (issue #393) Registers one po_blocker event for each open "## Blocked Declaration" of Type:
-#           external or Type: resource that the codex-review-bookkeeping job posted on the story of an open, non-draft
-#           PR (heading, "Declared by:" equal to its DECLARED_BY and marker action=blocker-external or
-#           blocker-resource, read from headless_pr_workflow.codex_review_bookkeeping) and that no later standalone
-#           "/unblock" line from $DECISION_BLOCKER_PO_LOGIN lifts. Only a story's latest such declaration counts;
-#           <since> is its created_at, so the scan is idempotent. A failed read skips that story with a [NOTIFY]
-#           warning. Exit 0 when the scan finished; 1 only when a registration failed.
+# scan-job-blockers  (issue #393) Registers one po_blocker event for each open "## Blocked Declaration" of Type:
+#   external or Type: resource that the codex-review-bookkeeping job posted on the story of an open, non-draft PR
+#   (heading, "Declared by:" equal to its DECLARED_BY and marker action=blocker-external or blocker-resource, read
+#   from headless_pr_workflow.codex_review_bookkeeping) and that no later standalone "/unblock" line from
+#   $DECISION_BLOCKER_PO_LOGIN lifts. Only a story's latest such declaration counts; <since> is its created_at, so the
+#   scan is idempotent. A failed read skips that story with a [NOTIFY] warning. Exit 0 when the scan finished; 1 only
+#   when a registration failed.
 #
-# run --drain An extra delivery attempt that dispatcher-invoke.sh makes before it chains to the next story, so an
-#           alert is not held back by hours of chained sessions. It records a success but never counts a failure,
-#           posts a comment or exits 1: the bound is counted once per cycle, by the workflow's own run.
+# run --drain  An extra delivery attempt that dispatcher-invoke.sh makes before it chains to the next story, so an
+#   alert is not held back by hours of chained sessions. It records a success but never counts a failure, posts a
+#   comment or exits 1: the bound is counted once per cycle, by the workflow's own run.
 #
 # Event key: <event>:<issue>:<since>. For decision_blocker (and po_blocker, issue #359) <since> is the created_at of
 # the "## Blocked Declaration" comment, so a later blocker on the issue is a new event; for evidence_unwritable
@@ -44,29 +44,24 @@
 #   catch_all_overdue,    is listed/none and lists no item with the issue and <since> of any row (catch_all_wait: its
 #   placement_list_missed own; the others: the context's rows) and no row's issue is unreadable; unreadable,
 #                         unparseable or a failed command, or a context without rows, leaves it unresolved
-#   dispatch_trigger_stopped  (issue #339, registered with --issue 0 and --since
-#                         the creation time of the newest dispatched run, or
-#                         "none") a workflow_dispatch run of dispatcher.yml on
-#                         main created after <since> exists. A failed lookup
-#                         counts as unresolved. No comment is posted for it
-#                         (there is no issue); a persistent failure only turns
-#                         the run red.
-#   evidence_unwritable   the evidence is posted by the dispatcher's own account
-#                         (the context's resolve_kind says how it is recognised),
-#                         or #348's give-up blocker for the item is on the story.
-#                         A closed story does not resolve it: the cleanup case
-#                         concerns a story that is already Done and closed.
-# A dropped record can be registered again (and is dropped again before any send), so a delivered event stays suppressed while unresolved.
+#   dispatch_trigger_stopped  (issue #339, registered with --issue 0 and --since the creation time of the newest
+#                         dispatched run, or "none") a workflow_dispatch run of dispatcher.yml on main created after
+#                         <since> exists. A failed lookup counts as unresolved. No comment is posted for it (there is
+#                         no issue); a persistent failure only turns the run red.
+#   evidence_unwritable   the evidence is posted by the dispatcher's own account (the context's resolve_kind says how
+#                         it is recognised), or #348's give-up blocker for the item is on the story. A closed story
+#                         does not resolve it: the cleanup case concerns a story that is already Done and closed.
+# A dropped record can be registered again (and is dropped again before any send), so a delivered event stays
+# suppressed while unresolved.
 #
 # State (issue #257 mechanism, no second store): one JSON object per line in
-#           $DISPATCHER_STATE_DIR/<owner>/<repo>/actionable-events, restored and saved by actions/cache in
-#           .github/workflows/dispatcher.yml, read and written only through `hpw dispatcher state` (ADR-014 → Block 3,
-#           issue #434), written atomically and only after slack-notify.sh exits 0. Missing state starts empty,
-#           silently. Malformed lines are dropped with a warning while valid lines are kept, and a state path that is
-#           a directory is moved aside. A state file that exists as a regular file but cannot be read (issue #352) is
-#           never overwritten or removed: the events in it stay recoverable. run sends nothing and exits 1 (run
-#           --drain only warns and exits 0); register delivers the new event directly and never writes a state file
-#           holding only that event.
+# $DISPATCHER_STATE_DIR/<owner>/<repo>/actionable-events, restored and saved by actions/cache in
+# .github/workflows/dispatcher.yml, read and written only through `hpw dispatcher state` (ADR-014 → Block 3, issue
+# #434), written atomically and only after slack-notify.sh exits 0. Missing state starts empty, silently. Malformed
+# lines are dropped with a warning while valid lines are kept, and a state path that is a directory is moved aside. A
+# state file that exists as a regular file but cannot be read (issue #352) is never overwritten or removed: the events
+# in it stay recoverable. run sends nothing and exits 1 (run --drain only warns and exits 0); register delivers the new
+# event directly and never writes a state file holding only that event.
 #
 # Persistent failure: each cycle in which an undelivered event fails to send adds 1 to its failed_cycles. At 3 the run
 # exits 1 (red) and one comment is posted on the target issue naming the event and the first failed attempt. Later

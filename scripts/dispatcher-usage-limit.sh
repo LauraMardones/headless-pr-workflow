@@ -1,22 +1,17 @@
 #!/usr/bin/env bash
 # Counts and limits the autonomous sessions the dispatcher starts per UTC day.
 #
-# Usage limit of the dispatcher (issue #320, #308): the PO sets how many
-# autonomous sessions may start per UTC day in the repository variable
-# USAGE_LIMIT_SESSIONS_PER_DAY. dispatcher-invoke.sh checks the limit before
-# every session start and counts the session when it starts.
+# Usage limit of the dispatcher (issue #320, #308): the PO sets how many autonomous sessions may start per UTC day
+# in the repository variable USAGE_LIMIT_SESSIONS_PER_DAY. dispatcher-invoke.sh checks the limit before every
+# session start and counts the session when it starts.
 #
 # Subcommands:
-#   check          — exit 0 when the day's count is below the limit (start),
-#                    exit 1 when count >= limit (refuse), exit 2 when the
-#                    variable is missing or invalid. stdout: "<count> <limit>"
-#                    on 0 and 1.
-#   record         — add one to the day's count, holding the counter's lock;
-#                    exit 1 when the lock or the write fails.
+#   check          — exit 0 when the day's count is below the limit (start), exit 1 when count >= limit (refuse),
+#                    exit 2 when the variable is missing or invalid. stdout: "<count> <limit>" on 0 and 1.
+#   record         — add one to the day's count, holding the counter's lock; exit 1 when the lock or the write fails.
 #   status         — print {"sessions_today":N,"limit":M} (limit null if invalid).
 #   notify-due     — exit 0 when no notification was marked as sent today.
-#   mark-notified  — write the day's notification marker (run only after the
-#                    notification was sent without an error).
+#   mark-notified  — write the day's notification marker (run only after the notification was sent without an error).
 #
 # Environment:
 #   USAGE_LIMIT_SESSIONS_PER_DAY  whole number, zero or more (decimal; "08" is 8)
@@ -24,13 +19,11 @@
 #   USAGE_LIMIT_TODAY             optional UTC date YYYY-MM-DD (test hook)
 #   HPW_BIN                       the hpw launcher (default scripts/hpw); tests set a fake
 #
-# State files (in the per-day actions/cache entry, see dispatcher.yml), read and
-# written only through `hpw dispatcher state` (ADR-014 → Block 3, issue #434):
-#   sessions  — "YYYY-MM-DD:<count>"; a file dated another day reads as 0
-#               (the normal start of a new day). A malformed or unreadable file
-#               starts no session: [USAGE LIMIT ERROR], exit 2.
-#   notified  — "YYYY-MM-DD"; a missing, stale, malformed or unreadable file
-#               means the notification is due again.
+# State files (in the per-day actions/cache entry, see dispatcher.yml), read and written only through
+# `hpw dispatcher state` (ADR-014 → Block 3, issue #434):
+#   sessions  — "YYYY-MM-DD:<count>"; a file dated another day reads as 0 (the normal start of a new day). A
+#               malformed or unreadable file starts no session: [USAGE LIMIT ERROR], exit 2.
+#   notified  — "YYYY-MM-DD"; a missing, stale, malformed or unreadable file means the notification is due again.
 #
 # Requires: bash 4+
 
