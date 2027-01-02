@@ -1,9 +1,7 @@
 """After a finished story the run takes the work in flight again before the next new story (issue #1216).
 
-Drives the real ``scripts/dispatcher-invoke.sh`` in its scheduled form with the fakes in
-``tests/dispatcher_fakes.py``. Work in flight appears during the first ``/implement`` session (the
-session's side effect, ``on_session``), as when a PR becomes ready while the dispatcher is busy; the
-run log (``d.sequence``) shows when the resume pass took it.
+Drives the real ``scripts/dispatcher-invoke.sh`` with the fakes in ``tests/dispatcher_fakes.py``: work in
+flight appears during the first ``/implement`` session (``on_session``); the run log shows when the pass took it.
 """
 
 from __future__ import annotations

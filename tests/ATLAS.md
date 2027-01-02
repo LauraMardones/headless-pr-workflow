@@ -143,6 +143,8 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_rate_limit.py`](test_dispatcher_rate_limit.py) — ``hpw dispatcher rate-limit report`` (issue #812): the one rule and line for a GitHub-quota stop. (103 lines)
 - [`test_dispatcher_read_once.py`](test_dispatcher_read_once.py) — One command reads each GitHub list once (issue #626): the read cache of ``GhGateway``. (159 lines)
 - [`test_dispatcher_refine_session.py`](test_dispatcher_refine_session.py) — ``dispatcher-invoke.sh --refine <n>`` starts one refinement session (issue #319, F2.5, F2.6, F2.9). (363 lines)
+- [`test_dispatcher_repeat_pass_rule.py`](test_dispatcher_repeat_pass_rule.py) — The repeated-pass rule: ``hpw dispatcher in-flight repeat-pass`` (issue #1216, ADR-014). (65 lines)
+- [`test_dispatcher_repeat_pass_run.py`](test_dispatcher_repeat_pass_run.py) — After a finished story the run takes the work in flight again before the next new story (issue #1216). (232 lines)
 - [`test_dispatcher_review_loop.py`](test_dispatcher_review_loop.py) — Dispatcher hand-off to the Codex review loop and its two resume entries (issue #293). (683 lines)
 - [`test_dispatcher_review_loop_blocker.py`](test_dispatcher_review_loop_blocker.py) — Dispatcher tests for the decision blocker, the no-push round and the Codex reviewer of the review loop (issue #357). (293 lines)
 - [`test_dispatcher_review_loop_evidence.py`](test_dispatcher_review_loop_evidence.py) — Dispatcher tests for retryable merge and cleanup evidence of the review loop (issue #348). (281 lines)
