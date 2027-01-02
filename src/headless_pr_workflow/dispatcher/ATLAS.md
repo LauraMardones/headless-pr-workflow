@@ -19,7 +19,7 @@ Detailed maps of the dispatcher:
 - [`cli.py`](cli.py) — ``hpw dispatcher <block> <operation> ...`` (ADR-014 → Decision → 2). (258 lines)
 - [`cli_common.py`](cli_common.py) — Names the ``hpw dispatcher`` CLI files share: the argument patterns, the block list, (58 lines)
 - [`cli_parser.py`](cli_parser.py) — The ``hpw dispatcher`` argument parser: every block, its operations and their arguments. (452 lines)
-- [`cli_run.py`](cli_run.py) — The ``hpw dispatcher`` block runners that ``cli.main`` calls: each reads its input, (455 lines)
+- [`cli_run.py`](cli_run.py) — The ``hpw dispatcher`` block runners that ``cli.main`` calls: each reads its input, (459 lines)
 - [`cli_validate.py`](cli_validate.py) — The ``hpw dispatcher`` argument checks that run after parsing and raise ``InvalidArguments``. (205 lines)
 - [`codex_allowance.py`](codex_allowance.py) — The Codex allowance reader and its hook (issue #639, Feature #697). (313 lines)
 - [`codex_reserve.py`](codex_reserve.py) — The Codex worker's eligibility command (issue #542, ADR-012 → Codex Plus amendment). (305 lines)

@@ -439,12 +439,16 @@ def _run_session_slot(args: argparse.Namespace) -> int:
     """``session-slot take|release|status`` (#1230): the refusal or error line on stderr; JSON on stdout with ``--json``."""
 
     pid = args.pid or os.getppid()
-    if args.operation == "take":
-        result = session_slots.take(args.kind, args.number, pid, os.environ, lane=args.lane)
-    elif args.operation == "release":
-        result = session_slots.release(args.lane, pid, os.environ, kind=args.kind)
-    else:
-        result = session_slots.status(os.environ)
+    try:
+        if args.operation == "take":
+            result = session_slots.take(args.kind, args.number, pid, os.environ, lane=args.lane)
+        elif args.operation == "release":
+            result = session_slots.release(args.lane, pid, os.environ, kind=args.kind)
+        else:
+            result = session_slots.status(os.environ)
+    except Exception as exc:  # noqa: BLE001 - exit 1 means a refusal, so an unexpected failure is exit 2
+        result = session_slots.SlotResult(args.operation, "unreadable", kind=getattr(args, "kind", ""),
+                                          number=getattr(args, "number", 0), error=f"unexpected {type(exc).__name__}: {exc}")
     if args.json:
         print(json.dumps(result.to_dict(), separators=(", ", ": ")))
     elif args.operation == "status":

@@ -219,6 +219,15 @@ def test_the_cli_prints_json_with_the_held_slots(env, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["reason"] == "unknown-kind"
 
 
+def test_an_unexpected_failure_is_exit_2_never_a_refusal(env, monkeypatch, capsys):
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(session_slots, "take", lambda *a, **k: 1 / 0)
+
+    assert main(["session-slot", "take", "--kind", "review", "--number", "5"]) == 2
+    assert "[SESSION SLOT ERROR] review #5: unexpected ZeroDivisionError" in capsys.readouterr().err
+
+
 # ── through scripts/dispatcher-invoke.sh ────────────────────────────────────
 
 
