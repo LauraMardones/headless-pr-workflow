@@ -12,6 +12,38 @@
 # <state-dir>/turn-hook.log, which the dispatcher prints after the session ends, as does each "[TURN HOOK] message
 # sent at turn <n>" and "[TURN HOOK] later-limit message sent at turn <n>" line. When turn-hook.log cannot be
 # written, the line goes to stderr and, as "[TURN HOOK] log not writable: <line>", to <state-dir>/turn-hook.failed.
+#
+#   turn-count-hook.sh --log <state-dir>
+#
+# What claude_turn_hook_log (scripts/lib/claude-session.sh) prints after the session: turn-hook.log and
+# turn-hook.failed and, for a session that reached the hand-off point, the path it took: "[TURN HOOK] path:
+# closing-steps" when the last handoff it generated in <state-dir>/stream.jsonl says --next review, "hand-off" for
+# --next implementation, "unknown" for neither or for an unreadable stream. Always exits 0.
+
+print_log() {
+    local lines="" next
+    if [[ -f "$1/turn-hook.log" ]]; then
+        lines=$(cat "$1/turn-hook.log" 2>/dev/null) || lines="[TURN HOOK] turn-hook.log unreadable"
+    fi
+    [[ -f "$1/turn-hook.failed" ]] && lines+=$'\n'"$(cat "$1/turn-hook.failed" 2>/dev/null)"
+    lines="${lines#$'\n'}"
+    [[ -n "$lines" ]] && printf '%s\n' "$lines"
+    [[ "$lines" == *"message sent at turn "* ]] || return 0
+    if [[ ! -r "$1/stream.jsonl" ]]; then
+        printf '%s\n' "[TURN HOOK] stream.jsonl unreadable; path unknown" "[TURN HOOK] path: unknown"
+        return 0
+    fi
+    next=$(jq -rR 'fromjson? | objects | select(.type == "assistant") | .message.content[]?
+                   | select(.type? == "tool_use") | .input.command? | strings' "$1/stream.jsonl" 2>/dev/null \
+        | grep -oE 'session-summary\.sh[^|;&]*--next[ =]+(review|implementation)' | tail -n 1)
+    case "$next" in
+        *review) printf '%s\n' "[TURN HOOK] path: closing-steps" ;;
+        *implementation) printf '%s\n' "[TURN HOOK] path: hand-off" ;;
+        *) printf '%s\n' "[TURN HOOK] path: unknown" ;;
+    esac
+}
+
+if [[ "${1:-}" == --log ]]; then print_log "${2:-}" || true; exit 0; fi
 
 limit="${1:-}" handoff="${2:-}" later="${3:-}" dir="${4:-}"
 

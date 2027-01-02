@@ -49,13 +49,9 @@ claude_scrubbed_exec() {
 
 #   claude_turn_hook_args <work-dir> <slash-command> <limit> <handoff>
 #       For an /implement session (issue #1059) writes <work-dir>/turn-settings.json, which runs
-#       scripts/lib/turn-count-hook.sh after every tool call (PostToolUse and PostToolUseFailure), and prints
-#       "--settings <file>"; prints nothing for any other session. The hook also gets the later limit (issue #1237),
-#       seven eighths of <limit> rounded down, so the story branch cannot move it.
-#   claude_turn_hook_log <work-dir>
-#       Prints the hook's [TURN HOOK] lines and, for a session that reached the hand-off point, the path it took:
-#       "[TURN HOOK] path: closing-steps" when the last handoff it generated in <work-dir>/stream.jsonl says
-#       --next review, "hand-off" for --next implementation, "unknown" for neither. Always returns 0.
+#       scripts/lib/turn-count-hook.sh after every tool call (PostToolUse and PostToolUseFailure) with the later limit
+#       (#1237), seven eighths of <limit>, and prints "--settings <file>"; prints nothing for any other session.
+#       claude_turn_hook_log <work-dir> prints the hook's [TURN HOOK] lines and path line (turn-count-hook.sh --log).
 claude_turn_hook_args() {
     [[ "$2" == implement ]] || return 0
     local hook cmd later=""
@@ -67,27 +63,7 @@ claude_turn_hook_args() {
 }
 
 claude_turn_hook_log() {
-    local lines="" next
-    if [[ -f "$1/turn-hook.log" ]]; then
-        lines=$(cat "$1/turn-hook.log" 2>/dev/null) || lines="[TURN HOOK] turn-hook.log unreadable"
-    fi
-    [[ -f "$1/turn-hook.failed" ]] && lines+=$'\n'"$(cat "$1/turn-hook.failed" 2>/dev/null)"
-    lines="${lines#$'\n'}"
-    [[ -n "$lines" ]] && printf '%s\n' "$lines"
-    [[ "$lines" == *"message sent at turn "* ]] || return 0
-    if [[ ! -r "$1/stream.jsonl" ]]; then
-        printf '%s\n' "[TURN HOOK] stream.jsonl unreadable; path unknown" "[TURN HOOK] path: unknown"
-        return 0
-    fi
-    next=$(jq -rR 'fromjson? | objects | select(.type == "assistant") | .message.content[]?
-                   | select(.type? == "tool_use") | .input.command? | strings' "$1/stream.jsonl" 2>/dev/null \
-        | grep -oE 'session-summary\.sh[^|;&]*--next[ =]+(review|implementation)' | tail -n 1)
-    case "$next" in
-        *review) printf '%s\n' "[TURN HOOK] path: closing-steps" ;;
-        *implementation) printf '%s\n' "[TURN HOOK] path: hand-off" ;;
-        *) printf '%s\n' "[TURN HOOK] path: unknown" ;;
-    esac
-    return 0
+    bash "$(dirname "${BASH_SOURCE[0]}")/turn-count-hook.sh" --log "$1"; return 0
 }
 
 #   claude_limit_stop <events.jsonl>
