@@ -538,3 +538,56 @@ def test_754_the_shims_hold_no_copy_of_the_rule():
         assert "cleanup_retry " in func
         assert "Command: cleanup" not in func and "action=evidence-pending" not in func and "bot_comments_json" not in func
     assert "labels=$EVIDENCE_PENDING_LABEL_PATH" not in INVOKE
+
+
+# ── the PO's merge hold (#1225, AC 5) ─────────────────────────────────────────
+
+HOLD_LINE = f"Merge hold: #1202 since 2027-01-02T08:00:00Z; PR #{PR} was not merged."
+
+
+def hold_merges(d, held=True):
+    """The merge script exits 4 with its ``Merge hold:`` line while ``held``, and merges again once released."""
+    d.fail("merge", failing=held, exit_code=4)
+    hook = d.mock / "on_merge.sh"
+    hook.write_text(f"echo '{HOLD_LINE}' >&2\n", encoding="utf-8") if held else hook.unlink(missing_ok=True)
+
+
+def test_1225_ac5_a_held_pr_stays_unmerged_while_the_run_goes_on_and_merges_after_the_release(tmp_path):
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "Mergeable")
+    d.add_pr(PR, STORY)
+    d.add_story(STORY + 1, "Ready")
+    d.schedule(("implement", STORY + 1))
+    d.on_session("implement", f"""
+jq '. + [{{"number": {PR + 1}, "state": "open", "draft": false, "merged_at": null, "body": "Closes #{STORY + 1}",
+  "head": {{"sha": "{"b" * 40}", "ref": "claude/issue-{STORY + 1}-x"}}}}]' "$MOCK_DIR/pulls.json" > "$MOCK_DIR/p.tmp" \
+  && mv "$MOCK_DIR/p.tmp" "$MOCK_DIR/pulls.json"
+""")
+    hold_merges(d)
+    proc = d.run()
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"[MERGE HOLD] PR #{PR} held by #1202 since 2027-01-02T08:00:00Z" in proc.stdout
+    assert d.phases == [f"merge {PR}"]  # no cleanup, nothing merged
+    assert any(f"#{STORY + 1}" in s or str(STORY + 1) in s for s in d.sessions), d.sessions  # the run went on
+    assert [b for b in d.posted(STORY) if "## Blocked Declaration" in b] == []
+    assert not any("merge-attempt" in b or "evidence" in b for b in d.posted(STORY) + d.posted(PR))
+    assert d.status(STORY) == "Mergeable"
+    # The next run's merge pass reads the hold again; after the PO removed the label it merges and cleans up.
+    hold_merges(d)
+    assert d.resume().returncode == 0 and d.phases == [f"merge {PR}", f"merge {PR}"]
+    hold_merges(d, held=False)
+    proc = d.resume()
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert d.phases == [f"merge {PR}", f"merge {PR}", f"merge {PR}", f"cleanup {STORY}"]
+    assert [b for b in d.posted(STORY) if "## Blocked Declaration" in b] == []
+
+
+def test_1225_ac5_exit_4_with_no_rule_answer_is_still_held_without_a_blocker(tmp_path):
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "Mergeable")
+    d.add_pr(PR, STORY)
+    hold_merges(d)
+    proc = d.resume(env=hpw_failing(d, "merge"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert f"[MERGE HOLD] PR #{PR} held: the hold could not be read" in proc.stdout
+    assert d.phases == [f"merge {PR}"] and d.posted(STORY) == []

@@ -146,6 +146,9 @@ def build_parser() -> argparse.ArgumentParser:
     ms_owner.add_argument("--log-prefix", default="")
     ms_documents = merge_step_ops.add_parser("decision-documents", add_help=False)  # the one rule (#1125)
     ms_documents.add_argument("--input", default="-")  # the changed paths, one per line; "-" reads stdin
+    ms_hold = merge_step_ops.add_parser("hold", add_help=False)  # the PO's merge hold (#1225), read live
+    ms_hold.add_argument("--repo", required=True)
+    ms_hold.add_argument("--json", action="store_true")  # accepted: the answer is always one JSON line
 
     # The cleanup outcome and the cleanup retry (#754).
     cleanup_block = blocks.add_parser("cleanup-retry", add_help=False)
