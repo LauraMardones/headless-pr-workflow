@@ -49,7 +49,7 @@ def parse_since(since: Any) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
-def is_due(outcome: str, hold: tuple[str, str], at: datetime) -> bool:
+def reminder_due(outcome: str, hold: tuple[str, str], at: datetime) -> bool:
     """The due rule: a ``held`` outcome whose hold names an issue and a ``since`` at least 4 hours before ``at``."""
 
     issue, since = (list(hold or ()) + ["", ""])[:2]
@@ -58,7 +58,7 @@ def is_due(outcome: str, hold: tuple[str, str], at: datetime) -> bool:
 
 
 def next_step(issue: int) -> str:
-    """The reminder's next step from the shared renderer, without its ``Next step: `` label."""
+    """The reminder's next step from the shared renderer, without its label."""
 
     return render_next_step(COMMAND, issue, GITHUB_REPLY, THEN).removeprefix(f"{LABEL}: ")
 
@@ -91,7 +91,7 @@ def remind(gateway: Gateway, repo: str, pr: int, outcome: str, hold: tuple[str, 
     """Register the reminder when it is due; ``True`` only when it was registered. Never raises for a failed read."""
 
     at = at or now()
-    if dry_run or not repo or not is_due(outcome, hold, at):
+    if dry_run or not repo or not reminder_due(outcome, hold, at):
         return False
     issue, since = int(hold[0]), hold[1]
     try:
@@ -101,4 +101,4 @@ def remind(gateway: Gateway, repo: str, pr: int, outcome: str, hold: tuple[str, 
     return register(repo, issue, since, context(repo, issue, title, since, [pr], at))
 
 
-__all__ = ["EVENT", "REMINDER_AFTER", "context", "is_due", "next_step", "now", "parse_since", "register", "remind"]
+__all__ = ["EVENT", "REMINDER_AFTER", "context", "reminder_due", "next_step", "now", "parse_since", "register", "remind"]

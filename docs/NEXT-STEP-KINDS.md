@@ -84,6 +84,7 @@ The Concerns column is `yes` when the kind concerns an issue or PR, so its next 
 | slack-placement-list | slack:placement_list | `scripts/slack-notify.sh` | #1162 | yes | converted | ``Next step: reply `#<n>: Decision <letter>` on #538 on GitHub; then the dispatcher's next cycle posts a Placement answer on each issue you named.`` |
 | slack-catch-all-overdue | slack:catch_all_overdue | `scripts/slack-notify.sh` | #912 | yes | converted | ``Next step: reply `#<n>: Decision <letter>` on #538 on GitHub; then the dispatcher's next cycle posts a Placement answer on each issue you named.`` |
 | slack-placement-list-missed | slack:placement_list_missed | `scripts/slack-notify.sh` | #912 | yes | converted | ``Next step: reply `/unblock` on #971 on GitHub; then the dispatcher's next run starts /refine 971.`` |
+| slack-merge-hold-reminder | slack:merge_hold_reminder | `scripts/slack-notify.sh` | #1202 | yes | converted | ``Next step: reply `remove the merge-hold label` on #1202 on GitHub; then the dispatcher's next merge pass merges the held PR.`` |
 | slack-dispatch-trigger-stopped | slack:dispatch_trigger_stopped | `scripts/slack-notify.sh` | #591 | no | converted | ``Next step: run `gh run list --workflow dispatcher.yml --branch main --event workflow_dispatch --limit 5` in a terminal; then you see whether the trigger runs; if not, fix the GitHub setting or token named in the link and the alert clears once a newer dispatched run exists.`` |
 
 ## Not in scope
