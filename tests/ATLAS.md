@@ -211,7 +211,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_project_status_board_doc.py`](test_project_status_board_doc.py) — ``docs/PROJECT-STATUS.md`` and ``docs/ADAPTERS.md`` describe the board as a display of facts (issue #479). (134 lines)
 - [`test_project_status_decision_blocker_doc.py`](test_project_status_decision_blocker_doc.py) — Content assertions for the decision-blocker resume contract in (147 lines)
 - [`test_project_token_scope_docs.py`](test_project_token_scope_docs.py) — The scopes of `PROJECT_TOKEN` are listed in one place and everything else points to it (issue #329). (167 lines)
-- [`test_pytest_sharding.py`](test_pytest_sharding.py) — Tests of the pytest sharding in conftest.py (parts are disjoint and cover everything) and of the CI workflow that runs the parts. (67 lines)
+- [`test_pytest_sharding.py`](test_pytest_sharding.py) — Tests of the pytest sharding in conftest.py (parts are disjoint and cover everything) and of the CI workflow that runs the parts. (82 lines)
 - [`test_re_review_needed.py`](test_re_review_needed.py) — Tests of the re-review-needed check: whether the latest review still covers the current head. (143 lines)
 - [`test_re_review_needed_cli.py`](test_re_review_needed_cli.py) — Tests of the ``hpw re-review-needed`` subcommand: its catalog entry, JSON output and exit code. (134 lines)
 - [`test_refine_check.py`](test_refine_check.py) — refine-check tests for the story, task, bug, spec and feature rules and the CLI. Shared fixtures and helpers live (513 lines)
