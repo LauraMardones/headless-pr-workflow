@@ -26,7 +26,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Mapping, TextIO
@@ -155,10 +154,12 @@ def interval_seconds(env: Mapping[str, str]) -> tuple[int, str]:
                                           f"or more; using {DEFAULT_INTERVAL_SECONDS}")  # fmt: skip
 
 
-def log_path(env: Mapping[str, str]) -> Path:
-    """``$RUNNER_TEMP/short-lane/<run id>.log``; the system temp folder and ``local`` outside Actions."""
+def log_path(env: Mapping[str, str]) -> Path | None:
+    """``$RUNNER_TEMP/short-lane/<run id>.log`` (``local`` without a run id); ``None`` outside Actions (no ``RUNNER_TEMP``)."""
 
-    base = env.get("RUNNER_TEMP") or tempfile.gettempdir()
+    base = env.get("RUNNER_TEMP")
+    if not base:
+        return None
     run_id = re.sub(r"[^A-Za-z0-9_.-]", "_", env.get("GITHUB_RUN_ID") or "local")
     return Path(base) / "short-lane" / f"{run_id}.log"
 
@@ -166,11 +167,14 @@ def log_path(env: Mapping[str, str]) -> Path:
 class _Log:
     """Writes each lane line to the run log (``out``) and to the lane's own log file."""
 
-    def __init__(self, path: Path, out: TextIO) -> None:
+    def __init__(self, path: Path | None, out: TextIO) -> None:
         self.out = out
+        self.file: TextIO | None = None
+        if path is None:
+            return  # outside Actions the run log keeps the lines
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            self.file: TextIO | None = path.open("a", encoding="utf-8")
+            self.file = path.open("a", encoding="utf-8")
         except OSError as exc:
             self.file = None
             self.emit(line(f"the lane's log file {path} could not be opened ({exc}); the run log keeps the lines"))

@@ -2562,7 +2562,7 @@ $marker" || echo "Warning: could not record the /review attempt for PR #$pr_numb
 # held back by the next one (issue #349).
 run_resume_pass() {
     local rows row cmd args
-    $SHORT_LANE_PASS || retry_pending_cleanup_summaries
+    ${SHORT_LANE_PASS:-false} || retry_pending_cleanup_summaries
     # Steps come from pull request facts, never a board status (#475); a failed read starts no in-flight session.
     if ! inflight_prepare || ! inflight_compute; then
         echo "${LOG_PREFIX}[RESUME SKIP] the work in flight could not be read; no in-flight session in this run" >&2
@@ -2570,16 +2570,16 @@ run_resume_pass() {
     fi
     # One loop over the plan's rows in its order: merge, finish, fix rounds, continued drafts, hand-offs, review (#774);
     # the short lane's pass (#1221) takes the merge and finish rows only, each behind a live read of the lane's rule.
-    mapfile -t rows < <(if $SHORT_LANE_PASS; then "$HPW_BIN" dispatcher short-lane rows --repo "$REPO" <<< "$INFLIGHT_JSON" | jq -c '.rows[]?'; else jq -c '.resume[]' <<< "$INFLIGHT_JSON"; fi)
+    mapfile -t rows < <(if ${SHORT_LANE_PASS:-false}; then "$HPW_BIN" dispatcher short-lane rows --repo "$REPO" <<< "$INFLIGHT_JSON" | jq -c '.rows[]?'; else jq -c '.resume[]' <<< "$INFLIGHT_JSON"; fi)
     for row in ${rows[@]+"${rows[@]}"}; do
         cmd=$(jq -r '.command' <<< "$row") && mapfile -t args < <(jq -r '.args[]' <<< "$row")
-        ! $SHORT_LANE_PASS || "$HPW_BIN" dispatcher short-lane enabled --repo "$REPO" --row "$row" --line || return 0
+        ! ${SHORT_LANE_PASS:-false} || "$HPW_BIN" dispatcher short-lane enabled --repo "$REPO" --row "$row" --line || return 0
         [[ "$cmd" == resume_* ]] && declare -F "$cmd" >/dev/null || { echo "Warning: no resume step '$cmd'" >&2; continue; }
         "$cmd" "$(jq -r '.number' <<< "$row")" ${args[@]+"${args[@]}"}
         drain_actionable_events
     done
     # Last: every /merge of this run is done, so each round starts from the newest main (issue #409).
-    $SHORT_LANE_PASS || run_conflict_rounds
+    ${SHORT_LANE_PASS:-false} || run_conflict_rounds
 }
 
 REQUESTED_ISSUE="$ISSUE_NUMBER"
