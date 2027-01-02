@@ -182,6 +182,59 @@ def test_ac3_the_runs_start_checks_still_refuse_while_the_lane_runs(tmp_path, en
     assert d.usage_count == 1  # the daily count holds the one session, none of the lane
 
 
+def at_work_during_session(d: Dispatcher, issue: int, pr: int, body: str = "") -> None:
+    """Story ``issue`` gets a draft PR ``pr`` that holds a WIP place while the session runs (before READY_PR is ready)."""
+
+    d.add_session_at_work(issue, pr, body=body)
+    pulls = d._read("pulls.json")
+    entry = next(p for p in pulls if p["number"] == pr)
+    d._write("pulls.json", [p for p in pulls if p["number"] != pr])
+    d.on_session("implement", f"jq --argjson pr '{json.dumps(entry)}' '. + [$pr]' \"$MOCK_DIR/pulls.json\" "
+                              f"> \"$MOCK_DIR/p.tmp\" && mv \"$MOCK_DIR/p.tmp\" \"$MOCK_DIR/pulls.json\"\n" + ready_script())
+
+
+FILES = "## Files affected\n- `scripts/x.sh`\n"
+
+
+@pytest.mark.parametrize("check", ["file-overlap", "story-limit"])
+def test_ac3_the_invoke_pre_flight_still_refuses_a_start_while_the_lane_runs(tmp_path, check):
+    d = lane_world(tmp_path)
+    d.add_story(701, "Ready to implement", body=FILES)
+    if check == "file-overlap":
+        d.add_session_at_work(800, 980, body=FILES)  # owns scripts/x.sh before the run; #700 declares no files
+    else:
+        at_work_during_session(d, 800, 980)  # with WIP limit 1, #701 finds the limit reached after the session
+    release_on(d, "cleanup")
+    d.schedule(("implement", STORY), ("implement", 701), ("idle",))
+
+    limit = {"WIP_LIMIT_IMPLEMENTATION": "1"} if check == "story-limit" else {}
+    proc = d.run(env={**lane_env(tmp_path), **limit})
+
+    out = proc.stdout + proc.stderr
+    assert d.phases == ["merge 960", "cleanup 600"], out
+    assert d.sessions == [f"implement {STORY}"], out  # the check refused 701; the lane started no story
+    assert ("FAIL: File overlap detected" if check == "file-overlap" else "FAIL: WIP limit reached") in out
+    assert d.usage_count == 1  # the daily count holds the one session, none of the lane
+
+
+def test_ac3_the_dependency_check_still_refuses_a_start_while_the_lane_runs(tmp_path):
+    from tests.test_dispatcher_scheduler import deps, epic, feature, issue
+
+    d = lane_world(tmp_path)
+    d.add_story(701, "Ready to implement")
+    release_on(d, "cleanup")
+    waiting = {**issue(701, parent=10, ready=False, reasons=["blocked-by #900"]), "dependencies": deps(900)}
+    d.schedule_from_facts({"result": "read", "epics": [epic(10)], "issues": [feature(20), waiting]})
+
+    proc = run_story(d, tmp_path)  # after #700, the real scheduler rule decides on #701
+
+    out = proc.stdout + proc.stderr
+    assert d.phases == ["merge 960", "cleanup 600"], out
+    assert d.sessions == [f"implement {STORY}"], out  # #701 waits for its open dependency; the lane started none
+    assert "[SCHEDULER] idle" in out
+    assert d.usage_count == 1
+
+
 def test_ac4_a_pr_the_lane_merged_is_not_merged_again_by_the_resume_pass_after_the_session(tmp_path):
     d = lane_world(tmp_path)
     release_on(d, "cleanup")

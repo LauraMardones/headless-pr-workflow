@@ -343,10 +343,11 @@ def _run_start(tmp_path: Path, hpw_rc: int, command: str = "implement", fix: str
 def test_dispatcher_writes_the_trial_record_before_the_implement_session(tmp_path: Path) -> None:
     rc, events, _err = _run_start(tmp_path, 0)
     lines = events.splitlines()
-    assert rc == 0 and len(lines) == 2
+    assert rc == 0 and len(lines) == 3
     assert lines[0] == ("record dispatcher trial record --repo owner/repo --story 811 --round first "
                         "--turns 60 --wallclock 10800 --allowance start")
     assert lines[1] == "session implement"
+    assert lines[2].startswith("record dispatcher short-lane stop ")  # the short lane beside /implement (#1221)
 
 
 @needs_tools

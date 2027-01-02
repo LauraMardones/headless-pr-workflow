@@ -459,7 +459,8 @@ def test_754_issue_and_scheduled_runs_reach_the_cleanup_outcome_through_the_resu
     assert (rc, phases) == (0, [f"cleanup {STORY}"])
     assert ("evidence:pending" in labels, counted) == ((True, 0) if case == "pending-copy" else (False, 1))
     assert len(re.findall(r"if ! cleanup_evidence_recorded ", INVOKE)) == 1  # one caller: finish_story
-    assert len(re.findall(r"^\s+retry_pending_cleanup_summaries$", INVOKE, re.M)) == 1  # one caller: the resume pass
+    assert len(re.findall(r"^\s+\$\{SHORT_LANE_PASS:-false\} \|\| retry_pending_cleanup_summaries$", INVOKE,
+                          re.M)) == 1  # one caller: the resume pass, not the short lane's pass (#1221)
 
 
 def test_754_an_unreadable_cleanup_outcome_counts_the_failure(tmp_path):
