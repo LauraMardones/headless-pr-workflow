@@ -108,6 +108,14 @@ if [[ "$1 $2" == "dispatcher catch-all-age" ]]; then
     cat "$here/age.json"
     exit 0
 fi
+if [[ "$1 $2 $3" == "dispatcher merge-step hold" ]]; then
+    # Issue #1226: the resolution read of merge_hold_reminder; $T/hold.json is its answer, $T/hold-fail makes it fail.
+    here="$(cd "$(dirname "$0")/.." && pwd)"
+    echo "$*" >> "$here/hold.calls"
+    [[ -e "$here/hold-fail" ]] && exit 3
+    cat "$here/hold.json"
+    exit 0
+fi
 [[ "$1 $2 $3" == "dispatcher write comment" ]] || { echo "fake hpw: unsupported: $*" >&2; exit 2; }
 shift 3
 repo="" number="" file=""
@@ -649,6 +657,78 @@ test_a_grouped_event_without_rows_stays_and_one_read_serves_every_record() {
     check "catch_all_overdue: one age read for four records" $(( $(age_calls) == 1 ? 0 : 1 ))
 }
 
+# merge_hold_reminder (issue #1226): dropped when one `merge-step hold` read per run is clear or names no hold with the
+# record's issue and <since>; kept while the same hold stands, also on a closed issue, and on any unreadable read.
+reg_hold() {  # reg_hold <issue> <since>
+    retry register --repo o/r --event merge_hold_reminder --issue "$1" --since "$2" --context '{"issue":'"$1"',"prs":[77]}'
+}
+hold_json() {  # hold_json <result> [<issue> <since>]: the answer of the real block (merge_hold.read_hold)
+    if [[ "$1" == held ]]; then
+        printf '{"ok": true, "block": "merge-step", "operation": "hold", "result": "held", "issue": %s, "since": "%s", "holds": [{"issue": %s, "since": "%s"}], "error": null}\n' "$2" "$3" "$2" "$3"
+    else
+        printf '{"ok": true, "block": "merge-step", "operation": "hold", "result": "%s", "issue": null, "since": null, "holds": [], "error": null}\n' "$1"
+    fi > "$T/hold.json"
+}
+hold_calls() { [[ -e "$T/hold.calls" ]] && wc -l < "$T/hold.calls" || echo 0; }
+SINCE_A=2027-01-02T08:00:00Z
+
+test_merge_hold_reminder_is_sent_once_while_the_same_hold_stands() {
+    setup
+    reg_hold 1202 "$SINCE_A"; reg_hold 1202 "$SINCE_A"
+    hold_json held 1202 "$SINCE_A"
+    retry run --repo o/r; retry run --repo o/r
+    check "merge_hold_reminder: a repeated register keeps one record" $(( $(wc -l < "$(STATE)") == 1 ? 0 : 1 ))
+    check "merge_hold_reminder: same since, kept and sent once over two runs" $(( $(slack_count) == 1 ? 0 : 1 ))
+    check "merge_hold_reminder: one hold read per run" $(( $(hold_calls) == 2 && $(grep -c -- '--json' "$T/hold.calls") == 2 ? 0 : 1 ))
+    hold_json clear
+    retry run --repo o/r
+    check "merge_hold_reminder: label removed (clear), dropped" $(( $(wc -l < "$(STATE)") == 0 ? 0 : 1 ))
+    check "merge_hold_reminder: the label is never written" $(( $(cat "$T/gh/posts.log" 2>/dev/null | wc -l) == 0 ? 0 : 1 ))
+}
+
+test_merge_hold_reminder_of_an_older_label_is_dropped_when_the_label_is_added_again() {
+    setup
+    reg_hold 1202 "$SINCE_A"; reg_hold 1202 2027-01-02T13:00:00Z
+    hold_json held 1202 2027-01-02T13:00:00Z
+    retry run --repo o/r
+    check "merge_hold_reminder: re-added label, old record dropped, new one kept" \
+        $(( $(wc -l < "$(STATE)") == 1 && $(grep -c '13:00:00Z' "$(STATE)") == 1 ? 0 : 1 ))
+    hold_json held 5 "$SINCE_A"
+    retry run --repo o/r
+    check "merge_hold_reminder: a hold on another issue does not keep it" $(( $(wc -l < "$(STATE)") == 0 ? 0 : 1 ))
+}
+
+test_merge_hold_reminder_on_a_closed_issue_is_kept_while_the_hold_stands() {
+    setup
+    reg_hold 1202 "$SINCE_A"
+    echo closed > "$T/gh/state_1202"; hold_json held 1202 "$SINCE_A"
+    retry run --repo o/r
+    check "merge_hold_reminder: closed holding issue, kept and sent" $(( $(wc -l < "$(STATE)") == 1 && $(slack_count) == 1 ? 0 : 1 ))
+}
+
+test_merge_hold_reminder_stays_on_an_unreadable_hold_read() {
+    local answer
+    for answer in unreadable unknown 'not json' fail; do
+        setup
+        reg_hold 1202 "$SINCE_A"
+        case "$answer" in
+            fail) touch "$T/hold-fail" ;;
+            unreadable) hold_json unreadable ;;
+            unknown) hold_json held 1202 unknown ;;
+            *) echo "$answer" > "$T/hold.json" ;;
+        esac
+        retry run --repo o/r
+        check "merge_hold_reminder: '$answer' leaves it queued" $(( $(wc -l < "$(STATE)") == 1 ? 0 : 1 ))
+    done
+}
+
+test_no_hold_read_without_a_merge_hold_reminder_event() {
+    setup
+    reg_decision 7 2026-10-14T10:00:00Z
+    retry run --repo o/r
+    check "no merge_hold_reminder record: no hold read" $(( $(hold_calls) == 0 ? 0 : 1 ))
+}
+
 test_fail_then_succeed_delivers_once
 test_delivered_event_not_resent_when_registered_again
 test_closure_events_retried
@@ -687,6 +767,11 @@ test_no_age_read_without_a_catch_all_wait_event
 test_grouped_events_stay_while_one_row_is_listed_and_drop_when_none_is
 test_grouped_events_stay_on_an_unreadable_answer_or_row
 test_a_grouped_event_without_rows_stays_and_one_read_serves_every_record
+test_merge_hold_reminder_is_sent_once_while_the_same_hold_stands
+test_merge_hold_reminder_of_an_older_label_is_dropped_when_the_label_is_added_again
+test_merge_hold_reminder_on_a_closed_issue_is_kept_while_the_hold_stands
+test_merge_hold_reminder_stays_on_an_unreadable_hold_read
+test_no_hold_read_without_a_merge_hold_reminder_event
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
