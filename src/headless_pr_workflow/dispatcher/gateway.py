@@ -221,6 +221,8 @@ class Gateway(Protocol):
 
     def pr_draft_events(self, number: int) -> list[dict[str, Any]]: ...
 
+    def issue_label_events(self, number: int) -> list[dict[str, Any]]: ...
+
     def check_runs(self, sha: str) -> dict[str, Any]: ...
 
 
@@ -688,6 +690,22 @@ class GhGateway:
             {"event": event["event"], "created_at": str(event.get("created_at") or "")}
             for event in self._pages(step, output, what="issue events")
             if event.get("event") in ("ready_for_review", "convert_to_draft")
+        ]
+
+    def issue_label_events(self, number: int) -> list[dict[str, Any]]:
+        """The ``labeled`` and ``unlabeled`` events of issue ``number`` (all pages; the merge hold, issue #1225).
+
+        Each as ``{"event", "label", "created_at"}`` with ``label`` the label's name, in the order of the issue events
+        API (oldest first).
+        """
+
+        step = f"read label events of #{number}"
+        output = self._run(step, ["api", "--paginate", f"repos/{self.repo}/issues/{number}/events?per_page=100"])
+        return [
+            {"event": event["event"], "label": str((event.get("label") or {}).get("name") or ""),
+             "created_at": str(event.get("created_at") or "")}
+            for event in self._pages(step, output, what="issue events")
+            if event.get("event") in ("labeled", "unlabeled")
         ]
 
     def check_runs(self, sha: str) -> dict[str, Any]:

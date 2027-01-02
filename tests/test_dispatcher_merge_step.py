@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -511,3 +512,85 @@ def test_778_the_blocker_rule_has_one_python_owner_and_a_bash_copy_fails_the_gua
     inventory = (ROOT / "docs" / "DISPATCHER-DECISIONS.md").read_text(encoding="utf-8")
     row = next(line for line in inventory.splitlines() if line.startswith("| `merge_step_blocker` |"))
     assert "`src/headless_pr_workflow/dispatcher/merge_step.py` (owner)" in row
+
+
+# ── the PO's merge hold (#1225, AC 3 and AC 4) ────────────────────────────────
+
+
+@pytest.mark.parametrize("facts, outcome", [
+    ({"merge_rc": 4, "merged": False}, "held"),
+    ({"merge_rc": 4, "merged": None}, "held"),
+    ({"merge_rc": 4, "merged": True, "confirmation_pending": True}, "confirmation_retry"),  # a recorded merge wins
+    ({"merge_rc": 0}, "merged"),
+    ({"merge_rc": 1, "merged": False}, "merge_blocker"),
+    ({"merge_rc": 3, "merged": False}, "decision_documents"),
+])
+def test_1225_ac3_exit_4_is_held_and_other_codes_keep_their_outcomes(facts, outcome):
+    assert "held" in merge_step.MERGE_OUTCOMES
+    assert decide_merge(facts) == {"outcome": outcome}
+
+
+def hold_stderr(tmp_path, text):
+    path = tmp_path / "merge.err"
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+@pytest.mark.parametrize("stderr, line", [
+    ("Merge hold: #1202 since 2027-01-02T08:00:00Z; PR #77 was not merged.\n",
+     "[MERGE HOLD] PR #77 held by #1202 since 2027-01-02T08:00:00Z"),
+    ("Merge hold: #1202 since unknown; PR #77 was not merged.\n", "[MERGE HOLD] PR #77 held by #1202 since unknown"),
+    ("Merge hold: unreadable; PR #77 was not merged.\n", "[MERGE HOLD] PR #77 held: the hold could not be read"),
+    ("", "[MERGE HOLD] PR #77 held: the hold could not be read"),
+])
+def test_1225_ac3_held_posts_one_line_and_no_blocker_count_or_marker(settings, capsys, tmp_path, stderr, line):
+    gw = Gateway(pr={"merged_at": None})
+    rc, out = run(gw, settings, capsys, "merge", "--repo", "o/r", "--pr", "77", "--merge-rc", "4", "--issue", "9",
+                  "--head", "a" * 40, "--files-from", hold_stderr(tmp_path, stderr), "--log-prefix", "[p] ")
+    assert (rc, out["outcome"]) == (0, "held")
+    assert out["post"] == {"log": [f"[p] {line}"], "error": [], "rc": 0, "blocker": None, "count_failure": None}
+    assert gw.calls == ["pr 77"]  # one read of the PR; nothing written
+
+
+def test_1225_ac3_the_hold_line_reads_only_the_merge_script_s_own_line(tmp_path):
+    assert merge_step.hold_line(hold_stderr(tmp_path, "x\nMerge hold: #3 since t; PR #1 was not merged.\n")) == ("3", "t")
+    assert merge_step.hold_line(hold_stderr(tmp_path, "Merge hold: unreadable; PR #1 was not merged.\n")) == ("", "")
+    assert merge_step.hold_line(str(tmp_path / "missing")) == ("", "")
+
+
+MERGE_EXECUTE = re.compile(r"merge-pr\b[^\n]*--execute|--execute[^\n]*merge-pr\b")
+MERGE_CALL = re.compile(r'"\$HPW_BIN" merge-pr\b[^\n]*--execute')
+
+
+def merge_execute_callers(scripts: Path) -> list[str]:
+    """The counted dispatcher shell files other than the merge script that call ``hpw merge-pr`` with --execute."""
+    from headless_pr_workflow.dispatcher.shell_size import counted_files
+
+    found = []
+    for path in counted_files(scripts):
+        name = path.relative_to(scripts).as_posix()
+        code = "\n".join(line for line in path.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("#"))
+        if name != "dispatcher-merge.sh" and MERGE_EXECUTE.search(code):
+            found.append(f"scripts/{name}")
+    return found
+
+
+def test_1225_ac4_only_the_merge_script_calls_merge_pr_execute_and_it_asks_the_hold_first():
+    scripts = ROOT / "scripts"
+    assert merge_execute_callers(scripts) == []
+    text = (scripts / "dispatcher-merge.sh").read_text(encoding="utf-8")
+    hold = text.find('"$HPW_BIN" dispatcher merge-step hold --repo "$REPO"')
+    merge = MERGE_CALL.search(text)
+    assert merge is not None and len(MERGE_CALL.findall(text)) == 1
+    assert 0 <= hold < merge.start(), "scripts/dispatcher-merge.sh must ask the merge hold before hpw merge-pr --execute"
+    assert text.find("python3 \"$MERGE_GATE_SCRIPT\"") < hold  # after the merge gate
+
+
+def test_1225_ac4_the_guard_names_another_file_that_merges(tmp_path):
+    scripts = tmp_path / "scripts"
+    (scripts / "lib").mkdir(parents=True)
+    (scripts / "dispatcher-merge.sh").write_text('"$HPW_BIN" merge-pr 1 --execute\n', encoding="utf-8")
+    (scripts / "dispatcher-fast.sh").write_text('# a comment: hpw merge-pr --execute\nsource "$SCRIPT_DIR/lib/m.sh"\n',
+                                                encoding="utf-8")  # fmt: skip
+    (scripts / "lib" / "m.sh").write_text('hpw merge-pr "$pr" --repo "$R" --execute\n', encoding="utf-8")
+    assert merge_execute_callers(scripts) == ["scripts/lib/m.sh"]
