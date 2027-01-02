@@ -32,6 +32,19 @@ def test_no_pass_after_a_skip_a_failure_or_in_a_dry_run(end, dry_run, reason):
     assert result.fields == {"repeat_pass": False, "reason": reason}
 
 
+def test_a_run_for_one_issue_repeats_no_pass(capsys):
+    result = in_flight.repeat_pass("finished", dry_run=False, scheduled=False)
+    assert result.fields == {"repeat_pass": False, "reason": "a run for one --issue repeats no pass"}
+    code, out = _cli(capsys, "--repo", "o/r", "--end", "finished", "--scheduled", "false")
+    assert (code, out["repeat_pass"]) == (0, False)
+
+
+def test_the_default_is_a_scheduled_run():
+    result = in_flight.repeat_pass("finished", dry_run=False)
+    assert result.result == "read"
+    assert result.fields == {"repeat_pass": False, "reason": reason}
+
+
 @pytest.mark.parametrize("end", ["", "Finished", "stopped"])
 def test_an_unknown_end_is_unreadable(end):
     result = in_flight.repeat_pass(end, dry_run=False)

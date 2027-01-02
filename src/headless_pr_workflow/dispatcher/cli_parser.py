@@ -211,6 +211,7 @@ def build_parser() -> argparse.ArgumentParser:
     i_repeat.add_argument("--repo", required=True)  # the run's repository, checked like plan's; nothing is read
     i_repeat.add_argument("--end", required=True)  # finished, skip or failed: how the run's last story ended
     i_repeat.add_argument("--dry-run", choices=("true", "false"), default="false")  # the run's DRY_RUN
+    i_repeat.add_argument("--scheduled", choices=("true", "false"), default="true")  # no --issue: the run's SCHEDULED
 
     conflict = blocks.add_parser("conflict-round", add_help=False)  # the conflict-round rule (#683)
     conflict_ops = conflict.add_subparsers(dest="operation", parser_class=_Parser)

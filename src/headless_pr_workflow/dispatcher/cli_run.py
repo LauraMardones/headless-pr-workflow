@@ -358,7 +358,8 @@ def _run_scheduler(args: argparse.Namespace, gateway: Gateway) -> int:
 
 def _run_in_flight(args: argparse.Namespace, settings: Settings, gateway: Gateway | None = None) -> int:
     if args.operation == "repeat-pass":  # no input: the two facts are flags (#1216)
-        return _emit(decide_repeat_pass(args.end, dry_run=args.dry_run == "true"))
+        return _emit(decide_repeat_pass(args.end, dry_run=args.dry_run == "true",
+                                        scheduled=args.scheduled == "true"))
     try:
         raw = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
         rows = json.loads(raw.decode("utf-8"))
