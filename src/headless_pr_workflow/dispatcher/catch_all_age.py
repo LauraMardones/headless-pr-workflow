@@ -14,8 +14,12 @@
 # their own: the issue's facts stop showing the wait. A read failure prints ``unreadable: <reason>`` and exits 0.
 # ``--queue`` (issue #1014, F16.3) also registers one ``catch_all_wait`` event for each item more than 120 hours old,
 # through ``scripts/dispatcher-notify-retry.sh register`` (key ``catch_all_wait:<issue>:<since>``, so a later run adds none);
-# an ``awaiting-delivery`` or ``missed-delivery`` item registers none. The comments of the Feature's issue are read once
-# per run and an issue's comments only when its facts show an open decision blocker, from GitHub at that moment.
+# an ``awaiting-delivery`` or ``missed-delivery`` item registers none, and neither does an ``unanswered`` row first
+# delivered by a weekly list (detail ``list <YYYY-Www> <url>``): the rows of one list get one ``catch_all_overdue`` event
+# instead (key ``catch_all_overdue:538:<list week>``, issue #1180, F19.3). One ``placement_list_missed`` event per ISO
+# week of the run names every ``missed-delivery`` row (key ``placement_list_missed:538:<YYYY-Www>``, F19.4). The comments
+# of the Feature's issue are read once per run and an issue's comments only when its facts show an open decision blocker,
+# from GitHub at that moment.
 
 from __future__ import annotations
 
@@ -29,10 +33,10 @@ from typing import Any
 
 from ..catch_all import CATCH_ALL_EPIC, CATCH_ALL_FEATURE
 from ..next_step import CLAUDE_CODE, CODEX, GITHUB_REPLY, LABEL, render as render_next_step
-from . import placement
+from . import placement, placement_step
 from .facts import read_facts
 from .gateway import Gateway, GatewayError
-from .notify import catch_all_wait_event
+from .notify import catch_all_overdue_event, catch_all_wait_event, placement_list_missed_event
 
 BLOCK = "catch-all-age"
 HEADER = "[CATCH-ALL AGE]"
@@ -41,6 +45,8 @@ BLOCKER_AFTER = timedelta(hours=120)
 MISSED_AFTER = timedelta(hours=168)
 UNSENT = ("awaiting-delivery", "missed-delivery")
 EVENT = "catch_all_wait"
+OVERDUE = "catch_all_overdue"
+MISSED = "placement_list_missed"
 RETRY_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "dispatcher-notify-retry.sh"
 
 
@@ -188,28 +194,58 @@ def next_step(item: dict[str, Any]) -> str:
     return step.removeprefix(f"{LABEL}: ")
 
 
-def queue(outcome: dict[str, Any], repo: str, *, dry_run: bool = False, now: datetime | None = None) -> None:
-    """Register one ``catch_all_wait`` event for each item more than 120 hours old; a failure only warns (the next cycle retries).
+def _list_week(item: dict[str, Any]) -> tuple[str, str] | None:
+    """``(week, list URL)`` of an ``unanswered`` row first delivered by a weekly list (detail ``list <YYYY-Www> <url>``)."""
 
-    An unsent row (``awaiting-delivery``, ``missed-delivery``) registers none.
+    parts = str(item.get("detail") or "").split(" ", 2)
+    if item["kind"] != "unanswered" or len(parts) != 3 or parts[0] != "list":
+        return None
+    return parts[1], parts[2]
+
+
+def _register(event: str, issue: int, since: str, context: dict[str, Any], repo: str, dry_run: bool) -> None:
+    argv = ["bash", str(RETRY_SCRIPT), "register", "--repo", repo, "--event", event, "--issue", str(issue),
+            "--since", since, "--context", json.dumps(context)]  # fmt: skip
+    if dry_run:
+        argv.append("--dry-run")
+    try:
+        ok = subprocess.run(argv, stdout=subprocess.DEVNULL, check=False).returncode == 0
+    except OSError:
+        ok = False
+    if not ok:
+        print(f"{HEADER} Warning: could not register {event}:{issue}:{since}", file=sys.stderr)
+
+
+def queue(outcome: dict[str, Any], repo: str, *, dry_run: bool = False, now: datetime | None = None) -> None:
+    """Register the events of the items more than 120 hours old; a failure only warns (the next cycle retries).
+
+    One ``catch_all_wait`` per item, except an unsent row (``awaiting-delivery``, ``missed-delivery``) and a list-delivered
+    ``unanswered`` row: the rows of one list share one ``catch_all_overdue``, and the ``missed-delivery`` rows one
+    ``placement_list_missed`` for the run's ISO week (#1180).
     """
 
     now = now or datetime.now(timezone.utc)
-    for item in outcome["items"] if outcome["result"] == "listed" else []:
+    items = outcome["items"] if outcome["result"] == "listed" else []
+    lists: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+    for item in items:
         since = _parse(item["since"])
         if item["kind"] in UNSENT or since is None or now - since <= BLOCKER_AFTER:
             continue
-        context = catch_all_wait_event(repo, item, next_step(item)).fields["context"]
-        argv = ["bash", str(RETRY_SCRIPT), "register", "--repo", repo, "--event", EVENT, "--issue", str(item["issue"]),
-                "--since", item["since"], "--context", json.dumps(context)]  # fmt: skip
-        if dry_run:
-            argv.append("--dry-run")
-        try:
-            ok = subprocess.run(argv, stdout=subprocess.DEVNULL, check=False).returncode == 0
-        except OSError:
-            ok = False
-        if not ok:
-            print(f"{HEADER} Warning: could not register {EVENT}:{item['issue']}:{item['since']}", file=sys.stderr)
+        if (week := _list_week(item)) is not None:
+            lists.setdefault(week[0], (week[1], []))[1].append(item)
+            continue
+        _register(EVENT, item["issue"], item["since"], catch_all_wait_event(repo, item, next_step(item)).fields["context"],
+                  repo, dry_run)  # fmt: skip
+    for week, (url, rows) in lists.items():
+        context = catch_all_overdue_event(repo, week, url, rows, placement_step.next_step()).fields["context"]
+        _register(OVERDUE, CATCH_ALL_FEATURE, week, context, repo, dry_run)
+    missed = [i for i in items if i["kind"] == "missed-delivery"]
+    if missed:
+        year, number, _ = now.isocalendar()
+        week, oldest = f"{year}-W{number:02d}", missed[0]["issue"]
+        step = render_next_step("/unblock", oldest, GITHUB_REPLY, f"the dispatcher's next run starts /refine {oldest}")
+        context = placement_list_missed_event(repo, week, missed, step).fields["context"]
+        _register(MISSED, CATCH_ALL_FEATURE, week, context, repo, dry_run)
 
 
 def human_lines(outcome: dict[str, Any]) -> list[str]:
