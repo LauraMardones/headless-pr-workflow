@@ -4,7 +4,7 @@
 # Delivery of the Slack notifications that need PO action (issue #295):
 # decision_blocker, po_blocker, feature_closure_confirmation,
 # epic_closure_approval, evidence_unwritable (issue #372),
-# dispatch_trigger_stopped (issue #339), failure_stop (issue #503) and catch_all_wait (issue #1014).
+# dispatch_trigger_stopped (#339), failure_stop (#503), catch_all_wait (#1014), catch_all_overdue, placement_list_missed (#1180).
 # Each is retried every dispatcher cycle until it is delivered or the PO no
 # longer needs to act. A failed delivery never aborts the dispatcher.
 #
@@ -47,10 +47,10 @@
 #   po_blocker,           posted a standalone "/unblock" line after <since>
 #   failure_stop          only that "/unblock", also on a closed issue (#503, #1107; <since>: the stop comment)
 #   closure events        the Feature or Epic issue is closed
-#   catch_all_wait        (issue #1014) the issue is closed, or one read per run of
-#                         `hpw dispatcher catch-all-age --json` is listed/none and
-#                         lists no item with this issue and <since>; unreadable,
-#                         unparseable or a failed command leaves it unresolved
+#   catch_all_wait,       (#1014, #1180) the issue is closed, or one read per run of `hpw dispatcher catch-all-age --json`
+#   catch_all_overdue,    is listed/none and lists no item with the issue and <since> of any row (catch_all_wait: its
+#   placement_list_missed own; the others: the context's rows) and no row's issue is unreadable; unreadable,
+#                         unparseable or a failed command, or a context without rows, leaves it unresolved
 #   dispatch_trigger_stopped  (issue #339, registered with --issue 0 and --since
 #                         the creation time of the newest dispatched run, or
 #                         "none") a workflow_dispatch run of dispatcher.yml on
@@ -348,11 +348,11 @@ resolved() {
     fi
     state=$(gh api "repos/$REPO/issues/$issue" --jq '.state' 2>/dev/null) || state=""
     [[ "$state" == closed && "$event" != failure_stop ]] && return 0  # a closed issue never ends a stop (#1107)
-    if [[ "$event" == catch_all_wait ]]; then
+    if [[ "$event" =~ ^(catch_all_wait|catch_all_overdue|placement_list_missed)$ ]]; then
         [[ -n "${AGE+x}" ]] || AGE=$("$HPW_BIN" dispatcher catch-all-age --repo "$REPO" --json 2>/dev/null) || AGE=""
-        jq -e --argjson i "$issue" --arg s "$since" '(.result == "listed" or .result == "none")
-            and ([.items[] | select(.issue == $i and .since == $s)] | length == 0) and ((.unreadable // []) | index($i) | not)' <<< "$AGE" >/dev/null 2>&1
-        return
+        jq -e --argjson i "$issue" --arg s "$since" --arg e "$event" --arg c "$ctx" '. as $a | (if $e == "catch_all_wait" then [{issue: $i, since: $s}]
+            else (($c | fromjson? | .rows?) // null) end) as $r | ($r | type == "array" and length > 0) and (.result == "listed" or .result == "none") and all($r[]; . as $w
+            | ([$a.items[] | select(.issue == $w.issue and .since == $w.since)] | length == 0) and (($a.unreadable // []) | index($w.issue) | not))' <<< "$AGE" >/dev/null 2>&1; return
     fi
     [[ "$event" == decision_blocker || "$event" == po_blocker || "$event" == failure_stop ]] || return 1
     comments=$(gh api --paginate "repos/$REPO/issues/$issue/comments?per_page=100" 2>/dev/null | jq -s 'add // []' 2>/dev/null) \
