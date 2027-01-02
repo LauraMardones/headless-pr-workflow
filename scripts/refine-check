@@ -16,7 +16,7 @@ whole text), without that line, equals the one in the issue body in effect at th
 `CRITERIA_LINE_START` (src/headless_pr_workflow/criteria_verification_line.py), read from the issue's edit history;
 an issue created after that time has no baseline. The baseline is read only when a criterion has no line.
 
-Checks include run_only_tests (#738): a test file that imports a changed module is listed.
+Checks include run_only_tests (#738, #1235): `Run-only test files: <N>` equals the count of unlisted test files that run a change.
 
 --repo defaults to $GITHUB_REPOSITORY. The first output line is the verdict,
 then one line per check: `<check-id>: pass|fail|skip - <detail>`.
@@ -559,10 +559,11 @@ def file_size_plan(sections: dict[str, str], paths: list[str], own: int) -> Chec
     return Check(check_id, status, detail)
 
 
-def run_only_tests_check(paths: list[str], sources: dict[str, str]) -> Check:
-    """Test files that import a changed module must be listed too (#738); the rule is in the module."""
+def run_only_tests_check(paths: list[str], sources: dict[str, str], section: str) -> Check:
+    """The `Run-only test files: <N>` line must equal the count of unlisted test files that run a change (#738, #1235)."""
     try:
-        status, detail = runpy.run_path(str(RUN_ONLY_TESTS_MODULE))["evaluate"](paths, sources)
+        module = runpy.run_path(str(RUN_ONLY_TESTS_MODULE))
+        status, detail = module["evaluate"](paths, sources, module["declared_numbers"](section))
     except Exception as error:  # a module that cannot be used is a read error, never a pass
         raise ReadError(f"run-only test module: {error}") from error
     return Check("run_only_tests", status, detail)
@@ -583,7 +584,7 @@ def size_checks(issue: Issue, effective: str | None, test_reader) -> list[Check]
     tests = [path for path in paths if path.startswith("tests/")]
     sources = test_reader()
     checks = [Check("files_affected", "pass", f"{len(paths)} files, {len(tests)} test files"),
-              run_only_tests_check(paths, sources),
+              run_only_tests_check(paths, sources, sections.get("Files affected", "")),
               shell_size_gate(sections, paths)]
     haiku = HAIKU_LABEL in issue.labels
     sonnet_plus = not haiku
@@ -606,8 +607,10 @@ def size_checks(issue: Issue, effective: str | None, test_reader) -> list[Check]
         checks.append(Check("haiku_limit", "skip", "executor is not Haiku"))
         return checks
     problems = []
-    if len(paths) > HAIKU_MAX_FILES:
-        problems.append(f"{len(paths)} files exceed the Haiku limit of {HAIKU_MAX_FILES}")
+    run_only = runpy.run_path(str(RUN_ONLY_TESTS_MODULE))["declared_numbers"](sections.get("Files affected", ""))
+    run_only_count = run_only[0] if len(run_only) == 1 else 0
+    if len(paths) + run_only_count > HAIKU_MAX_FILES:
+        problems.append(f"{len(paths)} files plus {run_only_count} run-only test files exceed the Haiku limit of {HAIKU_MAX_FILES}")
     declared = [path for path, item in entries if VERBATIM_DECLARATION.search(item)]
     matched = [path for path in paths if path not in declared and any(
         path in text or Path(path).name in text for name, text in sources.items() if name != path)]
