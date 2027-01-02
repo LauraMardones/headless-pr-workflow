@@ -567,18 +567,18 @@ jq '. + [{{"number": {PR + 1}, "state": "open", "draft": false, "merged_at": nul
     proc = d.run()
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert f"[MERGE HOLD] PR #{PR} held by #1202 since 2027-01-02T08:00:00Z" in proc.stdout
-    assert d.phases == [f"merge {PR}"]  # no cleanup, nothing merged
+    assert d.phases == [f"merge {PR}"] * 2  # held at the start and in the pass after the story (#1216); nothing merged
     assert any(f"#{STORY + 1}" in s or str(STORY + 1) in s for s in d.sessions), d.sessions  # the run went on
     assert [b for b in d.posted(STORY) if "## Blocked Declaration" in b] == []
     assert not any("merge-attempt" in b or "evidence" in b for b in d.posted(STORY) + d.posted(PR))
     assert d.status(STORY) == "Mergeable"
     # The next run's merge pass reads the hold again; after the PO removed the label it merges and cleans up.
     hold_merges(d)
-    assert d.resume().returncode == 0 and d.phases == [f"merge {PR}", f"merge {PR}"]
+    assert d.resume().returncode == 0 and d.phases == [f"merge {PR}"] * 3
     hold_merges(d, held=False)
     proc = d.resume()
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert d.phases == [f"merge {PR}", f"merge {PR}", f"merge {PR}", f"cleanup {STORY}"]
+    assert d.phases == [f"merge {PR}"] * 4 + [f"cleanup {STORY}"]
     assert [b for b in d.posted(STORY) if "## Blocked Declaration" in b] == []
 
 
