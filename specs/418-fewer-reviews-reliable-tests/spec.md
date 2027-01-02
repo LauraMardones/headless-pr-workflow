@@ -27,6 +27,7 @@ In:
 - Shared, tested dispatcher building blocks for verified GitHub writes, markers and saved state, and an ADR on where dispatcher logic lives (#368).
 - The cause of implementation sessions that end at the turn limit, and a fix for the main cause (#401).
 - During a dispatcher-started `/implement` session, the session itself is told its current turn count and limit, and at the hand-off point it is told to stop new work, push and hand off (#1059).
+- After the hand-off point, an `/implement` session whose code is done and pushed finishes the closing steps itself, up to a later limit: it reads CI, fixes test failures in its own change, marks the PR Ready for review and requests the review. It starts no new work (#1235).
 - A trustworthy test suite: the local Windows run is green, and every `tests/*.sh` file runs in CI under a required check (#415 with #384, #398, #412).
 - A closure check (`/verify-closure`) takes its full-suite test result from CI for the verified commit, instead of running the full suite on the PO's machine. CI also runs on every push to `main`, so that commit has a run (#415 with #421).
 - A size rule in `/refine-story`, `/refine-bug` and `/refine-task`, enforced by `scripts/refine-check`: an issue that is too large for one session is split, or keeps a recorded reason and at least `executor:claude-code-sonnet`; `executor:claude-code-haiku` only for small changes that no test reads word for word (#545).
@@ -44,7 +45,11 @@ Out:
 - Requiring a test file that only names a changed file or reads its text, except the false alarms E9 allows. The Haiku limit's word-for-word check stays as it is.
 - Recording session duration or outcome per executor tier. The limits come from #401's survey.
 - Changing the reviewer or the review policy.
-- New dispatcher behaviour, except the turn-count message of #1059.
+- New dispatcher behaviour, except the turn-count message of #1059 and the closing steps after the hand-off point (#1235).
+- Automatically continuing a handed-off story in a new session. It still waits for the PO's `/unblock`.
+- Raising `AGENT_MAX_TURNS`.
+- Changing the size rule (E7, E9) before E16 is measured.
+- Splitting existing stories because of this change. #1216, #1220 and #1226 continue with `/unblock`; #1221 and #1231 stay as they are.
 - Changing the session guards (reserve, allowance probe, sessions per day).
 - WSL support, and changing `-n auto` in CI or `-n 4` locally.
 - Changing the test command CI runs. Adding the push trigger on `main` (#421) is in scope.
@@ -92,6 +97,9 @@ Out:
 
 - **E15:** A missing or blank verification line blocks a new or changed criterion. This check leaves unchanged criteria alone.
   - **Verified by:** Run repeatable cases through `scripts/spec-check` for Epics and `scripts/refine-check` for Features, Stories, Tasks and Bugs. For each level, omit the line, leave it empty or whitespace-only, then supply text. Expect rejection only for the missing or blank line on a new or changed criterion. Include an untouched neighbour without a line.
+
+- **E16:** Few Opus stories stop as too large for one session: of the first 20 stories with `executor:claude-code-opus` whose first `/implement` starts after the closing-steps change is merged, at most 2 stop as "too large for one session".
+  - **Verified by:** the start records on #160 with `round=first`, in start order after the merge time, give the 20 stories; the executor label on each story shows that it is an Opus story. At most 2 of the 20 carry the `hpw:story-too-large` marker.
 
 ## Decisions
 
@@ -320,6 +328,26 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 **Chosen:** Try a mix of changed and untouched criteria through the real checks early and have a reviewer assess a non-empty but uninformative line.
 **Rejected:** Relying on isolated examples of well-formed criteria alone.
 
+### A session with finished code does the closing steps after the hand-off point — 2027-01-02 (PO)
+
+Scope change, from the findings in #1235. Basis: of the 27 Opus stories whose first `/implement` started after #1059 merged, 8 stopped as too large for one session (#1118, #1123, #1124, #1171, #1172, #1216, #1220, #1226); of the 27 Sonnet stories, none did. In all 8 the code was largely done. Four waited only for CI and the closing steps, and four also had a test failure left. All stopped at turn 70–75 of 110.
+
+**Chosen:** A session that reaches the hand-off point (73 of 110) starts no new work. When its code is done and pushed, the same session does the closing steps: read CI, fix test failures in its own change, mark the PR Ready for review and request the review. This holds up to a later limit, about turn 95–100 at 110. When the code is not done, the session hands off as today and waits for the PO's `/unblock`. There is no automatic continuation in a new session. This is a second exception to "New dispatcher behaviour" in Scope → Out. It replaces the sentence "The turn-count message in #1059 remains the only exception for new dispatcher behaviour" in "The fix-round stop stays outside this Epic" (2026-12-31); the rest of that decision stays.
+**Rejected:** Raise `AGENT_MAX_TURNS` to 150.
+**Rejected:** Make the size rule stricter instead.
+
+### The size rule stays until the closing steps are measured — 2027-01-02 (PO)
+
+**Chosen:** E7 and E9 do not change until E16 is measured.
+**Rejected:** Count only the files a story edits.
+**Rejected:** Do not accept a reason above the limit.
+
+### At most 2 of the first 20 Opus stories stop as too large (E16) — 2027-01-02 (PO)
+
+**Chosen:** A new criterion beside E3. The sources are the `hpw:story-too-large` marker on the story and the start records on #160. If the target is missed, the size rule is taken up again. E3 and its window to 2027-01-24 do not change.
+**Rejected:** Change E3.
+**Rejected:** No new criterion.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
@@ -384,6 +412,15 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 - 2026-12-31 — ADR-008 through ADR-011, `docs/ROLES.md`, `docs/REFINEMENT-PIPELINE.md` and `specs/README.md`. The PO decides scope by merging the spec. Refinement still maps child criteria to their parents. Board, approval and closure rules stay in force.
 - 2026-12-31 — `docs/DISPATCHER-CONFIG.md` and `scripts/dispatcher-invoke.sh`. The extra session in #1083 conflicts with Scope → Out and stays outside this Epic. E3 and #488 F4.3 keep the same measure and window, from 2026-12-27 15:08 UTC to 2027-01-24 15:08 UTC. No session is excluded. Epic verification also needs the new Feature to pass.
 
+- 2027-01-02 (closing steps) — Scope → In, the turn-count message of #1059: conflict. `scripts/lib/turn-count-hook.sh` tells every session to push and hand off at the hand-off point, also when its code is done. Resolved by Decisions → "A session with finished code does the closing steps after the hand-off point"; the message and `.claude/commands/implement.md` step 14 are updated in the same work.
+- 2027-01-02 (closing steps) — Scope → Out "New dispatcher behaviour" and Decisions → "The fix-round stop stays outside this Epic" (2026-12-31): conflict, because #1059 was the only exception. Resolved by the same decision. #1083 stays outside this Epic.
+- 2027-01-02 (closing steps) — spec #160 → E13 and ADR-012 → "Session turn limit amendment": no conflict. The limit, its cap of 150 and the hand-off point at two thirds stay, and the session still starts no new work after that point. A story that is handed off still waits for the PO's `/unblock`.
+- 2027-01-02 (closing steps) — #730 and spec #733 → E7: no conflict. A hand-off, at the hand-off point or at the later limit, is still recorded as a story too large for one session. A story that finishes its closing steps is not handed off and gets no marker.
+- 2027-01-02 (closing steps) — E3 and Feature #488 → F4.3: no conflict. The measure and the window to 2027-01-24 stay. Longer sessions come closer to the turn limit that E3 counts.
+- 2027-01-02 (closing steps) — `docs/NORMAL-FLOW-TRIAL.md`: no conflict. The start record names the story and the round but not the executor, so E16 reads the executor from the story's label. The records are still written on #160 after it closed on 2026-12-29.
+- 2027-01-02 (closing steps) — #1235 and its Blocked Declaration: the proposed draft criteria (count only edited files, compare with the hand-off point, accept no bare reason) are not taken into scope. See Decisions → "The size rule stays until the closing steps are measured".
+- 2027-01-02 (closing steps) — ADR-008 item 5: the change comes as a spec PR. ADR-009 item 7: after the merge, the Tech Lead re-refines the open Features the change affects, #488 among them.
+
 ## Delegated to the Tech Lead
 
 - How to split the work into Features and Stories, and whether #367, #369 and #401 get a Feature.
@@ -402,6 +439,7 @@ Scope change. This narrows "Only tests that import or run a changed file count" 
 - How `scripts/refine-check` finds that a test file imports or runs a changed file, including through a fake, as long as each case in E9's **Verified by:** has a test. This includes which real test files the test against the repository names.
 - How a run-only test file is written in `## Files affected`, as long as the dispatcher's file overlap check reads it unchanged.
 - How the turn-count message of #1059 works: the mechanism (a Claude Code hook or something else), the exact message, and whether the count may run slightly ahead of the real turn count. The count may never run behind it.
+- The exact later limit for the closing steps (about turn 95–100 at 110), and how the session decides that its code is done.
 
 ## Dependencies
 
@@ -448,4 +486,5 @@ Lessons read: `docs/lessons/run-the-real-chain-early.md`
 
 ## Open Questions
 
-None.
+- Do the closing steps also include the self-review, resolving a conflict with `main`, and the Session Summary?
+- When are the 20 stories of E16 counted, and does a stop in a later session of the same story count?
