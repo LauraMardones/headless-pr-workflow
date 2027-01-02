@@ -177,6 +177,8 @@ class Gateway(Protocol):
 
     def issue_state(self, number: int) -> str: ...
 
+    def repo_variable(self, name: str) -> str | None: ...
+
     def list_dir(self, path: str) -> list[dict[str, Any]]: ...
 
     def newest_commit(self, path: str) -> dict[str, str] | None: ...
@@ -441,6 +443,21 @@ class GhGateway:
         if state not in ("open", "closed"):
             raise GatewayError(step, "GitHub returned an issue that could not be parsed")
         return str(state)
+
+    def repo_variable(self, name: str) -> str | None:
+        """The value of the repository Actions variable ``name``, or ``None`` when it does not exist (#1221)."""
+
+        step = f"read repository variable {name}"
+        try:
+            payload = self._json(step, ["api", f"repos/{self.repo}/actions/variables/{name}"])
+        except GatewayError as exc:
+            if exc.not_found:
+                return None
+            raise
+        value = payload.get("value") if isinstance(payload, dict) else None
+        if not isinstance(value, str):
+            raise GatewayError(step, "GitHub returned a variable that could not be parsed")
+        return value
 
     def list_dir(self, path: str) -> list[dict[str, Any]]:
         """The entries of a folder on ``main``; raises with ``not_found`` when the folder does not exist."""

@@ -262,7 +262,7 @@ DRY_RUN=false
 # Internal loop state, carried across the recursive exec; not meant to be
 # passed by callers.
 NON_EXECUTABLE_ISSUES=""
-RESUME_ONLY=false  # --resume: handle resumable work only (issue #293)
+RESUME_ONLY=false SHORT_LANE_PASS=false  # --resume: resumable work only (#293); --short-lane-pass: its merge and finish rows (#1221)
 REFINE_ISSUE=""    # --refine <n>: start one refinement session for #n (issue #319)
 REFINE_REQUESTED=false
 SCHEDULED=false    # no --issue, --resume or --refine: new work from the scheduler (issue #474)
@@ -278,8 +278,8 @@ while [[ $# -gt 0 ]]; do
         --issue)
             [[ $# -ge 2 ]] || { echo "Error: --issue requires a value." >&2; exit 1; }
             ISSUE_NUMBER="$2"; shift 2 ;;
-        --resume)
-            RESUME_ONLY=true; shift ;;
+        --resume|--short-lane-pass)
+            RESUME_ONLY=true; [[ "$1" == --resume ]] || SHORT_LANE_PASS=true; shift ;;
         --refine)
             [[ $# -ge 2 ]] || { echo "Error: --refine requires a value." >&2; exit 1; }
             REFINE_ISSUE="$2"; REFINE_REQUESTED=true; shift 2 ;;
@@ -1461,9 +1461,7 @@ pause_at_usage_limit() {
 # come through here (issue #264).
 
 invoke_executor_command() {
-    local slash_command="$1"
-    local target_arg="$2"
-    local executor_label="${3:-$EXECUTOR_LABEL}"
+    local slash_command="$1" target_arg="$2" executor_label="${3:-$EXECUTOR_LABEL}"
 
     # First of all (issue #503): a recorded failure stop starts nothing and
     # spends no usage-limit count and no allowance probe.
@@ -1471,12 +1469,8 @@ invoke_executor_command() {
 
     # Then: an executor with no provider row starts nothing, and spends no
     # usage-limit count and no allowance probe.
-    local provider="${EXECUTOR_PROVIDER[$executor_label]:-}"
-    local model="${EXECUTOR_MODEL[$executor_label]:-}"
-    if [[ -z "$provider" || -z "$model" ]]; then
-        echo "Error: No provider/model entry for executor '$executor_label' in EXECUTOR_PROVIDER/EXECUTOR_MODEL." >&2
-        return 1
-    fi
+    local provider="${EXECUTOR_PROVIDER[$executor_label]:-}" model="${EXECUTOR_MODEL[$executor_label]:-}"
+    [[ -n "$provider" && -n "$model" ]] || { echo "Error: No provider/model entry for executor '$executor_label' in EXECUTOR_PROVIDER/EXECUTOR_MODEL." >&2; return 1; }
 
     check_usage_limit "$slash_command"
     check_subscription_allowance "$slash_command"
@@ -1514,15 +1508,11 @@ invoke_executor_command() {
     record_session_start || return 1
     [[ "$slash_command" != implement ]] || "$HPW_BIN" dispatcher trial record --repo "$REPO" --story "$target_arg" --round "$($CONFLICT_ROUND_SESSION && echo conflict || { $FIX_ROUND_SESSION && echo resume || echo first; })" --turns "$AGENT_MAX_TURNS" --wallclock "$AGENT_MAX_WALLCLOCK_SECONDS" --allowance "$(jq -r '.action // empty' <<< "${USAGE_GATE_JSON:-}" 2>/dev/null)" >&2 || { echo "[TRIAL RECORD ERROR] the normal-flow trial record for /implement #$target_arg could not be written (the JSON result above names the cause) — starting no session" >&2; return 1; }
 
-    case "$provider" in
-        claude-code)
-            run_claude_code_session "$model" "$secret_value" "$task_prompt" "$slash_command" "$target_arg"
-            ;;
-        *)
-            echo "Error: Unknown provider '$provider' for executor '$executor_label'." >&2
-            return 1
-            ;;
-    esac
+    [[ "$provider" == claude-code ]] || { echo "Error: Unknown provider '$provider' for executor '$executor_label'." >&2; return 1; }
+    local rc=0 lane="" pid=""; [[ "$slash_command" != implement ]] || { lane=$(mktemp -u "${TMPDIR:-/tmp}/short-lane.XXXXXX"); "$BASH" "$SCRIPT_DIR/dispatcher-short-lane.sh" --repo "$REPO" --stop-file "$lane" & pid=$!; }
+    run_claude_code_session "$model" "$secret_value" "$task_prompt" "$slash_command" "$target_arg" || rc=$?
+    # The short lane (#1221) beside /implement has ended, or its stop bound has passed, before the run goes on.
+    [[ -z "$lane" ]] || "$HPW_BIN" dispatcher short-lane stop --repo "$REPO" --stop-file "$lane" --pid "$pid" || true; return "$rc"
 }
 
 # ─── Utility: linked PR facts for the hand-off and resume entries (#293) ─────
@@ -2572,22 +2562,24 @@ $marker" || echo "Warning: could not record the /review attempt for PR #$pr_numb
 # held back by the next one (issue #349).
 run_resume_pass() {
     local rows row cmd args
-    retry_pending_cleanup_summaries
+    $SHORT_LANE_PASS || retry_pending_cleanup_summaries
     # Steps come from pull request facts, never a board status (#475); a failed read starts no in-flight session.
     if ! inflight_prepare || ! inflight_compute; then
         echo "${LOG_PREFIX}[RESUME SKIP] the work in flight could not be read; no in-flight session in this run" >&2
         return 0
     fi
-    # One loop over the plan's rows in its order: merge, finish, fix rounds, continued drafts, hand-offs, review (#774).
-    mapfile -t rows < <(jq -c '.resume[]' <<< "$INFLIGHT_JSON")
+    # One loop over the plan's rows in its order: merge, finish, fix rounds, continued drafts, hand-offs, review (#774);
+    # the short lane's pass (#1221) takes the merge and finish rows only, each behind a live read of the lane's rule.
+    mapfile -t rows < <(if $SHORT_LANE_PASS; then "$HPW_BIN" dispatcher short-lane rows --repo "$REPO" <<< "$INFLIGHT_JSON" | jq -c '.rows[]?'; else jq -c '.resume[]' <<< "$INFLIGHT_JSON"; fi)
     for row in ${rows[@]+"${rows[@]}"}; do
         cmd=$(jq -r '.command' <<< "$row") && mapfile -t args < <(jq -r '.args[]' <<< "$row")
+        ! $SHORT_LANE_PASS || "$HPW_BIN" dispatcher short-lane enabled --repo "$REPO" --row "$row" --line || return 0
         [[ "$cmd" == resume_* ]] && declare -F "$cmd" >/dev/null || { echo "Warning: no resume step '$cmd'" >&2; continue; }
         "$cmd" "$(jq -r '.number' <<< "$row")" ${args[@]+"${args[@]}"}
         drain_actionable_events
     done
     # Last: every /merge of this run is done, so each round starts from the newest main (issue #409).
-    run_conflict_rounds
+    $SHORT_LANE_PASS || run_conflict_rounds
 }
 
 REQUESTED_ISSUE="$ISSUE_NUMBER"

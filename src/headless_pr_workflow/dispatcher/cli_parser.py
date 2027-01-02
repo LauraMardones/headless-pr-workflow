@@ -437,4 +437,23 @@ def build_parser() -> argparse.ArgumentParser:
     t_record.add_argument("--turns", type=_positive, required=True)
     t_record.add_argument("--wallclock", type=_positive, required=True)
     t_record.add_argument("--allowance", default="")
+    lane = blocks.add_parser("short-lane", add_help=False)  # the short lane beside an /implement session (#1221)
+    lane_ops = lane.add_subparsers(dest="operation", parser_class=_Parser)
+    l_enabled = lane_ops.add_parser("enabled", add_help=False)
+    l_enabled.add_argument("--row", default="")  # the plan row the answer is for, as the `rows` operation prints it
+    l_enabled.add_argument("--line", action="store_true")  # print the [SHORT LANE] line instead of the JSON
+    l_rows = lane_ops.add_parser("rows", add_help=False)  # reads the in-flight plan (JSON) from stdin
+    l_line = lane_ops.add_parser("line", add_help=False)
+    l_line.add_argument("--pr", type=_positive)
+    l_line.add_argument("--text", required=True)
+    l_run = lane_ops.add_parser("run", add_help=False)
+    l_run.add_argument("--stop-file", required=True)
+    l_run.add_argument("--invoke", required=True)
+    l_run.add_argument("--bash", default="bash")
+    l_stop = lane_ops.add_parser("stop", add_help=False)
+    l_stop.add_argument("--stop-file", required=True)
+    l_stop.add_argument("--pid", type=int)
+    for sub in (l_enabled, l_rows, l_line, l_run, l_stop):
+        sub.add_argument("--json", action="store_true")  # accepted: the output is one JSON line
+        common(sub, attempts=False)
     return parser
