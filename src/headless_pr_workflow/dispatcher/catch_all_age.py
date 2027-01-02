@@ -15,11 +15,11 @@
 # ``--queue`` (issue #1014, F16.3) also registers one ``catch_all_wait`` event for each item more than 120 hours old,
 # through ``scripts/dispatcher-notify-retry.sh register`` (key ``catch_all_wait:<issue>:<since>``, so a later run adds none);
 # an ``awaiting-delivery`` or ``missed-delivery`` item registers none, and neither does an ``unanswered`` row first
-# delivered by a weekly list (detail ``list <YYYY-Www> <url>``): the rows of one list get one ``catch_all_overdue`` event
-# instead (key ``catch_all_overdue:<CATCH_ALL_FEATURE>:<list week>``, issue #1180, F19.3). One ``placement_list_missed`` event per ISO
-# week of the run names every ``missed-delivery`` row (key ``placement_list_missed:<CATCH_ALL_FEATURE>:<YYYY-Www>``, F19.4). The comments
-# of the Feature's issue are read once per run and an issue's comments only when its facts show an open decision blocker,
-# from GitHub at that moment.
+# delivered by a weekly list (detail ``list <YYYY-Www> <url>``): the rows of one list get one ``catch_all_overdue``
+# (key ``catch_all_overdue:<CATCH_ALL_FEATURE>:<list week>``, issue #1180, F19.3). One ``placement_list_missed`` per ISO
+# week of the run names every ``missed-delivery`` row (key ``placement_list_missed:<CATCH_ALL_FEATURE>:<YYYY-Www>``).
+# The comments of the Feature's issue are read once per run and an issue's comments only when its facts show an open
+# decision blocker, from GitHub at that moment.
 
 from __future__ import annotations
 
