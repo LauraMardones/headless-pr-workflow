@@ -32,7 +32,9 @@ In:
 - A closure check (`/verify-closure`) takes its full-suite test result from CI for the verified commit, instead of running the full suite on the PO's machine. CI also runs on every push to `main`, so that commit has a run (#415 with #421).
 - A size rule in `/refine-story`, `/refine-bug` and `/refine-task`, enforced by `scripts/refine-check`: an issue that is too large for one session is split, or keeps a recorded reason and at least `executor:claude-code-sonnet`; `executor:claude-code-haiku` only for small changes that no test reads word for word (#545).
 - `/implement` and `AGENTS.md` → Running Tests take the focused test evidence from the required CI `pytest` run on the exact PR head. A local focused run is allowed but never required, and a skipped local run is no `--deviation`. Every local-test step of `/implement` changes: before the final push, in a conflict round and after a red CI run (#799).
-- The size rule counts the test files that import or run a file the story changes. `## Files affected` lists them, `scripts/refine-check` finds a missing one, and they count toward the 10-file, 5-test-file and 3-file Haiku limits (#738 for test files that import a changed module, #1097 for test files that run a changed file).
+- `scripts/refine-check` finds the test files that import or run a file the story changes (#738 for test files that import a changed module, #1097 for test files that run a changed file). The story gives them as a number, not as a list. They count toward the 3-file Haiku limit, but not toward the 10-file and 5-test-file limits, which count only the files the story edits (#1235).
+- A rule for a story, bug or task that is small enough: one result that can be checked on its own, the file and function to change, an existing test to start from, and at most about 45 expected turns. One that is too large is split (#1235).
+- The `[SESSION]` line of the run log counts the turns of the whole session, not only its last part.
 - One new Feature for #1146 and #1147. During specification and refinement, apply the rules to new or changed Epic, Feature, Story, Task and Bug criteria, including scope changes. Keep the Definition of Ready, templates and command guidance consistent with these rules.
 
 Out:
@@ -40,15 +42,14 @@ Out:
 - Reviewing the backlog (#1148) or applying the rules to unchanged criteria.
 - WSJF ordering and allowance cost per issue (#400, #399): Epic #306.
 - The refinement and `/implement` contract changes from the same analysis (#364, #365, #366, #416): Epic #272. The exceptions are the size rule (#545) and the rules for writing criteria (#1146, #1147).
-- Re-checking issues refined before the size rule merges, such as #479. A wrong label on such an issue is corrected as its own issue. The same holds for the run-only test count (#738).
-- Changing the dispatcher's file overlap check. Run-only test files in `## Files affected` count as overlap like any other file.
+- Re-checking issues refined before the size rule merges, such as #479. A wrong label on such an issue is corrected as its own issue. The same holds for the run-only test count (#738) and the rule for a small enough story (E17, E18).
+- Changing the dispatcher's file overlap check. Run-only test files are no longer listed in `## Files affected`, so they no longer count as overlap.
 - Requiring a test file that only names a changed file or reads its text, except the false alarms E9 allows. The Haiku limit's word-for-word check stays as it is.
 - Recording session duration or outcome per executor tier. The limits come from #401's survey.
 - Changing the reviewer or the review policy.
 - New dispatcher behaviour, except the turn-count message of #1059 and the closing steps after the hand-off point (#1235).
 - Automatically continuing a handed-off story in a new session. It still waits for the PO's `/unblock`.
 - Raising `AGENT_MAX_TURNS`.
-- Changing the size rule (E7, E9) before E16 is measured.
 - Splitting existing stories because of this change. #1216, #1220 and #1226 continue with `/unblock`; #1221 and #1231 stay as they are.
 - Changing the session guards (reserve, allowance probe, sessions per day).
 - WSL support, and changing `-n auto` in CI or `-n 4` locally.
@@ -71,14 +72,14 @@ Out:
 - **E6:** A closure check runs no full test suite on the PO's machine. It takes the full-suite result from the CI `pytest` run for the exact verified `main` commit, and it does not pass when that run is missing, unfinished or failed. Criterion-specific local checks, such as E4's, stay.
   - **Verified by:** a `/verify-closure` summary after #421 shows the CI row with run URL and commit SHA, and the tests for a missing, unfinished, failed and wrong-commit run pass.
 
-- **E7:** A story, bug or task that is too large for one session is split before it is implemented, or it carries a recorded reason and a stronger executor. Refinement cannot report `Refined` for an issue whose `## Files affected` lists more than 10 files, or more than 5 test files, unless the issue is split or has a `Split decision: keep together because …` line and at least `executor:claude-code-sonnet`. `executor:claude-code-haiku` is accepted only for an issue that changes at most 3 files, none of which a test reads word for word.
+- **E7:** A story, bug or task that is too large for one session is split before it is implemented, or it carries a recorded reason and a stronger executor. Refinement cannot report `Refined` for an issue that edits more than 10 files, or more than 5 test files, unless the issue is split or has a `Split decision: keep together because …` line and at least `executor:claude-code-sonnet`. `executor:claude-code-haiku` is accepted only for an issue that changes at most 3 files, none of which a test reads word for word.
   - **Verified by:** the `scripts/refine-check` tests pass for each case: over 10 files, over 5 test files, kept together with a reason and Sonnet, kept together without a reason, kept together on Haiku, Haiku on more than 3 files, and Haiku on a file a test reads word for word. In addition, the first 5 stories, bugs or tasks refined after the change follow the rule.
 
 - **E8:** An implementation handoff takes its focused test evidence from CI. `/implement` and `AGENTS.md` → Running Tests name the required CI `pytest` run for the exact PR head as the focused test evidence. The handoff names the selected test files with a reason for each, and cites that run's result, run URL and head SHA. A local focused run is allowed but never required, and a skipped local run is no `--deviation`. A missing, failed, pending or wrong-SHA CI run still blocks Ready for review, as today.
   - **Verified by:** command-text tests pin this rule in `.claude/commands/implement.md` and `AGENTS.md` → Running Tests, for every local-test step of `/implement` (before the final push, in a conflict round and after a red CI run). In addition, the first 5 `/implement` handoffs after the change cite the CI run and carry no `--deviation` line for a skipped local run.
 
-- **E9:** The size of a story, bug or task includes the test files that run its change. Refinement cannot report `Refined` when a test file imports or runs a file the issue changes and `## Files affected` does not list that test file. Listed run-only test files count toward the 10-file, 5-test-file and 3-file Haiku limits of E7. A test file that only names a changed file, or reads its text, is not required in the two ordinary cases: the path is only text in a test file that starts no program and loads no file, or the test reads the file with one of Python's ordinary read calls. The ordinary read calls are exactly `read_text`, `read_bytes` and `open`; this list is complete. In any other case the check may require such a test file; that false alarm is allowed. Every test file that is in the repository when #1097 merges and that imports or runs a changed file is found.
-  - **Verified by:** the `scripts/refine-check` tests pass for each case: a missing test file that imports a changed module, a missing test file that runs a changed script, a missing test file that runs a changed module through its own fake (the #712 case), all run-only test files listed, run-only test files that bring the count over 10 files, over 5 test files and over the Haiku limit of 3, a test file that starts no program, loads no file and only has a changed file's path as text, and a test file that only reads a changed file with Python's ordinary read calls. A test also runs the check against the repository's real test files and shows that known test files that run a changed file are found, including the ones the reviews of PR #1068 named. In addition, the first 5 stories, bugs or tasks refined after the change follow the rule.
+- **E9:** A story, bug or task shows how many test files run its change. Refinement cannot report `Refined` when the number of run-only test files (test files that import or run a file the issue changes, and that the issue does not edit) is missing or differs from the number `scripts/refine-check` finds. The issue gives the number, not a list. Run-only test files count toward the 3-file Haiku limit of E7, but not toward its 10-file and 5-test-file limits. A test file that only names a changed file, or reads its text, is not required in the two ordinary cases: the path is only text in a test file that starts no program and loads no file, or the test reads the file with one of Python's ordinary read calls. The ordinary read calls are exactly `read_text`, `read_bytes` and `open`; this list is complete. In any other case the check may require such a test file; that false alarm is allowed. Every test file that is in the repository when #1097 merges and that imports or runs a changed file is found.
+  - **Verified by:** the `scripts/refine-check` tests pass for each case: a number that leaves out a test file that imports a changed module, one that runs a changed script, and one that runs a changed module through its own fake (the #712 case); a missing number; the right number; run-only test files that do not bring the count over 10 files or 5 test files; run-only test files that bring the count over the Haiku limit of 3; a test file that starts no program, loads no file and only has a changed file's path as text, and a test file that only reads a changed file with Python's ordinary read calls. A test also runs the check against the repository's real test files and shows that known test files that run a changed file are found, including the ones the reviews of PR #1068 named. In addition, the first 5 stories, bugs or tasks refined after the change follow the rule.
 
 - **E10:** A reviewer can record a separate verdict for each independently verifiable outcome, even when one run supplies the evidence.
   - **Verified by:** Compare the original #306 E4 linked in Goal with a split example. Replay a run that refills the buffer correctly but admits an unrefined story. The two criteria must show pass for refill and fail for admission.
@@ -100,6 +101,18 @@ Out:
 
 - **E16:** Few Opus stories stop as too large for one session: of the first 20 stories with `executor:claude-code-opus` whose first `/implement` starts after the closing-steps change is merged, at most 2 stop as "too large for one session".
   - **Verified by:** the start records on #160 with `round=first`, in start order after the merge time, give the 20 stories; the executor label on each story shows that it is an Opus story. They are counted when all 20 are merged or closed. At most 2 of the 20 carry the `hpw:story-too-large` marker, whichever session of the story set it. Until all 20 are merged or closed, E16 is unverified.
+
+- **E17:** A story, bug or task has one result that can be checked on its own. One with several independent results is split before it is implemented. A written reason does not replace the split. When it cannot be split, refinement asks the PO with a decision blocker.
+  - **Verified by:** Replay #1216 as it was refined on 2027-01-02 through the new guidance. Its AC3 asks for three things: nothing is started twice, a skipped story repeats no pass, and every gate still applies. It passes when the replay splits the story and a written reason does not let it through. In addition, each of the first 10 stories, bugs or tasks refined after the change has one result; the evidence is their issue bodies.
+
+- **E18:** A refined story, bug or task tells the session where to start: the file and function to change, an existing test to start from, and the expected number of turns. Refinement cannot report `Refined` when one of the three is missing or when more than 45 turns are expected.
+  - **Verified by:** the `scripts/refine-check` tests pass for each case: all three present with at most 45 turns, each of the three missing, and more than 45 turns with and without a written reason.
+
+- **E19:** Small stories finish in one short session: of the first 10 stories, bugs or tasks refined under E17 and E18, at least 8 finish in their first `/implement` session in at most 45 turns.
+  - **Verified by:** the order of refinement gives the 10 issues. For each, the `[SESSION]` line of its first `/implement` session shows at most 45 turns, and that session's handoff says `Next: review`. They are counted when all 10 have had their first session; until then E19 is unverified. The comparison is 7 of 14 sessions with at most 45 turns, from 2026-12-31 to 2027-01-02.
+
+- **E20:** The `[SESSION]` line shows the turns of the whole session.
+  - **Verified by:** a test replays a session that reports more than one result, as the session for #1226 did on 2027-01-02, when the line showed 2 turns and the log over 70. The line shows the turns of the whole session.
 
 ## Decisions
 
@@ -351,6 +364,35 @@ Scope change, from the findings in #1235. Basis: of the 27 Opus stories whose fi
 **Rejected:** Count only a stop in the story's first session — faster, but it misses later stops.
 **Rejected:** Let the Epic close on a missed target and take up the size rule in its own issue.
 
+### What a small enough story is — 2027-01-02 (PO)
+
+Scope change. This replaces "The size rule stays until the closing steps are measured" (2027-01-02). The cost of a session follows its turns, not its files: in 14 sessions from 2026-12-31 to 2027-01-02, 23 turns read 1.4 million tokens, 44 turns 3.8 million and 75 turns 9.2 million. #1101 and #1216 both changed 10 files and read 2.0 and 8.4 million.
+
+**Chosen:** Four points. The story has one result that can be checked on its own. It says where to change: file and function. It names an existing test to start from. It is expected to take at most about 45 turns. The first point weighs most: #1216 already named functions and test helpers and still took 70 turns, because it held several results.
+**Rejected:** Wait for E16 before changing the size rule — large stories keep costing meanwhile. The PO accepts that E16 then cannot show which of the two changes helped.
+
+### Only edited files count toward the file limits — 2027-01-02 (PO)
+
+This replaces "The run-only test count belongs to this Epic" (2026-12-05, 2026-12-09) for the 10-file and 5-test-file limits and for the list in `## Files affected`, and "The dispatcher's file overlap check stays as it is" (2026-12-09) for the listing of run-only test files. "Run-only test files count toward the Haiku limit" (2026-12-09) stays.
+
+**Chosen:** The 10-file and 5-test-file limits count only the files a story edits. Test files that only run the change are given as a number. Two stories that run the same test file can then be worked on at the same time; the PO accepts this.
+**Rejected:** Count as today — nearly every dispatcher change looks too large (#1216 listed 128 files, 120 of them run-only), so the written reason becomes a routine.
+
+### A story that is too large is split — 2027-01-02 (PO)
+
+**Chosen:** A story with several independent results, or with more than 45 expected turns, must be split. When it cannot be split, the PO gets a decision blocker. The written reason of E7 stays only for the file limits.
+**Rejected:** A written reason is enough, as today — #1216 passed on one.
+
+### At least 8 of the first 10 small stories finish in one short session (E19) — 2027-01-02 (PO)
+
+**Chosen:** At least 8 of the first 10 stories refined under the rule finish in their first session in at most 45 turns.
+**Rejected:** At least 6 of 10.
+
+### The `[SESSION]` line is corrected here — 2027-01-02 (PO)
+
+**Chosen:** Correct the line in this Epic. E19 reads turns from it, and for #1226 it showed 2 turns when the log had over 70.
+**Rejected:** Leave the line as it is — the turns would be counted wrong.
+
 ## Checked Against
 
 - #160 → Decisions → "Work that no Epic criterion needs gets its own Epic" (2026-11-01) — no conflict. This spec carries out its Option A.
@@ -423,6 +465,15 @@ Scope change, from the findings in #1235. Basis: of the 27 Opus stories whose fi
 - 2027-01-02 (closing steps) — `docs/NORMAL-FLOW-TRIAL.md`: no conflict. The start record names the story and the round but not the executor, so E16 reads the executor from the story's label. The records are still written on #160 after it closed on 2026-12-29.
 - 2027-01-02 (closing steps) — #1235 and its Blocked Declaration: the proposed draft criteria (count only edited files, compare with the hand-off point, accept no bare reason) are not taken into scope. See Decisions → "The size rule stays until the closing steps are measured".
 - 2027-01-02 (closing steps) — ADR-008 item 5: the change comes as a spec PR. ADR-009 item 7: after the merge, the Tech Lead re-refines the open Features the change affects, #488 among them.
+- 2027-01-02 (small stories) — E7, E9 and Decisions of 2026-12-05 and 2026-12-09 on run-only test files: conflict. Resolved by Decisions → "Only edited files count toward the file limits"; E7 and E9 are changed in place. The detection of run-only test files in E9 stays.
+- 2027-01-02 (small stories) — E16: no conflict. Its count and target stay. It now measures both changes together.
+- 2027-01-02 (small stories) — E3 reads the same `[SESSION]` lines. The correction (E20) changes the turn count in the line. The Tech Lead checks whether a session that ended with `error_max_turns` can be hidden by a later result in the same log.
+- 2027-01-02 (small stories) — `scripts/refine-check`, `.claude/commands/refine-story.md`, `refine-bug.md`, `refine-task.md` and `docs/REFINEMENT-PIPELINE.md` → Size gate and executor by size: conflict. They list run-only test files and accept a written reason. They are updated in the same work.
+- 2027-01-02 (small stories) — `docs/NORMAL-FLOW-TRIAL.md` → `session-fit`: no conflict. The `Session fit:` line compares with the turn limit; the expected number of turns is stricter.
+- 2027-01-02 (small stories) — spec #733 → E5 and the `Size plan:` lines: no conflict. A file that the story does not edit is no longer listed, so it needs no such line. Large files stay with #733 and #519.
+- 2027-01-02 (small stories) — spec #735 (code atlas): no conflict. The atlas names the right file. Its E4 showed no saving in reading, so E18 adds the function and the test.
+- 2027-01-02 (small stories) — ADR-009: no conflict. Refinement still decides how to split. A story that cannot be split is a product question and goes to the PO as a decision blocker.
+- 2027-01-02 (small stories) — E10 to E15 and PR #1217: no conflict. They concern how a criterion is written; E17 concerns how many results a story holds.
 
 ## Delegated to the Tech Lead
 
@@ -443,6 +494,9 @@ Scope change, from the findings in #1235. Basis: of the 27 Opus stories whose fi
 - How a run-only test file is written in `## Files affected`, as long as the dispatcher's file overlap check reads it unchanged.
 - How the turn-count message of #1059 works: the mechanism (a Claude Code hook or something else), the exact message, and whether the count may run slightly ahead of the real turn count. The count may never run behind it.
 - The exact later limit for the closing steps (about turn 95–100 at 110), and how the session decides that its code is done.
+- How the four points of a small enough story are written in the issue, how the expected number of turns is estimated, and how `scripts/refine-check` reads them.
+- Where the story gives the number of run-only test files.
+- How the `[SESSION]` line counts a session with more than one result.
 
 ## Dependencies
 
@@ -500,4 +554,4 @@ Lessons read: `docs/lessons/run-the-real-chain-early.md`
 
 ## Open Questions
 
-None.
+- The pre-mortem for the rule for a small enough story is not agreed with the PO yet.
