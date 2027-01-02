@@ -42,7 +42,7 @@ CONFIRMATION_OUTCOMES = ("retry", "confirmed", "po_merged", "waived", "gave_up",
 DECISION_DOCUMENTS_RC = 3
 # The merge script's exit code for a merge the PO's merge hold holds, or an unreadable hold (merge_hold.py, #1225).
 HELD_RC = 4
-_HOLD_LINE = re.compile(r"^Merge hold: #(\d+) since (\S+)")
+_HOLD_LINE = re.compile(r"^Merge hold: #(\d+) since ([^\s;]+)")
 # Decision documents (ADR-011) and lessons (spec #617): the PO merges a PR that changes one. The one rule (#1125):
 # scripts/dispatcher-merge.sh asks ``hpw dispatcher merge-step decision-documents`` instead of holding a copy.
 DECISION_DOCUMENT = re.compile(r"^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$|docs/lessons/)")
