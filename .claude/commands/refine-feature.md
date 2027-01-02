@@ -185,6 +185,7 @@ Refinement is complete when the feature has:
 - Criterion prefix line (`Criterion prefix: F<k>`, `k` from the Feature's place in the Epic's Seed Features list)
 - Spec record line (`Spec: [...] at `<commit>``)
 - Success Criteria (testable), each written `- [ ] **F<k>.<m>** (serves E<n>, …) — text` with the Feature's own prefix and at least one Epic criterion id
+  - Criteria-writing rules (`docs/CRITERIA-WRITING.md`): write a separate criterion for each outcome that can pass or fail on its own; write an evidence plan for each new or changed criterion before work starts, on a nested `**Verified by:**` line in the form `Setup: …; Pass: …; Evidence: …`. A new or changed criterion without a non-blank line fails the `verification_line` check; an unchanged one is left alone. A scope change of a criterion after work started follows the normal path (`/spec` for an Epic criterion, ADR-009 item 5), not a silent edit. Each criterion carries a nested `  - **Verified by:** Setup: …; Pass: …; Evidence: …` line under `## Success Criteria`.
 - Seed Stories (created as GitHub issues)
 - Implementation Order derived from seed issue hard dependencies
 - Blocked / Unresolved Hard Dependencies when any seed issue cannot be ordered

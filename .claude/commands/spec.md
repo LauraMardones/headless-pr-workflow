@@ -145,6 +145,8 @@ PO declines, stop and explain that the session cannot be resumed without it.
   not change once pushed.
 - Epic acceptance criteria are `E1`, `E2`, …: outcomes the PO can verify at
   Epic closure, not implementation steps. Each has a **Verified by:** line.
+- Criteria-writing rules (`docs/CRITERIA-WRITING.md`): write a separate criterion for each outcome that can pass or fail on its own; write an evidence plan for each new or changed criterion before work starts, on a nested `**Verified by:**` line in the form `Setup: …; Pass: …; Evidence: …`. A new or changed criterion without a non-blank line fails the `verification_line` check; an unchanged one is left alone. A scope change of a criterion after work started follows the normal path (`/spec` for an Epic criterion, ADR-009 item 5).
+  Form: `- [ ] **E<n>** — <outcome>`, then a nested `  - **Verified by:** Setup: …; Pass: …; Evidence: …` line.
 - `spec.md` holds planning and analysis (what and why); `plan.md` holds design
   (how).
 - No `tasks.md` and no other file under the spec folder.

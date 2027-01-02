@@ -49,7 +49,7 @@ Refinement is complete when the issue has:
 - Business Value where relevant
 - Scope
 - Out of Scope
-- testable Acceptance Criteria
+- testable Acceptance Criteria. Criteria-writing rules (`docs/CRITERIA-WRITING.md`): write a separate criterion for each outcome that can pass or fail on its own; write an evidence plan for each new or changed criterion before work starts, on a nested `**Verified by:**` line in the form `Setup: …; Pass: …; Evidence: …`. A new or changed criterion without a non-blank line fails the `verification_line` check; an unchanged one is left alone. A scope change of a criterion after work started follows the normal path (`/spec` for an Epic criterion, ADR-009 item 5), not a silent edit. Form: `- [ ] **AC <n>** (serves F<k>.<m>) — text`, then a nested `  - **Verified by:** Setup: …; Pass: …; Evidence: …` line under `## Acceptance Criteria`.
 - the spec record line and a `Feature group: #<n>` line
 - Epic and Feature Requirements Mapping (see the section of that name below)
 - time bounds, delivery guarantees and similar statements an executor needs, written in the story itself

@@ -58,6 +58,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_codex_worker_resume.py`](test_codex_worker_resume.py) — Local Codex worker tests: an interrupted session resumes its pushed work, and unavailable, usage-limit (334 lines)
 - [`test_command_blocker_facts.py`](test_command_blocker_facts.py) — Command files tell a session to write the facts lines and the effect of each option (issue #1111, Feature #1104). (126 lines)
 - [`test_criteria_check.py`](test_criteria_check.py) — Tests of scripts/criteria-check: an Epic's or Feature's criteria are covered by its children. (701 lines)
+- [`test_criteria_guidance_docs.py`](test_criteria_guidance_docs.py) — The criteria-writing guidance on the authoring and judging surfaces (issue #1193, F8.7). (173 lines)
 - [`test_criteria_verification_line.py`](test_criteria_verification_line.py) — Tests of the `verification_line` check (#1192): the module and its use in scripts/spec-check and scripts/refine-check. (358 lines)
 - [`test_criteria_writing_evidence_plan.py`](test_criteria_writing_evidence_plan.py) — The evidence plan and its fixed examples in docs/CRITERIA-WRITING.md (issue #1147, F8.5-F8.6). (105 lines)
 - [`test_criteria_writing_guide.py`](test_criteria_writing_guide.py) — The split rule and the fixed examples of docs/CRITERIA-WRITING.md (issue #1146, F8.1-F8.4). (100 lines)
