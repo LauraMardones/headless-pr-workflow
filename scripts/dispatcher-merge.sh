@@ -8,10 +8,10 @@
 #
 # Usage: dispatcher-merge.sh --pr <N> --repo <owner/name> [--method squash|merge|rebase]
 #
-# Exit 0: the PR is merged (now or already). Exit 1: blocked or failed; the
-# reason is on stderr. Exit 2: invalid invocation. Exit 3: the PR changes
-# decision documents or lessons (ADR-011; spec #617); the PO merges it. The reason on
-# stderr ends with "Files: <file> <file> ..." (issue #502).
+# Exit 0: the PR is merged (now or already). Exit 1: blocked or failed; the reason is on stderr. Exit 2: invalid
+# invocation. Exit 3: the PR changes decision documents or lessons (ADR-011; spec #617); the PO merges it. The reason
+# on stderr ends with "Files: <file> <file> ..." (issue #502). Exit 4: the PO's merge hold (#1225) holds the merge,
+# or it could not be read; nothing was merged, posted or marked; stderr has one "Merge hold: ..." line.
 #
 # Anything this script cannot judge blocks the merge (fail closed). It never
 # writes the board: a blocked story stays in the merge step (one attempt per
@@ -105,14 +105,11 @@ fi
 [[ "$draft" != "true" ]] || block "the PR is a draft."
 [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || block "the PR head SHA could not be verified."
 
-# Merge ownership (docs/MERGE-POLICY.md): the session that produced the approved
-# head merges it. The durable evidence is the owner marker the dispatcher posts
-# on the PR right after its own /implement session for this exact head SHA
-# (scripts/dispatcher-invoke.sh, record_merge_owner). It counts only on a comment
-# written by the dispatcher's own account, so a manual /implement handoff or any
-# other commenter cannot supply it. Without it the owner is unknown and
-# `hpw merge-owner` blocks. A takeover needs a recorded human/operator decision,
-# which this script cannot supply, so it never merges on takeover.
+# Merge ownership (docs/MERGE-POLICY.md): the session that produced the approved head merges it. The durable evidence
+# is the owner marker the dispatcher posts on the PR right after its own /implement session for this exact head SHA
+# (scripts/dispatcher-invoke.sh, record_merge_owner). It counts only on a comment written by the dispatcher's own
+# account, so a manual /implement handoff or any other commenter cannot supply it. Without it the owner is unknown and
+# `hpw merge-owner` blocks. A takeover needs a recorded human/operator decision, so this script never merges on one.
 OWNER_ID="dispatcher"
 owner_args=(--session-id "$OWNER_ID")
 # The one merge-owner-evidence rule (`hpw dispatcher marker merge-owner`,
@@ -153,6 +150,10 @@ gate_head=$(sed -n 's/.*head=\([0-9a-fA-F]\{7\}\).*/\1/p' <<< "$gate_line" | hea
 if [[ -z "$gate_head" || "${head_sha:0:7}" != "${gate_head,,}" ]]; then
     block "the gate was evaluated for head '${gate_head:-unknown}', not the refreshed head ${head_sha:0:7}."
 fi
+
+# The PO's merge hold, read live right before the merge (merge_hold.py, #1225): anything but "clear" holds it (exit 4).
+hold=$("$HPW_BIN" dispatcher merge-step hold --repo "$REPO" --json 2>/dev/null | jq -rs 'if length == 1 and (.[0] | type == "object" and .ok == true) then .[0] | if .result == "clear" then "clear" elif .result == "held" then "#\(.issue) since \(.since // "unknown")" else "unreadable" end else "unreadable" end' 2>/dev/null) || hold=unreadable
+[[ "$hold" == clear ]] || { echo "Merge hold: ${hold:-unreadable}; PR #$PR was not merged." >&2; exit 4; }
 
 # The merge. hpw merge-pr re-reads readiness and merges only the verified head.
 merge_json=$("$HPW_BIN" merge-pr "$PR" --repo "$REPO" --method "$METHOD" --execute --expect-head "$head_sha" --json 2>"$hpw_err")

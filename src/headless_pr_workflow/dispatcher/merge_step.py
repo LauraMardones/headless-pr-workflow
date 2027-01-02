@@ -35,11 +35,14 @@ from .write import Result, Settings, evidence_gave_up_marker
 
 BLOCK = "merge-step"
 
-MERGE_OUTCOMES = ("merged", "confirmation_retry", "decision_documents", "merge_blocker")
+MERGE_OUTCOMES = ("merged", "confirmation_retry", "decision_documents", "held", "merge_blocker")
 CONFIRMATION_OUTCOMES = ("retry", "confirmed", "po_merged", "waived", "gave_up", "missing")
 
 # The merge script's exit code for a PR that changes decision documents (ADR-011, #502).
 DECISION_DOCUMENTS_RC = 3
+# The merge script's exit code for a merge the PO's merge hold holds, or an unreadable hold (merge_hold.py, #1225).
+HELD_RC = 4
+_HOLD_LINE = re.compile(r"^Merge hold: #(\d+) since (\S+)")
 # Decision documents (ADR-011) and lessons (spec #617): the PO merges a PR that changes one. The one rule (#1125):
 # scripts/dispatcher-merge.sh asks ``hpw dispatcher merge-step decision-documents`` instead of holding a copy.
 DECISION_DOCUMENT = re.compile(r"^(specs/[0-9]+-[^/]+/|docs/decisions/ADR-[^/]*\.md$|docs/lessons/)")
@@ -76,6 +79,7 @@ def decide_merge(facts: Mapping[str, Any]) -> dict[str, Any]:
     * a failure after GitHub recorded the merge, when the script left the pending confirmation:
       ``confirmation_retry`` (#348), settled next like a completed merge;
     * exit 3: ``decision_documents``, the PO merges the PR personally (ADR-011, #502), a blocker;
+    * exit 4: ``held``, the PO's merge hold (#1225): no blocker, no count, no marker; the next merge pass tries again;
     * any other failure, an unreadable exit code included: ``merge_blocker``. A failure after the merge with no
       pending confirmation (the #583 recovery of 2026-11-16) blocks too: nothing proves the confirmation will come.
     """
@@ -87,6 +91,8 @@ def decide_merge(facts: Mapping[str, Any]) -> dict[str, Any]:
         return {"outcome": "confirmation_retry"}
     if rc == DECISION_DOCUMENTS_RC:
         return {"outcome": "decision_documents"}
+    if rc == HELD_RC:
+        return {"outcome": "held"}
     return {"outcome": "merge_blocker"}
 
 
@@ -112,7 +118,7 @@ def read_decision_documents(raw: bytes) -> Result:
 
 def read_merge(
     gateway: Gateway, pr: int, merge_rc: int, *, issue: int = 0, head: str = "", files: str = "", log_prefix: str = "",
-    env: Mapping[str, str] | None = None,
+    env: Mapping[str, str] | None = None, hold: tuple[str, str] = ("", ""),
 ) -> Result:
     """``merge-step merge``: ``decide_merge``, reading the PR and its own comments only after a failure, with ``post``."""
 
@@ -127,7 +133,7 @@ def read_merge(
             facts["confirmation_pending"] = bool(own.fields["comments"]) if own.result == "read" else None
     decided = decide_merge(facts)
     post = merge_post(decided["outcome"], {"pr": pr, "issue": issue, "head": head, "files": files,
-                                            "log_prefix": log_prefix})  # fmt: skip
+                                            "log_prefix": log_prefix, "hold": hold})  # fmt: skip
     return Result("merge", "read", fields={**decided, "facts": facts, "post": post}, block=BLOCK)
 
 
@@ -160,6 +166,18 @@ def files_line(path: str) -> str:
     return next((line.rsplit("Files: ", 1)[1] for line in text.splitlines() if "Files: " in line), "")
 
 
+def hold_line(path: str) -> tuple[str, str]:
+    """The hold the merge script names on stderr (``Merge hold: #<issue> since <time>``, #1225): ``(issue, since)``,
+    ``("", "")`` for an unreadable hold, no such line or a file that cannot be read."""
+
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace") if path else ""
+    except OSError:
+        return "", ""
+    found = next((m for m in map(_HOLD_LINE.match, text.splitlines()) if m), None)
+    return (found.group(1), found.group(2)) if found else ("", "")
+
+
 def decision_files_text(files: str) -> str:
     """The first ``DECISION_FILES_SHOWN`` files of the merge script's ``Files:`` line, then "and <k> more" (#502)."""
 
@@ -173,8 +191,10 @@ def merge_post(outcome: str, facts: Mapping[str, Any]) -> dict[str, Any]:
     """What the dispatcher posts after ``decide_merge``'s ``outcome`` (#778).
 
     ``facts``: ``pr``, ``issue``, ``head`` (the head the merge ran on, empty when unknown), ``files`` (the merge
-    script's ``Files:`` line, space-separated) and ``log_prefix``. ``merged`` and ``confirmation_retry`` log a line
-    and return 0, so the confirmation is settled next. ``decision_documents`` posts the decision-document blocker
+    script's ``Files:`` line, space-separated), ``log_prefix`` and ``hold`` (``hold_line``). ``merged`` and
+    ``confirmation_retry`` log a line and return 0, so the confirmation is settled next. ``held`` (#1225) logs the one
+    ``[MERGE HOLD]`` line and returns 0 with no blocker, no failure count and no marker; the shim ends the PR's
+    merge step there and the run goes on. ``decision_documents`` posts the decision-document blocker
     (ADR-011, #502) and any other outcome the generic merge blocker; both carry the merge-attempt marker of the head
     and return 1 (the shim exits 1).
     """
@@ -185,6 +205,10 @@ def merge_post(outcome: str, facts: Mapping[str, Any]) -> dict[str, Any]:
     if outcome == "confirmation_retry":
         return _post(log=[f"{prefix}[RESUME] #{issue}: PR #{pr} is merged but its confirmation comment was not posted; "
                           "retried on a later run"])  # fmt: skip
+    if outcome == "held":
+        hold_issue, since = (list(facts.get("hold") or ()) + ["", ""])[:2]
+        text = f"held by #{hold_issue} since {since or 'unknown'}" if hold_issue else "held: the hold could not be read"
+        return _post(log=[f"{prefix}[MERGE HOLD] PR #{pr} {text}"])
     marker = attempt_marker("merge", int(pr), head) if head and isinstance(pr, int) else ""
     if outcome == "decision_documents":
         files = decision_files_text(str(facts.get("files") or ""))
@@ -401,6 +425,6 @@ def _po_merged(gateway: Gateway, pr: int, issue: int, po_login: str, notes: list
 
 __all__ = [
     "BLOCK", "CONFIRMATION_OUTCOMES", "MERGE_OUTCOMES", "confirmation_post", "decide_confirmation", "decide_merge",
-    "decision_files_text", "files_line", "merge_post", "owner_unwritten_post", "po_merged_decision", "read_confirmation", "read_merge",
+    "decision_files_text", "files_line", "hold_line", "merge_post", "owner_unwritten_post", "po_merged_decision", "read_confirmation", "read_merge",
     "read_owner",
 ]
