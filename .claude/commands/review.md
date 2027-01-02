@@ -47,6 +47,7 @@ Required behavior:
    - unresolved blockers
    - review/implementation separation
    - whether any new commit has made earlier approval stale
+   - a criterion whose required event did not occur, and whose plan named no equivalent evidence in advance, is not `PASS`: it is a finding against the criterion and not an approval basis (`docs/CRITERIA-WRITING.md` → A required event that never occurs); a substitute named only after the miss never makes it `PASS`, and a missing event is never proof of success
    - classify every finding against the linked story's `## Acceptance Criteria`, `## Scope`, `## Out of Scope` and the documented policy (`docs/MERGE-POLICY.md`, accepted ADRs, `AGENTS.md`):
      - **Blocker**: the change breaks or does not meet the story's acceptance criteria, its documented scope or documented policy, or the change itself introduces a defect (a bug in code the PR added or changed)
      - **Out of scope**: a valid observation the story does not own: behaviour the PR did not add or change, an edge case outside the story's acceptance criteria, or an Epic/Feature requirement the story did not take on

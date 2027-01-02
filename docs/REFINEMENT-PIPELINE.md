@@ -149,6 +149,10 @@ Urgency re-check (issue #1173): when the issue's open sort blocker has `Delivery
 
 ---
 
+## Criteria-writing rules and the `verification_line` check
+
+`docs/CRITERIA-WRITING.md` holds two rules for every criterion at every level (Epic, Feature, Story, Task, Bug): write a separate criterion for each outcome that can pass or fail on its own, and write an evidence plan for each new or changed criterion before work starts, on a nested `**Verified by:**` line (`Setup: …; Pass: …; Evidence: …`). The `verification_line` check of `scripts/spec-check` and `scripts/refine-check` (#1192) fails a new or changed criterion that has no non-blank `**Verified by:**` line, and leaves an unchanged criterion alone; it judges only that the line is present, not what it says. The refine commands and `/spec` point to the guide and show the line form.
+
 ## Parent-Linking Requirement
 
 `/refine-epic` and `/refine-feature` must set the GitHub parent link on all sub-issues they create. This is a normative pipeline requirement, not an optional convention.
