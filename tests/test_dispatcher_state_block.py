@@ -8,6 +8,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -413,3 +417,248 @@ def test_retry_pending_reads_its_payload_through_read_pending(monkeypatch):
     result = write_module.retry_pending(gw, 5, "merge-confirmation", "pr5", 7, expected_head=HEAD, dry_run=True,
                                         settings=Settings(retry_delay=0, po_login=PO))
     assert calls == [HEAD] and result.result == "dry-run" and result.fields["payload"] == PAYLOAD
+
+
+# ── one writer at a time (issue #1220) ──────────────────────────────────────
+# Real processes: a holder runs ``state lock`` with a command that writes a ``started`` file and waits
+# for a ``release`` file, so each test waits for the holder's signal, never for a guessed sleep.
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+posix_only = pytest.mark.skipif(os.name == "nt", reason="fcntl.flock is POSIX only; the dispatcher runs on Linux runners")
+
+HOLD_SCRIPT = r"""
+import os, sys, time
+out, release = sys.argv[1], sys.argv[2]
+with open(out + ".pid", "w") as f:
+    f.write(str(os.getpid()))
+with open(out + ".start", "w") as f:
+    f.write(repr(time.time()))
+while release and not os.path.exists(release):
+    time.sleep(0.01)
+with open(out + ".end", "w") as f:
+    f.write(repr(time.time()))
+"""
+
+
+def hpw_env(tmp_path: Path, **extra: str) -> dict[str, str]:
+    env = {key: value for key, value in os.environ.items() if key != state.LOCKS_HELD_ENV}
+    env.update({"PYTHONPATH": str(REPO_ROOT / "src"), "DISPATCHER_STATE_DIR": str(tmp_path / "dispatcher-state"),
+                "USAGE_LIMIT_STATE_DIR": str(tmp_path / "usage"), "ALLOWANCE_STATE_DIR": str(tmp_path / "allowance"),
+                "USAGE_LIMIT_TODAY": TODAY, **extra})  # fmt: skip
+    return env
+
+
+def hpw(*argv: str) -> list[str]:
+    return [sys.executable, "-m", "headless_pr_workflow.dispatcher", *argv]
+
+
+def wait_for(path: Path, proc: subprocess.Popen | None = None, timeout: float = 60) -> None:
+    """Wait for a signal file; fail at once when the process that should write it has ended."""
+
+    deadline = time.monotonic() + timeout
+    while not path.exists():
+        if proc is not None and proc.poll() is not None:
+            raise AssertionError(f"{path.name} never written; the process ended with {proc.returncode}: {proc.stderr and proc.stderr.read()}")
+        assert time.monotonic() < deadline, f"{path.name} never written"
+        time.sleep(0.01)
+
+
+def hold(tmp_path: Path, name: str, tag: str, *, release: bool = True, **extra: str) -> tuple[subprocess.Popen, Path]:
+    """Start ``state lock`` of ``name`` with the hold command; returns the process and its signal prefix."""
+
+    out = tmp_path / tag
+    command = [sys.executable, "-c", HOLD_SCRIPT, str(out), str(tmp_path / f"{tag}.release") if release else ""]
+    proc = subprocess.Popen(hpw("state", "lock", "--name", name, "--repo", "o/r", "--", *command),
+                            env=hpw_env(tmp_path, **extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)  # fmt: skip
+    return proc, out
+
+
+def release(tmp_path: Path, tag: str) -> None:
+    (tmp_path / f"{tag}.release").write_text("")
+
+
+def write_process(tmp_path: Path, name: str, content: str, tag: str, **extra: str) -> subprocess.Popen:
+    data = tmp_path / f"{tag}.data"
+    data.write_text(content, newline="\n")
+    return subprocess.Popen(hpw("state", "write", "--name", name, "--data-file", str(data), "--repo", "o/r"),
+                            env=hpw_env(tmp_path, **extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)  # fmt: skip
+
+
+def finish(proc: subprocess.Popen) -> tuple[int, str, str]:
+    out, err = proc.communicate(timeout=120)
+    return proc.returncode, out, err
+
+
+@posix_only
+def test_two_locks_of_one_name_never_run_their_commands_at_the_same_time(tmp_path):
+    first, first_out = hold(tmp_path, "actionable-events", "a")
+    wait_for(first_out.with_suffix(".start"), first)
+    # While the first holds the lock, a second with a bound of 1 second cannot take it and runs nothing.
+    refused, refused_out = hold(tmp_path, "actionable-events", "refused", HPW_STATE_LOCK_WAIT_SECONDS="1")
+    assert finish(refused)[0] == 4 and not refused_out.with_suffix(".start").exists()
+    second, second_out = hold(tmp_path, "actionable-events", "b", release=False)
+    release(tmp_path, "a")
+    assert finish(first)[0] == 0 and finish(second)[0] == 0
+    assert float(second_out.with_suffix(".start").read_text()) >= float(first_out.with_suffix(".end").read_text())
+
+
+@posix_only
+def test_locks_of_two_names_run_their_commands_at_the_same_time(tmp_path):
+    first, first_out = hold(tmp_path, "actionable-events", "a")
+    wait_for(first_out.with_suffix(".start"), first)
+    other, other_out = hold(tmp_path, "usage-sessions", "b", release=False, HPW_STATE_LOCK_WAIT_SECONDS="0")
+    assert finish(other)[0] == 0 and other_out.with_suffix(".end").exists()
+    assert not first_out.with_suffix(".end").exists()  # the first still runs: both held at once
+    release(tmp_path, "a")
+    assert finish(first)[0] == 0
+
+
+@posix_only
+def test_a_read_write_or_lock_of_the_held_name_inside_the_command_does_not_wait_on_itself(tmp_path):
+    data = tmp_path / "data"
+    data.write_text(EVENT + "\n", newline="\n")
+    inner = (f"{sys.executable} -m headless_pr_workflow.dispatcher state write --name actionable-events --repo o/r"
+             f" --data-file {data} > {tmp_path}/write.json"
+             f" && {sys.executable} -m headless_pr_workflow.dispatcher state read --name actionable-events --repo o/r"
+             f" > {tmp_path}/read.json"
+             f" && {sys.executable} -m headless_pr_workflow.dispatcher state lock --name actionable-events --repo o/r"
+             f" -- sh -c 'echo \"$HPW_STATE_LOCKS_HELD\"' > {tmp_path}/held")  # fmt: skip
+    proc = subprocess.run(hpw("state", "lock", "--name", "actionable-events", "--repo", "o/r", "--", "sh", "-c", inner),
+                          env=hpw_env(tmp_path, HPW_STATE_LOCK_WAIT_SECONDS="0"), capture_output=True, text=True, timeout=120)  # fmt: skip
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads((tmp_path / "write.json").read_text())["result"] == "written"
+    assert json.loads((tmp_path / "read.json").read_text())["result"] == "ok"
+    assert (tmp_path / "held").read_text().split() == ["actionable-events@o/r"]
+
+
+def test_lock_passes_the_command_output_and_exit_code_through(tmp_path):
+    proc = subprocess.run(hpw("state", "lock", "--name", "usage-sessions", "--", sys.executable, "-c",
+                              "import sys; print('out'); sys.stderr.write('err\\n'); sys.exit(3)"),
+                          env=hpw_env(tmp_path), capture_output=True, text=True, timeout=120)  # fmt: skip
+    assert (proc.returncode, proc.stdout, proc.stderr) == (3, "out\n", "err\n")
+
+
+@pytest.mark.parametrize("argv, error", [
+    (["--name", "refinement", "--repo", "o/r", "--", "true"], "--name must be one of"),
+    (["--name", "actionable-events", "--", "true"], "--repo must be <owner/repo>"),
+    (["--name", "usage-sessions", "--"], "lock needs a command"),
+])  # fmt: skip
+def test_lock_with_an_unknown_name_no_repo_or_no_command_is_invalid(capsys, argv, error):
+    rc, out, _ = run(capsys, "state", "lock", *argv)
+    assert rc == 2 and out["result"] == "invalid" and error in out["error"]
+
+
+@posix_only
+def test_a_lock_not_taken_within_the_bound_runs_nothing_and_exits_4(tmp_path):
+    holder, holder_out = hold(tmp_path, "usage-sessions", "a")
+    wait_for(holder_out.with_suffix(".start"), holder)
+    proc = subprocess.run(hpw("state", "lock", "--name", "usage-sessions", "--", "sh", "-c", f"touch {tmp_path}/ran"),
+                          env=hpw_env(tmp_path, HPW_STATE_LOCK_WAIT_SECONDS="1"), capture_output=True, text=True, timeout=120)  # fmt: skip
+    release(tmp_path, "a")
+    finish(holder)
+    assert proc.returncode == 4 and not (tmp_path / "ran").exists()
+    assert proc.stderr.splitlines() == ["[STATE] Error: cannot take the usage-sessions state lock within 1 seconds"]
+    assert json.loads(proc.stdout) == {"ok": False, "block": "state", "operation": "lock", "result": "failed",
+                                       "name": "usage-sessions",
+                                       "error": "cannot take the usage-sessions state lock within 1 seconds"}  # fmt: skip
+
+
+@posix_only
+def test_a_write_that_cannot_take_the_lock_is_failed_and_changes_nothing(tmp_path):
+    target = path_of(tmp_path, "usage-sessions")
+    target.parent.mkdir(parents=True)
+    target.write_text(f"{TODAY}:1\n")
+    holder, holder_out = hold(tmp_path, "usage-sessions", "a")
+    wait_for(holder_out.with_suffix(".start"), holder)
+    rc, out, err = finish(write_process(tmp_path, "usage-sessions", f"{TODAY}:2\n", "w", HPW_STATE_LOCK_WAIT_SECONDS="1"))
+    release(tmp_path, "a")
+    finish(holder)
+    line = json.loads(out)
+    assert rc == 1 and line["result"] == "failed" and "cannot take the usage-sessions state lock" in line["error"]
+    assert len(err.splitlines()) == 1 and err.startswith("[STATE] Error: cannot write usage-sessions state")
+    assert target.read_text() == f"{TODAY}:1\n"
+
+
+@posix_only
+@pytest.mark.parametrize("name, values", [
+    ("usage-notified", (f"{TODAY}\n", "2026-11-07\n")),
+    ("allowance-hold", (HOLD + "\n", json.dumps({"until": 1790000999}) + "\n")),
+    ("red-flow-notified", ("sent\n", "clear\n")),
+])  # fmt: skip
+def test_two_writers_of_a_whole_value_name_at_once_leave_one_whole_value(tmp_path, name, values):
+    # The holder keeps both writers waiting, so they start writing at the same moment it lets go.
+    holder, holder_out = hold(tmp_path, name, "a")
+    wait_for(holder_out.with_suffix(".start"), holder)
+    writers = [write_process(tmp_path, name, value, f"w{i}") for i, value in enumerate(values)]
+    release(tmp_path, "a")
+    finish(holder)
+    results = [finish(proc) for proc in writers]
+    assert [(rc, json.loads(out)["result"]) for rc, out, _ in results] == [(0, "written"), (0, "written")]
+    assert path_of(tmp_path, name).read_text() in values
+    assert not list(path_of(tmp_path, name).parent.glob("*.tmp.*"))
+
+
+@posix_only
+def test_a_lock_holder_killed_with_sigkill_does_not_stop_the_next_writer(tmp_path):
+    holder, holder_out = hold(tmp_path, "usage-sessions", "a")
+    wait_for(holder_out.with_suffix(".start"), holder)
+    command_pid = int(holder_out.with_suffix(".pid").read_text())
+    try:
+        holder.send_signal(signal.SIGKILL)  # the whole holder: the lock process and its command
+        os.kill(command_pid, signal.SIGKILL)
+        holder.wait(timeout=60)
+        assert Path(f"{path_of(tmp_path, 'usage-sessions')}.lock").exists()  # the lock file stays behind
+        rc, out, _ = finish(write_process(tmp_path, "usage-sessions", f"{TODAY}:5\n", "w", HPW_STATE_LOCK_WAIT_SECONDS="1"))
+        assert rc == 0 and json.loads(out)["result"] == "written"
+        assert path_of(tmp_path, "usage-sessions").read_text() == f"{TODAY}:5\n"
+    finally:
+        release(tmp_path, "a")
+        try:
+            os.kill(command_pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+@posix_only
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_killed_lock_process_keeps_the_lock_while_its_command_still_runs(tmp_path, nested):
+    # PR #1224 review: the command holds the lock too, also under a nested lock of the held name. The command
+    # leaves the lock processes' group, so killing the group kills every lock process and leaves the command.
+    out, release_file = tmp_path / "a", tmp_path / "a.release"
+    command = [sys.executable, "-c", "import os; os.setsid()" + HOLD_SCRIPT, str(out), str(release_file)]
+    if nested:
+        command = hpw("state", "lock", "--name", "usage-sessions", "--", *command)
+    holder = subprocess.Popen(hpw("state", "lock", "--name", "usage-sessions", "--", *command),
+                              env=hpw_env(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                              start_new_session=True)  # fmt: skip
+    wait_for(out.with_suffix(".start"), holder)
+    command_pid = int(out.with_suffix(".pid").read_text())
+    try:
+        os.killpg(holder.pid, signal.SIGKILL)
+        holder.wait(timeout=60)
+        rc, line, _ = finish(write_process(tmp_path, "usage-sessions", f"{TODAY}:5\n", "w", HPW_STATE_LOCK_WAIT_SECONDS="1"))
+        assert rc == 1 and "cannot take the usage-sessions state lock" in json.loads(line)["error"]
+        assert not path_of(tmp_path, "usage-sessions").exists()
+        release_file.write_text("")
+        wait_for(out.with_suffix(".end"))
+        rc, line, _ = finish(write_process(tmp_path, "usage-sessions", f"{TODAY}:5\n", "w2"))
+        assert rc == 0 and json.loads(line)["result"] == "written"
+    finally:
+        release_file.write_text("")
+        try:
+            os.kill(command_pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def test_a_write_with_no_other_process_prints_the_line_it_printed_before(capsys, tmp_path):
+    rc, out, err = write(capsys, tmp_path, "usage-notified", f"{TODAY}\n")
+    assert rc == 0 and err == ""
+    assert out == {"ok": True, "block": "state", "operation": "write", "result": "written", "error": None,
+                   "name": "usage-notified", "path": str(path_of(tmp_path, "usage-notified"))}  # fmt: skip
+
+
+def test_state_imports_and_writes_without_fcntl(capsys, tmp_path, monkeypatch):
+    monkeypatch.setattr(state, "fcntl", None)  # as on Windows: no lock, no error
+    rc, out, _ = write(capsys, tmp_path, "usage-notified", f"{TODAY}\n")
+    assert rc == 0 and out["result"] == "written"
