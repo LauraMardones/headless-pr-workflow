@@ -665,14 +665,8 @@ hold_lock() {
     wait_file "$T/held"
 }
 # wait_second_lock <pid>: the process has made the second lock call of the test (it now waits on the lock) or has ended.
-wait_second_lock() {
-    local i
-    for (( i = 0; i < 3000; i++ )); do
-        (( $(grep -cx lock "$T/state.calls" 2>/dev/null || true) >= 2 )) && return 0
-        kill -0 "$1" 2>/dev/null || return 0
-        sleep 0.02
-    done
-}
+wait_second_lock() { local i; for (( i = 0; i < 3000; i++ )); do
+    (( $(grep -cx lock "$T/state.calls" 2>/dev/null || true) >= 2 )) || ! kill -0 "$1" 2>/dev/null && return 0; sleep 0.02; done; }
 keys() { jq -sc '[.[] | {key, delivered}] | sort_by(.key)' "$(STATE)"; }
 
 test_two_registers_at_once_keep_both_events() {
@@ -727,8 +721,7 @@ test_a_lock_not_taken_in_the_bound_takes_the_failed_write_path() {
     check "locked register: says so" $(grep -q 'cannot lock actionable event state' "$T/stderr"; echo $?)
     touch "$T/slack-fail"
     reg_decision 9 s9; rc=$?
-    check "locked register and failed send: exit 1 with the error" $(( rc == 1 ? 0 : 1 ))
-    check "locked register and failed send: error logged" $(grep -q 'Error: cannot record or deliver actionable event decision_blocker:9:s9' "$T/stderr"; echo $?)
+    check "locked register and failed send: exit 1 with the error" $(( rc == 1 ? 0 : 1 )); grep -q 'Error: cannot record or deliver actionable event decision_blocker:9:s9' "$T/stderr"; check "locked register and failed send: error logged" $?
     rm "$T/slack-fail"; : > "$T/slack.log"
     retry run --repo o/r; rc=$?
     check "locked run: exit 1, nothing sent" $(( rc == 1 && $(slack_count) == 0 ? 0 : 1 ))
@@ -784,13 +777,8 @@ test_grouped_events_stay_on_an_unreadable_answer_or_row
 test_a_grouped_event_without_rows_stays_and_one_read_serves_every_record
 
 echo ""
-if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGWIN* ]]; then
-    echo "SKIP: one-writer tests: fcntl.flock is POSIX only; the dispatcher runs on Linux runners"
-else
-    test_two_registers_at_once_keep_both_events
-    test_register_during_a_drain_keeps_the_new_event_and_the_delivery
-    test_register_during_a_run_that_resolves_an_event_keeps_the_new_event
-    test_a_lock_not_taken_in_the_bound_takes_the_failed_write_path
-fi
+if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]]; then echo "SKIP: one-writer tests: fcntl.flock is POSIX only"
+else for t in test_two_registers_at_once_keep_both_events test_register_during_a_drain_keeps_the_new_event_and_the_delivery \
+        test_register_during_a_run_that_resolves_an_event_keeps_the_new_event test_a_lock_not_taken_in_the_bound_takes_the_failed_write_path; do "$t"; done; fi
 echo "Results: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]
