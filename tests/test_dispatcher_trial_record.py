@@ -317,7 +317,7 @@ def _run_start(tmp_path: Path, hpw_rc: int, command: str = "implement", fix: str
     (tmp_path / "commands" / f"{command}.md").write_text("task $ARGUMENTS\n", encoding="utf-8")
     log = tmp_path / "events.log"
     hpw = tmp_path / "hpw"
-    hpw.write_text(f"#!/usr/bin/env bash\necho \"record $*\" >> '{log.as_posix()}'\n"
+    hpw.write_text(f"#!/usr/bin/env bash\n[[ $2 != session-slot ]] || exit 0\necho \"record $*\" >> '{log.as_posix()}'\n"
                    f"echo '{{\"result\": \"{'written' if hpw_rc == 0 else 'failed'}\", \"error\": \"HTTP 403\"}}'\n"
                    f"exit {hpw_rc}\n", encoding="utf-8")  # fmt: skip
     hpw.chmod(0o755)
@@ -330,7 +330,7 @@ def _run_start(tmp_path: Path, hpw_rc: int, command: str = "implement", fix: str
         "check_failure_stop() { :; }; check_usage_limit() { :; }; check_subscription_allowance() { :; }",
         "claude_clean_token() { printf '%s' \"$1\"; }; app_token_require() { :; }; record_session_start() { :; }",
         f"run_claude_code_session() {{ echo \"session $4\" >> '{log.as_posix()}'; }}",
-        _function(source, "invoke_executor_command"),
+        _function(source, "invoke_executor_command"), _function(source, "start_executor_session"),
         f"invoke_executor_command {command} {STORY}; echo \"rc=$?\"",
     ])
     proc = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=windows_env(), timeout=120,

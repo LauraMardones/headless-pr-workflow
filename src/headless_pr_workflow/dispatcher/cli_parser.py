@@ -242,6 +242,18 @@ def build_parser() -> argparse.ArgumentParser:
     rl_report.add_argument("--step", required=True)
     rl_report.add_argument("--detail", default="")
 
+    slot_block = blocks.add_parser("session-slot", add_help=False)  # the lane slots of model sessions (#1230)
+    slot_ops = slot_block.add_subparsers(dest="operation", parser_class=_Parser)
+    ss_take = slot_ops.add_parser("take", add_help=False)
+    ss_take.add_argument("--kind", required=True)
+    ss_take.add_argument("--number", type=_positive, required=True)
+    ss_release = slot_ops.add_parser("release", add_help=False)
+    ss_release.add_argument("--kind", default="")  # names the lane instead of --lane
+    for ss_op in (ss_take, ss_release, slot_ops.add_parser("status", add_help=False)):
+        ss_op.add_argument("--lane", choices=("long", "short"), default="")
+        ss_op.add_argument("--pid", type=_positive)  # the holder; default: the calling process
+        ss_op.add_argument("--json", action="store_true")
+
     status = blocks.add_parser("status", add_help=False)
     status_ops = status.add_subparsers(dest="operation", parser_class=_Parser)
     st_read = status_ops.add_parser("read", add_help=False)

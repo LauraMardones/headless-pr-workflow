@@ -23,7 +23,7 @@ from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
 from .in_flight import repeat_pass as decide_repeat_pass
 from . import catch_all_age, missing_parent_note, no_feature_note, notify
-from . import conflict_round, merge_step, placement_step, usage_gate
+from . import conflict_round, merge_step, placement_step, session_slots, usage_gate
 from .marker import decide_marker, decide_po_unblock, decide_merge_owner_result, list_markers, marker_holds, merge_owner_evidence, whoami, write_marker
 from .rate_limit import report as report_rate_limit
 from .scheduler import InvalidLimits, load_limits, next_action
@@ -433,3 +433,23 @@ def _run_worker(args: argparse.Namespace, gateway: Gateway, settings: Settings) 
                                          reason=reason, head=args.head, until=args.until, config=config,
                                          settings=settings, dry_run=args.dry_run))  # fmt: skip
     return _emit(codex_worker.status(gateway, args.repo, config=config))
+
+
+def _run_session_slot(args: argparse.Namespace) -> int:
+    """``session-slot take|release|status`` (#1230): the refusal or error line on stderr; JSON on stdout with ``--json``."""
+
+    pid = args.pid or os.getppid()
+    if args.operation == "take":
+        result = session_slots.take(args.kind, args.number, pid, os.environ, lane=args.lane)
+    elif args.operation == "release":
+        result = session_slots.release(args.lane, pid, os.environ, kind=args.kind)
+    else:
+        result = session_slots.status(os.environ)
+    if args.json:
+        print(json.dumps(result.to_dict(), separators=(", ", ": ")))
+    elif args.operation == "status":
+        for slot in result.held:
+            print(f"[SESSION SLOT] {slot.get('lane')} lane: {slot.get('kind')} #{slot.get('number')} (pid {slot.get('pid')})")
+    if result.line():
+        print(result.line(), file=sys.stderr)
+    return result.exit_code

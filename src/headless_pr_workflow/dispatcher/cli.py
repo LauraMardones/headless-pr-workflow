@@ -62,7 +62,7 @@ from .cli_run import (_merge_gates_result, _open_blocker_env, _open_blocker_inpu
                       _run_decision_documents,
                       _run_in_flight, _run_limit_stop, _run_marker, _run_marker_decide, _run_po_unblock, _run_merge_gates, _run_merge_owner_decide,
                       _run_missing_parent_note, _run_no_feature_note,
-                      _run_notify, _run_notify_closure, _run_open_blocker_decide, _run_rate_limit, _run_scheduler, _run_state,
+                      _run_notify, _run_notify_closure, _run_open_blocker_decide, _run_rate_limit, _run_scheduler, _run_session_slot, _run_state,
                       _run_usage_gate, _run_worker)
 from .cli_validate import _fields, _validate, _validate_worker
 
@@ -114,6 +114,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _run_rate_limit(args, gateway_factory or (lambda repo: GhGateway(repo)))
     if args.block == "admission":
         return _run_admission(args)
+    if args.block == "session-slot":
+        return _run_session_slot(args)
     if (args.block, args.operation) == ("usage-gate", "limit-stop"):
         return _run_limit_stop(args)
     if args.block == "notify" and args.operation != "closure":
