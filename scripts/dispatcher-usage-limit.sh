@@ -11,7 +11,8 @@
 #                    exit 1 when count >= limit (refuse), exit 2 when the
 #                    variable is missing or invalid. stdout: "<count> <limit>"
 #                    on 0 and 1.
-#   record         — add one to the day's count.
+#   record         — add one to the day's count, holding the counter's lock;
+#                    exit 1 when the lock or the write fails.
 #   status         — print {"sessions_today":N,"limit":M} (limit null if invalid).
 #   notify-due     — exit 0 when no notification was marked as sent today.
 #   mark-notified  — write the day's notification marker (run only after the
@@ -99,6 +100,14 @@ case "${1:-}" in
         echo "[USAGE LIMIT] $count of $LIMIT sessions today — start" >&2
         ;;
     record)
+        # The read and the write of count + 1 hold Block 3's lock of the counter (issue #1220):
+        # the script runs again under it, and a lock not taken within its bound starts no session.
+        if [[ " ${HPW_STATE_LOCKS_HELD:-} " != *" usage-sessions "* ]]; then
+            rc=0
+            state_block lock --name usage-sessions -- "$BASH" "${BASH_SOURCE[0]}" record >/dev/null || rc=$?
+            (( rc == 4 )) && { echo "[USAGE LIMIT ERROR] cannot record the session: the session counter is locked by another process — starting nothing" >&2; exit 1; }
+            exit "$rc"
+        fi
         count=$(read_count) || exit 2
         state_write usage-sessions "$TODAY:$((count + 1))" || exit 1
         ;;

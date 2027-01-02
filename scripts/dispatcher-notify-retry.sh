@@ -101,6 +101,7 @@ DECISION_BLOCKER_PO_LOGIN=$("$HPW_BIN" dispatcher marker po-login | jq -er '.log
 die() { echo "Error: $*" >&2; exit 2; }
 
 [[ $# -ge 1 ]] || die "usage: $0 register|run|scan-job-blockers --repo <owner/repo> ..."
+SCRIPT_ARGS=("$@")
 MODE="$1"; shift
 [[ "$MODE" == register || "$MODE" == run || "$MODE" == scan-job-blockers ]] || die "unknown mode: $MODE"
 
@@ -133,6 +134,18 @@ EVENTS="$TMP_DIR/events"   # working copy: one JSON object per line
 # issue #434) on this script's state directory. Prints its JSON line.
 state_block() {
     DISPATCHER_STATE_DIR="$STATE_DIR" "$HPW_BIN" dispatcher state "$@"
+}
+
+# locked_run re-runs this script with its arguments under Block 3's lock of
+# actionable-events (issue #1220), so a load, change and save of the state is one
+# writer at a time, and exits with the locked run's code. Inside the locked run it
+# returns 0 at once; it returns 4 when the lock was not taken within its bound.
+locked_run() {
+    [[ " ${HPW_STATE_LOCKS_HELD:-} " == *" actionable-events@$REPO "* ]] && return 0
+    local rc=0
+    state_block lock --name actionable-events --repo "$REPO" -- "$BASH" "${BASH_SOURCE[0]}" "${SCRIPT_ARGS[@]}" >/dev/null || rc=$?
+    [[ $rc -eq 4 ]] && return 4
+    exit "$rc"
 }
 
 # load_state returns 0 when the state is loaded (or missing, or a non-regular
@@ -190,8 +203,12 @@ if [[ "$MODE" == register ]]; then
         exit 0
     fi
     STATE_UNREADABLE=false
-    load_state || STATE_UNREADABLE=true
-    if $STATE_UNREADABLE; then
+    if ! locked_run; then
+        # Another process holds the state past the bound: deliver directly, as for a state that cannot be written.
+        STATE_UNREADABLE=true
+        echo "[NOTIFY] Warning: cannot lock actionable event state $STATE_FILE; not changing it, delivering directly: $KEY" >&2
+    elif ! load_state; then
+        STATE_UNREADABLE=true
         echo "[NOTIFY] Warning: cannot read actionable event state $STATE_FILE; not changing it, delivering directly: $KEY" >&2
     elif jq -e --arg k "$KEY" 'select(.key == $k)' "$EVENTS" 2>/dev/null | grep -q .; then
         exit 0
@@ -361,6 +378,15 @@ resolved() {
         <<< "$comments" >/dev/null 2>&1
 }
 
+# The whole cycle holds the lock, so no other process's new record is written over (issue #1220).
+if ! $DRY_RUN && ! locked_run; then
+    if $DRAIN; then
+        echo "[NOTIFY] Warning: cannot lock actionable event state $STATE_FILE; drain sends nothing and leaves it unchanged" >&2
+        exit 0
+    fi
+    echo "[NOTIFY] Error: cannot lock actionable event state $STATE_FILE; nothing sent, and the state could not be saved this cycle" >&2
+    exit 1
+fi
 if ! load_state; then
     # Saving now would overwrite the events in the file (issue #352).
     if $DRAIN; then
