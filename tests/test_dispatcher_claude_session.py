@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import os
 import signal
 import subprocess
@@ -529,3 +530,94 @@ def test_717_timeout_leaves_no_follower_and_prints_the_tool_line_once(d):
 
     assert proc.stderr.count("[turn 1/61] Bash: before the stop") == 1
     assert "stopped by the wall-clock bound" in proc.stderr
+
+
+# ── The later limit and the run-log path line (issue #1237) ─────────────────
+
+LIB = REPO_ROOT / "scripts" / "lib" / "claude-session.sh"
+
+
+def lib(*args: str) -> subprocess.CompletedProcess:
+    """Runs one function of ``scripts/lib/claude-session.sh`` with ``args``."""
+    return subprocess.run([BASH, "-c", 'source "$0"; "$@"', str(LIB), *args],
+                          capture_output=True, text=True, timeout=30)
+
+
+@pytest.mark.parametrize(("limit", "handoff", "later"), [("60", "40", "52"), ("110", "73", "96"), ("150", "100", "131")])
+def test_1237_the_settings_file_passes_the_later_limit_from_the_limit_argument(tmp_path, limit, handoff, later):
+    (tmp_path / "turn-settings.json").write_text('{"later": 999}')  # a file already there never sets the value
+    proc = lib("claude_turn_hook_args", str(tmp_path), "implement", limit, handoff)
+
+    assert proc.returncode == 0 and proc.stdout == f"--settings {tmp_path}/turn-settings.json\n"
+    command = json.loads((tmp_path / "turn-settings.json").read_text())["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
+    assert command.endswith(f"turn-count-hook.sh {limit} {handoff} {later} {tmp_path}")
+
+
+def summary_call(next_value: str) -> dict:
+    return tool_use("Bash", {"command": f"scripts/session-summary.sh --command implement --issue 1 --pr 2 --head abc "
+                                        f"--checks x --blockers none --next {next_value} > /tmp/s.md"})
+
+
+def work_dir(tmp_path, log_lines, *events):
+    (tmp_path / "turn-hook.log").write_text("".join(f"[TURN HOOK] {line}\n" for line in log_lines))
+    (tmp_path / "stream.jsonl").write_text("not json\n" + "".join(json.dumps(e) + "\n" for e in events))
+    return str(tmp_path)
+
+
+def test_1237_ac6_a_session_that_finishes_its_closing_steps_logs_the_closing_steps_path(tmp_path):
+    work = work_dir(tmp_path, ["message sent at turn 73", "message sent at turn 74"],
+                    INIT, summary_call("implementation"), tool_use("Bash", {"command": "git push"}),
+                    summary_call("review"), result())
+    proc = lib("claude_turn_hook_log", work)
+    assert proc.returncode == 0
+    assert proc.stdout.splitlines() == ["[TURN HOOK] message sent at turn 73", "[TURN HOOK] message sent at turn 74",
+                                        "[TURN HOOK] path: closing-steps"]
+
+
+def test_1237_ac6_a_session_that_hands_off_at_the_hand_off_point_logs_the_hand_off_path(tmp_path):
+    work = work_dir(tmp_path, ["message sent at turn 73"], INIT, summary_call("implementation"), result())
+    assert lib("claude_turn_hook_log", work).stdout.splitlines() == [
+        "[TURN HOOK] message sent at turn 73", "[TURN HOOK] path: hand-off"]
+
+
+def test_1237_ac6_a_session_that_reaches_the_later_limit_logs_its_turn_and_the_path(tmp_path):
+    work = work_dir(tmp_path, ["message sent at turn 95", "later-limit message sent at turn 96"],
+                    INIT, summary_call("implementation"), result())
+    assert lib("claude_turn_hook_log", work).stdout.splitlines() == [
+        "[TURN HOOK] message sent at turn 95", "[TURN HOOK] later-limit message sent at turn 96",
+        "[TURN HOOK] path: hand-off"]
+
+
+def test_1237_ac6_no_generated_handoff_is_the_unknown_path_and_no_hand_off_point_no_path_line(tmp_path):
+    work = work_dir(tmp_path, ["message sent at turn 73"], INIT, tool_use("Bash", {"command": "echo --next review"}))
+    assert lib("claude_turn_hook_log", work).stdout.splitlines()[-1] == "[TURN HOOK] path: unknown"
+    work = work_dir(tmp_path, [], INIT, summary_call("review"))
+    assert lib("claude_turn_hook_log", work).stdout == ""
+
+
+def test_1237_ac7_no_readable_stream_is_a_failure_line_and_the_unknown_path(tmp_path):
+    (tmp_path / "turn-hook.log").write_text("[TURN HOOK] message sent at turn 73\n")
+    proc = lib("claude_turn_hook_log", str(tmp_path))
+    assert proc.returncode == 0
+    assert proc.stdout.splitlines() == ["[TURN HOOK] message sent at turn 73",
+                                        "[TURN HOOK] stream.jsonl unreadable; path unknown", "[TURN HOOK] path: unknown"]
+
+
+def test_1237_ac7_a_hook_line_that_could_not_be_written_reaches_the_run_log(tmp_path):
+    (tmp_path / "turn-hook.failed").write_text("[TURN HOOK] log not writable: message sent at turn 73\n")
+    (tmp_path / "stream.jsonl").write_text(json.dumps(summary_call("review")) + "\n")
+    proc = lib("claude_turn_hook_log", str(tmp_path))
+    assert proc.returncode == 0
+    assert proc.stdout.splitlines() == ["[TURN HOOK] log not writable: message sent at turn 73",
+                                        "[TURN HOOK] path: closing-steps"]
+
+
+def test_1237_ac6_the_dispatcher_prints_the_path_line_after_a_session_past_the_hand_off_point(d):
+    (d.mock / "claude_hook_input").write_text((json.dumps({"hook_event_name": "PostToolUse"}) + "\n") * 41)
+    d.claude_stream(INIT, summary_call("review"), result())
+
+    proc = d.run_issue(STORY, env={"AGENT_MAX_TURNS": "60"})
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "[TURN HOOK] message sent at turn 40" in proc.stderr
+    assert "[TURN HOOK] path: closing-steps" in proc.stderr
