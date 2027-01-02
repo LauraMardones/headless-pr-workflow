@@ -284,7 +284,7 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || { echo "Error: --refine requires a value." >&2; exit 1; }
             REFINE_ISSUE="$2"; REFINE_REQUESTED=true; shift 2 ;;
         --resume-pass-done)
-            RESUME_PASS_DONE=true CHAINED_RUN=true; shift ;;
+            RESUME_PASS_DONE=true; shift ;;
         --dry-run)
             DRY_RUN=true; shift ;;
         --non-executable-issues)
@@ -303,7 +303,7 @@ if $REFINE_REQUESTED; then
 elif $RESUME_ONLY; then
     [[ -z "$ISSUE_NUMBER" ]] || { echo "Error: --resume and --issue cannot be combined." >&2; exit 1; }
 elif [[ -z "$ISSUE_NUMBER" ]]; then
-    SCHEDULED=true
+    SCHEDULED=true; export DISPATCH_RUN_SCHEDULED=true  # carried to every chained story of a scheduled run (#1216)
 fi
 [[ "$REPO" == *"/"* ]]   || { echo "Error: --repo must be in owner/repo format." >&2; exit 1; }
 
@@ -2787,13 +2787,13 @@ echo "Pre-flight passed for #$ISSUE_NUMBER — proceed to executor invocation."
 
 # ─── Utility: go on to the scheduler's next new work (issues #474, #1216) ───
 # Called after the hand-off to the Codex review loop (issue #293). The next story comes from a new scheduler
-# call, not the board: in a scheduled or chained run the rule (`in-flight repeat-pass`) restarts it with no --issue, so the pass
+# call, not the board: in a scheduled run and its chained stories the rule (`in-flight repeat-pass`) restarts it with no --issue, so the pass
 # and then one scheduler decision run as at its start; a dry run, --issue run or unreadable rule asks the scheduler here.
 # It never returns: it exits 0, runs one refinement session (which ends the run), or replaces this process with the
 # next story's run.
 continue_with_next_new_work() {
     echo ""
-    if [[ "$("$HPW_BIN" dispatcher in-flight repeat-pass --repo "$REPO" --end finished --dry-run "$DRY_RUN" --scheduled "$({ $SCHEDULED || ${CHAINED_RUN:-false}; } && echo true || echo false)" | jq -r '.repeat_pass' 2>/dev/null)" == true ]]; then
+    if [[ "$("$HPW_BIN" dispatcher in-flight repeat-pass --repo "$REPO" --end finished --dry-run "$DRY_RUN" --scheduled "${DISPATCH_RUN_SCHEDULED:-false}" | jq -r '.repeat_pass' 2>/dev/null)" == true ]]; then
         echo "#$ISSUE_NUMBER finished: the next run takes the work in flight, then asks the scheduler for new work." && _NEXT_ARGS=(--repo "$REPO")
     else
         next_new_work

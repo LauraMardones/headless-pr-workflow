@@ -692,7 +692,7 @@ def repeat_pass(end: str, *, dry_run: bool, scheduled: bool = True) -> Result:
     handed off to the review loop, ``continue_with_next_new_work``), ``skip`` (skipped without a session,
     ``skip_story_and_continue``) or ``failed`` (a failed session, a stop at the usage limit or no review path).
     Only a finished story in a scheduled run (``--repo`` only, as the workflow starts it) that is not a dry run
-    (and every story it chains to) repeats the pass; a run started by hand for one ``--issue`` keeps its order: the chained run starts with no
+    (and every story it chains to) repeats the pass; a run started by hand for one ``--issue`` keeps its order for every story it chains to; the chained run starts with no
     ``--issue``, so it runs the resume pass (merge, finish, fix rounds, continued drafts, hand-offs, review, then
     conflict rounds) and then one fresh scheduler decision, as at the start of a run (Feature #1200 → Decisions).
     After a skip the run asks the scheduler with no pass, a failed story ends the run, and a dry run prints what it
