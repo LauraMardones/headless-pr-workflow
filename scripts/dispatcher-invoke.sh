@@ -1447,30 +1447,30 @@ pause_at_usage_limit() {
 }
 
 # ─── Utility: invoke an executor command (issue #254, issue #314) ────────────
-# Resolves provider/model from the data-driven tables above, loads the
-# corresponding .claude/commands/*.md file as the task prompt — the same
-# instructions a manually-run command follows — substitutes $ARGUMENTS, and
-# starts the session: Claude Code on the subscription for the "claude-code"
-# provider (run_claude_code_session).
-#
-# The optional third argument (issue #263) lets a caller invoke a command
-# under a *different* executor label than the story's own $EXECUTOR_LABEL —
-# used by the "In review" resume entry to run /review under the executor
-# REVIEW_EXECUTOR_ROUTING names instead of the story's own label. It defaults to $EXECUTOR_LABEL, so
-# every other call site (/implement) is unaffected. /merge and /cleanup never
-# come through here (issue #264).
-
+# Resolves provider/model from the tables above, loads .claude/commands/<command>.md as the task prompt (the
+# instructions a manually-run command follows) with $ARGUMENTS substituted, and starts Claude Code on the subscription.
+# The optional third argument (issue #263) is an executor label other than $EXECUTOR_LABEL (the "In review" resume
+# entry's REVIEW_EXECUTOR_ROUTING). /merge and /cleanup never come through here (issue #264). First of all (#1230)
+# the session takes its lane's slot (session_slots.py); a refused take ends the cycle like a refusing gate, starts,
+# counts and probes nothing, and the slot is released when the session ends (success, failure, timeout, usage limit).
 invoke_executor_command() {
+    local rc=0 slot_rc
+    "$HPW_BIN" dispatcher session-slot take --kind "$1" --number "$2" --pid "$$" \
+        || { slot_rc=$?; DISPATCH_HANDLED=true; LAST_ACTION="session slot for /$1 #$2"; exit $((slot_rc == 1 ? 0 : 1)); }
+    start_executor_session "$@" || rc=$?
+    "$HPW_BIN" dispatcher session-slot release --kind "$1" --pid "$$" || true
+    return "$rc"
+}
+
+start_executor_session() {
     local slash_command="$1"
     local target_arg="$2"
     local executor_label="${3:-$EXECUTOR_LABEL}"
 
-    # First of all (issue #503): a recorded failure stop starts nothing and
-    # spends no usage-limit count and no allowance probe.
+    # Issue #503: a recorded failure stop starts nothing and spends no usage-limit count and no allowance probe.
     check_failure_stop "$slash_command"
 
-    # Then: an executor with no provider row starts nothing, and spends no
-    # usage-limit count and no allowance probe.
+    # Then: an executor with no provider row starts nothing, and spends no usage-limit count and no allowance probe.
     local provider="${EXECUTOR_PROVIDER[$executor_label]:-}"
     local model="${EXECUTOR_MODEL[$executor_label]:-}"
     if [[ -z "$provider" || -z "$model" ]]; then

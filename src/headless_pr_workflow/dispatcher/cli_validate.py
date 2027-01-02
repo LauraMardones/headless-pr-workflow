@@ -45,6 +45,7 @@ def _validate(args: argparse.Namespace) -> None:
             "| hpw dispatcher notify decision-blocker|latest-blocker|po-blocker|closure|drain-due ... "
             "| hpw dispatcher board check ... "
             "| hpw dispatcher rate-limit report --step <step> [--detail <text>] "
+            "| hpw dispatcher session-slot take|release|status [--lane long|short] [--kind <kind>] [--number <n>] [--json] "
             "| hpw dispatcher admission limits|type|executor|stories|start ... "
             "| hpw dispatcher trial record ... "
             "| hpw dispatcher catch-all-age --repo <owner/repo> [--dry-run] [--json] "
@@ -54,7 +55,7 @@ def _validate(args: argparse.Namespace) -> None:
         if not args.step.strip():
             raise InvalidArguments("--step must not be empty")
         return  # reads the error text on stdin and GET /rate_limit: no repository
-    if args.block in ("catch-all", "admission", "conflict-round") or (args.block, args.operation) in (
+    if args.block in ("catch-all", "admission", "conflict-round", "session-slot") or (args.block, args.operation) in (
             ("session-blocker", "outcome"), ("session-blocker", "declare"), ("usage-gate", "limit-stop"),
             ("merge-step", "decision-documents")) or (
             args.block == "notify" and args.operation != "closure"):

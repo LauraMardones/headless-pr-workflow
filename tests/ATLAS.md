@@ -163,6 +163,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_self_edit.py`](test_dispatcher_self_edit.py) — A session that edits scripts/dispatcher-invoke.sh must not derail the run (issue #345). (78 lines)
 - [`test_dispatcher_session_blocker.py`](test_dispatcher_session_blocker.py) — A session that ends without a PR because of an open blocker (issue #533). (953 lines)
 - [`test_dispatcher_session_own_blocker.py`](test_dispatcher_session_own_blocker.py) — An /implement session that ends in its own decision blocker on a draft PR is not counted as failed (issue #1052). (207 lines)
+- [`test_dispatcher_session_slots.py`](test_dispatcher_session_slots.py) — The lane slots of model sessions (issue #1230, Feature #1203 → F4.2). (310 lines)
 - [`test_dispatcher_shared_reads.py`](test_dispatcher_shared_reads.py) — The newest pytest run, the conflict check and the trusted accounts have one owner (issue #1124): AC 1 to AC 3, AC 5. (263 lines)
 - [`test_dispatcher_shell_size.py`](test_dispatcher_shell_size.py) — Shell-size ceiling for the dispatcher (issue #680, Epic #519, Feature #526). (121 lines)
 - [`test_dispatcher_start_commit_pin.py`](test_dispatcher_start_commit_pin.py) — The whole dispatcher run uses the code of its start commit (issue #1038). (175 lines)
