@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Checks the Slack payload of the catch_all_wait event.
+# Checks the Slack payloads of the catch_all_wait, catch_all_overdue and placement_list_missed events.
 #
 # Payload test for the catch_all_wait event of scripts/slack-notify.sh (issue #1014): the issue link, kind, since,
-# days and next step are shown, and "(unknown)" when a queued event carries no next step. No network: curl is a stub.
+# days and next step are shown, and "(unknown)" when a queued event carries no next step. The two grouped events of
+# issue #1180 show one line per row (link, days), the list link of the reminder and the next step. No network: curl is a stub.
 #
 # Usage: bash tests/test_slack_notify_catch_all_wait.sh
 # Requires: bash 4+, jq
@@ -59,6 +60,27 @@ check "kind, days and since are shown" grep -qF "unanswered, 7 days since 2026-1
 check "the next step is shown" grep -qF "*Next step:* $STEP" <<< "$(texts "$out")"
 out=$(send catch_all_wait "$WITHOUT") || out=""
 check "a missing next step shows (unknown)" grep -qF "*Next step:* (unknown)" <<< "$(texts "$out")"
+
+ROWS='[{"issue":980,"title":"A","url":"https://github.com/o/r/issues/980","days":5,"since":"2026-12-16T11:59:00Z"},
+    {"issue":981,"title":"B","url":"https://github.com/o/r/issues/981","days":6,"since":"2026-12-15T11:59:00Z"}]'
+LIST=https://github.com/o/r/issues/538#issuecomment-1
+OVERDUE_STEP='reply `#<n>: Decision <letter>` on #538 on GitHub; then the dispatcher'"'"'s next cycle posts a Placement answer on each issue you named.'
+for event in catch_all_overdue placement_list_missed; do
+    ctx=$(jq -nc --argjson r "$ROWS" --arg s "$OVERDUE_STEP" --arg l "$LIST" '{week: "2026-W51", list_url: $l, count: 2, rows: $r, next_step: $s}')
+    out=$(send "$event" "$ctx") || out=""
+    check "$event is a known event and posts" test -n "$out"
+    check "$event: each row is a link with its days" grep -qF "<https://github.com/o/r/issues/981|#981 B>, 6 days" <<< "$(texts "$out")"
+    check "$event: the first row too" grep -qF "<https://github.com/o/r/issues/980|#980 A>, 5 days" <<< "$(texts "$out")"
+    check "$event: the rendered next step is shown" grep -qF "*Next step:* $OVERDUE_STEP" <<< "$(texts "$out")"
+    out=$(send "$event" "$(jq -c 'del(.next_step)' <<< "$ctx")") || out=""
+    check "$event: a missing next step shows (unknown)" grep -qF "*Next step:* (unknown)" <<< "$(texts "$out")"
+done
+out=$(send catch_all_overdue "$(jq -nc --argjson r "$ROWS" --arg l "$LIST" '{week: "2026-W51", list_url: $l, count: 2, rows: $r}')") || out=""
+check "catch_all_overdue: the list link and week are shown" grep -qF "<$LIST|View the list on GitHub>" <<< "$(texts "$out")"
+check "catch_all_overdue: the header names the count and the list week" grep -qF "2 of the list of week 2026-W51" <<< "$(texts "$out")"
+out=$(send placement_list_missed "$(jq -nc --argjson r "$ROWS" '{week: "2026-W52", count: 2, rows: $r}')") || out=""
+check "placement_list_missed: the header names the week and count, no list link" \
+    bash -c '[[ "$1" == *"missed, week 2026-W52*: 2 not delivered"* && "$1" != *"View the list"* ]]' _ "$(texts "$out")"
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
