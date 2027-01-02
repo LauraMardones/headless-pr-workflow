@@ -406,8 +406,8 @@ def test_scheduler_and_facts_docs_describe_the_home_epic_hold() -> None:
 
 
 FINDS_AND_MAY_REQUIRE = (
-    "`scripts/refine-check` finds test files that import or run a changed file, directly or through a `tests/` helper, "
-    "and fails when one is missing; it may also require a test file that only names a changed file outside the two "
+    "`scripts/refine-check` finds the test files that import or run a changed file, directly or through a `tests/` helper, "
+    "and fails when the `Run-only test files: <N>` line is missing, repeated or differs from their number; it may also require a test file that only names a changed file outside the two "
     "ordinary cases below (an allowed false alarm, no review blocker)"
 )
 
@@ -416,10 +416,12 @@ FINDS_AND_MAY_REQUIRE = (
 def test_refine_commands_list_the_test_files_that_run_the_change(name: str) -> None:
     command = read(f".claude/commands/{name}.md")
 
-    assert "also lists each test file that imports a changed module or runs a changed script" in command
+    assert "lists the files the story edits; the line `Run-only test files: <N>`" in command
     assert "directly or through a fake" in command
-    assert "`` - `tests/<file>` (runs `<changed path>`) ``" in command
-    assert "count toward the 10-file, 5-test-file and 3-file Haiku limits" in command
+    assert "Only the listed paths count toward the 10-file and 5-test-file limits" in command
+    assert "count toward the 3-file Haiku limit only" in command
+    assert "at most 3 listed paths plus the run-only number" in command
+    assert "(runs `<changed path>`)" not in command
     assert "`run_only_tests`" in command
     assert FINDS_AND_MAY_REQUIRE in command
     for removed in ("finds only test files that import a changed module", "list by hand", "lists by hand", "until #1097 merges"):
@@ -433,14 +435,14 @@ def test_pipeline_and_lens_list_the_test_files_that_run_the_change() -> None:
 
     assert FINDS_AND_MAY_REQUIRE in lens
     for text in (pipeline, lens):
-        assert "also lists each test file that imports a changed module or runs a changed script" in text
+        assert "lists the files the story edits; the line `Run-only test files: <N>`" in text
         assert "directly or through a fake" in text
-        assert "`` - `tests/<file>` (runs `<changed path>`) ``" in text
-    assert "count toward the 10-file, 5-test-file and 3-file Haiku limits" in pipeline
+        assert "(runs `<changed path>`)" not in text
+    assert "count toward the 3-file Haiku limit only" in pipeline
     assert "`run_only_tests`" in pipeline
     assert FINDS_AND_MAY_REQUIRE in pipeline
     for text in (pipeline, lens):
         for removed in ("finds only test files that import a changed module", "list by hand", "lists by hand", "until #1097 merges"):
             assert removed not in text
     assert "`read_text`, `read_bytes` or `open` (this list is complete)" in pipeline
-    assert "count toward the 10, 5 and 3 limits" in lens
+    assert "The 10 and 5 limits count the list; the 3-file Haiku limit counts the list plus that number" in lens

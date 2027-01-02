@@ -18,7 +18,12 @@ from tests.test_refine_check import (
 
 ROOT = Path(__file__).resolve().parent.parent
 rule = runpy.run_path(str(ROOT / "src/headless_pr_workflow/refine_run_only_tests.py"))
-evaluate = rule["evaluate"]
+
+
+def evaluate(paths, sources, declared=(0,)):
+    """The rule with a declared number; by default 0, so a found unlisted test file fails (#1235)."""
+    return rule["evaluate"](paths, sources, list(declared))
+
 
 IMPORTER = "from headless_pr_workflow.dispatcher import facts\n\ndef test_x():\n    assert facts\n"
 PKG = "src/headless_pr_workflow"
@@ -70,7 +75,7 @@ def test_a_chain_of_two_tests_imports_is_followed_but_src_imports_are_not():
 
 
 def test_listed_run_only_tests_pass_and_naming_or_reading_a_changed_file_passes():
-    assert evaluate([FACTS, "tests/test_a.py"], {"tests/test_a.py": IMPORTER}) == ("pass", "1 run-only test files listed")
+    assert evaluate([FACTS, "tests/test_a.py"], {"tests/test_a.py": IMPORTER}) == ("pass", "0 run-only test files, as declared")
     names = (f'from pathlib import Path\n\nTEXT = "from headless_pr_workflow.dispatcher import facts"\n\n'
              f'def test_x():\n    assert "x" in Path("{FACTS}").read_text()\n')
     assert evaluate([FACTS], {"tests/test_a.py": names})[0] == "pass"
@@ -130,7 +135,7 @@ def test_the_two_ordinary_cases_pass():
              '    assert Path("scripts/refine-check").read_bytes()\n    open("scripts/refine-check").close()\n')
     shell_reads = "grep -q set scripts/refine-check\ncat scripts/refine-check\n# bash scripts/refine-check\n"
     for name, text in (("tests/test_a.py", text_only), ("tests/test_b.py", reads), ("tests/test_c.sh", shell_reads)):
-        assert evaluate([SCRIPT], {name: text}) == ("pass", "0 run-only test files listed")
+        assert evaluate([SCRIPT], {name: text}) == ("pass", "0 run-only test files, as declared")
 
 
 def test_a_sh_file_name_in_text_or_a_read_is_not_a_run():
@@ -139,7 +144,7 @@ def test_a_sh_file_name_in_text_or_a_read_is_not_a_run():
              f'from pathlib import Path\n\ndef test_x():\n    assert Path("{sh}").read_text()\n',
              f'def test_x():\n    assert "{sh}" in open("docs/a.md").read()\n')
     for text in cases:
-        assert evaluate([sh], {"tests/test_a.py": text}) == ("pass", "0 run-only test files listed")
+        assert evaluate([sh], {"tests/test_a.py": text}) == ("pass", "0 run-only test files, as declared")
     assert evaluate([sh], {"tests/test_a.py": f'import subprocess\nsubprocess.run(["bash", "{sh}"])\n'})[0] == "fail"
 
 
@@ -241,7 +246,7 @@ def test_known_real_test_files_that_import_or_run_a_changed_file_are_found(chang
 def test_a_test_that_only_compares_or_searches_a_command_text_is_not_a_run(words, form):
     body = form.format(q=repr(words))
     text = f"import re\n\ndef test_x(text):\n    {body}\n"
-    assert evaluate(["scripts/made_up_tool"], {"tests/test_a.py": text}) == ("pass", "0 run-only test files listed")
+    assert evaluate(["scripts/made_up_tool"], {"tests/test_a.py": text}) == ("pass", "0 run-only test files, as declared")
 
 
 @pytest.mark.parametrize("text", [
@@ -279,8 +284,8 @@ def test_real_test_files_that_only_hold_a_command_as_text_are_not_required(chang
 
 # --- wiring and counting through run_checks ----------------------------------------
 
-def run(mod, files, sources, labels=("type:story", "prio:P2", "executor:claude-code-sonnet"), **kw):
-    return Env(mod, make_issue(mod, files=tuple(files), labels=labels, **kw), test_sources=sources).run()
+def run(mod, files, sources, labels=("type:story", "prio:P2", "executor:claude-code-sonnet"), run_only=0, **kw):
+    return Env(mod, make_issue(mod, files=tuple(files), labels=labels, run_only=run_only, **kw), test_sources=sources).run()
 
 
 def test_run_checks_fails_with_the_missing_file_and_skips_without_an_inventory(mod):
@@ -289,7 +294,7 @@ def test_run_checks_fails_with_the_missing_file_and_skips_without_an_inventory(m
     assert "run_only_tests" in failing(checks)
     skipped = run(mod, [], {"tests/test_a.py": IMPORTER})
     assert skipped["run_only_tests"].status == "skip"
-    assert run(mod, ["`" + FACTS + "`", "`tests/test_a.py` (runs `" + FACTS + "`)"], {"tests/test_a.py": IMPORTER})["run_only_tests"].status == "pass"
+    assert run(mod, ["`" + FACTS + "`", "`tests/test_a.py`"], {"tests/test_a.py": IMPORTER})["run_only_tests"].status == "pass"
 
 
 def test_the_712_inventory_fixture_names_the_three_missing_test_files(mod):
@@ -300,15 +305,33 @@ def test_the_712_inventory_fixture_names_the_three_missing_test_files(mod):
     assert check.status == "fail" and all(f"tests/{name}.py runs {WORKER}" in check.detail for name in THREE_712)
 
 
-def test_listed_run_only_tests_count_toward_size_split_and_haiku_limit(mod):
+def test_run_only_test_files_count_toward_the_haiku_limit_only(mod):
     changed = f"{PKG}/zz.py"
-    files = [f"`{changed}`"] + [f"`tests/test_{i}.py` (runs `{changed}`)" for i in range(6)] + [f"`docs/d{i}.md`" for i in range(5)]
+    files = [f"`{changed}`"] + [f"`docs/d{i}.md`" for i in range(9)]
     sources = {f"tests/test_{i}.py": "from headless_pr_workflow import zz\n" for i in range(6)}
-    checks = run(mod, files, sources)
-    assert checks["run_only_tests"].status == "pass"
-    assert checks["size_split"].status == "fail" and "12 files exceed 10" in checks["size_split"].detail and "6 test files exceed 5" in checks["size_split"].detail
-    haiku = run(mod, files[:4], sources, labels=("type:story", "prio:P2", "executor:claude-code-haiku"))
-    assert haiku["haiku_limit"].status == "fail" and "4 files exceed the Haiku limit of 3" in haiku["haiku_limit"].detail
+    checks = run(mod, files, sources, run_only=6)
+    assert checks["run_only_tests"].status == "pass" and checks["size_split"].status == "pass"
+    haiku = run(mod, files[:3], sources, labels=("type:story", "prio:P2", "executor:claude-code-haiku"), run_only=6)
+    assert haiku["haiku_limit"].status == "fail" and "3 files plus 6 run-only test files exceed" in haiku["haiku_limit"].detail
+
+
+def test_the_declared_number_must_be_one_line_equal_to_the_found_count(mod):
+    files = [f"`{FACTS}`"]
+    sources = {"tests/test_a.py": IMPORTER}
+    assert run(mod, files, sources, run_only=1)["run_only_tests"].detail == "1 run-only test files, as declared"
+    wrong = run(mod, files, sources, run_only=0)["run_only_tests"]
+    assert wrong.status == "fail" and wrong.detail == f"declared 0, found 1: tests/test_a.py runs {FACTS}"
+    zero = run(mod, files, {"tests/test_a.py": "import json\n"}, run_only=0)["run_only_tests"]
+    assert (zero.status, zero.detail) == ("pass", "0 run-only test files, as declared")
+
+
+def test_a_missing_or_repeated_line_fails_and_the_line_is_not_read_as_a_path(mod):
+    body = "## Files affected\n\n- `src/zz.py`\n\nRun-only test files: 2\n"
+    entries, bad = mod.inventory_paths(mod.parse_sections(body))
+    assert not bad and [p for p, _ in entries] == ["src/zz.py"]
+    assert evaluate([FACTS], {"tests/test_a.py": IMPORTER}, [])[1] == f"missing 'Run-only test files: <N>' line; found 1: tests/test_a.py runs {FACTS}"
+    assert "repeated (2 times); found 1" in evaluate([FACTS], {"tests/test_a.py": IMPORTER}, [1, 1])[1]
+    assert rule["declared_numbers"]("- `a`\n\nRun-only test files: 3\nRun-only test files: 4\nrun-only test files: x\n") == [3, 4]
 
 
 def test_the_run_only_entry_form_is_read_as_the_same_path_by_refine_check_and_facts(mod):
