@@ -27,6 +27,7 @@ Detailed map of the PR automation: [PR automation map](../../docs/PR-AUTOMATION-
 - [`codex_review_bookkeeping.py`](codex_review_bookkeeping.py) — Deterministic follow-up to a Codex review of a Claude-implemented PR (ADR-006). (832 lines)
 - [`codex_review_bookkeeping_events.py`](codex_review_bookkeeping_events.py) — Pure helpers of the Codex review bookkeeping job: Codex events and review threads. (154 lines)
 - [`codex_review_bookkeeping_model.py`](codex_review_bookkeeping_model.py) — The parts of the Codex review bookkeeping job, with no behaviour of their own. (345 lines)
+- [`criteria_verification_line.py`](criteria_verification_line.py) — The `verification_line` check shared by `scripts/spec-check` and `scripts/refine-check` (#1192, Epic #418 E15). (170 lines)
 - [`file_size.py`](file_size.py) — File-size rule: a 500-line warning, a 1,000-line stop limit and a ratchet (issue #919). (299 lines)
 - [`lessons_check.py`](lessons_check.py) — Check the `### Lesson proposals` section of a drafted closure summary (issue #1101, Feature #1116). (130 lines)
 - [`merge_owner.py`](merge_owner.py) — Merge ownership gate evaluation. (176 lines)

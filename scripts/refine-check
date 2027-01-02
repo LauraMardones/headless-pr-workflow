@@ -9,6 +9,13 @@ _DOC_REST = """
 Usage:
   scripts/refine-check --issue <n> [--repo <owner/repo>] [--json]
 
+Check `verification_line` (#1192): a criterion of `## Success Criteria` (Feature) or `## Acceptance Criteria`
+(Story, Task, Bug) that is new or changed needs a nested `**Verified by:**` line with text; a `type:epic` issue
+is skipped (its criteria live in the spec, `scripts/spec-check`). A criterion is unchanged when its ID (else its
+whole text), without that line, equals the one in the issue body in effect at the committer time of
+`CRITERIA_LINE_START` (src/headless_pr_workflow/criteria_verification_line.py), read from the issue's edit history;
+an issue created after that time has no baseline. The baseline is read only when a criterion has no line.
+
 Checks include run_only_tests (#738): a test file that imports a changed module is listed.
 
 --repo defaults to $GITHUB_REPOSITORY. The first output line is the verdict,
@@ -22,7 +29,8 @@ Exit codes:
      reason other than not found), the newest spec commit on main or its
      comparison with the recorded commit could not be read, the local shell-size inputs or the file-size
      module, config or file list, or the catch-all evidence module, could not
-     be read, or the arguments are invalid. Never a pass.
+     be read, a criterion has no line and the start commit's time or the edit
+     history up to it cannot be read, or the arguments are invalid. Never a pass.
 """
 
 import argparse
@@ -104,6 +112,8 @@ FILE_SIZE_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/file_size.py"
 FILE_SIZE_PLAN_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/refine_file_size_plan.py"
 RUN_ONLY_TESTS_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/refine_run_only_tests.py"
 EVIDENCE_MODULE = FILE_SIZE_ROOT / "src/headless_pr_workflow/catch_all_evidence.py"
+_LINE = runpy.run_path(str(FILE_SIZE_ROOT / "src/headless_pr_workflow/criteria_verification_line.py"))
+CRITERIA_LINE_START = _LINE["CRITERIA_LINE_START"]
 TEST_SOURCE_SUFFIXES = (".py", ".sh")
 
 
@@ -676,7 +686,7 @@ def decision_document_pr_check(issue: Issue, effective: str | None) -> Check:
 
 # --- checks --------------------------------------------------------------------------
 
-def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None, spec_reader=None, spec_current_reader=None, test_reader=None, list_reader=None, spec_text_reader=None, evidence_readers=None) -> tuple[str | None, list[Check]]:
+def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None, spec_reader=None, spec_current_reader=None, test_reader=None, list_reader=None, spec_text_reader=None, evidence_readers=None, baseline_reader=None) -> tuple[str | None, list[Check]]:
     issue_reader = issue_reader or read_issue
     labels_reader = labels_reader or read_repo_labels
     spec_reader = spec_reader or spec_exists
@@ -781,6 +791,7 @@ def run_checks(issue: Issue, repo: str, *, issue_reader=None, labels_reader=None
 
     checks.append(spec_record_check(issue, repo, effective, spec_reader, spec_current_reader))
     checks.append(feature_criteria_check(issue, effective))
+    checks.append(verification_line_check(issue, repo, effective, baseline_reader or read_body_at_start))
     checks.append(epic_children_have_feature_check(issue, repo, effective, issue_reader, list_reader))
     checks.append(catch_all_sort_check(issue, repo, issue_reader, spec_text_reader, evidence_readers))
     checks.extend(size_checks(issue, effective, test_reader))
@@ -828,6 +839,32 @@ def feature_criteria_check(issue: Issue, effective: str | None) -> Check:
         if not match or int(match.group(1)) != wanted or not re.search(r"\bE\d+", match.group(2), re.I):
             return Check("feature_criteria", "fail", f"item {position} does not match '**F{wanted}.<m>** (serves E<n>)'")
     return Check("feature_criteria", "pass", f"{len(items)} criteria use prefix F{wanted} and name an Epic criterion")
+
+
+def read_body_at_start(repo: str, issue: Issue) -> str | None:
+    """The issue body in effect at the committer time of the start commit; None when the issue is newer."""
+    when = _gh(["api", f"repos/{repo}/commits/{CRITERIA_LINE_START}", "--jq", ".commit.committer.date"], "start commit time").strip()
+    owner, name = repo.split("/")
+    history = _gh(["api", "graphql", "-f", f"query={_LINE['EDIT_HISTORY_QUERY']}", "-F", f"owner={owner}", "-F", f"name={name}",
+                   "-F", f"number={issue.number}"], f"edit history of #{issue.number}")
+    try:
+        return _LINE["body_at"](history, when, issue.body)
+    except _LINE["BaselineUnreadable"] as error:
+        raise ReadError(f"verification_line baseline of #{issue.number}: {error}") from error
+
+
+def verification_line_check(issue: Issue, repo: str, effective: str | None, baseline_reader) -> Check:
+    if effective in (None, "epic"):
+        return Check("verification_line", "skip", "criteria of an Epic live in its spec" if effective else "issue type unknown")
+    names = ("Success Criteria",) if effective == "feature" else ("Acceptance Criteria",)
+    section = _LINE["section_text"](issue.body, names)
+    if section is None:
+        return Check("verification_line", "skip", f"no '## {names[0]}' section")
+
+    def baseline() -> str | None:
+        text = baseline_reader(repo, issue)
+        return None if text is None else (_LINE["section_text"](text, names) or "")
+    return Check("verification_line", *_LINE["evaluate"](section, baseline))
 
 
 def _body_ref(body: str, label: str) -> int | None:

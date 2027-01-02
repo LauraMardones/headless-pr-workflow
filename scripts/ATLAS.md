@@ -27,8 +27,8 @@ Detailed maps: [PR automation map](../docs/PR-AUTOMATION-MAP.md) and [dispatcher
 - [`merge-gate-summary`](merge-gate-summary) — Emit a compact, fail-closed summary of a pull request's merge gates. (259 lines)
 - [`placement-replay`](placement-replay) — Count the PO's placement interruptions: replay the 15 stops of 24-31 December 2026, or report a period (issue #1174). (456 lines)
 - [`pr-context`](pr-context) — Print a compact, read-only pull-request context summary. (253 lines)
-- [`refine-check`](refine-check) — Check that a refined issue's labels, dependencies and body are complete. (947 lines)
+- [`refine-check`](refine-check) — Check that a refined issue's labels, dependencies and body are complete. (984 lines)
 - [`session-summary.sh`](session-summary.sh) — Generates the Session Summary block a workflow command posts as its handoff (157 lines)
 - [`slack-notify.sh`](slack-notify.sh) — Posts a Block Kit message to the Slack webhook for each dispatcher notification event. (485 lines)
-- [`spec-check`](spec-check) — Check the scriptable part of a spec's Definition of Ready. (213 lines)
+- [`spec-check`](spec-check) — Check the scriptable part of a spec's Definition of Ready. (247 lines)
 <!-- atlas:generated:end -->
