@@ -38,6 +38,7 @@
 #                                     #1180: the rows of one weekly list unanswered for 5 days; "(unknown)" without next_step)
 #   placement_list_missed     fields: week, count, rows (as above, days since sorting), next_step (issue #1180: weekly
 #                                     questions not delivered within 7 days; "(unknown)" when next_step is absent)
+#   merge_hold_reminder       fields: issue, issue_title, issue_url, since, hours, prs, next_step (issue #1226)
 #   red_flow_health           fields: signal, wip_count, blocked_count, board_url
 #   dispatcher_error          fields: error_description, last_action
 #   usage_limit_reached       fields: sessions_today, limit, settings_url
@@ -460,6 +461,19 @@ build_payload() {
                   ]}'
             ;;
 
+        merge_hold_reminder)
+            echo "$ctx" | jq -c '
+                ((.next_step // "") | if type == "string" then . else "" end | gsub("^\\s+|\\s+$"; "")) as $step
+                | (.issue // "?" | tostring) as $no | (.issue_title // "(unknown)" | tostring) as $title | (.issue_url // "" | tostring) as $url
+                | ((.prs // []) | if type == "array" then . else [] end) as $prs | {blocks: [
+                    {type: "section", text: {type: "mrkdwn", text: ":octagonal_sign: *Merge hold still on*: ready PRs wait behind it"}},
+                    {type: "section", text: {type: "mrkdwn", text: ("*Issue:* " + (if $url != "" then "<" + $url + "|#" + $no + " " + $title + ">" else "#" + $no + " " + $title end))}},
+                    {type: "section", text: {type: "mrkdwn", text: ("*Hold set:* " + (.since // "(unknown)" | tostring) + " (" + (.hours // "?" | tostring) + " hours ago)")}},
+                    {type: "section", text: {type: "mrkdwn", text: ("*Held PRs:* " + (if $prs == [] then "(none)" else ($prs | map("#" + tostring) | join(", ")) end))}},
+                    {type: "section", text: {type: "mrkdwn", text: ("*Next step:* " + (if $step == "" then "(unknown)" else $step end))}}
+                  ]}'
+            ;;
+
         *)
             echo "__UNKNOWN_EVENT__"
             ;;
@@ -468,7 +482,7 @@ build_payload() {
 
 # ─── Validate event type before building payload ──────────────────────────────
 
-KNOWN_EVENTS="decision_blocker po_blocker evidence_unwritable feature_closure_confirmation epic_closure_approval catch_all_wait placement_list catch_all_overdue placement_list_missed red_flow_health dispatcher_error usage_limit_reached failure_stop dispatch_trigger_stopped"
+KNOWN_EVENTS="decision_blocker po_blocker evidence_unwritable feature_closure_confirmation epic_closure_approval catch_all_wait placement_list catch_all_overdue placement_list_missed merge_hold_reminder red_flow_health dispatcher_error usage_limit_reached failure_stop dispatch_trigger_stopped"
 if ! echo "$KNOWN_EVENTS" | grep -qw "$EVENT_TYPE"; then
     echo "Warning: Unrecognised event type '${EVENT_TYPE}'. No message sent." >&2
     exit 0

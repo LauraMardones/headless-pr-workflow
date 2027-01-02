@@ -4,7 +4,8 @@
 # Delivery of the Slack notifications that need PO action (issue #295):
 # decision_blocker, po_blocker, feature_closure_confirmation,
 # epic_closure_approval, evidence_unwritable (issue #372),
-# dispatch_trigger_stopped (#339), failure_stop (#503), catch_all_wait (#1014), catch_all_overdue, placement_list_missed (#1180).
+# dispatch_trigger_stopped (#339), failure_stop (#503), catch_all_wait (#1014), catch_all_overdue, placement_list_missed (#1180),
+# merge_hold_reminder (#1226).
 # Each is retried every dispatcher cycle until it is delivered or the PO no
 # longer needs to act. A failed delivery never aborts the dispatcher.
 #
@@ -42,27 +43,8 @@
 # the "## Blocked Declaration" comment, so a later blocker on the issue is a new event; for evidence_unwritable
 # (issue #372) it is "<timestamp>:<item>:<ref>", so two items on one story are two events.
 #
-# Resolved (record dropped, even if never delivered):
-#   decision_blocker,     the issue is closed, or the PO ($DECISION_BLOCKER_PO_LOGIN)
-#   po_blocker,           posted a standalone "/unblock" line after <since>
-#   failure_stop          only that "/unblock", also on a closed issue (#503, #1107; <since>: the stop comment)
-#   closure events        the Feature or Epic issue is closed
-#   catch_all_wait,       (#1014, #1180) the issue is closed, or one read per run of `hpw dispatcher catch-all-age --json`
-#   catch_all_overdue,    is listed/none and lists no item with the issue and <since> of any row (catch_all_wait: its
-#   placement_list_missed own; the others: the context's rows) and no row's issue is unreadable; unreadable,
-#                         unparseable or a failed command, or a context without rows, leaves it unresolved
-#   dispatch_trigger_stopped  (issue #339, registered with --issue 0 and --since
-#                         the creation time of the newest dispatched run, or
-#                         "none") a workflow_dispatch run of dispatcher.yml on
-#                         main created after <since> exists. A failed lookup
-#                         counts as unresolved. No comment is posted for it
-#                         (there is no issue); a persistent failure only turns
-#                         the run red.
-#   evidence_unwritable   the evidence is posted by the dispatcher's own account
-#                         (the context's resolve_kind says how it is recognised),
-#                         or #348's give-up blocker for the item is on the story.
-#                         A closed story does not resolve it: the cleanup case
-#                         concerns a story that is already Done and closed.
+# Resolved (record dropped, even if never delivered): see resolved() below and docs/DISPATCHER-CONFIG.md →
+# Slack Notifications, "Retry of notifications that need PO action". A failed lookup counts as unresolved.
 # A dropped record can be registered again (then it is dropped again by the
 # resolution check before any send), so a delivered event stays suppressed while unresolved.
 #
@@ -345,6 +327,11 @@ resolved() {
     if [[ "$event" == evidence_unwritable ]]; then
         evidence_resolved "$issue" "$ctx"
         return
+    fi
+    if [[ "$event" == merge_hold_reminder ]]; then  # before the closed-issue rule: a closed issue's label still holds (#1226)
+        [[ -n "${HOLD+x}" ]] || HOLD=$("$HPW_BIN" dispatcher merge-step hold --repo "$REPO" --json 2>/dev/null) || HOLD=""
+        jq -se --argjson i "$issue" --arg s "$since" 'length == 1 and (.[0] | .ok == true and (.result == "clear" or (.result == "held"
+            and (.holds | type == "array") and all(.holds[]; .issue != $i or (.since != $s and .since != "unknown")))))' <<< "$HOLD" >/dev/null 2>&1; return
     fi
     state=$(gh api "repos/$REPO/issues/$issue" --jq '.state' 2>/dev/null) || state=""
     [[ "$state" == closed && "$event" != failure_stop ]] && return 0  # a closed issue never ends a stop (#1107)
