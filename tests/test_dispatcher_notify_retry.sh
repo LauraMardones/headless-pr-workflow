@@ -34,6 +34,8 @@ setup() {
 #!/usr/bin/env bash
 echo "\$1 \$2" >> "$T/slack.log"
 [[ -e "$T/slack-fail" ]] && exit 1
+# slack-hold: signal the start of a delivery and wait for slack-release (issue #1220)
+if [[ -e "$T/slack-hold" ]]; then touch "$T/slack-started"; while [[ ! -e "$T/slack-release" ]]; do sleep 0.02; done; fi
 exit 0
 FAKE
     cat > "$T/bin/gh" <<FAKE
@@ -74,6 +76,7 @@ if [[ "$1 $2" == "dispatcher state" ]]; then
     # Block 3 (issue #434): the real state block. $T/unreadable makes the actionable-events file
     # unreadable (chmod 000 does not block root or Windows Git Bash).
     here="$(cd "$(dirname "$0")/.." && pwd)"
+    echo "$3" >> "$here/state.calls"   # the operation, so a test can wait for a lock call (issue #1220)
     if [[ -e "$here/unreadable" && "$3 $4 $5" == "read --name actionable-events" ]]; then
         echo '{"ok": false, "block": "state", "operation": "read", "result": "unreadable", "name": "actionable-events", "reason": "read-failed", "data": [], "error": "read: Input/output error"}'
         exit 3
@@ -729,6 +732,90 @@ test_no_hold_read_without_a_merge_hold_reminder_event() {
     check "no merge_hold_reminder record: no hold read" $(( $(hold_calls) == 0 ? 0 : 1 ))
 }
 
+# ─── one writer at a time (issue #1220) ───────────────────────────────────────
+# Two real processes of the script at once; each test waits for a signal file, never a guessed sleep.
+
+wait_file() { local i; for (( i = 0; i < 3000; i++ )); do [[ -e "$1" ]] && return 0; sleep 0.02; done; return 1; }
+# hold_lock: another process holds the actionable-events lock until $T/release exists.
+hold_lock() {
+    "$T/scripts/hpw" dispatcher state lock --name actionable-events --repo o/r -- \
+        bash -c 'touch "$1"; while [[ ! -e "$2" ]]; do sleep 0.02; done' _ "$T/held" "$T/release" >/dev/null 2>&1 &
+    HOLDER=$!
+    wait_file "$T/held"
+}
+# wait_second_lock <pid>: the process has made the second lock call of the test (it now waits on the lock) or has ended.
+wait_second_lock() { local i; for (( i = 0; i < 3000; i++ )); do
+    (( $(grep -cx lock "$T/state.calls" 2>/dev/null || true) >= 2 )) || ! kill -0 "$1" 2>/dev/null && return 0; sleep 0.02; done; }
+keys() { jq -sc '[.[] | {key, delivered}] | sort_by(.key)' "$(STATE)"; }
+
+test_two_registers_at_once_keep_both_events() {
+    setup
+    hold_lock   # both registers wait on the lock and then run one after the other
+    bash "$T/scripts/dispatcher-notify-retry.sh" register --repo o/r --event decision_blocker --issue 7 --since s7 --context '{}' 2>"$T/e1" & p1=$!
+    bash "$T/scripts/dispatcher-notify-retry.sh" register --repo o/r --event decision_blocker --issue 8 --since s8 --context '{}' 2>"$T/e2" & p2=$!
+    touch "$T/release"; wait "$HOLDER"
+    wait "$p1"; rc1=$?; wait "$p2"; rc2=$?
+    check "two registers at once: both exit 0" $(( rc1 + rc2 ))
+    check "two registers at once: both events kept" $([[ "$(keys)" == '[{"key":"decision_blocker:7:s7","delivered":false},{"key":"decision_blocker:8:s8","delivered":false}]' ]]; echo $?)
+}
+
+test_register_during_a_drain_keeps_the_new_event_and_the_delivery() {
+    setup
+    reg_decision 7 s7
+    touch "$T/slack-hold"
+    bash "$T/scripts/dispatcher-notify-retry.sh" run --repo o/r --drain 2>"$T/e1" & p1=$!
+    wait_file "$T/slack-started"   # the drain is delivering event 7 and holds the lock
+    bash "$T/scripts/dispatcher-notify-retry.sh" register --repo o/r --event decision_blocker --issue 8 --since s8 --context '{}' 2>"$T/e2" & p2=$!
+    wait_second_lock "$p2"
+    touch "$T/slack-release"
+    wait "$p1"; rc1=$?; wait "$p2"; rc2=$?
+    check "register during drain: both exit 0" $(( rc1 + rc2 ))
+    check "register during drain: delivery mark and new event kept" $([[ "$(keys)" == '[{"key":"decision_blocker:7:s7","delivered":true},{"key":"decision_blocker:8:s8","delivered":false}]' ]]; echo $?)
+}
+
+test_register_during_a_run_that_resolves_an_event_keeps_the_new_event() {
+    setup
+    reg_decision 7 s7
+    reg_decision 9 s9
+    echo closed > "$T/gh/state_7"   # event 7 is resolved and dropped by the run
+    touch "$T/slack-hold"
+    bash "$T/scripts/dispatcher-notify-retry.sh" run --repo o/r 2>"$T/e1" & p1=$!
+    wait_file "$T/slack-started"
+    bash "$T/scripts/dispatcher-notify-retry.sh" register --repo o/r --event decision_blocker --issue 8 --since s8 --context '{}' 2>"$T/e2" & p2=$!
+    wait_second_lock "$p2"
+    touch "$T/slack-release"
+    wait "$p1"; rc1=$?; wait "$p2"; rc2=$?
+    check "register during run: both exit 0" $(( rc1 + rc2 ))
+    check "register during run: resolved dropped, delivery kept, new event kept" $([[ "$(keys)" == '[{"key":"decision_blocker:8:s8","delivered":false},{"key":"decision_blocker:9:s9","delivered":true}]' ]]; echo $?)
+}
+
+test_a_lock_not_taken_in_the_bound_takes_the_failed_write_path() {
+    setup
+    reg_decision 7 s7
+    before=$(cat "$(STATE)")
+    hold_lock
+    export HPW_STATE_LOCK_WAIT_SECONDS=1
+    reg_decision 8 s8; rc=$?
+    check "locked register: delivers directly, exit 0" $(( rc == 0 && $(slack_count) == 1 ? 0 : 1 ))
+    check "locked register: says so" $(grep -q 'cannot lock actionable event state' "$T/stderr"; echo $?)
+    touch "$T/slack-fail"
+    reg_decision 9 s9; rc=$?
+    check "locked register and failed send: exit 1 with the error" $(( rc == 1 ? 0 : 1 )); grep -q 'Error: cannot record or deliver actionable event decision_blocker:9:s9' "$T/stderr"; check "locked register and failed send: error logged" $?
+    rm "$T/slack-fail"; : > "$T/slack.log"
+    retry run --repo o/r; rc=$?
+    check "locked run: exit 1, nothing sent" $(( rc == 1 && $(slack_count) == 0 ? 0 : 1 ))
+    check "locked run: [NOTIFY] Error line" $(grep -q '^\[NOTIFY\] Error: cannot lock' "$T/stderr"; echo $?)
+    check "locked run: [STATE] Error line" $(grep -q '^\[STATE\] Error: cannot take the actionable-events state lock within 1 seconds' "$T/stderr"; echo $?)
+    retry run --repo o/r --drain; rc=$?
+    check "locked drain: exit 0, nothing sent" $(( rc == 0 && $(slack_count) == 0 ? 0 : 1 ))
+    check "locked drain: warning" $(grep -q '^\[NOTIFY\] Warning: cannot lock' "$T/stderr"; echo $?)
+    check "locked callers: state unchanged" $([[ "$(cat "$(STATE)")" == "$before" ]]; echo $?)
+    unset HPW_STATE_LOCK_WAIT_SECONDS
+    touch "$T/release"; wait "$HOLDER"
+    retry run --repo o/r --dry-run; rc=$?
+    check "dry run takes no lock: exit 0" $(( rc ))
+}
+
 test_fail_then_succeed_delivers_once
 test_delivered_event_not_resent_when_registered_again
 test_closure_events_retried
@@ -774,5 +861,8 @@ test_merge_hold_reminder_stays_on_an_unreadable_hold_read
 test_no_hold_read_without_a_merge_hold_reminder_event
 
 echo ""
+if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]]; then echo "SKIP: one-writer tests: fcntl.flock is POSIX only"
+else for t in test_two_registers_at_once_keep_both_events test_register_during_a_drain_keeps_the_new_event_and_the_delivery \
+        test_register_during_a_run_that_resolves_an_event_keeps_the_new_event test_a_lock_not_taken_in_the_bound_takes_the_failed_write_path; do "$t"; done; fi
 echo "Results: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

@@ -15,29 +15,22 @@
 #   bash scripts/dispatcher-notify-retry.sh run --repo <owner/repo> [--dry-run] [--drain]
 #   bash scripts/dispatcher-notify-retry.sh scan-job-blockers --repo <owner/repo> [--dry-run]
 #
-# register  Records an actionable event as pending (idempotent per event key).
-#           Called by dispatcher-invoke.sh where it used to send directly.
-# run       One delivery cycle: drops resolved events, sends every undelivered
-#           one, records the result. Run by the workflow on every cycle, also
-#           when no story is ready or resumable.
+# register  Records an actionable event as pending (idempotent per event key). Called by dispatcher-invoke.sh where
+#   it used to send directly.
+# run  One delivery cycle: drops resolved events, sends every undelivered one, records the result. Run by the workflow
+#   on every cycle, also when no story is ready or resumable.
 #
-# scan-job-blockers  (issue #393) Registers one po_blocker event for each open
-#           "## Blocked Declaration" of Type: external or Type: resource that
-#           the codex-review-bookkeeping job posted on the story of an open,
-#           non-draft PR (heading, "Declared by:" equal to its DECLARED_BY and
-#           marker action=blocker-external or blocker-resource, read from
-#           headless_pr_workflow.codex_review_bookkeeping) and that no later
-#           standalone "/unblock" line from $DECISION_BLOCKER_PO_LOGIN lifts.
-#           Only a story's latest such declaration counts; <since> is its
-#           created_at, so the scan is idempotent. A failed read skips that
-#           story with a [NOTIFY] warning. Exit 0 when the scan finished; 1
-#           only when a registration failed.
+# scan-job-blockers  (issue #393) Registers one po_blocker event for each open "## Blocked Declaration" of Type:
+#   external or Type: resource that the codex-review-bookkeeping job posted on the story of an open, non-draft PR
+#   (heading, "Declared by:" equal to its DECLARED_BY and marker action=blocker-external or blocker-resource, read
+#   from headless_pr_workflow.codex_review_bookkeeping) and that no later standalone "/unblock" line from
+#   $DECISION_BLOCKER_PO_LOGIN lifts. Only a story's latest such declaration counts; <since> is its created_at, so the
+#   scan is idempotent. A failed read skips that story with a [NOTIFY] warning. Exit 0 when the scan finished; 1 only
+#   when a registration failed.
 #
-# run --drain  An extra delivery attempt that dispatcher-invoke.sh makes before
-#           it chains to the next story, so an alert is not held back by hours
-#           of chained sessions. It records a success but never counts a
-#           failure, posts a comment or exits 1: the bound is counted once per
-#           cycle, by the workflow's own run.
+# run --drain  An extra delivery attempt that dispatcher-invoke.sh makes before it chains to the next story, so an
+#   alert is not held back by hours of chained sessions. It records a success but never counts a failure, posts a
+#   comment or exits 1: the bound is counted once per cycle, by the workflow's own run.
 #
 # Event key: <event>:<issue>:<since>. For decision_blocker (and po_blocker, issue #359) <since> is the created_at of
 # the "## Blocked Declaration" comment, so a later blocker on the issue is a new event; for evidence_unwritable
@@ -45,29 +38,24 @@
 #
 # Resolved (record dropped, even if never delivered): see resolved() below and docs/DISPATCHER-CONFIG.md →
 # Slack Notifications, "Retry of notifications that need PO action". A failed lookup counts as unresolved.
-# A dropped record can be registered again (then it is dropped again by the
-# resolution check before any send), so a delivered event stays suppressed while unresolved.
+# A dropped record can be registered again (and is dropped again before any send), so a delivered event stays
+# suppressed while unresolved.
 #
 # State (issue #257 mechanism, no second store): one JSON object per line in
-# $DISPATCHER_STATE_DIR/<owner>/<repo>/actionable-events, restored and saved by
-# actions/cache in .github/workflows/dispatcher.yml, read and written only
-# through `hpw dispatcher state` (ADR-014 → Block 3, issue #434), written
-# atomically and only after slack-notify.sh exits 0. Missing state starts empty, silently.
-# Malformed lines are dropped with a warning while valid lines are kept, and a
-# state path that is a directory is moved aside. A state file that exists as a
-# regular file but cannot be read (issue #352) is never overwritten or removed:
-# the events in it stay recoverable. run sends nothing and exits 1 (run --drain
-# only warns and exits 0); register delivers the new event directly and never
-# writes a state file holding only that event.
+# $DISPATCHER_STATE_DIR/<owner>/<repo>/actionable-events, restored and saved by actions/cache in
+# .github/workflows/dispatcher.yml, read and written only through `hpw dispatcher state` (ADR-014 → Block 3, issue
+# #434), written atomically and only after slack-notify.sh exits 0. Missing state starts empty, silently. Malformed
+# lines are dropped with a warning while valid lines are kept, and a state path that is a directory is moved aside. A
+# state file that exists as a regular file but cannot be read (issue #352) is never overwritten or removed: the events
+# in it stay recoverable. run sends nothing and exits 1 (run --drain only warns and exits 0); register delivers the new
+# event directly and never writes a state file holding only that event.
 #
-# Persistent failure: each cycle in which an undelivered event fails to send
-# adds 1 to its failed_cycles. At 3 the run exits 1 (red) and one comment is
-# posted on the target issue naming the event and the first failed attempt.
-# Later failing cycles stay red but add no comment.
+# Persistent failure: each cycle in which an undelivered event fails to send adds 1 to its failed_cycles. At 3 the run
+# exits 1 (red) and one comment is posted on the target issue naming the event and the first failed attempt. Later
+# failing cycles stay red but add no comment.
 #
-# Exit codes: 0 all fine or failures still within the bound; 1 a delivery has
-# failed for FAILURE_BOUND cycles in a row; 2 invocation error.
-# Log lines go to stderr as [NOTIFY]; stdout stays empty.
+# Exit codes: 0 all fine or failures still within the bound; 1 a delivery has failed for FAILURE_BOUND cycles in a
+# row; 2 invocation error. Log lines go to stderr as [NOTIFY]; stdout stays empty.
 
 set -uo pipefail
 
@@ -83,6 +71,7 @@ DECISION_BLOCKER_PO_LOGIN=$("$HPW_BIN" dispatcher marker po-login | jq -er '.log
 die() { echo "Error: $*" >&2; exit 2; }
 
 [[ $# -ge 1 ]] || die "usage: $0 register|run|scan-job-blockers --repo <owner/repo> ..."
+SCRIPT_ARGS=("$@")
 MODE="$1"; shift
 [[ "$MODE" == register || "$MODE" == run || "$MODE" == scan-job-blockers ]] || die "unknown mode: $MODE"
 
@@ -115,6 +104,14 @@ EVENTS="$TMP_DIR/events"   # working copy: one JSON object per line
 # issue #434) on this script's state directory. Prints its JSON line.
 state_block() {
     DISPATCHER_STATE_DIR="$STATE_DIR" "$HPW_BIN" dispatcher state "$@"
+}
+
+# locked_run re-runs this script under Block 3's actionable-events lock and exits with its code (issue #1220);
+# inside the locked run it returns 0, and it returns 4 when the lock was not taken within its bound.
+locked_run() {
+    [[ " ${HPW_STATE_LOCKS_HELD:-} " == *" actionable-events@$REPO "* ]] && return 0
+    local rc=0; state_block lock --name actionable-events --repo "$REPO" -- "$BASH" "${BASH_SOURCE[0]}" "${SCRIPT_ARGS[@]}" >/dev/null || rc=$?
+    (( rc == 4 )) && return 4; exit "$rc"
 }
 
 # load_state returns 0 when the state is loaded (or missing, or a non-regular
@@ -172,8 +169,9 @@ if [[ "$MODE" == register ]]; then
         exit 0
     fi
     STATE_UNREADABLE=false
-    load_state || STATE_UNREADABLE=true
-    if $STATE_UNREADABLE; then
+    if ! locked_run; then STATE_UNREADABLE=true  # held past the bound: deliver directly, as for a state that cannot be written
+        echo "[NOTIFY] Warning: cannot lock actionable event state $STATE_FILE; not changing it, delivering directly: $KEY" >&2
+    elif ! load_state; then STATE_UNREADABLE=true
         echo "[NOTIFY] Warning: cannot read actionable event state $STATE_FILE; not changing it, delivering directly: $KEY" >&2
     elif jq -e --arg k "$KEY" 'select(.key == $k)' "$EVENTS" 2>/dev/null | grep -q .; then
         exit 0
@@ -348,6 +346,11 @@ resolved() {
         <<< "$comments" >/dev/null 2>&1
 }
 
+# The whole cycle holds the lock, so no other process's new record is written over (issue #1220).
+if ! $DRY_RUN && ! locked_run; then
+    $DRAIN && { echo "[NOTIFY] Warning: cannot lock actionable event state $STATE_FILE; drain sends nothing and leaves it unchanged" >&2; exit 0; }
+    echo "[NOTIFY] Error: cannot lock actionable event state $STATE_FILE; nothing sent, and the state could not be saved this cycle" >&2; exit 1
+fi
 if ! load_state; then
     # Saving now would overwrite the events in the file (issue #352).
     if $DRAIN; then

@@ -14,6 +14,17 @@
 # - ``write`` → ``written``, ``dry-run`` (0); ``failed`` (1)
 # - ``read-pending`` → ``none``, ``ok`` (0); ``malformed``, ``stale-head`` (1);
 #   ``unreadable`` (3)
+# - ``lock`` → the command's own exit code; ``failed`` (4) when the lock was not
+#   taken within ``HPW_STATE_LOCK_WAIT_SECONDS`` and the command did not run
+#
+# One writer at a time (issue #1220): ``lock`` and every ``write`` take an
+# exclusive ``flock`` on ``<state file>.lock``. The kernel drops it when its
+# holder ends, also on ``SIGKILL``, so a lock file left behind never stops the
+# next writer. ``lock`` passes the lock descriptor to its command, so the lock
+# lasts until the ``lock`` process and its command have both ended, and names
+# what it holds in ``HPW_STATE_LOCKS_HELD`` for its command, where a ``write``
+# or ``lock`` of the same name takes no second lock.
+# ``read`` takes none: the rename keeps every file whole.
 
 from __future__ import annotations
 
@@ -24,12 +35,20 @@ import json
 import os
 import re
 import shutil
+import secrets
 import stat
+import subprocess
+import sys
 import time
-from dataclasses import dataclass
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping, Sequence
+
+try:
+    import fcntl
+except ImportError:  # Windows: no lock; the dispatcher runs on Linux runners only
+    fcntl = None  # type: ignore[assignment]
 
 from .gateway import Gateway
 from .marker import list_markers
@@ -37,6 +56,11 @@ from .write import _PENDING_FIELDS, EXIT_INVALID, EXIT_NO, EXIT_OK, EXIT_UNREADA
 
 BLOCK = "state"
 FILE_NAMES = ("actionable-events", "usage-sessions", "usage-notified", "allowance-hold", "red-flow-notified")
+
+EXIT_LOCK_FAILED = 4
+LOCK_WAIT_SECONDS = 120
+LOCKS_HELD_ENV = "HPW_STATE_LOCKS_HELD"
+_PER_REPO = ("actionable-events", "red-flow-notified")
 
 _EXIT = {
     "ok": EXIT_OK,
@@ -219,6 +243,101 @@ def _move_aside(path: Path) -> None:
     os.replace(path, aside)
 
 
+# ── one writer at a time (issue #1220) ──────────────────────────────────────
+
+
+def lock_key(name: str, repo: str) -> str:
+    """What ``HPW_STATE_LOCKS_HELD`` names for a lock: ``<name>@<repo>``, or ``<name>`` for a name kept once per runner."""
+
+    return f"{name}@{repo}" if name in _PER_REPO else name
+
+
+def lock_wait_seconds(env: Mapping[str, str]) -> int:
+    value = (env.get("HPW_STATE_LOCK_WAIT_SECONDS") or "").strip()
+    return int(value) if value.isdigit() else LOCK_WAIT_SECONDS
+
+
+def _held(key: str, env: Mapping[str, str]) -> bool:
+    return key in (env.get(LOCKS_HELD_ENV) or "").split()
+
+
+@contextmanager
+def file_lock(path: Path, wait: float, *, inherit: bool = False) -> Iterator[bool]:
+    """Hold an exclusive ``flock`` on ``path`` while the block runs; yields ``False`` when it was not taken in ``wait``.
+
+    With ``inherit`` the descriptor passes to child processes, so the lock lasts as long as any of them runs.
+    """
+
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if fcntl is None:
+            handle = None
+        else:
+            handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    except OSError:
+        yield False
+        return
+    if handle is None:
+        yield True
+        return
+    if inherit:
+        os.set_inheritable(handle, True)
+    try:
+        yield _take(handle, time.monotonic() + wait)
+    finally:
+        os.close(handle)  # closing the descriptor releases the lock
+
+
+def _take(handle: int, deadline: float) -> bool:
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        except OSError:
+            return False
+
+
+def _state_lock(name: str, repo: str, env: Mapping[str, str], *, inherit: bool = False) -> Any:
+    """The lock of a state name, or a lock already taken when the caller holds it."""
+
+    if _held(lock_key(name, repo), env):
+        return nullcontext(True)
+    return file_lock(Path(f"{state_path(name, repo, env)}.lock"), lock_wait_seconds(env), inherit=inherit)
+
+
+def lock_error(name: str, env: Mapping[str, str]) -> str:
+    return f"cannot take the {name} state lock within {lock_wait_seconds(env)} seconds"
+
+
+def lock_state(name: str, repo: str, command: Sequence[str], env: Mapping[str, str] | None = None) -> int:
+    """Run ``command`` while holding the lock of ``name``; its exit code, or 4 when the lock was not taken."""
+
+    env = os.environ if env is None else env
+    key = lock_key(name, repo)
+    with _state_lock(name, repo, env, inherit=True) as taken:
+        if not taken:
+            error = lock_error(name, env)
+            log(f"[STATE] Error: {error}")
+            print(json.dumps({"ok": False, "block": BLOCK, "operation": "lock", "result": "failed", "name": name,
+                              "error": error}), flush=True)  # fmt: skip
+            return EXIT_LOCK_FAILED
+        held = (env.get(LOCKS_HELD_ENV) or "").split()
+        child_env = {**env, LOCKS_HELD_ENV: " ".join(held if key in held else [*held, key])}
+        sys.stdout.flush()
+        try:
+            # The command keeps the lock descriptor (also one this process inherited as a nested holder), so a
+            # killed ``lock`` process never frees the lock while its command can still write (PR #1224 review).
+            code = subprocess.run(list(command), env=child_env, close_fds=False).returncode
+        except OSError as exc:
+            log(f"[STATE] Error: cannot run {command[0]}: {exc.strerror or exc}")
+            return 127
+    return code if code >= 0 else 128 - code
+
+
 def write_state(name: str, repo: str, text: str, *, dry_run: bool = False, env: Mapping[str, str] | None = None) -> StateResult:
     env = os.environ if env is None else env
     path = state_path(name, repo, env)
@@ -229,6 +348,14 @@ def write_state(name: str, repo: str, text: str, *, dry_run: bool = False, env: 
         return _fail(name, path, "the data does not match the format of the name")
     if dry_run:
         return _result("write", "dry-run", name, **where)
+    with _state_lock(name, repo, env) as taken:
+        if not taken:
+            return _fail(name, path, lock_error(name, env))
+        return _write_unlocked(name, path, text)
+
+
+def _write_unlocked(name: str, path: Path, text: str) -> StateResult:
+    where = {"path": str(path)}
     try:
         existing = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
@@ -327,6 +454,7 @@ def read_pending(
 # A bad entry is never used and a store that cannot be written never fails a read.
 
 READ_STORE_MAX_AGE_SECONDS = 7 * 24 * 3600
+READ_STORE_LOCK_WAIT_SECONDS = 5  # the store never fails a read, so a writer waits briefly and then writes nothing
 
 
 def _entry_path(directory: str | Path, url: str) -> Path:
@@ -361,31 +489,36 @@ def touch_store_entry(directory: str | Path, url: str) -> None:
 
 
 def write_store_entry(directory: str | Path, url: str, etag: str, next_page: bool, body: list[dict[str, Any]]) -> bool:
-    """Write the entry (temp file, rename, read-back), then remove entries unused for 7 days; ``False`` when it failed."""
+    """Write the entry (temp file, rename, read-back), then remove entries unused for 7 days; ``False`` when it failed.
+
+    One writer at a time holds ``<directory>/.lock`` over all of it (issue #1220), and each write has its own temp name.
+    """
 
     path = _entry_path(directory, url)
-    temp = path.with_name(path.name + ".tmp")
+    temp = path.with_name(f"{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
     entry = {"url": url, "etag": etag, "next": next_page, "body": body}
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp.write_text(json.dumps(entry), encoding="utf-8")
-        os.replace(temp, path)
-        stored = read_store_entry(directory, url)
-    except OSError:
-        stored = None
-    finally:
+    with file_lock(Path(directory) / ".lock", READ_STORE_LOCK_WAIT_SECONDS) as taken:
+        if not taken:
+            return False
         try:
-            temp.unlink()
+            temp.write_text(json.dumps(entry), encoding="utf-8")
+            os.replace(temp, path)
+            stored = read_store_entry(directory, url)
         except OSError:
-            pass
-    if stored != entry:
-        return False
-    prune_read_store(directory, keep=path)
+            stored = None
+        finally:
+            try:
+                temp.unlink()
+            except OSError:
+                pass
+        if stored != entry:
+            return False
+        prune_read_store(directory, keep=path)
     return True
 
 
 def prune_read_store(directory: str | Path, *, keep: Path | None = None) -> None:
-    """Remove entry files whose last use is older than 7 days; failures are ignored."""
+    """Remove entry files whose last use is older than 7 days; failures are ignored. The lock file is no entry."""
 
     cutoff = time.time() - READ_STORE_MAX_AGE_SECONDS
     try:

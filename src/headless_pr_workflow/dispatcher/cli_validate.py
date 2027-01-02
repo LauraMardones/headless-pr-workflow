@@ -28,7 +28,7 @@ def _validate(args: argparse.Namespace) -> None:
         raise InvalidArguments(
             "usage: hpw dispatcher write comment|board-status|label|retry-pending|record-failure|unwritable-alert ... "
             "| hpw dispatcher marker write|holds|decide|po-unblock|merge-owner|merge-owner-decide|list|whoami ... "
-            "| hpw dispatcher state read|write|read-pending ... "
+            "| hpw dispatcher state read|write|lock|read-pending ... "
             "| hpw dispatcher facts read ... "
             "| hpw dispatcher scheduler next ... "
             "| hpw dispatcher status read|sync ... "
@@ -94,7 +94,7 @@ def _validate(args: argparse.Namespace) -> None:
         if args.operation == "merge-owner-decide":
             return  # decides over comments it is given: no repository
     # State kept per repository, and the comment state, need the repository; the day files do not.
-    repo_free = args.block == "state" and args.operation in ("read", "write") and args.name in (
+    repo_free = args.block == "state" and args.operation in ("read", "write", "lock") and args.name in (
         "usage-sessions", "usage-notified", "allowance-hold") and not args.repo
     if not repo_free and not _REPO.match(args.repo or ""):
         raise InvalidArguments("--repo must be <owner/repo>")
@@ -108,8 +108,13 @@ def _validate(args: argparse.Namespace) -> None:
             raise InvalidArguments("--run-url must be one URL")
         return
     if args.block == "state":
-        if args.operation in ("read", "write") and args.name not in FILE_NAMES:
+        if args.operation in ("read", "write", "lock") and args.name not in FILE_NAMES:
             raise InvalidArguments(f"--name must be one of {', '.join(FILE_NAMES)}")
+        if args.operation == "lock":
+            if args.command[:1] == ["--"]:
+                args.command = args.command[1:]
+            if not args.command:
+                raise InvalidArguments("lock needs a command after --")
         if args.operation == "read-pending":
             if not _ITEM.match(args.item):
                 raise InvalidArguments("--item must be a word such as merge-confirmation")
