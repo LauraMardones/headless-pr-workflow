@@ -23,13 +23,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from ..next_step import GITHUB_REPLY, LABEL, render as render_next_step
+from ..next_step import LABEL, TERMINAL, render as render_next_step
 from .gateway import Gateway, GatewayError
 
 EVENT = "merge_hold_reminder"
 REMINDER_AFTER = timedelta(hours=4)
 RETRY_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "dispatcher-notify-retry.sh"
-COMMAND = "remove the merge-hold label"
 THEN = "the dispatcher's next merge pass merges the held PR"
 
 
@@ -57,10 +56,14 @@ def reminder_due(outcome: str, hold: tuple[str, str], at: datetime) -> bool:
     return outcome == "held" and str(issue).isdigit() and parsed is not None and at - parsed >= REMINDER_AFTER
 
 
-def next_step(issue: int) -> str:
-    """The reminder's next step from the shared renderer, without its label."""
+def next_step(repo: str, issue: int) -> str:
+    """The reminder's next step from the shared renderer, without its label: a terminal command that removes the label.
 
-    return render_next_step(COMMAND, issue, GITHUB_REPLY, THEN).removeprefix(f"{LABEL}: ")
+    Only removing the label ends the hold (a reply does not), so the step is the ``gh`` command, with the issue and the
+    repository in it; a terminal step names no number of its own (PO's Decision B on #1226)."""
+
+    command = f"gh issue edit {issue} --repo {repo} --remove-label merge-hold"
+    return render_next_step(command, None, TERMINAL, THEN).removeprefix(f"{LABEL}: ")
 
 
 def context(repo: str, issue: int, title: str, since: str, prs: list[int], at: datetime) -> dict[str, Any]:
@@ -69,7 +72,7 @@ def context(repo: str, issue: int, title: str, since: str, prs: list[int], at: d
     parsed = parse_since(since)
     hours = int((at - parsed).total_seconds() // 3600) if parsed is not None else 0
     return {"issue": issue, "issue_title": title, "issue_url": f"https://github.com/{repo}/issues/{issue}",
-            "since": since, "hours": hours, "prs": prs, "next_step": next_step(issue)}  # fmt: skip
+            "since": since, "hours": hours, "prs": prs, "next_step": next_step(repo, issue)}  # fmt: skip
 
 
 def register(repo: str, issue: int, since: str, ctx: dict[str, Any], runner: Callable[..., Any] = subprocess.run) -> bool:

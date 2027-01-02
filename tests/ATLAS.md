@@ -109,7 +109,7 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_marker_shims.sh`](test_dispatcher_marker_shims.sh) — Tests for the Block 2 shims in scripts/dispatcher-invoke.sh (issue #433, ADR-014). (63 lines)
 - [`test_dispatcher_merge_gates.py`](test_dispatcher_merge_gates.py) — The one merge-gate rule: ``hpw dispatcher merge-gates decide|read`` (issue #629). (303 lines)
 - [`test_dispatcher_merge_hold.py`](test_dispatcher_merge_hold.py) — The PO's merge hold (issue #1225, Feature #1202 → F3.1): ``hpw dispatcher merge-step hold`` (AC 1). (133 lines)
-- [`test_dispatcher_merge_hold_reminder.py`](test_dispatcher_merge_hold_reminder.py) — The merge-hold reminder (issue #1226, Feature #1202 → F3.3): its due rule, its registration and its next step. (169 lines)
+- [`test_dispatcher_merge_hold_reminder.py`](test_dispatcher_merge_hold_reminder.py) — The merge-hold reminder (issue #1226, Feature #1202 → F3.3): its due rule, its registration and its next step. (171 lines)
 - [`test_dispatcher_merge_script.py`](test_dispatcher_merge_script.py) — scripts/dispatcher-merge.sh: /merge without a model session (issue #264). (613 lines)
 - [`test_dispatcher_merge_step.py`](test_dispatcher_merge_step.py) — The merge-step outcome in Python (issue #681, Epic #519, Feature #526). (596 lines)
 - [`test_dispatcher_metered_path_removed.py`](test_dispatcher_metered_path_removed.py) — No metered model-provider API path is left in the dispatcher (issues #314 and #315; F308.2). (79 lines)

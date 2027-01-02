@@ -98,7 +98,7 @@ def test_ac2_a_held_pr_past_4_hours_registers_one_event_and_writes_nothing_on_gi
         f"merge_hold_reminder:1202:{SINCE}", "merge_hold_reminder", 1202, SINCE, False)
     assert json.loads(record["context"]) == {
         "issue": 1202, "issue_title": "Feature: merge hold", "issue_url": "https://github.com/o/r/issues/1202",
-        "since": SINCE, "hours": 4, "prs": [77], "next_step": merge_hold_reminder.next_step(1202)}
+        "since": SINCE, "hours": 4, "prs": [77], "next_step": merge_hold_reminder.next_step("o/r", 1202)}
 
 
 @needs_tools
@@ -152,13 +152,15 @@ def test_ac2_a_dry_run_registers_nothing(state, monkeypatch):
 # ── AC 5: the next step comes from the shared renderer ────────────────────────
 
 
-def test_ac5_the_next_step_is_the_rendered_reply_on_the_holding_issue():
-    text = merge_hold_reminder.next_step(1202)
-    assert text == next_step.render("remove the merge-hold label", 1202, next_step.GITHUB_REPLY,
+def test_ac5_the_next_step_is_the_rendered_terminal_command_that_removes_the_label():
+    text = merge_hold_reminder.next_step("o/r", 1202)
+    command = "gh issue edit 1202 --repo o/r --remove-label merge-hold"
+    assert text == next_step.render(command, None, next_step.TERMINAL,
                                     "the dispatcher's next merge pass merges the held PR").removeprefix("Next step: ")
-    assert "`remove the merge-hold label`" in text and "#1202" in text and "on GitHub" in text
-    assert text.endswith("then the dispatcher's next merge pass merges the held PR.")
-    assert str(next_step.parse(f"Next step: {text}").number) == "1202"
+    assert text == f"run `{command}` in a terminal; then the dispatcher's next merge pass merges the held PR."
+    parsed = next_step.parse(f"Next step: {text}")
+    assert (parsed.command, parsed.where, parsed.number) == (command, next_step.TERMINAL, None)
+    assert "reply" not in text  # a reply cannot end the hold; only removing the label does
 
 
 # ── AC 6: the rule is registered ──────────────────────────────────────────────

@@ -48,7 +48,7 @@ send() {  # send <event> <context-json> → payload on stdout
 }
 
 texts() { jq -r '.blocks[].text.text' <<< "$1"; }
-STEP="reply \`remove the merge-hold label\` on #1202 on GitHub; then the dispatcher's next merge pass merges the held PR."
+STEP="run \`gh issue edit 1202 --repo o/r --remove-label merge-hold\` in a terminal; then the dispatcher's next merge pass merges the held PR."
 CTX=$(jq -nc --arg s "$STEP" '{issue: 1202, issue_title: "Feature: merge hold", issue_url: "https://github.com/o/r/issues/1202",
     since: "2027-01-02T08:00:00Z", hours: 5, prs: [77, 78], next_step: $s}')
 

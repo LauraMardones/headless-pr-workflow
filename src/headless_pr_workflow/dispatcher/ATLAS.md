@@ -34,7 +34,7 @@ Detailed maps of the dispatcher:
 - [`in_flight.py`](in_flight.py) — In-flight rule: ``hpw dispatcher in-flight plan`` (issue #475, ADR-010, ADR-014). (713 lines)
 - [`marker.py`](marker.py) — Block 2: markers under the dispatcher's own account (ADR-014 → Decision → 3 → Block 2, issue #433). (336 lines)
 - [`merge_hold.py`](merge_hold.py) — The PO's merge hold (issue #1225, Feature #1202 → F3.1): whether the dispatcher may merge a PR right now. (102 lines)
-- [`merge_hold_reminder.py`](merge_hold_reminder.py) — The Slack reminder for a merge hold left on (issue #1226, Feature #1202 → F3.3): whether it is due, and its event. (104 lines)
+- [`merge_hold_reminder.py`](merge_hold_reminder.py) — The Slack reminder for a merge hold left on (issue #1226, Feature #1202 → F3.3): whether it is due, and its event. (107 lines)
 - [`merge_step.py`](merge_step.py) — The merge-step outcome (issue #681, Epic #519, Feature #526). (436 lines)
 - [`missing_parent_note.py`](missing_parent_note.py) — The comment on a story, task or bug that has no ``Parent epic:`` or ``Feature group:`` line (issue #699, Feature #856, F4). (96 lines)
 - [`no_feature_note.py`](no_feature_note.py) — The note on a story the scheduler skips with ``no-feature`` (issue #616, Feature #460, F2.11). (101 lines)
