@@ -1,25 +1,24 @@
-"""The short lane (issue #1221, Feature #1201 → F2.2-F2.5): merge and cleanup beside a running ``/implement`` session.
+"""The short lane (issue #1221, Feature #1201 → F2.2-F2.5): merge and cleanup beside a running ``/implement`` session."""
 
-``scripts/dispatcher-invoke.sh`` starts ``scripts/dispatcher-short-lane.sh`` of the run's start copy just before an
-``/implement`` session (a first run, a fix round or a conflict round) and stops it after the session returns. The
-script runs ``run_lane`` (``hpw dispatcher short-lane run``): every ``SHORT_LANE_INTERVAL_SECONDS`` (default 180)
-it reads the lane's rule and runs one pass, ``dispatcher-invoke.sh --short-lane-pass`` of the same start copy. The
-pass is the resume pass with only the plan's merge and finish rows (``select_rows``), each behind a live read of
-``read_enabled``; it starts no model session. This file holds the rule; the shell only calls it (ADR-014).
-
-``read_enabled`` answers from live reads, never from a file of the workspace (lesson
-``guard-settings-need-a-trusted-base.md``), in this order:
-
-* ``variable-false``: the repository variable ``DISPATCHER_SHORT_LANE`` is ``false``; the lane ends;
-* ``variable-unreadable``: ``DISPATCHER_SHORT_LANE`` or ``DISPATCHER_ENABLED`` cannot be read (fail closed);
-  a missing ``DISPATCHER_SHORT_LANE`` means on;
-* ``paused``: ``DISPATCHER_ENABLED`` is not ``true`` (the pause switch; a missing variable pauses);
-* ``failure-stop``: the failure stop holds or its markers cannot be read (``failure_stop.check``);
-* ``on``: the lane may merge and clean up now.
-
-Every line the lane adds to the run log starts with ``[SHORT LANE]`` and names the PR as ``PR #<n>`` where it
-concerns one (``line``); the lane also writes the lines to its own log, ``$RUNNER_TEMP/short-lane/<run id>.log``.
-"""
+# ``scripts/dispatcher-invoke.sh`` starts ``scripts/dispatcher-short-lane.sh`` of the run's start copy just before an
+# ``/implement`` session (a first run, a fix round or a conflict round) and stops it after the session returns. The
+# script runs ``run_lane`` (``hpw dispatcher short-lane run``): every ``SHORT_LANE_INTERVAL_SECONDS`` (default 180)
+# it reads the lane's rule and runs one pass, ``dispatcher-invoke.sh --short-lane-pass`` of the same start copy. The
+# pass is the resume pass with only the plan's merge and finish rows (``select_rows``), each behind a live read of
+# ``read_enabled``; it starts no model session. This file holds the rule; the shell only calls it (ADR-014).
+#
+# ``read_enabled`` answers from live reads, never from a file of the workspace (lesson
+# ``guard-settings-need-a-trusted-base.md``), in this order:
+#
+# * ``variable-false``: the repository variable ``DISPATCHER_SHORT_LANE`` is ``false``; the lane ends;
+# * ``variable-unreadable``: ``DISPATCHER_SHORT_LANE`` or ``DISPATCHER_ENABLED`` cannot be read (fail closed);
+#   a missing ``DISPATCHER_SHORT_LANE`` means on;
+# * ``paused``: ``DISPATCHER_ENABLED`` is not ``true`` (the pause switch; a missing variable pauses);
+# * ``failure-stop``: the failure stop holds or its markers cannot be read (``failure_stop.check``);
+# * ``on``: the lane may merge and clean up now.
+#
+# Every line the lane adds to the run log starts with ``[SHORT LANE]`` and names the PR as ``PR #<n>`` where it
+# concerns one (``line``); the lane also writes the lines to its own log, ``$RUNNER_TEMP/short-lane/<run id>.log``.
 
 from __future__ import annotations
 

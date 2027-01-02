@@ -164,6 +164,8 @@ How to run the tests, and the shared test infrastructure: [AGENTS.md → Running
 - [`test_dispatcher_session_own_blocker.py`](test_dispatcher_session_own_blocker.py) — An /implement session that ends in its own decision blocker on a draft PR is not counted as failed (issue #1052). (207 lines)
 - [`test_dispatcher_shared_reads.py`](test_dispatcher_shared_reads.py) — The newest pytest run, the conflict check and the trusted accounts have one owner (issue #1124): AC 1 to AC 3, AC 5. (263 lines)
 - [`test_dispatcher_shell_size.py`](test_dispatcher_shell_size.py) — Shell-size ceiling for the dispatcher (issue #680, Epic #519, Feature #526). (121 lines)
+- [`test_dispatcher_short_lane.py`](test_dispatcher_short_lane.py) — The short lane's rule, ``src/headless_pr_workflow/dispatcher/short_lane.py`` (issue #1221). (219 lines)
+- [`test_dispatcher_short_lane_invoke.py`](test_dispatcher_short_lane_invoke.py) — The short lane beside a running ``/implement`` session, through the real ``scripts/dispatcher-invoke.sh`` (#1221). (275 lines)
 - [`test_dispatcher_start_commit_pin.py`](test_dispatcher_start_commit_pin.py) — The whole dispatcher run uses the code of its start commit (issue #1038). (175 lines)
 - [`test_dispatcher_state_block.py`](test_dispatcher_state_block.py) — Block 3, saved state: ``hpw dispatcher state`` (issue #434, ADR-014). (664 lines)
 - [`test_dispatcher_status.py`](test_dispatcher_status.py) — Status rule: ``hpw dispatcher status read`` (issue #258). (813 lines)
