@@ -462,8 +462,8 @@ ROWS = (
     Row("refinement_start_poll", "poll", refinement_start_poll,
         poll_expect(["scheduler refine 600"])),
     Row("implementation_start", "invoke (scheduler picks)", implementation_start,
-        expect(["implement 500"], gate_line=[NO_APPROVAL_A], markers=["merge-owner"], comments=["#900 (marker only)"]),
-        log="[SCHEDULER] implement #500"),
+        expect(["implement 500"], gate_line=[NO_APPROVAL_A] * 2, markers=["merge-owner"], comments=["#900 (marker only)"]),
+        log="[SCHEDULER] implement #500"),  # the gate line again: the pass after the story (#1216)
     Row("review_loop_hand_off", "invoke --issue 500", review_loop_hand_off,
         expect(["implement 500"], gate_line=[NO_APPROVAL_B], markers=["merge-owner"], comments=["#900 (marker only)"]),
         log="[HANDOFF] #500: handed to the Codex review loop"),
