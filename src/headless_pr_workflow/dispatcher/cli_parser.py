@@ -207,6 +207,10 @@ def build_parser() -> argparse.ArgumentParser:
     i_hand.add_argument("--input", default="-")  # {"pr", "story_comments"}; "-" reads stdin
     i_hand.add_argument("--dispatcher", default="")
     i_hand.add_argument("--po-login", default=None)
+    i_repeat = in_flight_ops.add_parser("repeat-pass", add_help=False)  # the repeated resume pass (#1216)
+    i_repeat.add_argument("--repo", required=True)  # the run's repository, checked like plan's; nothing is read
+    i_repeat.add_argument("--end", required=True)  # finished, skip or failed: how the run's last story ended
+    i_repeat.add_argument("--dry-run", choices=("true", "false"), default="false")  # the run's DRY_RUN
 
     conflict = blocks.add_parser("conflict-round", add_help=False)  # the conflict-round rule (#683)
     conflict_ops = conflict.add_subparsers(dest="operation", parser_class=_Parser)

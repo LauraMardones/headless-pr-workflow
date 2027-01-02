@@ -42,6 +42,10 @@
 # ``/merge`` for an in-flight story. The resume pass's ``load_story_context`` and
 # ``resume_session_allowed`` call it.
 #
+# ``hpw dispatcher in-flight repeat-pass`` is the repeated-pass rule (``repeat_pass``, issue #1216): whether the
+# run takes the work in flight again before its next new work. ``continue_with_next_new_work`` in
+# ``scripts/dispatcher-invoke.sh`` calls it after a finished story.
+#
 # Result words and exit codes: ``read`` (0), ``unreadable`` (3: the input file
 # cannot be read or is not a list of rows).
 
@@ -676,3 +680,31 @@ def linked(data: Any) -> Result:
     merged = {str(n): (lambda pr: int(pr["number"]) if pr else None)(linked_pr(closed, n, merged=True))
               for n in issues}  # fmt: skip
     return Result(operation, "read", fields={"linked": found, "merged": merged}, block=BLOCK)
+
+
+REPEAT_PASS_ENDS = ("finished", "skip", "failed")
+
+
+def repeat_pass(end: str, *, dry_run: bool) -> Result:
+    """Whether the run runs the resume pass again before it asks the scheduler for new work (issue #1216). Pure.
+
+    ``end`` is how the run's last story ended: ``finished`` (its ``/implement`` session ended and the story was
+    handed off to the review loop, ``continue_with_next_new_work``), ``skip`` (skipped without a session,
+    ``skip_story_and_continue``) or ``failed`` (a failed session, a stop at the usage limit or no review path).
+    Only a finished story in a run that is not a dry run repeats the pass: the chained run starts with no
+    ``--issue``, so it runs the resume pass (merge, finish, fix rounds, continued drafts, hand-offs, review, then
+    conflict rounds) and then one fresh scheduler decision, as at the start of a run (Feature #1200 → Decisions).
+    After a skip the run asks the scheduler with no pass, a failed story ends the run, and a dry run prints what it
+    would exec and runs no pass. Fields: ``repeat_pass`` and ``reason``; an unknown ``end`` is ``unreadable``.
+    """
+
+    operation = "repeat-pass"
+    if end not in REPEAT_PASS_ENDS:
+        return Result(operation, "unreadable", error=f"--end: expected one of {', '.join(REPEAT_PASS_ENDS)}; "
+                      f"got {end!r}", block=BLOCK)  # fmt: skip
+    if end != "finished":
+        reason = "a skip repeats no pass" if end == "skip" else "a failed story ends the run"
+    else:
+        reason = "a dry run runs no pass" if dry_run else "the work in flight first, then the scheduler"
+    return Result(operation, "read", fields={"repeat_pass": end == "finished" and not dry_run, "reason": reason},
+                  block=BLOCK)  # fmt: skip

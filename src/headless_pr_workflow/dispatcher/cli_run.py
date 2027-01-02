@@ -21,6 +21,7 @@ from .in_flight import gate as decide_resume_gate
 from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
+from .in_flight import repeat_pass as decide_repeat_pass
 from . import catch_all_age, missing_parent_note, no_feature_note, notify
 from . import conflict_round, merge_step, placement_step, usage_gate
 from .marker import decide_marker, decide_po_unblock, decide_merge_owner_result, list_markers, marker_holds, merge_owner_evidence, whoami, write_marker
@@ -356,6 +357,8 @@ def _run_scheduler(args: argparse.Namespace, gateway: Gateway) -> int:
 
 
 def _run_in_flight(args: argparse.Namespace, settings: Settings, gateway: Gateway | None = None) -> int:
+    if args.operation == "repeat-pass":  # no input: the two facts are flags (#1216)
+        return _emit(decide_repeat_pass(args.end, dry_run=args.dry_run == "true"))
     try:
         raw = sys.stdin.buffer.read() if args.input == "-" else Path(args.input).read_bytes()
         rows = json.loads(raw.decode("utf-8"))

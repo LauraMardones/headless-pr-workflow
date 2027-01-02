@@ -266,8 +266,8 @@ RESUME_ONLY=false  # --resume: handle resumable work only (issue #293)
 REFINE_ISSUE=""    # --refine <n>: start one refinement session for #n (issue #319)
 REFINE_REQUESTED=false
 SCHEDULED=false    # no --issue, --resume or --refine: new work from the scheduler (issue #474)
-# Internal loop state, carried across the recursive exec: the resume pass runs
-# once per run, not once per chained story.
+# Internal loop state, carried across the recursive exec: set after a skip and in a dry run; after a
+# finished story the chained run takes the work in flight again (in-flight repeat-pass, issue #1216).
 RESUME_PASS_DONE=false
 
 while [[ $# -gt 0 ]]; do
@@ -2785,22 +2785,22 @@ echo "Pre-flight passed for #$ISSUE_NUMBER — proceed to executor invocation."
 # The dispatcher writes no board status (issue #478); the board writer step of
 # the workflow shows each story's status from the facts the sessions leave.
 
-# ─── Utility: go on to the scheduler's next new work (issue #474) ───────────
-# Called when this story's run ends: after the hand-off to the Codex review
-# loop (issue #293). The next story comes from a new scheduler call, not from
-# the board. It never returns: it exits 0, runs one refinement session (which
-# ends the run), or replaces this process with the next story's run.
-
+# ─── Utility: go on to the scheduler's next new work (issues #474, #1216) ───
+# Called after the hand-off to the Codex review loop (issue #293). The next story comes from a new scheduler
+# call, not the board: the rule (`in-flight repeat-pass`) restarts the run with no --issue, so the resume pass and
+# then one scheduler decision run as at the start of a run; a dry run or an unreadable rule asks the scheduler here.
+# It never returns: it exits 0, runs one refinement session (which ends the run), or replaces this process with the
+# next story's run.
 continue_with_next_new_work() {
     echo ""
-    next_new_work
-
-    echo "Found next story: #$NEXT_ISSUE — re-running full pre-flight + execution cycle."
-
-    _NEXT_ARGS=(--repo "$REPO" --issue "$NEXT_ISSUE" --resume-pass-done)
+    if [[ "$("$HPW_BIN" dispatcher in-flight repeat-pass --repo "$REPO" --end finished --dry-run "$DRY_RUN" | jq -r '.repeat_pass' 2>/dev/null)" == true ]]; then
+        echo "#$ISSUE_NUMBER finished: the next run takes the work in flight, then asks the scheduler for new work." && _NEXT_ARGS=(--repo "$REPO")
+    else
+        next_new_work
+        echo "Found next story: #$NEXT_ISSUE — re-running full pre-flight + execution cycle." && _NEXT_ARGS=(--repo "$REPO" --issue "$NEXT_ISSUE" --resume-pass-done)
+    fi
     [[ -n "$NON_EXECUTABLE_ISSUES" ]] && _NEXT_ARGS+=(--non-executable-issues "$NON_EXECUTABLE_ISSUES")
     $DRY_RUN && _NEXT_ARGS+=(--dry-run)
-
     if $DRY_RUN; then
         echo "[DRY RUN] Would exec: bash $SCRIPT_DIR/dispatcher-invoke.sh ${_NEXT_ARGS[*]}"
         DISPATCH_HANDLED=true
