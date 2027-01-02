@@ -380,7 +380,7 @@ This replaces "The run-only test count belongs to this Epic" (2026-12-05, 2026-1
 
 ### A story that is too large is split — 2027-01-02 (PO)
 
-**Chosen:** A story with several independent results, or with more than 45 expected turns, must be split. When it cannot be split, the PO gets a decision blocker. The written reason of E7 stays only for the file limits.
+**Chosen:** A story with several independent results, or with more than 45 expected turns, must be split. When it cannot be split, the PO gets a decision blocker. The written reason of E7 stays only for the file limits: a story that edits more than 10 files but has one result, such as a rename in many places, can still be kept together with a reason.
 **Rejected:** A written reason is enough, as today — #1216 passed on one.
 
 ### At least 8 of the first 10 small stories finish in one short session (E19) — 2027-01-02 (PO)
@@ -491,11 +491,10 @@ This replaces "The run-only test count belongs to this Epic" (2026-12-05, 2026-1
 - How the command-text tests pin E8's rule, as long as each local-test step named in E8's **Verified by:** has a test.
 - Which Feature holds E9 (#564, or a new Feature) and how #738 is sliced.
 - How `scripts/refine-check` finds that a test file imports or runs a changed file, including through a fake, as long as each case in E9's **Verified by:** has a test. This includes which real test files the test against the repository names.
-- How a run-only test file is written in `## Files affected`, as long as the dispatcher's file overlap check reads it unchanged.
 - How the turn-count message of #1059 works: the mechanism (a Claude Code hook or something else), the exact message, and whether the count may run slightly ahead of the real turn count. The count may never run behind it.
 - The exact later limit for the closing steps (about turn 95–100 at 110), and how the session decides that its code is done.
 - How the four points of a small enough story are written in the issue, how the expected number of turns is estimated, and how `scripts/refine-check` reads them.
-- Where the story gives the number of run-only test files.
+- Where the story gives the number of run-only test files, as long as the dispatcher's file overlap check reads `## Files affected` unchanged.
 - How the `[SESSION]` line counts a session with more than one result.
 
 ## Dependencies
@@ -552,6 +551,18 @@ Assume the closing steps are built, but stories still stop or the change does ha
 
 Lessons read: `docs/lessons/run-the-real-chain-early.md`
 
+### Small enough stories — 2027-01-02
+
+Assume the rule is built, but stories are still large or the change does harm. The PO agreed to each line.
+
+- **Risk:** Refinement writes "45 turns" out of habit, as with the written reasons today. **Mitigation:** E19 compares with the real result. The expected and the real number of turns are shown side by side for its 10 stories.
+- **Risk:** There are many small stories, and each costs its own review and merge. **Mitigation:** At closure, the number of stories and the tokens read per Feature are compared with earlier Features. There is no separate limit.
+- **Risk:** A story is split so that one half is worthless alone. **Mitigation:** Each part has its own result that can be checked. Otherwise the PO gets a decision blocker (E17).
+- **Risk:** A change breaks a test file that the story no longer lists, as in #712. **Mitigation:** The story shows the number of such test files (E9), and CI runs every test before merge.
+- **Risk:** The rule works on examples but not on real stories. **Mitigation:** The first 3 real stories are checked before the rest are refined with the rule.
+
+Lessons read: `docs/lessons/run-the-real-chain-early.md`
+
 ## Open Questions
 
-- The pre-mortem for the rule for a small enough story is not agreed with the PO yet.
+None.
