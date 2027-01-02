@@ -46,7 +46,7 @@ Detailed maps of the dispatcher:
 - [`scheduler.py`](scheduler.py) — Scheduler rule: ``hpw dispatcher scheduler next`` (issue #473, ADR-010, ADR-014). (533 lines)
 - [`session_blocker.py`](session_blocker.py) — Session-blocker rule: ``hpw dispatcher session-blocker read`` (issue #533, ADR-014). (693 lines)
 - [`shell_size.py`](shell_size.py) — Discover dispatcher shell files counted by the refinement and CI gates. (29 lines)
-- [`short_lane.py`](short_lane.py) — The short lane (issue #1221, Feature #1201 → F2.2-F2.5): merge and cleanup beside a running ``/implement`` session. (316 lines)
+- [`short_lane.py`](short_lane.py) — The short lane (issue #1221, Feature #1201 → F2.2-F2.5): merge and cleanup beside a running ``/implement`` session. (320 lines)
 - [`state.py`](state.py) — Block 3: saved state (ADR-014 → Decision → 3 → Block 3, issue #434). (532 lines)
 - [`status.py`](status.py) — Status rule: ``hpw dispatcher status read`` (issue #258, ADR-010, ADR-014). (342 lines)
 - [`story_too_large.py`](story_too_large.py) — The "story too large for one session" record of a planned handoff (issue #730, Epic #733 E7). (92 lines)

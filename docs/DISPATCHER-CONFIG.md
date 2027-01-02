@@ -149,8 +149,10 @@ at the same time.
   - `failure-stop`: the failure stop holds, or its markers cannot be read.
 - **On by default.** A missing `DISPATCHER_SHORT_LANE` means on. The PO switches the lane off by setting the
   repository variable `DISPATCHER_SHORT_LANE` to `false`. No file of the workspace can switch it on or off.
-- **Token.** The token the lane uses must be able to read repository Actions variables. A token that cannot read
-  them makes every pass `variable-unreadable`, so the lane merges nothing.
+- **Token.** The lane reads the two variables with the App's installation token, which needs the repository
+  permission **Variables: Read-only** (see "GitHub App — the account of the automation"); Actions: read does not
+  cover it. Without that grant GitHub answers 403 and every pass is `variable-unreadable`, so the lane merges
+  nothing (confirmed on 2027-01-02: the installation answered `Resource not accessible by integration`).
 - **Start checks are unchanged.** The file-overlap, dependency, story-limit, reserve and daily-limit checks still
   refuse a story or session start in the run. The lane starts no story and no session, records no session start and
   does not count toward the daily limit.
@@ -551,6 +553,7 @@ Repository permissions of the installation, as granted on 2026-11-21:
 | Workflows | Read and write | GitHub refuses a push that changes a file under `.github/workflows/` without it. |
 | Administration | Read-only | The merge gate reads `repos/<repo>/branches/main/protection`, which needs admin access. The gate is not weakened. |
 | Actions, Checks, Commit statuses | Read-only | The poll and the merge gate read workflow runs and check results. |
+| Variables | Read-only | The short lane reads `DISPATCHER_SHORT_LANE` and `DISPATCHER_ENABLED` live (`repos/<repo>/actions/variables/<name>`, issue #1221). Actions: read does not cover this endpoint. Required since issue #1221; without it the lane fails closed and merges nothing. |
 | Metadata | Read-only | Mandatory. |
 
 Proof result (issue #664, runs 45903090636, 45941082064 and 45941549614): `board-read` and `board-write` were refused (`no Projects v2 board is visible on LauraMardones/headless-pr-workflow`); `branch-protection` and `review-requests` were ok. The scope change of 2026-11-27 therefore keeps the board on `PROJECT_TOKEN` (ADR-017, amending ADR-016 Decisions 1 and 3). The App's final permissions are the table above: repository access and Administration: read, **with no Projects permission** (the Projects grant of 2026-11-26 is not used). `reviewRequests`, as proven by #664, is read with the Pull requests permission.
