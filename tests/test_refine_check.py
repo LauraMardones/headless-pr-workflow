@@ -48,7 +48,7 @@ def classification_lines(orchestration="no", critical="no"):
 
 
 def body(*, po_line=None, skip=(), hard="- None.", questions="None.", header=True, spec=SPEC_LINE, files=("scripts/a",), decision=None,
-         classification=("no", "no")):
+         classification=("no", "no"), run_only=0):
     lines = []
     if header:
         lines += ["Parent epic: #10 Epic", "Feature group: #11 Feature"]
@@ -65,7 +65,7 @@ def body(*, po_line=None, skip=(), hard="- None.", questions="None.", header=Tru
         text = f"Hard depends on:\n\n{hard}\n\nSoft depends on:\n\n- #99" if name == "Dependencies" else "text"
         lines += [f"## {name}", "", text, ""]
     if files is not None:
-        lines += ["## Files affected", ""] + [f"- {f}" if f.startswith("-") is False else f for f in files] + [""]
+        lines += ["## Files affected", ""] + [f"- {f}" if f.startswith("-") is False else f for f in files] + ["", f"Run-only test files: {run_only}", ""]
     if decision:
         lines += ["## Decisions", "", decision, ""]
     lines += ["## Open Questions", "", questions, ""]
@@ -480,7 +480,7 @@ def typed_issue(mod, kind, *, with_mapping):
             continue
         text = "Hard depends on:\n\n- None.\n\nSoft depends on:\n\n- #99" if name == "Dependencies" else "text"
         lines += [f"## {name}", "", text, ""]
-    lines += ["## Files affected", "", "- scripts/a", "", "## Open Questions", "", "None.", ""]
+    lines += ["## Files affected", "", "- scripts/a", "", "Run-only test files: 0", "", "## Open Questions", "", "None.", ""]
     return mod.Issue(5, f"{kind.title()}: x", "\n".join(lines),
                      (f"type:{kind}", "prio:P2", "executor:claude-code-sonnet"), "OPEN")
 

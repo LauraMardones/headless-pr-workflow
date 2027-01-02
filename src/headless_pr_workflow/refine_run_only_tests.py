@@ -1,4 +1,4 @@
-"""Run-only test rule of `scripts/refine-check`: test files that import or run a changed file must be listed (#738, #1097).
+"""Run-only test rule of `scripts/refine-check`: test files that import or run a changed file are counted, not listed (#738, #1097, #1235).
 Stdlib-only, loadable by path, runs no test. A test source reaches a changed file when it imports it, or names it (path,
 file name, dotted module name) and also starts a program or loads a file; imports of `tests/` modules are followed.
 Simple on purpose (Epic #418 E9): a test that starts no program or only reads the file is never required; any other
@@ -152,10 +152,24 @@ def run_only_tests(paths: list[str], sources: dict[str, str]) -> dict[str, str]:
     return out
 
 
-def evaluate(paths: list[str], sources: dict[str, str]) -> tuple[str, str]:
-    """(status, detail): fail names each unlisted test file and the changed file it imports or runs."""
+_DECLARED = re.compile(r"^[ \t]*Run-only test files:[ \t]*(\d+)[ \t]*$", re.M)
+
+
+def declared_numbers(section: str) -> list[int]:
+    """The numbers of the `Run-only test files: <N>` lines of a `## Files affected` section."""
+    return [int(n) for n in _DECLARED.findall(section.replace("\r\n", "\n"))]
+
+
+def evaluate(paths: list[str], sources: dict[str, str], declared: list[int] | None = None) -> tuple[str, str]:
+    """(status, detail): pass only when exactly one declared number equals the count of unlisted test files found."""
     required = run_only_tests(paths, sources)
-    missing = {t: c for t, c in required.items() if t not in set(paths)}
-    if missing:
-        return "fail", "; ".join(f"{t} runs {c}" for t, c in missing.items()) + "; list each as `- `tests/<file>` (runs `<changed path>`)`"
-    return "pass", f"{len(required)} run-only test files listed"
+    listed = set(paths)
+    found = {t: c for t, c in required.items() if t not in listed}
+    files = ", ".join(f"{t} runs {c}" for t, c in found.items()) or "none"
+    if not declared:
+        return "fail", f"missing 'Run-only test files: <N>' line; found {len(found)}: {files}"
+    if len(declared) > 1:
+        return "fail", f"'Run-only test files:' line repeated ({len(declared)} times); found {len(found)}: {files}"
+    if declared[0] != len(found):
+        return "fail", f"declared {declared[0]}, found {len(found)}: {files}"
+    return "pass", f"{len(found)} run-only test files, as declared"

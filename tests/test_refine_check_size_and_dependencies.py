@@ -24,14 +24,27 @@ def many(n, prefix="scripts/f"):
     return tuple(f"`{prefix}{i}`" for i in range(n))
 
 
-def size_run(mod, files, labels=("type:story", "prio:P2", "executor:claude-code-sonnet"), decision=None, sources=None):
-    issue = make_issue(mod, labels=labels, files=files, decision=decision)
+def size_run(mod, files, labels=("type:story", "prio:P2", "executor:claude-code-sonnet"), decision=None, sources=None, run_only=0):
+    issue = make_issue(mod, labels=labels, files=files, decision=decision, run_only=run_only)
     env = Env(mod, issue, repo_labels={l for l in labels if l.startswith("executor:")}, test_sources=sources)
     return env.run()
 
 
 def test_ten_files_pass(mod):
     assert failing(size_run(mod, many(10))) == []
+
+
+CHANGED = "src/headless_pr_workflow/zz.py"
+
+
+def importers(n):
+    return {f"tests/test_run_{i}.py": "from headless_pr_workflow import zz\n" for i in range(n)}
+
+
+def test_ten_edited_files_pass_size_split_with_sixteen_run_only_test_files(mod):
+    checks = size_run(mod, (f"`{CHANGED}`", *many(9)), sources=importers(16), run_only=16)
+    assert failing(checks) == []
+    assert checks["size_split"].detail == "within the size limits" and checks["run_only_tests"].detail.startswith("16 run-only")
 
 
 def test_eleven_files_fail_size_split_naming_the_count(mod):
@@ -74,7 +87,15 @@ def test_haiku_with_three_files_passes(mod):
 def test_haiku_over_three_files_fails_with_the_count(mod):
     checks = size_run(mod, many(4), labels=HAIKU)
     assert failing(checks) == ["haiku_limit"]
-    assert "4 files exceed the Haiku limit of 3" in checks["haiku_limit"].detail
+    assert "4 files plus 0 run-only test files exceed the Haiku limit of 3" in checks["haiku_limit"].detail
+
+
+def test_haiku_counts_the_run_only_number_with_the_listed_paths(mod):
+    files = (f"`{CHANGED}`", *many(2))
+    assert failing(size_run(mod, files, labels=HAIKU, sources=importers(0), run_only=0)) == []
+    checks = size_run(mod, files, labels=HAIKU, sources=importers(1), run_only=1)
+    assert failing(checks) == ["haiku_limit"]
+    assert "3 files plus 1 run-only test files exceed the Haiku limit of 3" in checks["haiku_limit"].detail
 
 
 def test_haiku_on_a_file_a_test_reads_exactly_fails(mod):
