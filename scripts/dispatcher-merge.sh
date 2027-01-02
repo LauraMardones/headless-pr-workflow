@@ -47,8 +47,7 @@ block() { echo "/merge blocked for PR #$PR: $*" >&2; "$HPW_BIN" dispatcher rate-
 hpw_err=$(mktemp) || { echo "Error: could not create a temporary file." >&2; exit 1; }
 trap 'rm -f "$hpw_err"' EXIT
 
-# Quoted output is bounded so the block message stays readable: last 20 lines,
-# at most 2000 bytes.
+# Quoted output is bounded so the block message stays readable: last 20 lines, at most 2000 bytes.
 bounded() { tail -n 20 | tail -c 2000; }
 
 # Blocks on an `hpw <sub> --json` failure that carries no blocking reasons:

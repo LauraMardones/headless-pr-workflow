@@ -74,6 +74,8 @@ file="$MOCK_DIR/$(echo "${endpoint%%\?*}" | tr / _).json"
 if [[ ! -f "$file" && "$file" == *_comments.json && ! -f "$MOCK_DIR/comments_unreadable" ]]; then
     echo '[]' > "$file"
 fi
+# No fixture for the merge-hold label list (#1225) is no issue carrying it, unless the test makes it unreadable.
+[[ -f "$file" || "$endpoint" != *"labels=merge-hold"* || -f "$MOCK_DIR/hold_unreadable" ]] || { echo '[]'; exit 0; }
 [[ -f "$file" ]] || { echo "fake gh: no fixture for $endpoint" >&2; exit 1; }
 if [[ -n "$jq_expr" ]]; then jq -r "$jq_expr" "$file"; else cat "$file"; fi
 """
