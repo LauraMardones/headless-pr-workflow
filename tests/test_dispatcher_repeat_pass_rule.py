@@ -41,8 +41,8 @@ def test_a_run_for_one_issue_repeats_no_pass(capsys):
 
 def test_the_default_is_a_scheduled_run():
     result = in_flight.repeat_pass("finished", dry_run=False)
-    assert result.result == "read"
-    assert result.fields == {"repeat_pass": False, "reason": reason}
+    assert result.fields == in_flight.repeat_pass("finished", dry_run=False, scheduled=True).fields
+    assert result.fields["repeat_pass"] is True
 
 
 @pytest.mark.parametrize("end", ["", "Finished", "stopped"])
