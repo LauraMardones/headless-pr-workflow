@@ -418,7 +418,7 @@ def test_classification_failure_reaches_exit_code_text_and_json(mod, monkeypatch
     patch_reads(mod, monkeypatch, issue)
     assert mod.main(["--issue", "5", "--repo", REPO]) == 1
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == "Refine check: #5 fail (1 of 13): workflow_classification"
+    assert lines[0] == "Refine check: #5 fail (1 of 14): workflow_classification"
     assert any(line.startswith("workflow_classification: fail - ") for line in lines)
     patch_reads(mod, monkeypatch, issue)
     assert mod.main(["--issue", "5", "--repo", REPO, "--json"]) == 1
