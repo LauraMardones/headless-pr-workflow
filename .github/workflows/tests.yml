@@ -51,6 +51,14 @@ jobs:
       - name: Install dependencies
         run: pip install -e ".[dev]"
 
+      # The shallow checkout lacks the verification-line start commit that scripts/spec-check reads
+      # the merged specs at (issue #1218); fetch just that commit, named by the module's constant.
+      - name: Fetch the verification-line start commit
+        run: |
+          sha="$(python -c 'from headless_pr_workflow.criteria_verification_line import CRITERIA_LINE_START as s; print(s)')"
+          git fetch --no-tags --depth=1 origin "$sha"
+          git cat-file -e "${sha}^{commit}"
+
       - name: Run test suite part
         env:
           # The merge commit's first parent is the base the PR was tested against (issue #929).

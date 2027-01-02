@@ -33,7 +33,7 @@ from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
 from . import no_feature_note, notify
-from . import cleanup_retry, conflict_round, merge_step, trial, usage_gate
+from . import cleanup_retry, conflict_round, merge_hold, merge_step, trial, usage_gate
 from .marker import (ATTEMPT_KINDS, AUTHORS, DEFAULT_AUTHOR, InvalidMarker, attempt_marker, decide_marker, decide_merge_owner_result, list_markers,
                      marker_holds, marker_text, merge_owner_evidence, whoami, write_marker)
 from .rate_limit import report as report_rate_limit
@@ -164,9 +164,12 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
     if args.block == "merge-step":
         if args.operation == "merge":
             return _emit(merge_step.read_merge(gateway, args.pr, args.merge_rc, issue=args.issue, head=args.head,
-                                               files=merge_step.files_line(args.files_from), log_prefix=args.log_prefix))  # fmt: skip
+                                               files=merge_step.files_line(args.files_from), log_prefix=args.log_prefix,
+                                               hold=merge_step.hold_line(args.files_from)))  # fmt: skip
         if args.operation == "owner":
             return _emit(merge_step.read_owner(args.issue, args.pr, args.head, args.cause))
+        if args.operation == "hold":
+            return _emit(merge_hold.read_hold(gateway))
         return _emit(merge_step.read_confirmation(gateway, args.pr, args.issue, args.retry_rc, settings=settings,
                                                   log_prefix=args.log_prefix))  # fmt: skip
     if args.block == "usage-gate":

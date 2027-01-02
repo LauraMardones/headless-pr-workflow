@@ -146,6 +146,9 @@ def build_parser() -> argparse.ArgumentParser:
     ms_owner.add_argument("--log-prefix", default="")
     ms_documents = merge_step_ops.add_parser("decision-documents", add_help=False)  # the one rule (#1125)
     ms_documents.add_argument("--input", default="-")  # the changed paths, one per line; "-" reads stdin
+    ms_hold = merge_step_ops.add_parser("hold", add_help=False)  # the PO's merge hold (#1225), read live
+    ms_hold.add_argument("--repo", required=True)
+    ms_hold.add_argument("--json", action="store_true")  # accepted: the answer is always one JSON line
 
     # The cleanup outcome and the cleanup retry (#754).
     cleanup_block = blocks.add_parser("cleanup-retry", add_help=False)
@@ -328,6 +331,10 @@ def build_parser() -> argparse.ArgumentParser:
     s_write.add_argument("--data-file", required=True)
     s_write.add_argument("--repo", default="")
     s_write.add_argument("--dry-run", action="store_true")
+    s_lock = state_ops.add_parser("lock", add_help=False)
+    s_lock.add_argument("--name", required=True)
+    s_lock.add_argument("--repo", default="")
+    s_lock.add_argument("command", nargs=argparse.REMAINDER)
     s_pending = state_ops.add_parser("read-pending", add_help=False)
     s_pending.add_argument("--number", type=_positive, required=True)
     s_pending.add_argument("--item", required=True)

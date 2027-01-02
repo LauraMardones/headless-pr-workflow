@@ -84,6 +84,31 @@ After a set number of failed sessions the dispatcher starts no new session and t
 
 ---
 
+## Merge hold
+
+The PO holds the dispatcher's merges with a label, for example so that `main` stays unchanged from the technical check of
+`/verify-closure` to the closure (Feature #1202, issue #1225). Only merges wait; reviews, fix rounds, cleanup of an
+already merged story, refinement and new stories go on.
+
+- **Set and remove.** Add the label `merge-hold` to any issue to set the hold; remove it to lift the hold. The
+  recommended issue is the Feature or Epic being closed. The label is created once in the repository settings
+  (Issues → Labels) if it does not exist yet; no command or script creates or writes it.
+- **How long it lasts.** The hold stays on while any issue of the repository, open or closed, carries the label.
+  Closing the Feature or Epic does not end it, and the hold never ends by itself: the PO removes the label.
+- **Where it shows.** On the issue as the label, and through GitHub's label filter (`label:merge-hold`, open and
+  closed issues). In the run log, each held PR gets one line at each merge pass:
+  `[MERGE HOLD] PR #<pr> held by #<issue> since <time>`. With several holding issues, the line names the one whose
+  label has been on longest. When the labelled issues cannot be read, the line is
+  `[MERGE HOLD] PR #<pr> held: the hold could not be read`; an unknown time is shown as `unknown`.
+- **What it holds.** Only the dispatcher's merges: `scripts/dispatcher-merge.sh` reads the hold live, after the merge
+  gate passes and right before `hpw merge-pr --execute` (`hpw dispatcher merge-step hold`, rule `merge_hold` in
+  [DISPATCHER-DECISIONS.md](DISPATCHER-DECISIONS.md)). It exits 4 for a hold, or when the hold cannot be read, and
+  merges, posts and marks nothing. The PO's own `/merge` is not held.
+- **What happens to a held PR.** It gets no merge, no merge confirmation, no blocker, no failure count and no
+  merge-attempt marker. It stays in the merge step and is tried again at each later merge pass. After the label is
+  removed, the next merge pass merges it and settles its confirmation with no further PO action.
+- **The board.** The board shows no new status (ADR-010): a held PR keeps the status it had.
+
 ## WIP and queue limits
 
 The PO sets every WIP and queue limit in repository variables (issue #358). No script holds a number or a default for them, so the dispatcher, the flow review and the docs cannot disagree.
@@ -540,6 +565,7 @@ The state the dispatcher keeps between runs is read, checked and written through
 scripts/hpw dispatcher state read         --name <name> [--repo <owner/repo>]
 scripts/hpw dispatcher state write        --name <name> --data-file <path> [--repo <owner/repo>] [--dry-run]
 scripts/hpw dispatcher state read-pending --number <n> --item <item> [--expected-head <sha>] --repo <owner/repo>
+scripts/hpw dispatcher state lock         --name <name> [--repo <owner/repo>] -- <command> [args...]
 ```
 
 | Name | File (formats and paths unchanged) | Malformed or unreadable |
@@ -556,6 +582,24 @@ scripts/hpw dispatcher state read-pending --number <n> --item <item> [--expected
 - **Output:** one JSON line (`ok`, `block: "state"`, `operation`, `result`, `name`, `data` or `payload`, `error`); exit `2` is an unknown name or invalid arguments. The block adds no wait and no retry.
 - The bash callers are thin shims: `load_state` and `save_state` in `dispatcher-notify-retry.sh`, `read_count`, `record`, `notify-due` and `mark-notified` in `dispatcher-usage-limit.sh`, and the hold in `dispatcher-allowance.sh`.
 
+**One writer at a time (issue #1220).** Two processes of one dispatcher run (the short lane of #1221 beside a session) can read and write the same state at the same time; the lock makes every write and every read-modify-write one writer at a time.
+
+- **`lock`** takes an exclusive advisory lock of the name (`fcntl.flock` on `<state file>.lock`, next to the state file), runs the command while holding it, releases it and exits with the command's exit code. The command inherits the lock descriptor, so the lock lasts until `lock` and its command have both ended: a killed `lock` process never frees the lock while its command can still write. Its stdout and stderr pass through unchanged. The five names and the `--repo` rule are those of `read` and `write`. No command, an unknown name or a missing `--repo` is exit `2`.
+- **Bound:** a process waits at most `HPW_STATE_LOCK_WAIT_SECONDS` (whole seconds, default `120`; `0` means do not wait). When it cannot take the lock in that time, or cannot create or open the lock file, `lock` runs no command and writes no state. It writes one stderr line `[STATE] Error: cannot take the <name> state lock within <n> seconds`, prints one JSON line (`ok: false`, `operation: "lock"`, `result: "failed"`, `name`, `error`) and exits `4`. Exit codes `0`–`3` of `read`, `write` and `read-pending` keep their meaning.
+- **Reentrant:** the command runs with `HPW_STATE_LOCKS_HELD` naming the held lock (`<name>@<owner/repo>` for the two per-repository names, `<name>` for the others). A `read`, `write` or `lock` of that name inside the command takes no second lock and never waits on itself. A lock of another name is taken as usual.
+- **Every `write`** takes its name's lock, unless the caller holds it, around the temp file, rename and read-back. One that cannot take the lock is `failed` (exit `1`) with one `[STATE] Error: cannot write <name> state ...` line naming the lock, and it changes nothing. This covers the whole-value names `usage-notified`, `allowance-hold` and `red-flow-notified`. **`read`** takes no lock: the rename keeps every file whole.
+- **Callers that hold the lock over a read-modify-write** re-run themselves under `lock` with the same arguments, guarded by `HPW_STATE_LOCKS_HELD`:
+
+  | Caller | Held over | Lock not taken in the bound |
+  |---|---|---|
+  | `dispatcher-notify-retry.sh register` | load, de-duplicate by key, append, save | the event is delivered directly, as for a state that cannot be written: exit `0` on success, `[NOTIFY] Error: cannot record or deliver actionable event <key>` and exit `1` when that fails too |
+  | `dispatcher-notify-retry.sh run` | the whole cycle: load, resolve, deliver, mark delivered or count a failed cycle, save | `[NOTIFY] Error:`, exit `1`, nothing sent (a failed save) |
+  | `dispatcher-notify-retry.sh run --drain` | the same cycle | `[NOTIFY] Warning:`, exit `0`, nothing sent (an unreadable state) |
+  | `dispatcher-usage-limit.sh record` | read the count, write count + 1 | `[USAGE LIMIT ERROR]`, exit `1`; `record_session_start` in `dispatcher-invoke.sh` starts no session |
+
+  `--dry-run` takes no lock and writes nothing. `check`, `status`, `notify-due` and `mark-notified` keep their single read or single write (`mark-notified` is one locked `write`).
+- **Platform:** `fcntl` exists only on POSIX. On Windows `state.py` still imports, and `lock` and the locked `write` run with no lock and no error (the dispatcher runs on Linux runners).
+
 **Workflow rules** (`.github/workflows/dispatcher.yml`): every `actions/cache/save` key contains `${{ github.run_id }}-${{ github.run_attempt }}`, so a re-run never collides with the first attempt, and restores match by prefix, so the newest snapshot wins; every state save has `always()` in its `if:`, so it also runs after a failed or cancelled step; only the state writer (a scheduled run, or a run on the default branch) saves `.dispatcher-state`, and other refs run the poll, invoke, trigger-check and retry steps with `--dry-run`.
 
 **Workflow steps are scripts.** Every `run:` in `dispatcher.yml` is one command: `bash scripts/dispatcher-workflow-step.sh <step>` (from `$HPW_START_DIR` for the steps after invoke, see the `hpw` pin above), or the pinned `npm install`. Like `dispatcher-invoke.sh`, the step script is one `{ ...; }; exit $?` group, so a session that changes it during the invoke step cannot change what that step runs. The step script holds the guard (`guard`), the state-writer rule (`scope`), the cache dates (`cache-date`, `cache-save-date`), `gh auth setup-git` (`git-auth`), the `--dry-run` and `--refine` choices (`poll`, `invoke`, `trigger-check`, `retry`, which scans the bookkeeping job's blockers before it delivers) and the usage-limit notification context (`usage-limit-notify`). The poll reports `next_issue`, `next_action`, `scheduler_result`, `evidence_pending` and `resumable` in its JSON; a failed read of the `evidence:pending` label counts as pending.
@@ -566,7 +610,7 @@ scripts/hpw dispatcher state read-pending --number <n> --item <item> [--expected
 
 With `HPW_READ_STORE_DIR` set, `GhGateway` keeps the answers of `list_comments`, `list_open_issues` and `list_open_prs` between commands and runs. The `dispatch` job of `dispatcher.yml` sets it to `.dispatcher-state/read-store` under the workspace, so the existing cache restore and save steps carry it; the `board-status` job does not set it, and with the variable unset every read works as before and no file is written.
 
-Each page of a list has one entry file (the request URL, the ETag, the next-page flag and the body, written through Block 3, `state.py`: temp file, rename, read-back). A read sends `If-None-Match` with the stored ETag; a 304 (`gh` exits `1` with status 304 on stdout) uses the stored body, a 200 replaces the entry. A page that holds 100 items is followed by a read of the next page, even when it answered 304. A missing, malformed, unreadable or other-URL entry is never used (the page is read without `If-None-Match`), and a store that cannot be written never fails a read. A failed read (not a 304) raises the same error as with the store off and changes no entry. An entry not used (a 200 or a 304) for 7 days is removed when the gateway writes the store. A 304 is one `calls` in `[API USAGE]` but does not lower GitHub's `remaining`.
+Each page of a list has one entry file (the request URL, the ETag, the next-page flag and the body, written through Block 3, `state.py`: temp file, rename, read-back). A read sends `If-None-Match` with the stored ETag; a 304 (`gh` exits `1` with status 304 on stdout) uses the stored body, a 200 replaces the entry. A page that holds 100 items is followed by a read of the next page, even when it answered 304. A missing, malformed, unreadable or other-URL entry is never used (the page is read without `If-None-Match`), and a store that cannot be written never fails a read. A failed read (not a 304) raises the same error as with the store off and changes no entry. An entry not used (a 200 or a 304) for 7 days is removed when the gateway writes the store. One writer at a time (issue #1220): each entry write uses its own temp name (`<entry>.json.<pid>.<random>.tmp`) and holds the lock file `<store dir>/.lock` around the temp write, rename, read-back and prune. It waits at most 5 seconds, because the store never fails a read. A write that cannot take the lock writes nothing, leaves no temp file and counts as a failed store write. The prune ignores the lock file. A 304 is one `calls` in `[API USAGE]` but does not lower GitHub's `remaining`.
 
 ## Slack Notifications
 
@@ -625,6 +669,7 @@ GitHub-hosted runners are ephemeral, so `.github/workflows/dispatcher.yml` persi
 2. **Save poll notification state** and **Save refinement notification state** save it on every enabled default-branch run after a successful poll. Cache entries are immutable, so each save uses a unique key with `<run_id>-<run_attempt>`.
 3. **Default branch only writes state.** Actions caches are scoped by ref, so **Resolve notification state scope** marks every scheduled run, and every manual run dispatched on the default branch, as the state writer. A manual `workflow_dispatch` on any other ref restores the default-branch snapshot and runs the poll, invoke, trigger-check and retry steps with `--dry-run`; the save steps are skipped.
 4. A workflow-level `concurrency` group (`dispatcher-<owner>/<repo>`, `cancel-in-progress: false`) serializes scheduled and manual runs, so no two runs read the same snapshot and race to write it.
+5. **The snapshot has one writer:** the `dispatch` job, under that unchanged concurrency group. Inside the job, processes that share the state files take the [state lock](#saved-state--hpw-dispatcher-state) (issue #1220). The lock files (`<state file>.lock`, `<store dir>/.lock`) live in the state directories the snapshot already carries. A restored lock file is harmless: an `flock` on a file nobody holds is taken at once.
 
 **Interim mechanism:** this cache exists only because the dispatcher runs on ephemeral GitHub-hosted runners. #259 moves the dispatcher to persistent infrastructure, where local disk supersedes the cache steps.
 

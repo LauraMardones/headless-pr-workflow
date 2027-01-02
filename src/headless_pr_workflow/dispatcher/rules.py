@@ -43,6 +43,7 @@ CODEX_WORKER = _PY + "codex_worker.py"
 CODEX_WORKER_STATE = _PY + "codex_worker_state.py"
 CODEX_RESERVE = _PY + "codex_reserve.py"
 MERGE_STEP = _PY + "merge_step.py"
+MERGE_HOLD = _PY + "merge_hold.py"
 CLEANUP_RETRY = _PY + "cleanup_retry.py"
 USAGE_GATE = _PY + "usage_gate.py"
 CONFLICT_ROUND = _PY + "conflict_round.py"
@@ -362,6 +363,12 @@ RULES: tuple[Rule, ...] = (
           "test_dispatcher_merge_script.py test_dispatcher_merge_step.py test_dispatcher_rule_guard_patterns.py "
           "test_refine_decision_document_pr.py",
           patterns=DECISION_DOCUMENT_PATTERNS, exceptions=DECISION_DOCUMENT_EXCEPTIONS),
+    _rule("merge_hold", "Whether the PO's merge-hold label on any issue, open or closed, holds the dispatcher's merge "
+          "right now, and which hold is named.", MERGE_HOLD,
+          [(MERGE_HOLD, "decide_hold"), (MERGE_HOLD, "standing_since")],
+          "invoke resume",
+          "test_dispatcher_merge_hold.py test_dispatcher_merge_script.py test_dispatcher_merge_step.py "
+          "test_dispatcher_invoke_merge_cleanup_scripts.py"),
     _rule("cleanup_outcome", "What follows a failed cleanup (the closing summary is on the story, only its pending copy "
           "is and the label leads a later run back, or nothing is and the failure is counted), and which labelled "
           "stories' pending summaries are retried and when the label comes off.", CLEANUP_RETRY,

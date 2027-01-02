@@ -1873,19 +1873,19 @@ settle_merge_confirmation() {
 
 merge_attempt_marker() { build_attempt_marker merge "$1" "$2"; }
 
-# Owner: merge_step.py decide_merge and merge_post (#681, #778): the outcome after the merge script and what is posted.
+# Owner: merge_step.py decide_merge and merge_post (#681, #778). 1: held by the PO's merge hold (#1225), the run goes on.
 run_merge_or_block() {
     local pr_number="$1" head_sha="$2" merge_err merge_rc=0
-    LAST_ACTION="running the merge script for PR #$pr_number"
-    merge_err=$(mktemp) || merge_err=/dev/null  # its Files: line names the decision documents (#502); passed on unchanged
+    LAST_ACTION="running the merge script for PR #$pr_number"; merge_err=$(mktemp) || merge_err=/dev/null  # its Files: and Merge hold: lines, passed on
     run_phase_script "$MERGE_SCRIPT" "/merge" --pr "$pr_number" 2>"$merge_err" || merge_rc=$?; cat "$merge_err" >&2
     merge_step merge --repo "$REPO" --pr "$pr_number" --merge-rc "$merge_rc" --issue "$ISSUE_NUMBER" --head "$head_sha" --files-from "$merge_err"
     [[ "$merge_err" == /dev/null ]] || rm -f "$merge_err"
-    if [[ -z "$MERGE_STEP_OUTCOME" ]]; then  # the rule cannot be asked: exit 0 is still a completed merge, else the merge blocker
+    if [[ -z "$MERGE_STEP_OUTCOME" ]]; then  # the rule cannot be asked: exit 0 is still a completed merge, 4 held, else the blocker
+        (( merge_rc != 4 )) || { echo "${LOG_PREFIX}[MERGE HOLD] PR #$pr_number held: the hold could not be read"; return 1; }
         (( merge_rc != 0 )) || { echo "Warning: the merge-step rule could not be read for PR #$pr_number; the merge script exited 0, so the merge is complete." >&2
                                  echo "✓ /merge completed for PR #$pr_number"; return 0; }
         post_mid_cycle_blocker "$ISSUE_NUMBER" "$TARGET_TITLE" merge "$([[ -z "$head_sha" ]] || merge_attempt_marker "$pr_number" "$head_sha")" "" "" "" "/merge" "$pr_number" || true
-    elif merge_step_post "$ISSUE_NUMBER" merge; then return 0; fi
+    elif merge_step_post "$ISSUE_NUMBER" merge; then [[ "$MERGE_STEP_OUTCOME" != held ]]; return; fi
     DISPATCH_HANDLED=true; exit 1
 }
 
@@ -2130,7 +2130,7 @@ resume_in_merge_story() {
     echo ""
     echo "${LOG_PREFIX}[RESUME] #$issue_num: /merge PR #$pr_number"
     RESUME_SESSIONS=$(( RESUME_SESSIONS + 1 ))
-    run_merge_or_block "$pr_number" "$pr_head"
+    run_merge_or_block "$pr_number" "$pr_head" || return 0
     settle_merge_confirmation "$pr_number" || return 0
     finish_story
 }
