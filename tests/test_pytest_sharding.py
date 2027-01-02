@@ -65,3 +65,18 @@ def test_workflow_summary_job_never_skipped_and_needs_every_part() -> None:
     assert [int(part) for part in matrix[1].split(",")] == list(range(int(count[1])))
     assert "continue-on-error" not in workflow
     assert "deselect" not in workflow and "--ignore" not in workflow
+
+
+def test_every_part_fetches_the_verification_line_start_commit_from_the_module() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    part = workflow[workflow.index("\n  pytest-part:\n"):workflow.index("\n  pytest:\n")]
+    step = re.search(r"- name: Fetch the verification-line start commit\n(?:        .*\n|\n)+", part)
+    assert step, "no step fetches the start commit scripts/spec-check reads (#1218)"
+    body = step[0]
+    assert "from headless_pr_workflow.criteria_verification_line import CRITERIA_LINE_START" in body
+    assert re.search(r'git fetch --no-tags --depth=1 origin "\$sha"', body)
+    assert 'git cat-file -e "${sha}^{commit}"' in body
+    # The SHA comes from the module, so a later change of the constant needs no workflow edit.
+    assert not re.search(r"\b[0-9a-f]{40}\b", workflow)
+    assert part.index("Install dependencies") < part.index(body) < part.index("Run test suite part")
+    assert "fetch-depth: 2" in part
