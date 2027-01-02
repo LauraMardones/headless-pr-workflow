@@ -110,6 +110,62 @@ already merged story, refinement and new stories go on.
   removed, the next merge pass merges it and settles its confirmation with no further PO action.
 - **The board.** The board shows no new status (ADR-010): a held PR keeps the status it had.
 
+## Short lane
+
+While an `/implement` session runs, a short lane of the same run merges and cleans up PRs that are ready
+(issue #1221, Feature #1201). It starts no model session. The rule is `short_lane.py`, reached as
+`hpw dispatcher short-lane enabled|rows|line|run|stop`.
+
+### Order of actions in a run
+
+1. Before an `/implement` session starts (a first run, a fix round or a conflict round), `scripts/dispatcher-invoke.sh`
+   starts `scripts/dispatcher-short-lane.sh` of the run's start copy in the background. The merge step and the
+   resume pass before the session run as before.
+2. While the session runs, the lane runs a pass every `SHORT_LANE_INTERVAL_SECONDS` (default 180). The first pass
+   comes one interval after the start. A pass is `dispatcher-invoke.sh --repo <owner/repo> --short-lane-pass` of the
+   start copy. It reads the work in flight, then runs only the plan's merge rows (`resume_in_merge_story`) and then
+   its finish rows (`resume_finish_story`), in the plan's order. It uses the same scripts and rules as the resume
+   pass (`scripts/dispatcher-merge.sh`, `scripts/dispatcher-cleanup.sh`, the merge gate with its fresh refresh). It
+   runs no fix round, hand-off, review or conflict round.
+3. When the session returns, the invoke script writes the lane's stop file. A pass already running finishes the merge
+   or cleanup it has begun; no new pass starts. The invoke script waits for the lane to exit, at most
+   `SHORT_LANE_STOP_SECONDS` (default 900), and only then goes on (hand-off, next story). After the bound it logs
+   `[SHORT LANE] the lane is still running after <n>s; ...` and goes on. The next run's resume pass finds what is
+   left, as after a cancelled run. The lane never outlives the job.
+
+A merge the lane made or began is not merged again. The next pass and the resume pass after the session both read
+the PR's merge-attempt marker at its head (`marker_holds`) and the merged PR. The lane and the resume pass never run
+at the same time.
+
+### Gates
+
+- **Read live before each merge.** Before every pass, and again before each of its rows, the lane reads
+  `DISPATCHER_SHORT_LANE` and `DISPATCHER_ENABLED` from GitHub
+  (`gh api repos/<owner>/<repo>/actions/variables/<name>`), then the failure stop (`failure_stop.check`). The
+  answer's `reason` is one of:
+  - `on`: the lane runs the row;
+  - `variable-false`: `DISPATCHER_SHORT_LANE` is `false`. No pass runs and the lane ends;
+  - `variable-unreadable`: a variable could not be read. The lane merges nothing in that pass (fail closed);
+  - `paused`: `DISPATCHER_ENABLED` is not `true`, the pause switch. A missing variable also pauses;
+  - `failure-stop`: the failure stop holds, or its markers cannot be read.
+- **On by default.** A missing `DISPATCHER_SHORT_LANE` means on. The PO switches the lane off by setting the
+  repository variable `DISPATCHER_SHORT_LANE` to `false`. No file of the workspace can switch it on or off.
+- **Token.** The lane reads the two variables with the App's installation token, which needs the repository
+  permission **Variables: Read-only** (see "GitHub App — the account of the automation"); Actions: read does not
+  cover it. Without that grant GitHub answers 403 and every pass is `variable-unreadable`, so the lane merges
+  nothing (confirmed on 2027-01-02: the installation answered `Resource not accessible by integration`).
+- **Start checks are unchanged.** The file-overlap, dependency, story-limit, reserve and daily-limit checks still
+  refuse a story or session start in the run. The lane starts no story and no session, records no session start and
+  does not count toward the daily limit.
+- **Start copy.** The lane runs only files of the run's start copy (`DISPATCH_HPW_PIN_DIR`). A script of the
+  workspace that the session changes is not run by the lane (lesson `guard-settings-need-a-trusted-base.md`).
+- **Log.** Each line the lane adds to the run log starts with `[SHORT LANE]`. A line that concerns one PR names it:
+  `[SHORT LANE] PR #<n>: <what it did or why it waited>`. The implementation session's lines are unchanged. The
+  lane also writes its lines to `$RUNNER_TEMP/short-lane/<run id>.log`. The workflow step "Upload the short lane
+  log" (`if: always()`) keeps that folder with the run as the artifact `short-lane-log`.
+- **Settings.** `SHORT_LANE_INTERVAL_SECONDS` and `SHORT_LANE_STOP_SECONDS` come from the workflow's environment
+  (repository variables of the same name; empty means the default), never from the workspace.
+
 ## WIP and queue limits
 
 The PO sets every WIP and queue limit in repository variables (issue #358). No script holds a number or a default for them, so the dispatcher, the flow review and the docs cannot disagree.
@@ -498,6 +554,7 @@ Repository permissions of the installation, as granted on 2026-11-21:
 | Workflows | Read and write | GitHub refuses a push that changes a file under `.github/workflows/` without it. |
 | Administration | Read-only | The merge gate reads `repos/<repo>/branches/main/protection`, which needs admin access. The gate is not weakened. |
 | Actions, Checks, Commit statuses | Read-only | The poll and the merge gate read workflow runs and check results. |
+| Variables | Read-only | The short lane reads `DISPATCHER_SHORT_LANE` and `DISPATCHER_ENABLED` live (`repos/<repo>/actions/variables/<name>`, issue #1221). Actions: read does not cover this endpoint. Required since issue #1221; without it the lane fails closed and merges nothing. |
 | Metadata | Read-only | Mandatory. |
 
 Proof result (issue #664, runs 45903090636, 45941082064 and 45941549614): `board-read` and `board-write` were refused (`no Projects v2 board is visible on LauraMardones/headless-pr-workflow`); `branch-protection` and `review-requests` were ok. The scope change of 2026-11-27 therefore keeps the board on `PROJECT_TOKEN` (ADR-017, amending ADR-016 Decisions 1 and 3). The App's final permissions are the table above: repository access and Administration: read, **with no Projects permission** (the Projects grant of 2026-11-26 is not used). `reviewRequests`, as proven by #664, is read with the Pull requests permission.

@@ -33,7 +33,7 @@ from .in_flight import hand_off as decide_hand_off_result
 from .in_flight import linked as linked_prs
 from .in_flight import plan as plan_in_flight
 from . import no_feature_note, notify
-from . import cleanup_retry, conflict_round, merge_hold, merge_step, trial, usage_gate
+from . import cleanup_retry, conflict_round, merge_hold, merge_step, short_lane, trial, usage_gate
 from .marker import (ATTEMPT_KINDS, AUTHORS, DEFAULT_AUTHOR, InvalidMarker, attempt_marker, decide_marker, decide_merge_owner_result, list_markers,
                      marker_holds, marker_text, merge_owner_evidence, whoami, write_marker)
 from .rate_limit import report as report_rate_limit
@@ -211,6 +211,8 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         return _emit(read_session_blocker(gateway, args.issue, pr=args.pr))
     if args.block == "codex-worker":
         return _run_worker(args, gateway, settings)
+    if args.block == "short-lane":
+        return _run_short_lane(args, gateway, settings)
     if args.block == "failure-stop":
         if args.operation == "check":
             return _emit(failure_stop_check(gateway, dry_run=args.dry_run, settings=settings))
@@ -250,6 +252,26 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
                                     settings=settings))  # fmt: skip
     return _emit(retry_pending(gateway, args.target, args.item, args.ref, args.story,
                                expected_head=args.expected_head, dry_run=args.dry_run, settings=settings))  # fmt: skip
+
+
+def _run_short_lane(args: Any, gateway: Any, settings: Settings) -> int:
+    if args.operation == "rows":
+        return _emit(short_lane.read_rows(sys.stdin.read()))
+    if args.operation == "line":
+        return _emit(Result("line", "read", fields={"line": short_lane.line(args.text, args.pr)}, block=short_lane.BLOCK))
+    if args.operation == "stop":
+        return short_lane.stop_lane(args.stop_file, args.pid)
+    if args.operation == "run":
+        return short_lane.run_lane(gateway, args.repo, args.stop_file, args.invoke, args.bash, settings=settings)
+    try:
+        row = json.loads(args.row) if args.row.strip() else None
+    except ValueError:
+        row = None
+    result = short_lane.read_enabled(gateway, settings=settings, row=row if isinstance(row, dict) else None)
+    if args.line:
+        print(result.fields["line"])
+        return result.exit_code
+    return _emit(result)
 
 
 if __name__ == "__main__":  # pragma: no cover

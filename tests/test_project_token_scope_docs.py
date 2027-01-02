@@ -165,3 +165,15 @@ def test_893_the_trial_closure_reading_names_the_bot_resolver_and_keeps_the_old_
     assert "is automatic by this rule alone, with no log line" in closure
     assert "For a thread resolved before issue #893 merged" in closure and "[THREAD RESOLVED]" in closure
     assert "closure may proceed with this limit named for those resolutions" in closure
+
+
+# ── Issue #1221: the short lane reads repository variables with the App's token ──
+
+
+def test_1221_the_app_permissions_grant_variables_read_for_the_short_lane():
+    app = _app_section()
+    row = next(line for line in app.splitlines() if line.startswith("| Variables |"))
+    assert "| Read-only |" in row
+    assert "DISPATCHER_SHORT_LANE" in row and "DISPATCHER_ENABLED" in row
+    assert "actions/variables" in row
+    assert "Variables: Read-only" in read(TOKEN_DOC).split("## GitHub App")[0]

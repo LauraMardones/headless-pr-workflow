@@ -305,7 +305,18 @@ jobs:
           REFINE_ISSUE: ${{ inputs.refine_issue }}
           STATE_WRITER: ${{ steps.scope.outputs.state_writer }}
           REPO: ${{ github.repository }}
+          SHORT_LANE_INTERVAL_SECONDS: ${{ vars.SHORT_LANE_INTERVAL_SECONDS }}
+          SHORT_LANE_STOP_SECONDS: ${{ vars.SHORT_LANE_STOP_SECONDS }}
         run: bash scripts/dispatcher-workflow-step.sh invoke
+
+      # Issue #1221: the short lane's own log, kept with the run also when the invoke step failed or was cancelled.
+      - name: Upload the short lane log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: short-lane-log
+          path: ${{ runner.temp }}/short-lane
+          if-no-files-found: ignore
 
       # Issue #320: sent in the run in which the limit stopped a session. The
       # marker is written only after a send without an error, so a failed
