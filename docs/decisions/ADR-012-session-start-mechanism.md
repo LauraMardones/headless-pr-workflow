@@ -1,11 +1,11 @@
 # ADR-012: How Model Sessions Are Started Without the PO
 
-**Status:** Accepted; amended by ADR-016 (the account of dispatcher-started sessions); amended for the session turn limit (Epic #160, 2026-12-08)
+**Status:** Accepted; amended by ADR-016 (the account of dispatcher-started sessions); amended for the session turn limit (Epic #160, 2026-12-08) and amended for two sessions at once (Epic #726, 2027-01-02)
 **Date:** 2026-10-10
-**Related:** #289 (spike), #160 (E5, E6), #306, #308, #304, #518, #522, #787, ADR-006, ADR-007, ADR-009, ADR-010
+**Related:** #289 (spike), #160 (E5, E6), #306, #308, #304, #518, #522, #787, #726, #1229, ADR-006, ADR-007, ADR-009, ADR-010
 **Supersedes:** ADR-003
 **Amends:** ADR-002's "the dispatcher invokes executors via API calls, not embedded sessions" and "executor sessions run outside GitHub Actions"
-**Effective when:** #314 (implementation sessions) and #317 (allowance and reserve) are merged. #315 (review of Codex-implemented stories), #316 (pause and resume at a usage limit), #318 (`gh` with GraphQL for `/merge`) and #319 (refinement sessions, Epic #306) complete it. Until #314 lands, the dispatcher's current API loop is what the code does; it must not be used with a metered key (spec #160). The Epic #518 amendment takes effect when the PO merges this ADR update; #522 must implement and prove the local Codex path before it is used for unattended work. The WSL 2 amendment (Epic #518, 2026-12-05, #787) takes effect when the PO merges it in its own decision-document PR; #788 implements the revised route only after that merge.
+**Effective when:** #314 (implementation sessions) and #317 (allowance and reserve) are merged. #315 (review of Codex-implemented stories), #316 (pause and resume at a usage limit), #318 (`gh` with GraphQL for `/merge`) and #319 (refinement sessions, Epic #306) complete it. Until #314 lands, the dispatcher's current API loop is what the code does; it must not be used with a metered key (spec #160). The Epic #518 amendment takes effect when the PO merges this ADR update; #522 must implement and prove the local Codex path before it is used for unattended work. The WSL 2 amendment (Epic #518, 2026-12-05, #787) takes effect when the PO merges it in its own decision-document PR; #788 implements the revised route only after that merge. The two sessions at once amendment (Epic #726, 2027-01-02, #1229) takes effect when the PO merges it in its own decision-document PR and the F4 code stories #1230 and #1231 are merged; until then the dispatcher runs one model session at a time.
 
 ## Context
 
@@ -71,6 +71,92 @@ This amendment records spec #160 → Decisions (E13, "The session turn limit bec
 - **Wall-clock bound unchanged:** `AGENT_MAX_WALLCLOCK_SECONDS` stays 3 hours per dispatcher job, shared by every session in that job. A session that runs out of it stops as it does today. The turn limit does not change this bound.
 - **Hand-off waits for the PO:** a story that is handed off still waits for the PO's `/unblock` (#730). No automatic continuation is added.
 
+### Two sessions at once amendment (Epic #726, 2027-01-02)
+
+This amendment records the check of Anthropic's terms that spec #726 requires before the dispatcher runs two model sessions at once (spec #726 → Decisions, "The terms check comes first, and the Epic stops if the PO does not accept it", 2026-12-06; issue #1229). It is a decision-document PR that only the PO merges (ADR-011). No second model session runs at the same time as another before that merge. The check was done on 2027-01-02 by a Claude Opus 5.5 session; every page below was read on 2027-01-02. The documentation pages carry no date of their own. This is a reading of published terms by an agent, not legal advice; the PO's merge is the decision.
+
+**The check.** The [Provider terms check](#provider-terms-check) of 2026-10-08 is the model. Each rule that bears on two unattended sessions at once, as read on 2027-01-02:
+
+Consumer Terms of Service, effective Oct 8, 2025 (unchanged since the check of 2026-10-08), section 3 — <https://www.anthropic.com/legal/consumer-terms>:
+
+> Except when you are accessing our Services via an Anthropic API Key or where we otherwise explicitly permit it, to access the Services through automated or non-human means, whether through a bot, script, or otherwise.
+
+Section 2 of the same terms:
+
+> You may not share your Account login information, Anthropic API key, or Account credentials with anyone else. You also may not make your Account available to anyone else.
+
+Changed since 2026-10-08: the page now gives this as two sentences; the check of 2026-10-08 quoted it as one. The rule is the same. The terms say nothing about concurrent or simultaneous sessions.
+
+Claude Code, Legal and compliance — <https://code.claude.com/docs/en/legal-and-compliance>:
+
+> Consumer Terms of Service - for Free, Pro, Max, and Ultra users
+
+> Advertised usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage of Claude Code and the Agent SDK.
+
+> **OAuth authentication** is intended exclusively for purchasers of Claude Free, Pro, Max, Ultra, Team, and Enterprise subscription plans and is designed to support ordinary use of Claude Code and other native Anthropic applications.
+
+> Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users. Moreover, developers may not collect, store, or intermediate Claude.ai credentials or session tokens — sign-in to a Claude account must complete through Anthropic's own flow.
+
+> Nor does it prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription, including where a platform hosts Claude Code as described under *Can customers offer Claude Code in their products?* above.
+
+> Anthropic reserves the right to take measures to enforce these restrictions and may do so without prior notice.
+
+Changed since 2026-10-08: the page adds the Ultra plan to each rule, the sentence "Moreover, developers may not collect, store, or intermediate Claude.ai credentials or session tokens", the sentence "Nor does it prevent an end user […]", and a section "Can customers offer Claude Code in their products?" for products that run Claude Code for their own end users. "Ordinary, individual usage" is still not defined and has no number.
+
+Authentication, "Generate a long-lived token" — <https://code.claude.com/docs/en/authentication>:
+
+> For CI pipelines, scripts, or other environments where interactive browser login isn't available, generate a one-year OAuth token with `claude setup-token`
+
+> This token authenticates with your Claude subscription and requires a Pro, Max, Ultra, Team, or Enterprise plan.
+
+Claude Code GitHub Actions — <https://code.claude.com/docs/en/github-actions>:
+
+> **Automation mode**: when the workflow provides a `prompt` input, Claude runs without waiting for a mention, subject to the [checks on who can trigger runs](#who-can-trigger-runs).
+
+> For a secret shared across repositories, use a Claude Console API key that keeps working after its creator leaves […]. Avoid an OAuth token, which is tied to the subscription of the person who ran `claude setup-token`.
+
+> If you authenticate with an OAuth token, runs use your Claude subscription instead of API billing.
+
+Changed since 2026-10-08: the automation mode sentence is reworded (it read "With a `prompt` input, the Claude Code GitHub Action runs in automation mode on any GitHub event, including a cron schedule") and the advice to avoid an OAuth token for a secret shared across repositories is new.
+
+Pages on sessions at the same time. No page read states a limit on the number of concurrent sessions. Anthropic documents parallel sessions as ordinary use of Claude Code:
+
+- Common workflows, "Run parallel sessions with worktrees" — <https://code.claude.com/docs/en/common-workflows>: "Work on a feature in one terminal while Claude fixes a bug in another, without the edits colliding." and "Run the same command with a different name in a second terminal to start an isolated parallel session."
+- Agent teams — <https://code.claude.com/docs/en/agent-teams>: "Agent teams let you coordinate multiple Claude Code instances working together." and "Start with 3-5 teammates for most workflows."
+- Using Claude Code with your Pro or Max plan — <https://support.claude.com/en/articles/11145838-using-claude-code-with-your-pro-or-max-plan>: "Pro and Max plans have a five-hour session limit and a weekly limit." and "These limits are shared across Claude and Claude Code, meaning all activity in both tools counts against the same limits."
+- Automate work with routines — <https://code.claude.com/docs/en/routines>: "Scheduled tasks draw down subscription usage the same way interactive sessions do." Changed since 2026-10-08: the page now calls routines scheduled tasks.
+
+Usage Policy, effective Dec 8, 2026 — <https://www.anthropic.com/legal/aup>:
+
+> Agentic use cases must comply with the Usage Policy. Users are responsible for ensuring that agents they build or deploy, including actions those agents take through tools, browsers, or connected systems, comply with this Usage Policy.
+
+Changed since 2026-10-08: the policy was effective September 15, 2025 then. Its platform-abuse rules concern activity across multiple accounts and automated account creation; the dispatcher uses one account and creates none. It adds no restriction on the number of coding sessions.
+
+**The reading.** Two sessions at once, one implementation or fix round in the long lane and one refinement, review or other session that writes no code in the short lane, on the PO's one subscription under the same reserve, keeps to a fair reading of these terms. The reasons:
+
+- **Permission for unattended use is unchanged.** The explicit permission that the check of 2026-10-08 found for candidate B still stands: Anthropic documents the `claude setup-token` token for "CI pipelines, scripts" and for the GitHub Action's automation mode. Nothing in the terms ties that permission to one session at a time.
+- **Individual.** Both sessions are the PO's own: one purchaser, one account, the unmodified Claude Code, on the PO's own repository, with the token as a secret of that one repository and used only by the PO's own workflows. No one else's requests go through the PO's credentials, so the rules on third-party developers, sharing an account and intermediating credentials do not apply. The advice to avoid an OAuth token for a secret shared across repositories concerns a team's shared secret; this token is one person's, in one repository.
+- **Ordinary.** Anthropic's own documentation presents parallel sessions as a normal way to work: two terminals with a session each, and agent teams of three to five instances. Two sessions, one of which writes no code, are fewer than those examples. The PO's view (spec #726 → Decisions, 2026-12-06) is that two sessions at once is ordinary human behavior; that view is the PO's, and this reading agrees with it.
+- **Bounded.** Two sessions draw from the same five-hour and weekly limits as one; the plan's limits are shared across all activity, so a second session adds no allowance. The dispatcher keeps the PO's reserve and the daily session limit for both lanes together, and never starts a third session. So the total use stays within the same bounds as today; only the order changes, so that short work does not wait behind a long session.
+
+**Remaining risk.** "Ordinary, individual usage" still has no number, and Anthropic may enforce without notice. The check of 2026-10-08 named "many parallel sessions around the clock" as a use that may not be a fair reading; two sessions under a daily limit and a reserve is far from that, but nothing in the terms settles where the line is. The PO can ask Anthropic through the contact on the Legal and compliance page if a firmer answer is wanted. If Anthropic changes the terms or states a limit on concurrent sessions, this amendment is revisited (see [Consequences](#consequences)).
+
+**The decision it asks the PO to accept** (spec #726 → Scope and Decisions):
+
+- At most two model sessions at once, and at most one in each lane.
+- The short lane runs refinement, review and any other session kind that writes no code; the long lane runs implementation and fix rounds.
+- Both lanes use the same reserve (`RESERVE_FIVE_HOUR_PERCENT`, `RESERVE_WEEKLY_PERCENT`) and the same daily session limit (`USAGE_LIMIT_SESSIONS_PER_DAY`).
+- No third session, also under pacing.
+- No pay-per-use billing: usage credits stay off.
+
+**Rejected:**
+
+- More than two sessions at once — it goes beyond what this check covers (spec #726 → Scope → Out; Decisions, "At most two sessions, also under pacing", 2026-12-02).
+- A different reserve for each lane — a higher reserve for the long lane keeps room for short jobs, but that allowance is lost when there are none (spec #726 → Scope → Out; Decisions, "The same reserve in both lanes", 2027-01-01).
+- Two sessions at once without this check — the stake is the PO's account, including the PO's own interactive use (spec #726 → Decisions, 2026-12-06).
+
+**Effect.** This amendment takes effect when the PO merges it and the F4 code stories #1230 and #1231 are merged. Until then the dispatcher runs one model session at a time. If the PO does not merge it, #1230 and #1231 do not start and Feature #1203 returns to the PO as a scope change (spec #726 → Pre-mortem). The merge, review and PO gates are unchanged.
+
 ## Consequences
 
 - `scripts/merge-gate-summary` keeps using `gh` with GraphQL. The Actions runner provides it; no script change is needed for `/merge`.
@@ -79,7 +165,7 @@ This amendment records spec #160 → Decisions (E13, "The session turn limit bec
 - A Claude session is bound by the Actions job limit and gets a fresh runner each time. A session stopped by a usage limit leaves its pushed commits on the branch and is started again after the reset. This has not been observed yet; #316 must prove it.
 - The Claude session holds `PROJECT_TOKEN`, which can merge. Until a narrower credential exists, the merge gate rests on the command instructions and branch protection, as it does today. ADR-016 moves the dispatcher-started sessions to their own GitHub App once it is effective.
 - The allowance reading depends on a field (`unifiedWindows`) that Anthropic does not document. If it disappears, the dispatcher must stop starting sessions, not start them unchecked.
-- "Ordinary, individual usage" is the limit Anthropic sets on subscription use and it has no number. One session at a time keeps to a fair reading of it.
+- "Ordinary, individual usage" is the limit Anthropic sets on subscription use and it has no number. One session at a time keeps to a fair reading of it. Amended 2027-01-02: two sessions at once, at most one per lane, also keeps to a fair reading of it; see [Two sessions at once amendment (Epic #726, 2027-01-02)](#two-sessions-at-once-amendment-epic-726-2027-01-02).
 - Revisit if Anthropic changes the terms or the token, if GraphQL becomes available in cloud sessions, or if the allowance can no longer be read.
 
 ## Provider terms check
