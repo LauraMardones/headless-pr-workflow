@@ -604,7 +604,8 @@ def test_a_lock_holder_killed_with_sigkill_does_not_stop_the_next_writer(tmp_pat
     wait_for(holder_out.with_suffix(".start"), holder)
     command_pid = int(holder_out.with_suffix(".pid").read_text())
     try:
-        holder.send_signal(signal.SIGKILL)
+        holder.send_signal(signal.SIGKILL)  # the whole holder: the lock process and its command
+        os.kill(command_pid, signal.SIGKILL)
         holder.wait(timeout=60)
         assert Path(f"{path_of(tmp_path, 'usage-sessions')}.lock").exists()  # the lock file stays behind
         rc, out, _ = finish(write_process(tmp_path, "usage-sessions", f"{TODAY}:5\n", "w", HPW_STATE_LOCK_WAIT_SECONDS="1"))
@@ -612,6 +613,38 @@ def test_a_lock_holder_killed_with_sigkill_does_not_stop_the_next_writer(tmp_pat
         assert path_of(tmp_path, "usage-sessions").read_text() == f"{TODAY}:5\n"
     finally:
         release(tmp_path, "a")
+        try:
+            os.kill(command_pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+@posix_only
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_killed_lock_process_keeps_the_lock_while_its_command_still_runs(tmp_path, nested):
+    # PR #1224 review: the command holds the lock too, also under a nested lock of the held name. The command
+    # leaves the lock processes' group, so killing the group kills every lock process and leaves the command.
+    out, release_file = tmp_path / "a", tmp_path / "a.release"
+    command = [sys.executable, "-c", "import os; os.setsid()" + HOLD_SCRIPT, str(out), str(release_file)]
+    if nested:
+        command = hpw("state", "lock", "--name", "usage-sessions", "--", *command)
+    holder = subprocess.Popen(hpw("state", "lock", "--name", "usage-sessions", "--", *command),
+                              env=hpw_env(tmp_path), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                              start_new_session=True)  # fmt: skip
+    wait_for(out.with_suffix(".start"), holder)
+    command_pid = int(out.with_suffix(".pid").read_text())
+    try:
+        os.killpg(holder.pid, signal.SIGKILL)
+        holder.wait(timeout=60)
+        rc, line, _ = finish(write_process(tmp_path, "usage-sessions", f"{TODAY}:5\n", "w", HPW_STATE_LOCK_WAIT_SECONDS="1"))
+        assert rc == 1 and "cannot take the usage-sessions state lock" in json.loads(line)["error"]
+        assert not path_of(tmp_path, "usage-sessions").exists()
+        release_file.write_text("")
+        wait_for(out.with_suffix(".end"))
+        rc, line, _ = finish(write_process(tmp_path, "usage-sessions", f"{TODAY}:5\n", "w2"))
+        assert rc == 0 and json.loads(line)["result"] == "written"
+    finally:
+        release_file.write_text("")
         try:
             os.kill(command_pid, signal.SIGKILL)
         except OSError:

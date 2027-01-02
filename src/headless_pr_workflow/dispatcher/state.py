@@ -20,8 +20,10 @@
 # One writer at a time (issue #1220): ``lock`` and every ``write`` take an
 # exclusive ``flock`` on ``<state file>.lock``. The kernel drops it when its
 # holder ends, also on ``SIGKILL``, so a lock file left behind never stops the
-# next writer. ``lock`` names what it holds in ``HPW_STATE_LOCKS_HELD`` for its
-# command, where a ``write`` or ``lock`` of the same name takes no second lock.
+# next writer. ``lock`` passes the lock descriptor to its command, so the lock
+# lasts until the ``lock`` process and its command have both ended, and names
+# what it holds in ``HPW_STATE_LOCKS_HELD`` for its command, where a ``write``
+# or ``lock`` of the same name takes no second lock.
 # ``read`` takes none: the rename keeps every file whole.
 
 from __future__ import annotations
@@ -260,8 +262,11 @@ def _held(key: str, env: Mapping[str, str]) -> bool:
 
 
 @contextmanager
-def file_lock(path: Path, wait: float) -> Iterator[bool]:
-    """Hold an exclusive ``flock`` on ``path`` while the block runs; yields ``False`` when it was not taken in ``wait``."""
+def file_lock(path: Path, wait: float, *, inherit: bool = False) -> Iterator[bool]:
+    """Hold an exclusive ``flock`` on ``path`` while the block runs; yields ``False`` when it was not taken in ``wait``.
+
+    With ``inherit`` the descriptor passes to child processes, so the lock lasts as long as any of them runs.
+    """
 
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -275,6 +280,8 @@ def file_lock(path: Path, wait: float) -> Iterator[bool]:
     if handle is None:
         yield True
         return
+    if inherit:
+        os.set_inheritable(handle, True)
     try:
         yield _take(handle, time.monotonic() + wait)
     finally:
@@ -294,12 +301,12 @@ def _take(handle: int, deadline: float) -> bool:
             return False
 
 
-def _state_lock(name: str, repo: str, env: Mapping[str, str]) -> Any:
+def _state_lock(name: str, repo: str, env: Mapping[str, str], *, inherit: bool = False) -> Any:
     """The lock of a state name, or a lock already taken when the caller holds it."""
 
     if _held(lock_key(name, repo), env):
         return nullcontext(True)
-    return file_lock(Path(f"{state_path(name, repo, env)}.lock"), lock_wait_seconds(env))
+    return file_lock(Path(f"{state_path(name, repo, env)}.lock"), lock_wait_seconds(env), inherit=inherit)
 
 
 def lock_error(name: str, env: Mapping[str, str]) -> str:
@@ -311,7 +318,7 @@ def lock_state(name: str, repo: str, command: Sequence[str], env: Mapping[str, s
 
     env = os.environ if env is None else env
     key = lock_key(name, repo)
-    with _state_lock(name, repo, env) as taken:
+    with _state_lock(name, repo, env, inherit=True) as taken:
         if not taken:
             error = lock_error(name, env)
             log(f"[STATE] Error: {error}")
@@ -322,7 +329,9 @@ def lock_state(name: str, repo: str, command: Sequence[str], env: Mapping[str, s
         child_env = {**env, LOCKS_HELD_ENV: " ".join(held if key in held else [*held, key])}
         sys.stdout.flush()
         try:
-            code = subprocess.run(list(command), env=child_env).returncode
+            # The command keeps the lock descriptor (also one this process inherited as a nested holder), so a
+            # killed ``lock`` process never frees the lock while its command can still write (PR #1224 review).
+            code = subprocess.run(list(command), env=child_env, close_fds=False).returncode
         except OSError as exc:
             log(f"[STATE] Error: cannot run {command[0]}: {exc.strerror or exc}")
             return 127
