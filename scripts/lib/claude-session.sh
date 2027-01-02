@@ -49,21 +49,21 @@ claude_scrubbed_exec() {
 
 #   claude_turn_hook_args <work-dir> <slash-command> <limit> <handoff>
 #       For an /implement session (issue #1059) writes <work-dir>/turn-settings.json, which runs
-#       scripts/lib/turn-count-hook.sh after every tool call (PostToolUse and PostToolUseFailure), and prints
-#       "--settings <file>"; prints nothing for any other session. claude_turn_hook_log <work-dir> prints the
-#       hook's [TURN HOOK] lines.
+#       scripts/lib/turn-count-hook.sh after every tool call (PostToolUse and PostToolUseFailure) with the later limit
+#       (#1237), seven eighths of <limit>, and prints "--settings <file>"; prints nothing for any other session.
+#       claude_turn_hook_log <work-dir> prints the hook's [TURN HOOK] lines and path line (turn-count-hook.sh --log).
 claude_turn_hook_args() {
     [[ "$2" == implement ]] || return 0
-    local hook cmd
+    local hook cmd later=""
     hook="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/turn-count-hook.sh"
-    printf -v cmd '%q %q %q %q' "$hook" "$3" "$4" "$1"
+    [[ "$3" =~ ^[0-9]+$ ]] && later=$(( 10#$3 * 7 / 8 ))
+    printf -v cmd '%q %q %q %q %q' "$hook" "$3" "$4" "$later" "$1"
     jq -n --arg c "$cmd" '{hooks: {PostToolUse: [{hooks: [{type: "command", command: $c}]}], PostToolUseFailure: [{hooks: [{type: "command", command: $c}]}]}}' > "$1/turn-settings.json" || return 0
     printf '%s\n' "--settings $1/turn-settings.json"
 }
 
 claude_turn_hook_log() {
-    [[ -f "$1/turn-hook.log" ]] && cat "$1/turn-hook.log"
-    return 0
+    bash "$(dirname "${BASH_SOURCE[0]}")/turn-count-hook.sh" --log "$1"; return 0
 }
 
 #   claude_limit_stop <events.jsonl>
