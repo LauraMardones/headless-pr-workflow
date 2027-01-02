@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.dispatcher_fakes import PO, Dispatcher, needs_tools
+from tests.dispatcher_fakes import PO, REPO_ROOT, Dispatcher, needs_tools
 from tests.test_dispatcher_unpushed_push import BRANCH, Repo
 
 pytestmark = needs_tools
@@ -116,3 +116,62 @@ def test_ac4_a_hard_error_max_turns_stop_counts_once_toward_e8_and_a_planned_han
     proc = planned.run_issue(12)
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert failed_markers(planned, 12) == []
+
+
+# ── Closing steps after the hand-off point and the later limit (issue #1237) ──
+
+IMPLEMENT_MD = REPO_ROOT / ".claude" / "commands" / "implement.md"
+MARKER = "<!-- hpw:story-too-large story=500 "
+
+
+def summary(next_value, *deviations):
+    """The block ``scripts/session-summary.sh --command implement`` prints."""
+    return ("## Session Summary\nCommand: implement\nIssue/PR: #500 / #900\nHead: aaaaaaa\nChecks: pytest\n"
+            f"Blockers: none\nNext: {next_value}" + "".join(f"\nDeviation: {d}" for d in deviations))
+
+
+def test_1237_ac2_step_14_names_the_closing_steps_the_code_is_done_test_and_the_hand_off():
+    text = IMPLEMENT_MD.read_text(encoding="utf-8")
+    step = text[text.index("\n14. "):text.index("\n15. ")]
+    closing = line(step, "   - closing steps after the hand-off point")
+    for item in ("the self-review", "resolving a conflict with `main`", "reading CI",
+                 "fixing test failures in the story's own change", "marking the PR Ready for review",
+                 "requesting the review", "posting the Session Summary", "starts no new work"):
+        assert item in closing, item
+    for part in ("(1) every acceptance criterion's change and its deterministic test are committed and pushed to the PR branch",
+                 "(2) the working tree has no uncommitted change", "(3) only the closing steps are left"):
+        assert part in closing, part
+    assert "a failure in a test the PR adds or changes, or in a test that runs a file the PR changes, is the session's own change" in closing
+    assert "a session whose code is not done pushes and hands off with `--next implementation`" in closing
+    later = line(step, "   - later limit:")
+    assert "seven eighths" in later and "52 at 60, 96 at 110, 131 at 150" in later
+    assert "hands off with `--next implementation`, naming `turn limit <limit>, hand-off at <handoff>`" in later
+
+
+def test_1237_ac3_a_pr_made_ready_after_the_hand_off_point_gets_no_story_too_large_marker(tmp_path):
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "Ready to implement")
+    d.add_pr(PR, STORY)  # a draft until the session, which marks it Ready for review
+    d.add_comment(PR, summary("review", "closing steps done after the hand-off point, at turn 80 of 110"))
+
+    proc = d.run_issue(STORY)
+
+    assert proc.returncode in (0, 1), proc.stdout + proc.stderr
+    assert d.pull_requests[0]["draft"] is False
+    assert not any(MARKER in body for body in d.posted(STORY) + d.posted(PR))
+    assert not any(c.startswith("## Blocked Declaration") for c in d.posted(STORY))
+
+
+@pytest.mark.parametrize("handoff", [73, 96])
+def test_1237_ac3_ac5_a_hand_off_at_the_hand_off_point_or_the_later_limit_is_a_story_too_large(tmp_path, handoff):
+    d = Dispatcher(tmp_path)
+    d.add_story(STORY, "Ready to implement")
+    d.add_pr(PR, STORY, draft=True)
+    d.add_comment(PR, summary("implementation", f"turn limit 110, hand-off at 73; handed off at turn {handoff}"))
+
+    proc = d.run_issue(STORY)
+
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    body = blocker(d)
+    assert MARKER in body
+    assert "/unblock" in line(body, "Next step:")
