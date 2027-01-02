@@ -1,9 +1,7 @@
-"""The PO's merge hold (issue #1225, Feature #1202 → F3.1): ``hpw dispatcher merge-step hold``.
+"""The PO's merge hold (issue #1225, Feature #1202 → F3.1): ``hpw dispatcher merge-step hold`` (AC 1).
 
-AC 1: ``held`` with the oldest standing hold while any issue, open or closed, carries ``merge-hold``; ``clear`` when
-none does (a removed label and a pull request do not count); ``unreadable`` when the list cannot be read; a timeline
-that cannot be read keeps ``held`` with ``since`` ``unknown``. The rule reads the live gateway only (no model, no
-network).
+``held`` with the oldest standing hold while any issue, open or closed, carries ``merge-hold``; ``clear`` when none
+does; ``unreadable`` when the list cannot be read; an unreadable timeline keeps ``held`` with ``since`` ``unknown``.
 """
 
 from __future__ import annotations
