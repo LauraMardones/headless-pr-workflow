@@ -18,6 +18,10 @@ Out:
 
 ## Acceptance Criteria
 
+Criteria-writing rules (`docs/CRITERIA-WRITING.md`): write a separate criterion for each outcome that can pass or fail on its own; write an evidence plan for each new or changed criterion before work starts, on a nested `**Verified by:**` line in the form `Setup: …; Pass: …; Evidence: …`. A new or changed criterion without a non-blank line fails the `verification_line` check; an unchanged one is left alone. A scope change of a criterion after work started follows the normal path (`/spec` for an Epic criterion, ADR-009 item 5).
+
+Form: `- [ ] **E<n>** — <outcome>` with a nested `  - **Verified by:** Setup: …; Pass: …; Evidence: …` line.
+
 - **E1:** <An outcome the PO can verify at Epic closure.>
   - **Verified by:** <How the PO checks it at closure, e.g. a usage scenario, a measurement, or a named test.>
 - **E2:** <…>

@@ -111,8 +111,8 @@ def test_ac1_ac3_the_restart_and_the_next_prompt_are_the_start_commits(tmp_path,
     assert d.sessions == [f"implement {FIRST}", f"implement {NEXT}"]
     branch = subprocess.run(["git", "branch", "--show-current"], cwd=copy, capture_output=True, text=True)
     assert branch.stdout.strip() == BRANCH  # the first session left the story branch checked out
-    assert markers(d, "invoke") == ["main-code", "main-code"]  # first process and the restart
-    assert markers(d, "lib") == ["main-code", "main-code"]
+    assert markers(d, "invoke") == ["main-code"] * 3  # first process and the restart after each story (#1216)
+    assert markers(d, "lib") == ["main-code"] * 3
     prompts = [call["stdin"] for call in d.claude_calls]
     assert len(prompts) == 2
     assert all(f"{PROMPT_MARKER} main-code" in p and "branch-code" not in p for p in prompts)

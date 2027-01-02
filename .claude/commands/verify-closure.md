@@ -152,6 +152,12 @@ local content, or an environment-limited check is not passing evidence. Mark an
 unproven or contradicted row `FAIL` or `BLOCKED` and explain what evidence is
 missing.
 
+A criterion whose required event did not occur is not `PASS` in its row and stays
+unverified, unless its plan named equivalent evidence in advance (the **Verified by:**
+line, `docs/CRITERIA-WRITING.md` → A required event that never occurs) and that
+evidence is present and proves the outcome. A substitute named only after the miss
+never makes the row `PASS`, and a missing event is never proof of success.
+
 ## 6. Run and record checks
 
 Read CI first. Before you choose or run any criterion-specific local check, read

@@ -12,7 +12,7 @@ A spec PR is merged only when every item below holds. The aim is that refinement
 
 - [ ] **Goal and problem** state what changes for whom, and why now.
 - [ ] **Scope** lists what is in and what is out.
-- [ ] **Epic acceptance criteria** have ids (`E1`, `E2`, …). Each is an outcome the PO can verify at Epic closure, not an implementation step, and states **Verified by:** how the PO checks it.
+- [ ] **Epic acceptance criteria** have ids (`E1`, `E2`, …). Each is an outcome the PO can verify at Epic closure, not an implementation step, and states **Verified by:** how the PO checks it. Criteria-writing rules (`docs/CRITERIA-WRITING.md`): write a separate criterion for each outcome that can pass or fail on its own; write an evidence plan for each new or changed criterion before work starts, on a nested `**Verified by:**` line in the form `Setup: …; Pass: …; Evidence: …`. A new or changed criterion without a non-blank line fails the `verification_line` check; an unchanged one is left alone. A scope change of a criterion after work started follows the normal path (`/spec` for an Epic criterion, ADR-009 item 5). Form: `- [ ] **E<n>** — <outcome>` with a nested `  - **Verified by:** Setup: …; Pass: …; Evidence: …` line.
 - [ ] **Decisions** record every product choice made during specification, with the rejected alternatives.
 - [ ] **Checked against** names the ADRs, `docs/*.md` and parent-issue decisions the specification was checked against, and states any conflict found, resolved or intentionally superseded (a supersession comes with its own ADR PR).
 - [ ] **Delegated to the tech lead** lists what refinement may decide on its own, such as slicing, technical approach and ordering. Everything not listed and not already decided is a product question.

@@ -18,7 +18,7 @@ Detailed maps: [PR automation map](../docs/PR-AUTOMATION-MAP.md) and [dispatcher
 - [`dispatcher-notify-retry.sh`](dispatcher-notify-retry.sh) — Queues and retries the Slack notifications that need PO action until delivered. (443 lines)
 - [`dispatcher-poll.sh`](dispatcher-poll.sh) — Finds work in flight from PR facts and asks the scheduler for the next new-work action. (443 lines)
 - [`dispatcher-trigger-check.sh`](dispatcher-trigger-check.sh) — Alerts through Slack when the dispatcher trigger has stopped firing. (105 lines)
-- [`dispatcher-usage-limit.sh`](dispatcher-usage-limit.sh) — Counts and limits the autonomous sessions the dispatcher starts per UTC day. (131 lines)
+- [`dispatcher-usage-limit.sh`](dispatcher-usage-limit.sh) — Counts and limits the autonomous sessions the dispatcher starts per UTC day. (124 lines)
 - [`dispatcher-workflow-step.sh`](dispatcher-workflow-step.sh) — Holds the shell decisions of the dispatcher workflow steps so pytest reaches them. (300 lines)
 - [`flow-review.sh`](flow-review.sh) — Generates the weekly flow review report from GitHub Projects v2. (482 lines)
 - [`hpw`](hpw) — The command-line entry point (POSIX shell): puts src/ on PYTHONPATH and runs the (18 lines)

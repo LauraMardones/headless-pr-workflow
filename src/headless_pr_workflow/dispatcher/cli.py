@@ -144,7 +144,7 @@ def _main(argv: list[str], *, gateway_factory: GatewayFactory | None = None, set
         except ValueError:
             facts = None  # unreadable: the rule reports it, and the shim fails closed
         return _emit(post_implement_outcome_result(facts))
-    if args.block == "in-flight" and args.operation in ("fix-round", "hand-off", "gate"):
+    if args.block == "in-flight" and args.operation in ("fix-round", "hand-off", "gate", "repeat-pass"):
         return _run_in_flight(args, settings or Settings.from_env())  # no gateway: no repository
     if args.block == "conflict-round":
         return _run_conflict_round(args, settings or Settings.from_env())  # decides over facts it is given
