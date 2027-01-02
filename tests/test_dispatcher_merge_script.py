@@ -533,3 +533,81 @@ def test_failed_confirmation_leaves_the_exact_text_as_a_pending_comment(h):
 def test_confirmation_that_posts_first_time_leaves_no_pending_comment(h):
     assert run(h).returncode == 0
     assert "evidence-pending" not in h.body(f"repos/{REPO}/issues/{PR}/comments")
+
+
+# ── the PO's merge hold (#1225, AC 2) ─────────────────────────────────────────
+
+HOLD_SINCE = "2027-01-02T08:00:00Z"
+
+
+def set_hold(h, issue=1202):
+    h.fixture(f"repos/{REPO}/issues", [{"number": issue, "state": "open", "labels": [{"name": "merge-hold"}]}])
+    h.fixture(f"repos/{REPO}/issues/{issue}/events",
+              [{"event": "labeled", "label": {"name": "merge-hold"}, "created_at": HOLD_SINCE}])
+
+
+def assert_held(h, proc, line):
+    assert proc.returncode == 4, proc.stderr
+    assert line in proc.stderr.splitlines()
+    assert_no_mutation(h)  # no merge-pr call, no comment, no marker
+    assert not any("merge-pr" in line for line in h.log("hpw.log"))
+
+
+def test_1225_ac2_a_label_set_before_the_run_holds_the_merge_after_the_gate(h):
+    set_hold(h)
+    proc = run(h)
+    assert_held(h, proc, f"Merge hold: #1202 since {HOLD_SINCE}; PR #{PR} was not merged.")
+    assert h.log("gate.log") and owner_calls(h)  # asked after the gate and the ownership check passed
+    assert any(f"labels=merge-hold" in line for line in h.log("gh.log"))
+
+
+def test_1225_ac2_a_label_set_after_the_run_started_holds_the_merge(h):
+    # The label is absent when the run starts (the ownership check and the gate run) and is set during the gate,
+    # before the merge call: the hold is read at that moment.
+    gate = h.bin / "gate-then-hold"
+    gate.write_text(
+        "#!/usr/bin/env python3\nimport json, os, subprocess, sys\nmock = os.environ['MOCK_DIR']\n"
+        f"open(mock + '/repos_o_r_issues.json', 'w').write(json.dumps([{{'number': 1202}}]))\n"
+        f"open(mock + '/repos_o_r_issues_1202_events.json', 'w').write(json.dumps("
+        f"[{{'event': 'labeled', 'label': {{'name': 'merge-hold'}}, 'created_at': '{HOLD_SINCE}'}}]))\n"
+        f"sys.exit(subprocess.call([sys.executable, {str(h.bin / 'gate')!r}, *sys.argv[1:]]))\n",
+        encoding="utf-8", newline="\n")
+    assert not (h.mock / "repos_o_r_issues.json").exists()
+    proc = h.run("dispatcher-merge.sh", "--pr", str(PR), "--repo", REPO, env_overrides={"MERGE_GATE_SCRIPT": gate.as_posix()})
+    assert_held(h, proc, f"Merge hold: #1202 since {HOLD_SINCE}; PR #{PR} was not merged.")
+
+
+def test_1225_ac2_an_unreadable_hold_holds_the_merge(h):
+    h.set("hold_unreadable", "")
+    assert_held(h, run(h), f"Merge hold: unreadable; PR #{PR} was not merged.")
+
+
+def hold_hpw(h, body):
+    """An ``hpw`` whose ``dispatcher merge-step hold`` runs ``body``; every other call is the fake's."""
+    path = h.bin / "hpw-hold"
+    path.write_text('#!/usr/bin/env bash\nif [[ "$1 $2 $3" == "dispatcher merge-step hold" ]]; then\n'
+                    f'    {body}\nfi\nexec "{(h.bin / "hpw").as_posix()}" "$@"\n', encoding="utf-8", newline="\n")
+    path.chmod(0o755)
+    return {"HPW_BIN": path.as_posix()}
+
+
+@pytest.mark.parametrize("body", [
+    "echo 'Traceback (most recent call last)' >&2; exit 3",             # hpw fails
+    "exit 0",                                                           # no answer
+    "echo 'not json'; exit 0",
+    'echo \'{"ok": false, "result": "clear"}\'; exit 1',                 # not an answer
+    'echo \'{"ok": true, "result": "clear"}{"ok": true, "result": "clear"}\'; exit 0',  # two answers
+    'echo \'{"ok": true, "result": "maybe"}\'; exit 0',
+])
+def test_1225_ac2_an_hpw_failure_or_no_usable_answer_holds_the_merge(h, body):
+    proc = h.run("dispatcher-merge.sh", "--pr", str(PR), "--repo", REPO, env_overrides=hold_hpw(h, body))
+    assert_held(h, proc, f"Merge hold: unreadable; PR #{PR} was not merged.")
+
+
+def test_1225_ac2_with_no_label_the_merge_runs_as_before(h):
+    proc = run(h)
+    assert proc.returncode == 0, proc.stderr
+    assert merge_calls(h) == [f"hpw merge-pr {PR} --repo {REPO} --method squash --execute --expect-head {HEAD} --json"]
+    assert h.posts == [f"POST repos/{REPO}/issues/{PR}/comments"]
+    assert h.body(f"repos/{REPO}/issues/{PR}/comments").startswith(GATE + "\n\n## Session Summary\n")
+    assert "Merge hold" not in proc.stderr

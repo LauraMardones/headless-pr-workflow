@@ -84,6 +84,31 @@ After a set number of failed sessions the dispatcher starts no new session and t
 
 ---
 
+## Merge hold
+
+The PO holds the dispatcher's merges with a label, for example so that `main` stays unchanged from the technical check of
+`/verify-closure` to the closure (Feature #1202, issue #1225). Only merges wait; reviews, fix rounds, cleanup of an
+already merged story, refinement and new stories go on.
+
+- **Set and remove.** Add the label `merge-hold` to any issue to set the hold; remove it to lift the hold. The
+  recommended issue is the Feature or Epic being closed. The label is created once in the repository settings
+  (Issues → Labels) if it does not exist yet; no command or script creates or writes it.
+- **How long it lasts.** The hold stays on while any issue of the repository, open or closed, carries the label.
+  Closing the Feature or Epic does not end it, and the hold never ends by itself: the PO removes the label.
+- **Where it shows.** On the issue as the label, and through GitHub's label filter (`label:merge-hold`, open and
+  closed issues). In the run log, each held PR gets one line at each merge pass:
+  `[MERGE HOLD] PR #<pr> held by #<issue> since <time>`. With several holding issues, the line names the one whose
+  label has been on longest. When the labelled issues cannot be read, the line is
+  `[MERGE HOLD] PR #<pr> held: the hold could not be read`; an unknown time is shown as `unknown`.
+- **What it holds.** Only the dispatcher's merges: `scripts/dispatcher-merge.sh` reads the hold live, after the merge
+  gate passes and right before `hpw merge-pr --execute` (`hpw dispatcher merge-step hold`, rule `merge_hold` in
+  [DISPATCHER-DECISIONS.md](DISPATCHER-DECISIONS.md)). It exits 4 for a hold, or when the hold cannot be read, and
+  merges, posts and marks nothing. The PO's own `/merge` is not held.
+- **What happens to a held PR.** It gets no merge, no merge confirmation, no blocker, no failure count and no
+  merge-attempt marker. It stays in the merge step and is tried again at each later merge pass. After the label is
+  removed, the next merge pass merges it and settles its confirmation with no further PO action.
+- **The board.** The board shows no new status (ADR-010): a held PR keeps the status it had.
+
 ## WIP and queue limits
 
 The PO sets every WIP and queue limit in repository variables (issue #358). No script holds a number or a default for them, so the dispatcher, the flow review and the docs cannot disagree.
