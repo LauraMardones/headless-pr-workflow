@@ -18,6 +18,8 @@
 #   The event state of ``dispatcher-notify-retry.sh`` de-duplicates a blocker already registered.
 # - ``po_blocker``: the event for a blocker the dispatcher posted, keyed by its ``created_at``; it carries the declaration's
 #   next-step text without its label (``next_step.LABEL``).
+# - ``catch_all_wait``, ``catch_all_overdue``, ``placement_list_missed``: the event contexts that
+#   ``catch_all_age.queue`` registers (issues #1014, #1180); each row carries the ``issue`` and ``since`` that resolve it.
 # - ``closure``: after a story finishes, whether its Feature (``feature_closure_confirmation``) and that Feature's Epic
 #   (``epic_closure_approval``) are complete. The board is read through the gateway when the rule is asked, so stories
 #   finished earlier in the same pass count; the stories listed as finished count as Done whatever the board says. The
@@ -155,6 +157,30 @@ def catch_all_wait_event(repo: str, item: dict[str, Any], next_step: str) -> Res
                "kind": item["kind"], "since": item["since"], "days": item["days"],
                "next_step": next_step.removeprefix(f"{NEXT_STEP_LABEL}: ")}  # fmt: skip
     return Result("catch-all-wait", "read", fields={"event": "catch_all_wait", "context": context}, block=BLOCK)
+
+
+def _age_rows(repo: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per catch-all age item: ``issue``, ``title``, ``url``, whole ``days`` and ``since`` (the resolution key, #1180)."""
+
+    return [{"issue": i["issue"], "title": i["title"], "url": f"https://github.com/{repo}/issues/{i['issue']}",
+             "days": i["days"], "since": i["since"]} for i in items]  # fmt: skip
+
+
+def catch_all_overdue_event(repo: str, week: str, list_url: str, items: list[dict[str, Any]], next_step: str) -> Result:
+    """The ``catch_all_overdue`` context: the ``unanswered`` rows first delivered by the list of ``week`` (#1180, F19.3)."""
+
+    rows = _age_rows(repo, items)
+    context = {"week": week, "list_url": list_url, "count": len(rows), "rows": rows,
+               "next_step": next_step.removeprefix(f"{NEXT_STEP_LABEL}: ")}  # fmt: skip
+    return Result("catch-all-overdue", "read", fields={"event": "catch_all_overdue", "context": context}, block=BLOCK)
+
+
+def placement_list_missed_event(repo: str, week: str, items: list[dict[str, Any]], next_step: str) -> Result:
+    """The ``placement_list_missed`` context: the ``missed-delivery`` rows in the run's ISO ``week`` (#1180, F19.4)."""
+
+    rows = _age_rows(repo, items)
+    context = {"week": week, "count": len(rows), "rows": rows, "next_step": next_step.removeprefix(f"{NEXT_STEP_LABEL}: ")}
+    return Result("placement-list-missed", "read", fields={"event": "placement_list_missed", "context": context}, block=BLOCK)
 
 
 def drain_due(dry_run: bool) -> Result:

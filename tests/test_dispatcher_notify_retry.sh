@@ -600,6 +600,55 @@ test_no_age_read_without_a_catch_all_wait_event() {
     check "no catch_all_wait record: no age read" $(( $(age_calls) == 0 ? 0 : 1 ))
 }
 
+# catch_all_overdue and placement_list_missed (issue #1180): registered on issue 538 with a week as <since>; resolved in
+# the catch_all_wait branch when the one age read lists none of the context's rows (by issue and since).
+ROWS='[{"issue":7,"since":"2026-12-01T00:00:00Z"},{"issue":8,"since":"2026-12-02T00:00:00Z"}]'
+reg_rows() {  # reg_rows <event> <week> [<rows-json>]
+    retry register --repo o/r --event "$1" --issue 538 --since "$2" --context '{"week":"'"$2"'","count":2,"rows":'"${3:-$ROWS}"'}'
+}
+ROW8='{"operation":"catch-all-age","result":"listed","items":[{"issue":8,"kind":"unanswered","since":"2026-12-02T00:00:00Z"}]}'
+
+test_grouped_events_stay_while_one_row_is_listed_and_drop_when_none_is() {
+    local event
+    for event in catch_all_overdue placement_list_missed; do
+        setup
+        reg_rows "$event" 2026-W51
+        echo "$ROW8" > "$T/age.json"
+        retry run --repo o/r
+        check "$event: kept while one row is listed" $(( $(wc -l < "$(STATE)") == 1 && $(slack_count) == 1 ? 0 : 1 ))
+        check "$event: key on the Feature's issue and the week" $(( $(grep -c "\"key\":\"$event:538:2026-W51\"" "$(STATE)") == 1 ? 0 : 1 ))
+        retry run --repo o/r
+        check "$event: delivered once" $(( $(slack_count) == 1 ? 0 : 1 ))
+        echo '{"operation":"catch-all-age","result":"listed","items":[{"issue":8,"kind":"unanswered","since":"2026-12-09T00:00:00Z"}]}' > "$T/age.json"
+        retry run --repo o/r
+        check "$event: a new wait on a row's issue does not hold it; answered, closed and listed rows left: dropped" $(( $(wc -l < "$(STATE)") == 0 ? 0 : 1 ))
+    done
+}
+
+test_grouped_events_stay_on_an_unreadable_answer_or_row() {
+    local event answer
+    for event in catch_all_overdue placement_list_missed; do
+        for answer in '{"operation":"catch-all-age","result":"unreadable","items":[],"error":"x"}' 'not json' fail \
+                '{"operation":"catch-all-age","result":"none","items":[],"unreadable":[8]}'; do
+            setup
+            reg_rows "$event" 2026-W51
+            if [[ "$answer" == fail ]]; then touch "$T/age-fail"; else echo "$answer" > "$T/age.json"; fi
+            retry run --repo o/r
+            check "$event: '$answer' leaves it queued" $(( $(wc -l < "$(STATE)") == 1 ? 0 : 1 ))
+        done
+    done
+}
+
+test_a_grouped_event_without_rows_stays_and_one_read_serves_every_record() {
+    setup
+    reg_rows catch_all_overdue 2026-W50 '[]'; reg_rows placement_list_missed 2026-W51 '"x"'
+    reg_rows catch_all_overdue 2026-W51; reg_wait 9 2026-12-03T00:00:00Z
+    echo '{"operation":"catch-all-age","result":"none","items":[]}' > "$T/age.json"
+    retry run --repo o/r
+    check "catch_all_overdue: empty or non-array rows stay, the others drop" $(( $(wc -l < "$(STATE)") == 2 && $(grep -c '2026-W51' "$(STATE)") == 1 ? 0 : 1 ))
+    check "catch_all_overdue: one age read for four records" $(( $(age_calls) == 1 ? 0 : 1 ))
+}
+
 test_fail_then_succeed_delivers_once
 test_delivered_event_not_resent_when_registered_again
 test_closure_events_retried
@@ -635,6 +684,9 @@ test_catch_all_wait_is_resolved_when_the_issue_closes_without_a_read
 test_catch_all_wait_stays_unresolved_on_an_unreadable_answer
 test_catch_all_wait_stays_unresolved_while_the_issue_is_unreadable
 test_no_age_read_without_a_catch_all_wait_event
+test_grouped_events_stay_while_one_row_is_listed_and_drop_when_none_is
+test_grouped_events_stay_on_an_unreadable_answer_or_row
+test_a_grouped_event_without_rows_stays_and_one_read_serves_every_record
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

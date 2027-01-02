@@ -34,6 +34,10 @@
 #                                     a catch-all issue waited more than 5 days; "(unknown)" when next_step is absent)
 #   placement_list            fields: week, count, url, rows (each issue, title), instructions, next_step (issue
 #                                     #1171: the weekly placement list on the catch-all Feature; "(unknown)" when next_step is absent)
+#   catch_all_overdue         fields: week, list_url, count, rows (each issue, title, url, days, since), next_step (issue
+#                                     #1180: the rows of one weekly list unanswered for 5 days; "(unknown)" without next_step)
+#   placement_list_missed     fields: week, count, rows (as above, days since sorting), next_step (issue #1180: weekly
+#                                     questions not delivered within 7 days; "(unknown)" when next_step is absent)
 #   red_flow_health           fields: signal, wip_count, blocked_count, board_url
 #   dispatcher_error          fields: error_description, last_action
 #   usage_limit_reached       fields: sessions_today, limit, settings_url
@@ -332,6 +336,23 @@ build_payload() {
                 ]}'
             ;;
 
+        catch_all_overdue|placement_list_missed)
+            echo "$ctx" | jq -c --arg event "$event" '
+                ((.next_step // "") | if type == "string" then . else "" end | gsub("^\\s+|\\s+$"; "")) as $step
+                | ((.rows // []) | if type == "array" then . else [] end) as $rows | (.list_url // "") as $url
+                | (.week // "(unknown)" | tostring) as $week | (.count // ($rows | length) | tostring) as $count
+                | {blocks: ([
+                    {type: "section", text: {type: "mrkdwn", text: (if $event == "catch_all_overdue"
+                        then ":alarm_clock: *Placement questions unanswered for 5 days*: " + $count + " of the list of week " + $week
+                        else ":warning: *Placement list missed, week " + $week + "*: " + $count + " not delivered within 7 days" end)}},
+                    {type: "section", text: {type: "mrkdwn", text: ("*Rows:*\n" + (if $rows == [] then "(none)" else ($rows | map(
+                        ((.url // "") | tostring) as $u | ("#" + (.issue // "?" | tostring) + " " + (.title // "(unknown)" | tostring)) as $n
+                        | (if $u != "" then "<" + $u + "|" + $n + ">" else $n end) + ", " + (.days // "?" | tostring) + " days") | join("\n")) end))}}
+                ] + (if $event == "catch_all_overdue" then [{type: "section", text: {type: "mrkdwn",
+                        text: ("*List:* " + (if $url != "" then "<" + $url + "|View the list on GitHub>" else "(no URL)" end))}}] else [] end)
+                  + [{type: "section", text: {type: "mrkdwn", text: ("*Next step:* " + (if $step == "" then "(unknown)" else $step end))}}])}'
+            ;;
+
         red_flow_health)
             local signal wip_count blocked_count board_url
             signal=$(echo "$ctx" | jq -r '.signal // "(unknown)"')
@@ -447,7 +468,7 @@ build_payload() {
 
 # ─── Validate event type before building payload ──────────────────────────────
 
-KNOWN_EVENTS="decision_blocker po_blocker evidence_unwritable feature_closure_confirmation epic_closure_approval catch_all_wait placement_list red_flow_health dispatcher_error usage_limit_reached failure_stop dispatch_trigger_stopped"
+KNOWN_EVENTS="decision_blocker po_blocker evidence_unwritable feature_closure_confirmation epic_closure_approval catch_all_wait placement_list catch_all_overdue placement_list_missed red_flow_health dispatcher_error usage_limit_reached failure_stop dispatch_trigger_stopped"
 if ! echo "$KNOWN_EVENTS" | grep -qw "$EVENT_TYPE"; then
     echo "Warning: Unrecognised event type '${EVENT_TYPE}'. No message sent." >&2
     exit 0
