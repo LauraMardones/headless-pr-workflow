@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from headless_pr_workflow.dispatcher import cli, merge_step, rule_guard
+from headless_pr_workflow.dispatcher import cli, merge_hold_reminder, merge_step, rule_guard
 from headless_pr_workflow.dispatcher.gateway import GatewayError
 from headless_pr_workflow.dispatcher.merge_step import decide_confirmation, decide_merge, po_merged_decision
 from headless_pr_workflow.dispatcher.rules import RULES
@@ -543,8 +543,8 @@ def hold_stderr(tmp_path, text):
     ("Merge hold: unreadable; PR #77 was not merged.\n", "[MERGE HOLD] PR #77 held: the hold could not be read"),
     ("", "[MERGE HOLD] PR #77 held: the hold could not be read"),
 ])
-def test_1225_ac3_held_posts_one_line_and_no_blocker_count_or_marker(settings, capsys, tmp_path, stderr, line):
-    gw = Gateway(pr={"merged_at": None})
+def test_1225_ac3_held_posts_one_line_and_no_blocker_count_or_marker(settings, capsys, tmp_path, monkeypatch, stderr, line):
+    gw = Gateway(pr={"merged_at": None}); monkeypatch.setattr(merge_hold_reminder, "now", lambda: merge_hold_reminder.parse_since("2027-01-02T11:59:00Z"))  # not due (#1226)
     rc, out = run(gw, settings, capsys, "merge", "--repo", "o/r", "--pr", "77", "--merge-rc", "4", "--issue", "9",
                   "--head", "a" * 40, "--files-from", hold_stderr(tmp_path, stderr), "--log-prefix", "[p] ")
     assert (rc, out["outcome"]) == (0, "held")

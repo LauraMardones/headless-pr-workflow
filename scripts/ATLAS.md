@@ -15,7 +15,7 @@ Detailed maps: [PR automation map](../docs/PR-AUTOMATION-MAP.md) and [dispatcher
 - [`dispatcher-cleanup.sh`](dispatcher-cleanup.sh) — scripts/dispatcher-cleanup.sh — /cleanup as a deterministic script (issue #264). (146 lines)
 - [`dispatcher-invoke.sh`](dispatcher-invoke.sh) — Runs the dispatcher: the checks before a story starts, and the loop that runs one story after another. (2872 lines)
 - [`dispatcher-merge.sh`](dispatcher-merge.sh) — scripts/dispatcher-merge.sh — /merge as a deterministic script (issue #264). (218 lines)
-- [`dispatcher-notify-retry.sh`](dispatcher-notify-retry.sh) — Queues and retries the Slack notifications that need PO action until delivered. (451 lines)
+- [`dispatcher-notify-retry.sh`](dispatcher-notify-retry.sh) — Queues and retries the Slack notifications that need PO action until delivered. (443 lines)
 - [`dispatcher-poll.sh`](dispatcher-poll.sh) — Finds work in flight from PR facts and asks the scheduler for the next new-work action. (443 lines)
 - [`dispatcher-trigger-check.sh`](dispatcher-trigger-check.sh) — Alerts through Slack when the dispatcher trigger has stopped firing. (105 lines)
 - [`dispatcher-usage-limit.sh`](dispatcher-usage-limit.sh) — Counts and limits the autonomous sessions the dispatcher starts per UTC day. (124 lines)
@@ -29,6 +29,6 @@ Detailed maps: [PR automation map](../docs/PR-AUTOMATION-MAP.md) and [dispatcher
 - [`pr-context`](pr-context) — Print a compact, read-only pull-request context summary. (253 lines)
 - [`refine-check`](refine-check) — Check that a refined issue's labels, dependencies and body are complete. (984 lines)
 - [`session-summary.sh`](session-summary.sh) — Generates the Session Summary block a workflow command posts as its handoff (157 lines)
-- [`slack-notify.sh`](slack-notify.sh) — Posts a Block Kit message to the Slack webhook for each dispatcher notification event. (485 lines)
+- [`slack-notify.sh`](slack-notify.sh) — Posts a Block Kit message to the Slack webhook for each dispatcher notification event. (499 lines)
 - [`spec-check`](spec-check) — Check the scriptable part of a spec's Definition of Ready. (247 lines)
 <!-- atlas:generated:end -->

@@ -44,6 +44,7 @@ CODEX_WORKER_STATE = _PY + "codex_worker_state.py"
 CODEX_RESERVE = _PY + "codex_reserve.py"
 MERGE_STEP = _PY + "merge_step.py"
 MERGE_HOLD = _PY + "merge_hold.py"
+MERGE_HOLD_REMINDER = _PY + "merge_hold_reminder.py"
 CLEANUP_RETRY = _PY + "cleanup_retry.py"
 USAGE_GATE = _PY + "usage_gate.py"
 CONFLICT_ROUND = _PY + "conflict_round.py"
@@ -369,6 +370,12 @@ RULES: tuple[Rule, ...] = (
           "invoke resume",
           "test_dispatcher_merge_hold.py test_dispatcher_merge_script.py test_dispatcher_merge_step.py "
           "test_dispatcher_invoke_merge_cleanup_scripts.py"),
+    _rule("merge_hold_reminder", "Whether a merge hold that held a PR has been on for 4 hours, so the PO gets one Slack "
+          "reminder per hold (key merge_hold_reminder:<issue>:<since>), and when that reminder is resolved.",
+          MERGE_HOLD_REMINDER, [(MERGE_HOLD_REMINDER, "reminder_due")],
+          "invoke resume",
+          "test_dispatcher_merge_hold_reminder.py test_dispatcher_notify_retry.sh "
+          "test_slack_notify_merge_hold_reminder.sh"),
     _rule("cleanup_outcome", "What follows a failed cleanup (the closing summary is on the story, only its pending copy "
           "is and the label leads a later run back, or nothing is and the failure is counted), and which labelled "
           "stories' pending summaries are retried and when the label comes off.", CLEANUP_RETRY,

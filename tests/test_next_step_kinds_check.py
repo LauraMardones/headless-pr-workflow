@@ -30,7 +30,7 @@ INVENTORY = "docs/NEXT-STEP-KINDS.md"
 # #560 owns slack-failure-stop (issue #503): a Slack message that waits for the PO, outside Epic #566.
 # #912 owns slack-catch-all-wait (issue #1014): a Slack message that waits for the PO, outside Epic #566.
 # #1162 owns slack-placement-list (issue #1171): the weekly placement list that waits for the PO's reply.
-FEATURES = {"#560", "#589", "#590", "#591", "#912", "#1162"}
+FEATURES = {"#560", "#589", "#590", "#591", "#912", "#1162", "#1202"}
 STATUSES = {"converted", "pending"}
 CONCERNS = {"yes", "no"}
 
